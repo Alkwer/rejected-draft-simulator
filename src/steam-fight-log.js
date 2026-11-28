@@ -6,9 +6,10 @@ import { isDeepStrictEqual } from "node:util";
 import { decodeSaveText, defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile } from "./save.js";
 import { readGameBundle } from "./sketch-data.js";
 import { createSteamFightForecast, compareSteamFightObservation, steamFightSetup, validateSteamFightForecastInput } from "./steam-fight-forecast.js";
-import { hyenaNotificationsEnabled, inspectHyenaHistory } from "./steam-fight-notifications.js";
+import { hyenaNotificationsEnabled, inspectHyenaHistory, notificationHistoryPolicy } from "./steam-fight-notifications.js";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const NOTIFICATION_COVERAGE_VERSION = 1;
 const TERMINAL_WATCH_STATUSES = new Set([
   "history-gap", "missing-timing", "settings", "setup-changed", "setup-unverified", "superseded",
 ]);
@@ -70,6 +71,9 @@ function readWatchCheckpoint(root, id, since) {
       (checkpoint.status !== "waiting" && !TERMINAL_WATCH_STATUSES.has(checkpoint.status))) {
     throw new Error(`Invalid Steam fight monitor checkpoint for ${id}.`);
   }
+  if (checkpoint.status === "waiting" && checkpoint.coverageVersion !== NOTIFICATION_COVERAGE_VERSION) {
+    return { checkedThrough: since, status: "waiting" };
+  }
   return { checkedThrough: checkpoint.checkedThrough, status: checkpoint.status };
 }
 
@@ -77,7 +81,7 @@ function writeWatchCheckpoint(root, id, checkpoint) {
   const file = path.join(fightDir(root, id), "monitor-checkpoint.json");
   const pending = `${file}.${randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(pending, JSON.stringify(checkpoint), { flag: "wx" });
+    fs.writeFileSync(pending, JSON.stringify({ ...checkpoint, coverageVersion: NOTIFICATION_COVERAGE_VERSION }), { flag: "wx" });
     fs.renameSync(pending, file);
   } finally {
     fs.rmSync(pending, { force: true });
@@ -357,12 +361,16 @@ function inspectWatch(root, id, slot, watch) {
         gameVersion: captured.meta?.gameVersion ?? null,
         saveVersion: captured.version ?? null,
         notificationsEnabled: hyenaNotificationsEnabled(captured),
+        historyPolicy: notificationHistoryPolicy(captured.state),
       };
     } catch (error) {
       return { status: ["EBUSY", "EPERM", "EACCES"].includes(error.code) ? "unavailable" : "setup-unverified" };
     }
   }
   if (!watch.original.notificationsEnabled) return { status: "settings" };
+  if (!isDeepStrictEqual(watch.original.historyPolicy, notificationHistoryPolicy(slot.state))) {
+    return { status: "history-gap" };
+  }
   const gameVersion = slot.meta?.gameVersion ?? null;
   const saveVersion = slot.version ?? null;
   if (watch.original.gameVersion !== gameVersion || watch.original.saveVersion !== saveVersion) {

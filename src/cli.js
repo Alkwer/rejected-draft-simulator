@@ -40,7 +40,7 @@ import { projectSketchRewards, parseIdList } from "./rewards.js";
 import { parseRouteSpecs, parseSwapMap } from "./route-options.js";
 import { compareRoutes, simulateRoute } from "./route.js";
 import { analyzeSave, getStatsBySource } from "./save-analysis.js";
-import { isSteamSave, readSaveFile } from "./save.js";
+import { isFullSteamSave, isSteamSave, readSaveFile } from "./save.js";
 import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH } from "./game-data-update.js";
 import {
   createCombatReport,
@@ -286,7 +286,9 @@ if (args["redraw-farm"]) {
       console.log("    " + [...plan.stages.map((s) => `${s.name} × ${s.wins}`), `Fight ${target.name}`].join(" → "));
       console.log(`    Target win chance after these wins: ${(100 * plan.targetWinRate).toFixed(1)}%`);
     }
-    if (!redrawFarmPlan.plans.length) console.log("  " + redrawFarmPlan.status.replaceAll("_", " "));
+    if (redrawFarmPlan.status === "insufficient_confirmation_trials") {
+      console.log(`  Even ${redrawFarmPlan.targetTrials} wins in ${redrawFarmPlan.targetTrials} trials cannot confirm this goal at 95% confidence. Choose a lower win goal.`);
+    } else if (!redrawFarmPlan.plans.length) console.log("  " + redrawFarmPlan.status.replaceAll("_", " "));
     if (redrawFarmPlan.limited) console.log("  Search limited. Other routes may work.");
   }
   process.exit(0);
@@ -610,7 +612,7 @@ Options:
   --find-new-sketches    Estimate Find New Sketches mode instead of Targeted Redraw.
   --redraw-minimums <x>  Rarity minimums, for example 38/15/7/1 or rough=38,opus=7.
   --redraw-candidates <x> Candidate settings separated by ~, for example target:38/15/7/1~farm:39/18/10/0.
-  --redraw-total <n>     Total slots to draw. Default: current save run total for Targeted Redraw.
+  --redraw-total <n>     Override the draw with a fixed-size board. Steam boards normally vary in size.
   --farm-keep-threshold <n>  Keep a run meeting the rarity minimums when its farm score reaches n (default 2, 0 disables).
   --search-new           Alias for --find-new-sketches.
   --include-star-masterpieces Include (*) Masterpieces with a very low weight.
@@ -1078,7 +1080,7 @@ function printRedrawPlan({ target, redrawPlan }) {
     if (exactRarity) console.log(`Exploratory rarity: ${exactRarity} (exact)`);
     console.log(`Trials: ${redrawPlan.estimate.trials}`);
     console.log(`Seed: ${redrawPlan.estimate.seed}`);
-    console.log(`Total slots: ${redrawPlan.estimate.totalSlots}`);
+    if (redrawPlan.estimate.boardModel !== "steam") console.log(`Total slots: ${redrawPlan.estimate.totalSlots}`);
     console.log(`Max redraws: ${redrawPlan.estimate.maxRedraws}`);
     console.log("");
     console.log(`Single redraw new-sketch chance: ${(redrawPlan.estimate.probabilities.singleRedrawNewSketch * 100).toFixed(2)}%`);
@@ -1094,7 +1096,9 @@ function printRedrawPlan({ target, redrawPlan }) {
   console.log(`Trials: ${redrawPlan.estimate.trials}`);
   console.log(`Seed: ${redrawPlan.estimate.seed}`);
   console.log(`Minimums: ${formatMinimums(redrawPlan.estimate.minimums)}`);
-  console.log(`Total slots: ${redrawPlan.estimate.totalSlots}`);
+  if (redrawPlan.estimate.boardModel === "steam") {
+    console.log(`Boards meeting the minimums: ${redrawPlan.estimate.acceptedDraws}/${redrawPlan.estimate.trials}`);
+  } else console.log(`Total slots: ${redrawPlan.estimate.totalSlots}`);
   if (redrawPlan.estimate.targetedRedraw) {
     const limits = redrawPlan.estimate.targetedRedraw;
     console.log("");
@@ -1115,9 +1119,10 @@ function printRedrawPlan({ target, redrawPlan }) {
 
   console.log("Odds:");
   console.log(`  Rarity minimums: ${(redrawPlan.estimate.probabilities.rarityMinimums * 100).toFixed(2)}%`);
-  console.log(`  Target hit: ${(redrawPlan.estimate.probabilities.anyTarget * 100).toFixed(2)}%`);
+  const targetRateLabel = (rate) => rate == null ? "unavailable (no sampled board met the minimums)" : `${(rate * 100).toFixed(2)}%`;
+  console.log(`  Target hit${redrawPlan.estimate.boardModel === "steam" ? " among accepted boards" : ""}: ${targetRateLabel(redrawPlan.estimate.probabilities.anyTarget)}`);
   for (const [id, rate] of Object.entries(redrawPlan.estimate.targetRates)) {
-    console.log(`  ${id}: ${(rate * 100).toFixed(2)}%`);
+    console.log(`  ${id}: ${targetRateLabel(rate)}`);
   }
   if (redrawPlan.estimate.warnings.length > 0) {
     console.log("");
@@ -1135,7 +1140,7 @@ function printRedrawPlan({ target, redrawPlan }) {
     const minimumChance = item.minimumChance == null ? "n/a" : `${(item.minimumChance * 100).toFixed(4)}%`;
     const validity = item.validMinimumChance == null ? "unknown" : item.validMinimumChance ? "valid" : "blocked";
     console.log(
-      `  ${item.name.padEnd(14)} ${formatMinimums(item.minimums).padEnd(12)} target ${(item.targetProbability * 100).toFixed(2)}%`
+      `  ${item.name.padEnd(14)} ${formatMinimums(item.minimums).padEnd(12)} target ${targetRateLabel(item.targetProbability)}`
       + ` min ${minimumChance.padEnd(9)} ${validity.padEnd(7)} farm ${item.farmScore.toFixed(2)} score ${item.score.toFixed(2)} (${item.tradeoff})`,
     );
   }
@@ -1430,7 +1435,8 @@ function createRedrawPlan({ sketches, save, targetId, args, trials, seed, farmKe
     };
   }
 
-  const minimums = parseMinimums(args["redraw-minimums"] ?? args.minimums ?? save.state?.targetedRedrawMins ?? "38/15/7/1");
+  const minimums = parseMinimums(args["redraw-minimums"] ?? args.minimums ?? save.state?.targetedRedrawMins
+    ?? (isFullSteamSave(save) ? {} : "38/15/7/1"));
   const candidates = args["redraw-candidates"] ? parseCandidateSettings(args["redraw-candidates"]) : null;
   const options = {
     includeStarMasterpieces: Boolean(args["include-star-masterpieces"]),

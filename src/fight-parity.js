@@ -28,8 +28,14 @@ export function compareFightParityFixture({
   const targetIds = new Set([targetId, normalized.targetId, normalized.observed.targetId,
     normalized.enemy.id, enemy?.id].filter(Boolean));
   const mismatchedTarget = targetIds.size > 1;
-  if (mismatchedTarget || !hasStats(normalized.player) || !hasStats(normalized.enemy)) {
-    const status = mismatchedTarget ? "target_mismatch" : "missing_stats";
+  const missingStats = !hasStats(normalized.player) || !hasStats(normalized.enemy);
+  if (mismatchedTarget || normalized.unverifiedSetup || missingStats) {
+    const status = mismatchedTarget ? "target_mismatch" : normalized.unverifiedSetup ? "unverified_setup" : "missing_stats";
+    const messages = {
+      target_mismatch: `Conflicting fight targets: ${[...targetIds].join(", ")}.`,
+      unverified_setup: "Cannot run fight parity because the observation has no verified pre-fight setup.",
+      missing_stats: "Cannot run fight parity fixture because player or enemy stats are missing.",
+    };
     return {
       mode: "fight-parity",
       ok: false,
@@ -47,8 +53,7 @@ export function compareFightParityFixture({
       deviations: [{
         code: status,
         targetId: normalized.targetId,
-        message: mismatchedTarget ? `Conflicting fight targets: ${[...targetIds].join(", ")}.`
-          : "Cannot run fight parity fixture because player or enemy stats are missing.",
+        message: messages[status],
       }],
     };
   }
@@ -163,12 +168,16 @@ export function normalizeFightFixture(fixture, fallback = {}) {
     maxSeconds: finiteOrNull(raw.maxSeconds),
     traceSeconds: finiteOrNull(raw.traceSeconds),
     includeRng: typeof raw.includeRng === "boolean" ? raw.includeRng : null,
+    unverifiedSetup: raw.setupSource === "unverified" || (raw.setupSource == null &&
+      raw.captureDiagnostics?.selectedSource === raw.source &&
+      ["browser_save_history", "browser_snapshot", "browser_visible_combat_log", "browser_local_storage", "save_combat_log"].includes(raw.source)),
     assumptions: raw.assumptions && typeof raw.assumptions === "object" ? raw.assumptions : {},
     tolerances: raw.tolerances && typeof raw.tolerances === "object" ? raw.tolerances : {},
   };
 }
 
 export function parityStatusLabel(parity) {
+  if (parity.status === "unverified_setup") return "PRE-FIGHT SETUP UNVERIFIED";
   if (parity.status === "no_observation") return "NO OBSERVATION";
   return parity.ok ? "PASS" : "FAIL";
 }

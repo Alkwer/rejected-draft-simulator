@@ -321,6 +321,9 @@ test("web server companion endpoint infers observed wins from browser save histo
     version: 52,
     state: {
       ...beforeSave.state,
+      playerStats: { ...beforeSave.state.playerStats, attack: 200 },
+      battleStats: { ...beforeSave.state.battleStats, attack: 200 },
+      fundamentals: { ...beforeSave.state.fundamentals, timeAcceleration: 2 },
       sketchRunVictories: { duct_taped_banana: 1 },
       sketchVictories: { duct_taped_banana: 1 },
       combatState: { isFighting: false, enemyId: null },
@@ -364,7 +367,38 @@ test("web server companion endpoint infers observed wins from browser save histo
     assert.equal(payload.fixtureCapture.fixture.captureDiagnostics.companionVersion, "test-version");
     assert.equal(payload.fixtureCapture.fixture.captureDiagnostics.saveHistoryCount, 2);
     assert.equal(payload.fixtureCapture.fixture.captureDiagnostics.combatLoggingEnabled, null);
+    assert.equal(payload.fixtureCapture.fixture.setupSource, "browser_save_history");
+    assert.equal(payload.fixtureCapture.fixture.player.attack, 10);
+    assert.equal(payload.fixtureCapture.fixture.assumptions.combatSpeedMultiplier, 1);
     assert.equal(payload.fixtureCapture.parity.ok, true);
+
+    const ambiguous = await fetch(`http://127.0.0.1:${port}/api/companion/fight-fixture`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ targetId: "duct", saveText: JSON.stringify(afterSave),
+        browserSnapshot: { saveHistory: [{ save: { ...beforeSave,
+          state: { ...beforeSave.state, combatState: { isFighting: false } },
+        } }, { save: afterSave }] } }),
+    });
+    const { fixtureCapture: ambiguousCapture } = await ambiguous.json();
+    assert.equal(ambiguous.status, 200);
+    assert.equal(ambiguousCapture.fixture.setupSource, "unverified");
+    assert.equal(ambiguousCapture.fixture.observed.outcome, "win");
+    assert.equal(ambiguousCapture.fixture.player, null);
+    assert.equal(ambiguousCapture.parity.status, "unverified_setup");
+    assert.equal(ambiguousCapture.parity.simulated, null);
+    assert.ok(ambiguousCapture.warnings.some((warning) => warning.title === "fight setup unverified"));
+    for (const delta of [{ redrawCount: 1 }, { totalDeaths: 1 }]) {
+      const changed = { ...afterSave, state: { ...afterSave.state, ...delta } };
+      const response = await fetch(`http://127.0.0.1:${port}/api/companion/fight-fixture`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ targetId: "duct", saveText: JSON.stringify(changed),
+          browserSnapshot: { saveHistory: [{ save: beforeSave }, { save: changed }] } }),
+      });
+      const { fixtureCapture } = await response.json();
+      assert.equal(response.status, 200);
+      assert.equal(fixtureCapture.fixture.observed.outcome, "win");
+      assert.equal(fixtureCapture.parity.status, "unverified_setup");
+    }
     afterSave.state.sketchVictories = { other: 1 };
     afterSave.state.sketchRunVictories = { other: 1 };
     for (const [targetId, expectedStatus] of [["Duct-Taped Banana", 200], ["missing", 400]]) {
@@ -450,6 +484,25 @@ test("web server companion fixture includes diagnostics when no observed fight i
     const captured = (await identified.json()).fixtureCapture;
     assert.equal(captured.source, "browser_local_storage");
     assert.equal(captured.fixture.observed.targetId, "duct_taped_banana");
+    assert.equal(captured.parity.status, "unverified_setup");
+
+    const logged = await fetch(`http://127.0.0.1:${port}/api/companion/fight-fixture`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ saveText, targetId: "duct", browserSnapshot: {
+        localStorageCandidates: [{ value: JSON.stringify({
+          enemyName: "Duct-Taped Banana",
+          playerStats: { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 },
+          combatAssumptions: { flowStateActive: false, combatSpeedMultiplier: 1 },
+          result: { outcome: "win", seconds: 1.001 },
+        }) }],
+      } }),
+    });
+    const { fixtureCapture: recorded } = await logged.json();
+    assert.equal(logged.status, 200);
+    assert.equal(recorded.fixture.setupSource, "fight_log");
+    assert.equal(recorded.fixture.player.attack, 10);
+    assert.equal(recorded.fixture.assumptions.combatSpeedMultiplier, 1);
+    assert.equal(recorded.parity.ok, true);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -518,8 +571,10 @@ test("web server companion endpoint reads a visible combat log snapshot", async 
     assert.equal(payload.fixtureCapture.fixture.observed.eventCount, 23);
     assert.equal(payload.fixtureCapture.fixture.captureDiagnostics.visibleCombatLogPresent, true);
     assert.equal(payload.fixtureCapture.fixture.captureDiagnostics.visibleCombatLogCharacters > 20, true);
-    assert.equal(payload.fixtureCapture.fixture.captureDiagnostics.combatSpeedMultiplier, 2);
-    assert.equal(payload.fixtureCapture.fixture.assumptions.combatSpeedMultiplier, 2);
+    assert.equal(payload.fixtureCapture.fixture.captureDiagnostics.combatSpeedMultiplier, null);
+    assert.equal(payload.fixtureCapture.fixture.assumptions, null);
+    assert.equal(payload.fixtureCapture.fixture.setupSource, "unverified");
+    assert.equal(payload.fixtureCapture.parity.status, "unverified_setup");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

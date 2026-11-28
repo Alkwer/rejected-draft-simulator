@@ -285,6 +285,132 @@ test("Steam Targeted Redraw cannot force a zero-chance rarity unless manually gu
   assert.equal(estimateRedrawOdds({ ...options, guaranteedIds: ["opus_a"] }).targetRates.opus_a, 1);
 });
 
+test("Steam planners keep retired drawings off upcoming boards and ignore the previous board size", () => {
+  const retired = "fountain_pen_duelist";
+  const drafts = { [retired]: { id: retired, rarity: "rough" }, rough_a: sketches.rough_a, rough_b: sketches.rough_b };
+  const state = {
+    saveProfile: "steam",
+    redrawCount: 20,
+    fundamentals: { roughRarity: 100 },
+    glossaryUnlocks: [retired, "rough_b"],
+    runTotalSketchCountsByRarity: { rough: 1 },
+    multiverse: { currentUniverseId: "mv-brutal-1", retiredSketchIds: { 0: retired } },
+  };
+  const options = { sketches: drafts, state, targetIds: [retired, "rough_a", "rough_b"], trials: 10 };
+  const estimate = estimateRedrawOdds(options);
+  assert.equal(estimate.boardModel, "steam");
+  assert.deepEqual(estimate.targetRates, { [retired]: 0, rough_a: 1, rough_b: 1 });
+  assert.deepEqual(estimate.excludedTargets, [{ id: retired, reason: "retired_sketch" }]);
+  assert.equal(estimate.averageCountsByRarity.rough, 2);
+  const find = estimateFindNewSketchOdds({ ...options, state: { ...state, glossaryUnlocks: ["rough_b"] } });
+  assert.equal(find.boardModel, "steam");
+  assert.equal(find.probabilities.singleRedrawNewSketch, 1);
+  assert.equal(find.newSketchPool.total, 1);
+  const override = estimateRedrawOdds({ ...options, totalSlots: 1, guaranteedIds: [retired] });
+  assert.equal(override.boardModel, undefined);
+  assert.equal(override.targetRates[retired], 0);
+  assert.equal(override.averageCountsByRarity.rough, 1);
+});
+
+test("Steam Targeted Redraw estimates target probability on accepted boards and shares its feasibility rules", () => {
+  const options = {
+    sketches: { rough_a: sketches.rough_a, framed_a: sketches.framed_a },
+    state: {
+      saveProfile: "steam",
+      rarityChances: { rough: 50, framed: 50 },
+      fundamentals: { targetedRedrawMinChance: 0.3 },
+      availableSketchCountsByRarity: { rough: 1 },
+    },
+    targetIds: ["rough_a", "framed_a"],
+    trials: 4000,
+    seed: "steam-accepted-boards",
+  };
+  const minimums = { rough: 1 };
+  const estimate = estimateRedrawOdds({ ...options, state: { ...options.state, targetedRedrawMins: "1/0/0/0" } });
+  assert.equal(estimate.probabilities.rarityMinimums, 0.5);
+  assert.ok(Math.abs(estimate.acceptedDraws / options.trials - 0.5) < 0.03);
+  assert.equal(estimate.targetHits.rough_a, estimate.acceptedDraws);
+  assert.equal(estimate.targetRates.rough_a, 1);
+  assert.ok(Math.abs(estimate.targetRates.framed_a - 0.5) < 0.04);
+  assert.deepEqual(analyzeTargetedRedrawLimits({ ...options, minimums }), estimate.targetedRedraw);
+  const twoRarities = { rough: 1, framed: 1 };
+  const restricted = estimateRedrawOdds({ ...options, minimums: twoRarities });
+  assert.equal(restricted.probabilities.rarityMinimums, 0.25);
+  assert.equal(restricted.targetedRedraw.validMinimumChance, false);
+  assert.deepEqual(restricted.targetedRedraw.infeasibleReasons, []);
+  const ranking = recommendTargetedRedrawSettings({ ...options, candidates: [
+    { name: "accepted", minimums },
+    { name: "below_threshold", minimums: twoRarities },
+    { name: "impossible", minimums: { rough: 2 } },
+  ] });
+  assert.deepEqual(ranking.recommendations.map(({ name }) => name), ["accepted"]);
+  assert.deepEqual(ranking.blockedCandidates.map(({ tradeoff }) => tradeoff), ["below_minimum_chance", "infeasible"]);
+});
+
+test("Steam planners share discovery bonuses and ignore generated progression guarantees", () => {
+  const id = "fountain_pen_duelist";
+  const options = {
+    sketches: { [id]: { id, rarity: "rough" }, rough_a: sketches.rough_a },
+    state: {
+      saveProfile: "steam",
+      redrawCount: 1,
+      fundamentals: { roughRarity: 4 },
+      glossaryUnlocks: ["rough_a"],
+      guaranteedSketchIds: ["rough_a"],
+      sketchGuaranteeSources: { rough_a: "progression" },
+    },
+    targetIds: [id, "rough_a"],
+    trials: 1000,
+  };
+  const estimate = estimateRedrawOdds(options);
+  assert.equal(estimate.targetRates[id], 1);
+  assert.ok(Math.abs(estimate.targetRates.rough_a - 0.04) < 0.025);
+  assert.equal(estimateFindNewSketchOdds(options).probabilities.singleRedrawNewSketch, 1);
+});
+
+test("Steam separates the game's minimum-chance gate from observed board acceptance", () => {
+  const options = {
+    sketches: { rough_a: sketches.rough_a, rough_b: sketches.rough_b },
+    state: {
+      saveProfile: "steam",
+      rarityChances: { rough: 0.001 },
+      fundamentals: { targetedRedrawMinChance: 0.000001 },
+      glossaryUnlocks: ["rough_b"],
+      multiverse: { retiredSketchIds: ["rough_b"] },
+    },
+    minimums: { rough: 1 },
+    targetIds: ["rough_a"],
+    trials: 1,
+    seed: "zero-accepted-draws",
+  };
+  const estimate = estimateRedrawOdds(options);
+  assert.equal(estimate.targetedRedraw.minimumChance, 0.00002);
+  assert.equal(estimate.targetedRedraw.enabled, true);
+  assert.equal(estimate.probabilities.rarityMinimums, 0.00001);
+  assert.equal(estimate.acceptedDraws, 0);
+  assert.equal(estimate.probabilities.anyTarget, null);
+  assert.equal(estimate.targetRates.rough_a, null);
+  const ranking = recommendTargetedRedrawSettings({ ...options, candidates: [{ minimums: options.minimums }] });
+  assert.deepEqual(ranking.recommendations, []);
+  assert.equal(ranking.blockedCandidates[0].tradeoff, "no_accepted_draws");
+  assert.equal(ranking.blockedCandidates[0].score, null);
+});
+
+test("Steam Targeted Redraw accepts a saved Scrap minimum in a universe with Scrap rolls", () => {
+  const state = {
+    saveProfile: "steam",
+    rarityChances: { scrap: 75 },
+    multiverse: { currentUniverseId: "mv-easy-3" },
+    targetedRedrawMins: { scrap: 1 },
+  };
+  const id = "scrap_a";
+  const result = estimateRedrawOdds({ sketches: { [id]: { id, rarity: "scrap" } }, state, targetIds: [id], trials: 100 });
+  assert.equal(result.minimums.scrap, 1);
+  assert.equal(result.probabilities.rarityMinimums, 0.75);
+  assert.equal(result.targetedRedraw.minimumChance, 0.75);
+  assert.equal(result.targetRates[id], 1);
+});
+
 test("Targeted Redraw respects the slot limit when guarantees or minimums overfill a draw", () => {
   const guaranteeOverflow = estimateRedrawOdds({
     sketches,

@@ -15,6 +15,17 @@ const scenarios = [
     stats: { maxHp: 1e10, attack: 260, attackSpeed: 750, accuracy: 100,
       burnChance: 100, burnDamage: 1, slowChance: 50, remedy: 2, regen: 15 },
   },
+  {
+    name: "Steam redraw farm search", target: "hyena_hulk", maxSeconds: 30,
+    active: ["hyena_hulk", "rorschach_bat", "little_stapler"],
+    stats: { maxHp: 3e8, attack: 5e8, attackSpeed: 750, accuracy: 95 },
+    redraw: {
+      rarityChances: { scrap: 100, rough: 60, framed: 25, opus: 15, masterpiece: 4 },
+      glossaryUnlocks: ["hyena_hulk", "rorschach_bat", "little_stapler"],
+      fundamentals: { roughSketches: 1 },
+      guaranteedSketchSelections: { rough: ["hyena_hulk"] },
+    },
+  },
 ];
 
 async function measure(page, url, scenario) {
@@ -26,14 +37,15 @@ async function measure(page, url, scenario) {
   await page.locator("#trialsSelect").selectOption("100");
   await page.locator("#maxSecondsInput").fill(String(scenario.maxSeconds));
   await page.locator("#saveInput").fill(JSON.stringify({
-    version: 86, meta: { profile: "steam" },
-    state: { playerStats: scenario.stats, availableSketches: scenario.active },
+    version: 87, meta: { profile: "steam" },
+    state: { playerStats: scenario.stats, availableSketches: scenario.active, ...scenario.redraw },
   }));
   await page.getByRole("tab", { name: "Battle", exact: true }).click();
   const samples = [];
   const primarySamples = [];
   let baseline;
   let gameBuild;
+  let redrawWork;
   for (let sample = 0; sample < 4; sample++) {
     const response = page.waitForResponse((r) => r.url().endsWith("/api/analyze"), { timeout: 180000 });
     await page.evaluate(() => {
@@ -64,6 +76,13 @@ async function measure(page, url, scenario) {
     assert.equal(analysis.bundle.platform, "steam");
     assert.equal(analysis.target.id, scenario.target);
     assert.ok(analysis.targetComparisons.length && analysis.strategicPlan && analysis.rollWishlist);
+    if (scenario.redraw) {
+      const plan = analysis.redrawFarmPlan;
+      assert.ok(plan?.routesChecked > 0 && plan.targetOdds?.hits > 0, "Expected boards and farm routes to be evaluated");
+      const work = { routesChecked: plan.routesChecked, boardDraws: plan.targetOdds.draws };
+      if (redrawWork) assert.deepEqual(work, redrawWork);
+      redrawWork = work;
+    }
     assert.match(await page.locator("#winRateCi").textContent(), /100 attempts/);
     if (sample === 0) {
       baseline = analysis.result;
@@ -74,7 +93,7 @@ async function measure(page, url, scenario) {
       primarySamples.push(Math.round(primary));
     }
   }
-  return { scenario: scenario.name, gameBuild, trials: baseline.trials,
+  return { scenario: scenario.name, gameBuild, trials: baseline.trials, ...(redrawWork && { redrawWork }),
     fightMedianSeconds: baseline.medianSeconds, medianCensored: baseline.medianCensored,
     samplesMs: samples, medianDashboardMs: [...samples].sort((a, b) => a - b)[1],
     primarySamplesMs: primarySamples, medianPrimaryMs: [...primarySamples].sort((a, b) => a - b)[1] };

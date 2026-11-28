@@ -26,7 +26,7 @@ http://127.0.0.1:5173/api/companion/fight-fixture
 
 If the simulator uses another local port, the script tries ports `5173` through `5193`.
 
-`Capture fight fixture` returns an immediate parity result and shows a `Download fixture JSON` link. With `Combat Logging` enabled, the endpoint first uses an explicit browser observation when available, then the visible `Combat Log` modal, then the game's saved combat logs. If no log is present, it falls back to recent save-history deltas so it can still infer a basic win/loss observation. If neither source is available, the fixture still downloads with save/player/target context, `captureDiagnostics`, and a warning explaining that no observed fight was found.
+`Capture fight fixture` shows a `Download fixture JSON` link. The simulator compares an observation with a seeded fight when the recorded log includes its player stats and combat settings, or when a matching fight in the save history can be tied to a single victory. A counter increase alone can identify a victory. If the original setup is uncertain, the overlay displays **Pre-fight setup unverified** and the download preserves the observation. A capture without any observation includes `captureDiagnostics` describing the sources checked.
 
 The companion samples save changes every 250ms and observes save writes in memory. It still does not write to game storage.
 

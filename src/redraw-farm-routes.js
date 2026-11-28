@@ -29,7 +29,9 @@ export function findRedrawFarmRoutes({
 } = {}) {
   const goal = Math.max(0, Math.min(1, toNumber(targetWinRate, 0.5)));
   const trialsForPerfectSample = goal < 1 ? Math.ceil(3.8416 * goal / (1 - goal)) : Infinity;
-  const targetTrials = Math.min(512, Math.max(64, Math.floor(toNumber(trials, 128)), trialsForPerfectSample));
+  // Leave at least half the search budget for screening routes and verifying helpers.
+  const confirmationLimit = trialsForPerfectSample > 512 ? MAX_COMBAT_TRIALS / 2 : 512;
+  const targetTrials = Math.min(confirmationLimit, Math.max(64, Math.floor(toNumber(trials, 128)), trialsForPerfectSample));
   const target = sketches[targetId];
   const boardSamples = boards.filter((board) => board.includes(targetId));
   const result = {
@@ -50,6 +52,10 @@ export function findRedrawFarmRoutes({
   const initialState = { ...state, availableSketches: boardSamples[0] };
   if (!getSketchFightEligibility(target, initialState).eligible) {
     result.status = "target_unavailable";
+    return result;
+  }
+  if (trialsForPerfectSample > targetTrials) {
+    result.status = "insufficient_confirmation_trials";
     return result;
   }
 
@@ -129,10 +135,6 @@ export function findRedrawFarmRoutes({
   if (addPlan(root)) {
     result.status = "found";
     result.plans = [...plans.values()];
-    return result;
-  }
-  if (trialsForPerfectSample > targetTrials) {
-    result.truncated = true;
     return result;
   }
   const retired = new Set(state.multiverse?.retiredSketchIds);

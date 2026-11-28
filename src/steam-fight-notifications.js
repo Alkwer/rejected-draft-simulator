@@ -13,6 +13,16 @@ const hyenaDefeat = [
   "هزم من قبل Hyena Hulk!", "Verslagen door Hyena Hulk!", "Înfrânt de Hyena Hulk!",
   "Hyena Hulk에게 패배했습니다!", "Sırtlan Hulk seni yendi!",
 ];
+const defaultPriorityTypes = new Set(["MILESTONE", "SKILL", "GLOSSARY", "FEATS"]);
+
+export function notificationHistoryPolicy(state) {
+  const types = new Set([...defaultPriorityTypes, ...Object.keys(state.notificationSettings ?? {})]);
+  return {
+    docked: state.notificationStyle !== "basic",
+    priorityTypes: [...types].filter((type) =>
+      state.notificationSettings?.[type]?.priority ?? defaultPriorityTypes.has(type)).sort(),
+  };
+}
 
 function hyenaOutcome(notice) {
   const line = typeof notice?.message === "string" && notice.message.split(/\r?\n/, 1)[0].trim();
@@ -35,10 +45,17 @@ export function inspectHyenaHistory(save, { since, until = Infinity, checkedThro
   if (!Array.isArray(history)) return { status: hyenaNotificationsEnabled(save) ? "unavailable" : "settings" };
   const chronological = history.filter((entry) => Number.isSafeInteger(entry?.timestamp) && entry.timestamp <= savedAt)
     .sort((a, b) => a.timestamp - b.timestamp);
-  // The docked history holds ten entries and the basic style holds up to five.
-  // A later rematch cannot fill a gap between the last inspected save and this window.
-  const capacity = save.state.notificationStyle === "basic" ? 5 : 10;
-  if (history.length >= capacity && !chronological.some((entry) => entry.timestamp <= checkedThrough)) {
+  const { docked, priorityTypes } = notificationHistoryPolicy(save.state);
+  const lifetime = (type) => priorityTypes.includes(type) ? 25000 : 5000;
+  const resultLifetime = Math.min(lifetime("VICTORY"), lifetime("DEFEAT"));
+  // Basic notifications expire even below capacity. At capacity the game evicts
+  // by remaining lifetime, so a retained older entry only proves coverage if
+  // it would have been evicted before either unseen fight result.
+  const earliestUnseenExpiry = checkedThrough + resultLifetime;
+  const capacity = docked ? 10 : 5;
+  if ((!docked && savedAt >= earliestUnseenExpiry) ||
+      (history.length >= capacity && !chronological.some((entry) => entry.timestamp <= checkedThrough &&
+        entry.timestamp + lifetime(entry.type) <= earliestUnseenExpiry))) {
     return { status: "history-gap" };
   }
   for (const notice of chronological) {

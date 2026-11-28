@@ -43,3 +43,20 @@ test("missing timing, disabled notifications and rotated histories never invent 
   assert.equal(inspect(full.slice(0, 5), {}, { notificationStyle: "basic" }).status, "history-gap");
   assert.equal(inspect(full, { checkedThrough: since + 100 }).outcome, "loss");
 });
+
+test("a full history can retain older priority notices after evicting a Hyena result", () => {
+  const older = Array.from({ length: 9 }, (_, index) => ({ type: "SKILL", timestamp: since - 100 + index }));
+  assert.equal(inspect([win, ...older]).status, "history-gap");
+  assert.equal(inspect([loss, ...older]).status, "history-gap");
+  const sameLifetime = [...older.slice(1), { type: "GENERAL", timestamp: since - 1 }];
+  assert.equal(inspect([loss, ...sameLifetime]).evidence.encounterId, loss.action.encounterId);
+  const moreTimeForResults = { notificationSettings: { VICTORY: { priority: true }, DEFEAT: { priority: true } } };
+  assert.equal(inspect([loss, ...older], {}, moreTimeForResults).evidence.encounterId, loss.action.encounterId);
+});
+
+test("a basic history can lose results to expiry below capacity", () => {
+  const basic = { notificationStyle: "basic" };
+  assert.equal(inspect([loss], {}, basic).status, "history-gap");
+  assert.equal(inspect([], {}, basic).status, "history-gap");
+  assert.equal(inspect([loss], { checkedThrough: since + 6000 }, basic).evidence.encounterId, loss.action.encounterId);
+});

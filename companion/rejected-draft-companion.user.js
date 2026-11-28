@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rejected Draft Simulator Companion
 // @namespace    local.rejected-draft-simulator
-// @version      0.1.8
+// @version      0.1.9
 // @description  Read-only bridge from Rejected Draft to the local strategy simulator.
 // @match        https://kuzzigames.com/rejected_draft
 // @match        https://kuzzigames.com/rejected_draft/*
@@ -17,7 +17,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.1.8";
+  const VERSION = "0.1.9";
   const HOST_ID = "rd-simulator-companion-host";
   const SAVE_KEY = "unnamed-battler-save";
   const PORTS = Array.from({ length: 21 }, function (_, index) { return 5173 + index; });
@@ -380,13 +380,17 @@
     const parity = capture && capture.parity ? capture.parity : null;
     const fixture = capture && capture.fixture ? capture.fixture : null;
     const warnings = capture && capture.warnings ? capture.warnings : [];
-    const status = parity?.status === "no_observation" ? "No observation"
+    const unverified = parity?.status === "unverified_setup";
+    const status = unverified ? "Pre-fight setup unverified" : parity?.status === "no_observation" ? "No observation"
       : parity ? (parity.ok ? "Fixture PASS" : "Fixture mismatch") : "Fixture captured";
     const message = capture && capture.source === "no_observed_fight"
       ? "No observed fight log was found"
       : "Captured " + ((capture && capture.targetName) || "target") + " fixture";
-    const detail = parity
+    const detail = unverified
+      ? "Observed " + parity.observed.outcome + ". A verified pre-fight setup is needed to compare it."
+      : parity?.simulated
       ? "Observed " + parity.observed.outcome + ", simulated " + parity.simulated.outcome + "."
+      : parity?.deviations?.length ? parity.deviations[0].message
       : "Download the fixture and capture again right after a fight if logs are missing.";
 
     updateBody({
@@ -394,7 +398,7 @@
       message: message,
       detail: detail,
       warnings: warnings,
-      kind: parity && !parity.ok && parity.status !== "no_observation" ? "error" : "ok",
+      kind: parity && !parity.ok && !unverified && parity.status !== "no_observation" ? "error" : "ok",
     });
 
     if (fixture) {
