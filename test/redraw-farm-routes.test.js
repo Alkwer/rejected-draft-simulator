@@ -113,7 +113,16 @@ test("leaves room for beatable opening fights when the biggest rewards are unrea
   assert.deepEqual(result.plans[0].routeIds, ["first"]);
 });
 
-test("does not certify a 100% true win rate from an all-winning sample", () => {
-  const settings = options({ baseStats: { ...baseStats, attack: 100 }, targetWinRate: 1 });
-  assert.deepEqual(findRedrawFarmRoutes(settings).plans, []);
+test("confirms high win goals with enough trials and distinguishes an insufficient budget from a failed route", () => {
+  const settings = options({ baseStats: { ...baseStats, attack: 100 }, trials: 2000, targetWinRate: 0.995 });
+  const result = findRedrawFarmRoutes(settings);
+  assert.equal(result.targetTrials, 2000);
+  assert.equal(result.status, "found");
+  assert.ok(result.plans[0].targetWinRateLower95 >= settings.targetWinRate);
+  for (const targetWinRate of [0.9999, 1]) {
+    const limited = findRedrawFarmRoutes({ ...settings, targetWinRate });
+    assert.equal(limited.status, "insufficient_confirmation_trials");
+    assert.equal(limited.combatTrials, 0);
+    assert.deepEqual(limited.plans, []);
+  }
 });

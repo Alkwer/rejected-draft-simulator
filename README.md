@@ -61,7 +61,7 @@ After a Steam patch, use **Refresh Steam data** or run `npm.cmd run update-data`
 npm.cmd run update-data -- --steam-dir "D:\SteamLibrary\steamapps\common\Rejected Draft"
 ```
 
-You can also set `REJECTED_DRAFT_STEAM_DIR` for both the UI and CLI. `npm.cmd run update-data -- --check` compares the catalog with the installed build. It requires access to the installation. Simulation can use the included snapshot on its own.
+You can also set `REJECTED_DRAFT_STEAM_DIR` for both the UI and CLI. `npm.cmd run update-data -- --check` compares the catalog with the installed build. Add `--fail-if-stale` for automated checks. The exit code is 0 for a matching catalog, 2 for a stale catalog and 1 if the comparison fails. The check requires access to the installation. Simulation can use the included snapshot on its own.
 
 ## Compare a Steam fight
 
@@ -95,7 +95,7 @@ companion/rejected-draft-companion.user.js
 
 Start the local simulator first, then open `https://kuzzigames.com/rejected_draft/`. The overlay reads `localStorage["unnamed-battler-save"]`, sends it to the local endpoint `/api/companion/analyze`, and shows a short recommendation directly on the game page.
 
-Enable `Combat Logging` in the game options before collecting parity data. After a fight, `Capture fight fixture` sends the current save, read-only combat-log candidates, and a short in-memory save history to `/api/companion/fight-fixture`. The local simulator builds a downloadable JSON fixture and immediately compares it with the deterministic fight trace used by `--fight-fixture`. If no observed fight is found, the downloaded fixture includes `captureDiagnostics` so the missing source can be inspected.
+Enable `Combat Logging` in the game options before collecting parity data. After a fight, `Capture fight fixture` sends the current save, read-only combat-log candidates, and a short in-memory save history to `/api/companion/fight-fixture`. The simulator compares an observed fight with a deterministic trace when it can identify the original player stats and combat settings. Other captured observations remain downloadable with the status `unverified_setup`. The JSON includes `captureDiagnostics` to help identify missing evidence.
 
 New companion fixtures include the simulation seed, fight time limit and trace settings. Running the downloaded file with `--fight-fixture` reproduces the captured simulation on the same simulator version.
 
@@ -185,7 +185,7 @@ Estimate Find New Sketches mode:
 npm.cmd run simulate -- --save "C:\path\to\save.txt" --target duct_taped_banana --plan-redraw --find-new-sketches --trials 5000
 ```
 
-When a save supplies rarity chances, the planner rolls each eligible sketch using the chance for its rarity and its distance from the last glossary unlock. Steam estimates respect universe exclusions and use effective rarity chances when present. Find New Sketches follows the saved Exploratory Exclusion rarity, including Scrap, when unlocked. Guaranteed sketches, requested minimums, slot caps and special-sketch weights remain planner approximations.
+With saved Steam rarity chances, the redraw planners sample ordinary boards of variable size. They apply guarantees, discovery rolls, the Paragon chain, retirement and banishment. Targeted Redraw reports how many boards met the requested minimums and estimates the target chance among those boards. Find New Sketches follows the active Exploratory Exclusion rarity, including Scrap when eligible. An explicit fixed-size or weighted scenario uses the approximate planner.
 
 Useful redraw planner options:
 

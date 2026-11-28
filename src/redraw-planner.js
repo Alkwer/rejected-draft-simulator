@@ -1,36 +1,28 @@
-import { steamUniverse } from "./combat/steam-encounter.js";
+import { createRedrawBoardSampler } from "./redraw-boards.js";
+import {
+  DEFAULT_RARITY_WEIGHTS, getGlossaryUnlocks, getSavedRarityChances, getSavedSketchChances,
+  getSteamScrapChance, isRedrawRarityEnabled, normalizeList, PARAGON_IDS, poissonBinomialAtLeast,
+  RARITIES, RARITY_DECAY,
+} from "./redraw-chances.js";
 import { createRng } from "./rng.js";
 import { steamSketchRewards } from "./reward-amounts.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 
-const RARITIES = ["rough", "framed", "opus", "masterpiece"];
+export { getSavedRarityChances, getSavedSketchChances, getSteamScrapChance, isRedrawRarityEnabled } from "./redraw-chances.js";
+
 const EXPLORATORY_RARITIES = ["scrap", ...RARITIES];
-const DEFAULT_RARITY_WEIGHTS = {
-  rough: 65,
-  framed: 25,
-  opus: 8,
-  masterpiece: 2,
-};
 const DEFAULT_CANDIDATES = [
   { name: "38/15/7/1", minimums: { rough: 38, framed: 15, opus: 7, masterpiece: 1 } },
   { name: "39/18/10/0", minimums: { rough: 39, framed: 18, opus: 10, masterpiece: 0 } },
   { name: "32/11/11/0", minimums: { rough: 32, framed: 11, opus: 11, masterpiece: 0 } },
   { name: "40/17/10/0", minimums: { rough: 40, framed: 17, opus: 10, masterpiece: 0 } },
 ];
-const PARAGON_IDS = new Set(["nascent_paragon", "awakened_paragon", "transcendent_paragon", "the_false_paragon"]);
-const RARITY_DECAY = {
-  rough: 1.1,
-  framed: 1.15,
-  opus: 1.05,
-  masterpiece: 2,
-};
-
 export function estimateRedrawOdds({
   sketches = {},
   state = {},
   targetIds = [],
-  minimums = {},
+  minimums = null,
   totalSlots = null,
   guaranteedIds = [],
   unscrambledGuaranteeIds = [],
@@ -47,7 +39,13 @@ export function estimateRedrawOdds({
     throw new Error("Find New Sketches is a separate mode from Targeted Redraw minimums.");
   }
   const normalizedTargets = unique(normalizeList(targetIds));
-  const normalizedMinimums = normalizeMinimums(minimums);
+  const normalizedMinimums = parseMinimums(minimums ?? (isFullSteamSave(state) ? state.targetedRedrawMins : {}));
+  const board = createSteamPlannerBoard({
+    sketches, state, minimums: normalizedMinimums, totalSlots, guaranteedIds, unscrambledGuaranteeIds,
+    rarityWeights, includeStarMasterpieces, starMasterpieceWeight, paragonWeightMultiplier,
+  });
+  if (board) return estimateSteamRedrawOdds({ sketches, state, board, targetIds: normalizedTargets,
+    minimums: normalizedMinimums, trials, seed });
   const forcedIds = getForcedDrawIds({ state, guaranteedIds, unscrambledGuaranteeIds });
   const pool = buildRedrawPool({
     sketches,
@@ -64,7 +62,7 @@ export function estimateRedrawOdds({
   const slots = normalizeSlotCount(totalSlots == null
     ? savedSlotCount(state) || (sketchChances ? pool.items.length : sumMinimums(normalizedMinimums))
     : toNumber(totalSlots, sumMinimums(normalizedMinimums)));
-  const targetedRedraw = analyzeTargetedRedrawLimits({
+  const targetedRedraw = analyzeDrawLimits({
     sketches,
     state,
     minimums: normalizedMinimums,
@@ -133,6 +131,80 @@ export function estimateRedrawOdds({
   };
 }
 
+function createSteamPlannerBoard({
+  sketches, state, minimums, guaranteedIds, unscrambledGuaranteeIds, totalSlots, rarityWeights,
+  includeStarMasterpieces, starMasterpieceWeight = 0.001, paragonWeightMultiplier = 0.25,
+}) {
+  if (!isFullSteamSave(state) || totalSlots != null || rarityWeights != null || includeStarMasterpieces
+    || starMasterpieceWeight !== 0.001 || paragonWeightMultiplier !== 0.25) return null;
+  const explicitGuarantees = unique([...normalizeList(guaranteedIds), ...normalizeList(unscrambledGuaranteeIds)]);
+  const sampler = createRedrawBoardSampler(sketches, state, { guaranteedIds: explicitGuarantees, minimums });
+  if (!sampler) return null;
+  const retired = new Set(normalizeList(state.multiverse?.retiredSketchIds));
+  const chances = getSavedRarityChances(state);
+  const pool = { items: [], excludedIds: {} };
+  for (const sketch of Object.values(sketches)) {
+    const { id, rarity } = sketch;
+    if (id.startsWith("training_dummy_") || !EXPLORATORY_RARITIES.includes(rarity)) continue;
+    if (sampler.canAppear(id)) {
+      pool.items.push({ ...sketch, starMasterpiece: isStarMasterpiece(sketch), paragon: isParagon(sketch) });
+      continue;
+    }
+    const reason = retired.has(id) ? "retired_sketch"
+      : !isRedrawRarityEnabled(state, rarity) ? "universe_rarity_disabled"
+        : chances[rarity] === 0 ? "zero_rarity_chance" : "sketch_unavailable";
+    pool.excludedIds[id] = reason;
+  }
+  const slots = RARITIES.reduce((sum, rarity) => sum + sampler.maxByRarity[rarity], 0);
+  return { sampler, pool, slots, forcedIds: unique([
+    ...[...sampler.savedGuarantees].filter((id) => sampler.canAppear(id)), ...explicitGuarantees,
+  ]) };
+}
+
+function estimateSteamRedrawOdds({ sketches, state, board, targetIds, minimums, trials, seed }) {
+  const { sampler, pool, slots } = board;
+  const excludedTargets = targetIds.filter((id) => pool.excludedIds[id]).map((id) => ({ id, reason: pool.excludedIds[id] }));
+  const targetHits = Object.fromEntries(targetIds.map((id) => [id, 0]));
+  const countTotals = Object.fromEntries(RARITIES.map((rarity) => [rarity, 0]));
+  const rng = createRng(seed);
+  let acceptedDraws = 0;
+  let anyTargetHits = 0;
+  for (let trial = 0; trial < trials; trial++) {
+    const ids = sampler.sample(rng);
+    if (!sampler.meetsMinimums(ids)) continue;
+    acceptedDraws++;
+    const counts = countRarities({ sketches, ids });
+    for (const rarity of RARITIES) countTotals[rarity] += counts[rarity];
+    let any = false;
+    for (const id of targetIds) {
+      if (!ids.includes(id)) continue;
+      targetHits[id]++;
+      any = true;
+    }
+    if (any) anyTargetHits++;
+  }
+  const minimumChance = sampler.exactMinimumChance() ?? acceptedDraws / Math.max(1, trials);
+  const targetedRedraw = analyzeDrawLimits({ sketches, state, minimums }, board);
+  const share = (hits) => acceptedDraws > 0 ? round(hits / acceptedDraws) : null;
+  return {
+    mode: "targeted_redraw",
+    boardModel: "steam",
+    trials,
+    seed,
+    minimums,
+    totalSlots: slots,
+    acceptedDraws,
+    probabilities: { rarityMinimums: round(minimumChance), anyTarget: share(anyTargetHits) },
+    targetHits,
+    targetRates: Object.fromEntries(targetIds.map((id) => [id, share(targetHits[id])])),
+    averageCountsByRarity: Object.fromEntries(RARITIES.map((rarity) => [rarity, share(countTotals[rarity])])),
+    targetedRedraw,
+    poolSummary: summarizePool(pool),
+    excludedTargets,
+    warnings: [...targetedRedraw.infeasibleReasons, ...createPlannerWarnings({ excludedTargets })],
+  };
+}
+
 export function estimateFindNewSketchOdds({
   sketches = {},
   state = {},
@@ -149,7 +221,11 @@ export function estimateFindNewSketchOdds({
   const steam = isFullSteamSave(state);
   const exactRarity = getExploratoryRarity(state);
   const minimum = normalizeRarity(minimumRarity ?? "rough");
-  const pool = buildRedrawPool({
+  const board = createSteamPlannerBoard({
+    sketches, state, minimums: {}, totalSlots, rarityWeights, includeStarMasterpieces,
+    starMasterpieceWeight, paragonWeightMultiplier,
+  });
+  const pool = board?.pool ?? buildRedrawPool({
     sketches,
     state,
     searchNew: false,
@@ -161,15 +237,17 @@ export function estimateFindNewSketchOdds({
     excludeZeroChance: rarityWeights == null,
   });
   const scrapChance = steam ? getSteamScrapChance(state) / 100 : 1;
-  const scrapPool = scrapChance < 1
-    ? Object.values(sketches).filter(({ id, rarity }) => rarity === "scrap" && !id.startsWith("training_dummy_"))
+  const retired = new Set(normalizeList(state.multiverse?.retiredSketchIds));
+  const scrapPool = !board && scrapChance < 1
+    ? Object.values(sketches).filter(({ id, rarity }) => rarity === "scrap" && !id.startsWith("training_dummy_") && !retired.has(id))
     : [];
-  const sketchChances = rarityWeights == null ? getSavedSketchChances({ sketches, state, pool }) : null;
-  const slots = normalizeSlotCount(totalSlots == null
+  const sketchChances = !board && rarityWeights == null ? getSavedSketchChances({ sketches, state, pool }) : null;
+  const slots = board?.slots ?? normalizeSlotCount(totalSlots == null
     ? savedSlotCount(state) || (sketchChances ? pool.items.length : 10)
     : toNumber(totalSlots, 10));
   const glossary = getGlossaryUnlocks(state);
   const isNew = ({ id, rarity }) => {
+    if (rarity === "scrap" && scrapChance >= 1) return false;
     if (exactRarity ? rarity !== exactRarity : minimumRarity != null && rarityRank(rarity) < rarityRank(minimum)) {
       return false;
     }
@@ -189,7 +267,7 @@ export function estimateFindNewSketchOdds({
     let firstHit = null;
     for (let redraw = 1; redraw <= maxRedraws; redraw += 1) {
       const rng = createRng(`${seed}:${trial}:${redraw}`);
-      const run = drawRun({
+      const ids = board ? board.sampler.sample(rng) : drawRun({
         pool,
         minimums: {},
         totalSlots: slots,
@@ -197,8 +275,8 @@ export function estimateFindNewSketchOdds({
         rarityWeights: rarityWeights ?? DEFAULT_RARITY_WEIGHTS,
         sketchChances,
         rng,
-      });
-      const hit = run.ids.some((id) => newSketchIds.has(id)) || (newScrapChance > 0 && rng() < newScrapChance);
+      }).ids;
+      const hit = ids.some((id) => newSketchIds.has(id)) || (!board && newScrapChance > 0 && rng() < newScrapChance);
       if (redraw === 1 && hit) singleRedrawHits += 1;
       if (hit) {
         firstHit = redraw;
@@ -214,6 +292,7 @@ export function estimateFindNewSketchOdds({
   const safeTrials = Math.max(1, trials);
   return {
     mode: "find_new_sketches",
+    ...(board && { boardModel: "steam" }),
     trials,
     seed,
     totalSlots: slots,
@@ -238,7 +317,14 @@ export function estimateFindNewSketchOdds({
   };
 }
 
-export function analyzeTargetedRedrawLimits({
+export function analyzeTargetedRedrawLimits(options = {}) {
+  const { sketches = {}, state = {}, minimums } = options;
+  const currentMinimums = parseMinimums(minimums ?? state.targetedRedrawMins);
+  const board = createSteamPlannerBoard({ ...options, sketches, state, minimums: currentMinimums });
+  return analyzeDrawLimits({ ...options, minimums: currentMinimums }, board);
+}
+
+function analyzeDrawLimits({
   sketches = {},
   state = {},
   minimums = null,
@@ -247,13 +333,13 @@ export function analyzeTargetedRedrawLimits({
   includeStarMasterpieces = false,
   rarityWeights = null,
   totalSlots = null,
-} = {}) {
+} = {}, board = null) {
   const currentMinimums = normalizeMinimums(minimums ?? state.targetedRedrawMins ?? {});
-  const slots = normalizeSlotCount(totalSlots == null
+  const slots = board?.slots ?? normalizeSlotCount(totalSlots == null
     ? inferTargetedRedrawTotalSlotsFromState(state, currentMinimums)
     : toNumber(totalSlots, sumMinimums(currentMinimums)));
-  const selectedByRarity = normalizeGuaranteedSelections(state.guaranteedSketchSelections);
-  const forcedIds = getForcedDrawIds({ state, guaranteedIds, unscrambledGuaranteeIds });
+  const selectedByRarity = normalizeGuaranteedSelections(board ? {} : state.guaranteedSketchSelections);
+  const forcedIds = board?.forcedIds ?? getForcedDrawIds({ state, guaranteedIds, unscrambledGuaranteeIds });
   for (const id of forcedIds) {
     const rarity = normalizeRarity(sketches[id]?.rarity);
     if (RARITIES.includes(rarity) && !selectedByRarity[rarity].includes(id)) selectedByRarity[rarity].push(id);
@@ -277,19 +363,21 @@ export function analyzeTargetedRedrawLimits({
       guaranteeSlotDetails[rarity].reduce((sum, item) => sum + item.cost, 0),
     ]),
   );
-  const pool = buildRedrawPool({
+  const pool = board?.pool ?? buildRedrawPool({
     sketches, state, includeStarMasterpieces, excludeZeroChance: rarityWeights == null, forcedIds,
   });
-  const poolCounts = summarizePool(pool).byRarity;
-  const infeasibleReasons = analyzeDrawFeasibility({ pool, poolCounts, forcedIds, minimums: currentMinimums, totalSlots: slots });
-  const minimumChance = RARITIES.some((rarity) => currentMinimums[rarity] > poolCounts[rarity])
+  const poolCounts = board?.sampler.maxByRarity ?? summarizePool(pool).byRarity;
+  const infeasibleReasons = analyzeDrawFeasibility({
+    pool, poolCounts, forcedIds, minimums: currentMinimums, totalSlots: board ? null : slots,
+  });
+  const minimumChance = board?.sampler.gameMinimumChance() ?? (RARITIES.some((rarity) => currentMinimums[rarity] > poolCounts[rarity])
     ? 0
     : estimateTargetedMinimumChance({
         sketches,
         state,
         minimums: currentMinimums,
         guaranteedSelections: selectedByRarity,
-      });
+      }));
   const minimumChanceThreshold = toNumber(state.fundamentals?.targetedRedrawMinChance, 0);
   const overCapacity = RARITIES.filter((rarity) => capacityByRarity[rarity] != null
     && usedGuaranteeSlots[rarity] > capacityByRarity[rarity]);
@@ -300,14 +388,21 @@ export function analyzeTargetedRedrawLimits({
       message: `Guaranteed sketches exceed the unlocked slots: ${details.join(", ")}.`,
     });
   }
-  const validMinimumChance = Object.values(currentMinimums).some((value) => value > 0)
+  if (board && sumMinimums(currentMinimums) > 0 && toNumber(state.fundamentals?.targetedRedraw, 1) <= 0) {
+    infeasibleReasons.push({
+      code: "targeted_redraw_locked",
+      message: "Targeted Redraw is locked in this save.",
+    });
+  }
+  const validMinimumChance = Object.entries(currentMinimums).some(([rarity, value]) => value > 0
+    && (!board || (isRedrawRarityEnabled(state, rarity) && (rarity !== "scrap" || getSteamScrapChance(state) < 100))))
     && minimumChance >= minimumChanceThreshold;
 
   return {
     currentMinimums,
     totalSlots: slots,
     rarityChances: getRarityChances(state),
-    minimumChance,
+    minimumChance: round(minimumChance),
     minimumChanceThreshold,
     enabled: validMinimumChance && infeasibleReasons.length === 0,
     validMinimumChance,
@@ -325,15 +420,15 @@ export function buildTargetedRedrawCandidates({
   baseMinimums = null,
   totalSlots = null,
 } = {}) {
-  const current = normalizeMinimums(baseMinimums ?? state.targetedRedrawMins ?? {});
+  const current = parseMinimums(baseMinimums ?? state.targetedRedrawMins);
   if (sumMinimums(current) <= 0) return DEFAULT_CANDIDATES;
 
-  totalSlots ??= inferTargetedRedrawTotalSlotsFromState(state, current);
+  if (totalSlots == null && !isFullSteamSave(state)) totalSlots = inferTargetedRedrawTotalSlotsFromState(state, current);
   const candidates = [];
   const seen = new Set();
   const add = (name, minimums) => {
     const normalized = normalizeMinimums(minimums);
-    if (sumMinimums(normalized) > totalSlots) return;
+    if (totalSlots != null && sumMinimums(normalized) > totalSlots) return;
     const key = formatMinimums(normalized);
     if (seen.has(key)) return;
     seen.add(key);
@@ -384,16 +479,19 @@ export function recommendTargetedRedrawSettings({
 } = {}) {
   let resolvedCandidates = candidates;
   if (!resolvedCandidates) {
+    const board = createSteamPlannerBoard({ ...options, sketches, state, totalSlots, minimums: {} });
     const useSavedChances = options.rarityWeights == null && Object.keys(getSavedRarityChances(state)).length > 0;
     const hasUniverseRestrictions = RARITIES.some((rarity) => !isRedrawRarityEnabled(state, rarity));
     const forcedIds = getForcedDrawIds({ state, guaranteedIds: options.guaranteedIds, unscrambledGuaranteeIds: options.unscrambledGuaranteeIds });
-    const pool = useSavedChances || hasUniverseRestrictions
+    const pool = board?.pool ?? (useSavedChances || hasUniverseRestrictions
       ? buildRedrawPool({ sketches, state, ...options, forcedIds, excludeZeroChance: useSavedChances })
-      : null;
-    const slots = totalSlots ?? (savedSlotCount(state) || pool?.items.length || null);
+      : null);
+    const slots = board ? null : totalSlots ?? (savedSlotCount(state) || pool?.items.length || null);
     resolvedCandidates = buildTargetedRedrawCandidates({ state, totalSlots: slots });
-    if (hasUniverseRestrictions) {
-      resolvedCandidates = adaptUniverseCandidates({ candidates: resolvedCandidates, state, pool, slots });
+    if (board || hasUniverseRestrictions) {
+      resolvedCandidates = adaptUniverseCandidates({
+        candidates: resolvedCandidates, state, pool, slots, maxByRarity: board?.sampler.maxByRarity,
+      });
     }
   }
   const recommendations = [];
@@ -421,13 +519,14 @@ export function recommendTargetedRedrawSettings({
       minimumChanceThreshold: estimate.targetedRedraw.minimumChanceThreshold,
       targetProbability,
       farmScore: round(farmScore),
-      score: enabled ? round(targetProbability * targetWeight + farmScore * farmWeight) : null,
+      score: enabled && targetProbability != null ? round(targetProbability * targetWeight + farmScore * farmWeight) : null,
       tradeoff: infeasibleReasons.length > 0 ? "infeasible"
         : !validMinimumChance ? "below_minimum_chance"
-          : targetProbability > 0 ? "target_access" : "farm_without_masterpiece_target",
+          : targetProbability == null ? "no_accepted_draws"
+            : targetProbability > 0 ? "target_access" : "farm_without_masterpiece_target",
       estimate,
     };
-    if (enabled) recommendations.push(result);
+    if (enabled && targetProbability != null) recommendations.push(result);
     else blockedCandidates.push(result);
   }
 
@@ -444,11 +543,11 @@ export function recommendTargetedRedrawSettings({
   };
 }
 
-function adaptUniverseCandidates({ candidates, state, pool, slots }) {
-  const poolCounts = summarizePool(pool).byRarity;
+function adaptUniverseCandidates({ candidates, state, pool, slots, maxByRarity }) {
+  const poolCounts = maxByRarity ?? summarizePool(pool).byRarity;
   const seen = new Set();
   const results = [];
-  const savedMinimums = normalizeMinimums(state.targetedRedrawMins);
+  const savedMinimums = parseMinimums(state.targetedRedrawMins);
   if (sumMinimums(savedMinimums) > 0) {
     results.push({ name: "save_current", minimums: savedMinimums, totalSlots: slots });
     seen.add(formatMinimums(savedMinimums));
@@ -462,10 +561,11 @@ function adaptUniverseCandidates({ candidates, state, pool, slots }) {
     const required = sumMinimums(minimums);
     if (seen.has(key) || required <= 0 || (slots != null && required > slots)) continue;
     seen.add(key);
-    const name = candidate.name === formatMinimums(candidate.minimums) ? key : candidate.name;
+    const name = maxByRarity && required === 1 ? `${RARITIES.find((rarity) => minimums[rarity] === 1)}_minimum`
+      : key !== formatMinimums(candidate.minimums) ? key : candidate.name;
     results.push({ name, minimums, totalSlots: slots });
   }
-  if (slots > 0) {
+  if (slots == null || slots > 0) {
     for (const rarity of RARITIES) {
       if (poolCounts[rarity] <= 0) continue;
       const minimums = { [rarity]: 1 };
@@ -562,7 +662,8 @@ export function parseCandidateSettings(value) {
 
 export function formatMinimums(minimums = {}) {
   const normalized = normalizeMinimums(minimums);
-  return `${normalized.rough}/${normalized.framed}/${normalized.opus}/${normalized.masterpiece}`;
+  const name = `${normalized.rough}/${normalized.framed}/${normalized.opus}/${normalized.masterpiece}`;
+  return normalized.scrap > 0 ? `${name} + ${normalized.scrap} Scrap` : name;
 }
 
 function estimateTargetedMinimumChance({
@@ -627,39 +728,12 @@ function estimateTargetedMinimumChance({
   return round(chance);
 }
 
-function poissonBinomialAtLeast(probabilities, required) {
-  if (required <= 0) return 1;
-  if (required > probabilities.length) return 0;
-  const dp = new Float64Array(probabilities.length + 1);
-  dp[0] = 1;
-  for (let index = 0; index < probabilities.length; index += 1) {
-    const probability = Math.max(0, Math.min(1, toNumber(probabilities[index])));
-    for (let count = index + 1; count >= 1; count -= 1) {
-      dp[count] = dp[count] * (1 - probability) + dp[count - 1] * probability;
-    }
-    dp[0] *= 1 - probability;
-  }
-  let total = 0;
-  for (let count = required; count <= probabilities.length; count += 1) total += dp[count];
-  return Math.max(0, Math.min(1, total));
-}
-
 function getRarityChances(state = {}) {
   const saved = getSavedRarityChances(state);
   return Object.fromEntries(RARITIES.map((rarity) => [
     rarity,
     saved[rarity] ?? DEFAULT_RARITY_WEIGHTS[rarity],
   ]));
-}
-
-export function isRedrawRarityEnabled(state, rarity) {
-  return !isFullSteamSave(state)
-    || !steamUniverse(state.multiverse?.currentUniverseId).disabledRarities?.includes(rarity);
-}
-
-export function getSteamScrapChance(state) {
-  const universe = steamUniverse(state.multiverse?.currentUniverseId);
-  return Math.max(0, Math.min(100, universe.scrapRarityChance ?? toNumber(state.rarityChances?.scrap, 100)));
 }
 
 function getExploratoryRarity(state) {
@@ -670,45 +744,6 @@ function getExploratoryRarity(state) {
   const selected = EXPLORATORY_RARITIES.includes(saved) ? saved : "rough";
   if (eligible(selected)) return selected;
   return RARITIES.find(eligible) ?? (eligible("scrap") ? "scrap" : null);
-}
-
-export function getSavedRarityChances(state) {
-  const steam = isFullSteamSave(state);
-  const chances = {};
-  for (const rarity of RARITIES) {
-    if (!isRedrawRarityEnabled(state, rarity)) {
-      chances[rarity] = 0;
-      continue;
-    }
-    const fundamental = state.fundamentals?.[`${rarity}Rarity`];
-    const effective = state.rarityChances?.[rarity];
-    const preferred = toNumber(steam ? effective : fundamental, NaN);
-    const value = Number.isFinite(preferred) ? preferred : toNumber(steam ? fundamental : effective, NaN);
-    if (Number.isFinite(value)) chances[rarity] = value;
-  }
-  return chances;
-}
-
-export function getSavedSketchChances({ sketches, state, pool, rarityChances = getSavedRarityChances(state) }) {
-  if (Object.keys(rarityChances).length === 0) return null;
-
-  const glossary = getGlossaryUnlocks(state);
-  const decayById = new Map();
-  for (const rarity of RARITIES) {
-    const ids = Object.values(sketches)
-      .filter((sketch) => sketch.rarity === rarity && !sketch.id.startsWith("training_dummy_") && !PARAGON_IDS.has(sketch.id))
-      .map((sketch) => sketch.id);
-    const lastUnlockedIndex = ids.findLastIndex((id) => glossary?.has(id));
-    for (const [index, id] of ids.entries()) {
-      decayById.set(id, RARITY_DECAY[rarity] ** Math.max(0, index - lastUnlockedIndex - 1));
-    }
-  }
-
-  // Game rarity is the inclusion chance for each sketch. Special sketches retain planner weights.
-  return new Map(pool.items.map(({ id, rarity, weight }) => {
-    const chance = (rarityChances[rarity] ?? DEFAULT_RARITY_WEIGHTS[rarity]) / 100;
-    return [id, Math.max(0, Math.min(1, chance / (decayById.get(id) ?? 1))) * weight];
-  }));
 }
 
 function normalizeGuaranteedSelections(value = {}) {
@@ -760,7 +795,7 @@ function analyzeDrawFeasibility({ pool, poolCounts, forcedIds, minimums, totalSl
   const forcedCounts = countRarities({ sketches: itemsById, ids: forcedIds });
   const requiredSlots = RARITIES.reduce((sum, rarity) => sum + Math.max(minimums[rarity], forcedCounts[rarity]), 0);
   const reasons = [];
-  if (requiredSlots > totalSlots) {
+  if (totalSlots != null && requiredSlots > totalSlots) {
     reasons.push({
       code: "targeted_redraw_insufficient_slots",
       message: `The minimums and guaranteed sketches require ${requiredSlots} slots, but only ${totalSlots} are available.`,
@@ -773,13 +808,13 @@ function analyzeDrawFeasibility({ pool, poolCounts, forcedIds, minimums, totalSl
       message: `Guaranteed sketches outside the draw pool: ${unavailableGuarantees.join(", ")}.`,
     });
   }
-  const insufficientRarities = RARITIES.filter((rarity) => minimums[rarity] > poolCounts[rarity]);
+  const insufficientRarities = Object.keys(minimums).filter((rarity) => minimums[rarity] > (poolCounts[rarity] ?? 0));
   const poolSize = pool.items.length;
-  if (totalSlots > poolSize || insufficientRarities.length > 0) {
-    const details = insufficientRarities.map((rarity) => `${rarity} ${minimums[rarity]}/${poolCounts[rarity]}`);
+  if ((totalSlots != null && totalSlots > poolSize) || insufficientRarities.length > 0) {
+    const details = insufficientRarities.map((rarity) => `${rarity} ${minimums[rarity]}/${poolCounts[rarity] ?? 0}`);
     reasons.push({
       code: "targeted_redraw_insufficient_pool",
-      message: `The draw pool has ${poolSize} sketches for ${totalSlots} slots.`
+      message: (totalSlots == null ? `The draw pool has ${poolSize} sketches.` : `The draw pool has ${poolSize} sketches for ${totalSlots} slots.`)
         + (details.length > 0 ? ` Unmet rarity minimums: ${details.join(", ")}.` : ""),
     });
   }
@@ -875,11 +910,16 @@ function buildRedrawPool({
   const items = [];
   const chances = excludeZeroChance && isFullSteamSave(state) ? getSavedRarityChances(state) : {};
   const forced = new Set(forcedIds);
+  const retired = new Set(normalizeList(state.multiverse?.retiredSketchIds));
 
   for (const sketch of Object.values(sketches)) {
     if (sketch.id.startsWith("training_dummy_")) continue;
     if (!RARITIES.includes(sketch.rarity)) continue;
     if (rarityRank(sketch.rarity) < rarityRank(minimumRarity)) continue;
+    if (retired.has(sketch.id)) {
+      excludedIds[sketch.id] = "retired_sketch";
+      continue;
+    }
     if (!isRedrawRarityEnabled(state, sketch.rarity)) {
       excludedIds[sketch.id] = "universe_rarity_disabled";
       continue;
@@ -933,7 +973,7 @@ function countRarities({ sketches, ids }) {
   const counts = Object.fromEntries(RARITIES.map((rarity) => [rarity, 0]));
   for (const id of ids) {
     const rarity = sketches[id]?.rarity;
-    if (RARITIES.includes(rarity)) counts[rarity] += 1;
+    if (EXPLORATORY_RARITIES.includes(rarity)) counts[rarity] = (counts[rarity] ?? 0) + 1;
   }
   return counts;
 }
@@ -959,6 +999,12 @@ function sketchFarmValue(sketch, state, id) {
 
 function createPlannerWarnings({ excludedTargets, includeStarMasterpieces, searchNew }) {
   const warnings = [];
+  if (excludedTargets.some(({ reason }) => reason === "retired_sketch")) {
+    warnings.push({
+      code: "excluded_retired_target",
+      message: "One or more targets have been retired in this universe.",
+    });
+  }
   if (excludedTargets.some(({ reason }) => reason === "star_masterpiece_excluded")) {
     warnings.push({
       code: "excluded_star_masterpiece_target",
@@ -993,14 +1039,15 @@ function createPlannerWarnings({ excludedTargets, includeStarMasterpieces, searc
 }
 
 function meetsMinimums(countsByRarity, minimums) {
-  return RARITIES.every((rarity) => toNumber(countsByRarity[rarity]) >= toNumber(minimums[rarity]));
+  return EXPLORATORY_RARITIES.every((rarity) => toNumber(countsByRarity[rarity]) >= toNumber(minimums[rarity]));
 }
 
 function normalizeMinimums(minimums = {}) {
   const result = Object.fromEntries(RARITIES.map((rarity) => [rarity, 0]));
   for (const [key, value] of Object.entries(minimums ?? {})) {
     const rarity = normalizeRarity(key);
-    if (RARITIES.includes(rarity)) result[rarity] = Math.max(0, Math.floor(toNumber(value)));
+    const minimum = Math.max(0, Math.floor(toNumber(value)));
+    if (RARITIES.includes(rarity) || (rarity === "scrap" && minimum > 0)) result[rarity] = minimum;
   }
   return result;
 }
@@ -1015,7 +1062,7 @@ function normalizeRarity(value) {
 }
 
 function sumMinimums(minimums) {
-  return RARITIES.reduce((sum, rarity) => sum + toNumber(minimums[rarity]), 0);
+  return EXPLORATORY_RARITIES.reduce((sum, rarity) => sum + toNumber(minimums[rarity]), 0);
 }
 
 function isStarMasterpiece(sketch) {
@@ -1024,11 +1071,6 @@ function isStarMasterpiece(sketch) {
 
 function isParagon(sketch) {
   return /paragon/i.test(`${sketch.id} ${sketch.name ?? ""}`);
-}
-
-function getGlossaryUnlocks(state) {
-  const glossary = state.glossaryUnlocks ?? state.glossarySketchIds ?? state.unlockedSketchIds;
-  return glossary == null ? null : new Set(normalizeList(glossary));
 }
 
 function normalizeSlotCount(value) {
@@ -1049,16 +1091,6 @@ function inferTargetedRedrawTotalSlotsFromState(state = {}, minimums = {}) {
 function rarityRank(rarity) {
   const index = EXPLORATORY_RARITIES.indexOf(normalizeRarity(rarity));
   return index < 0 ? 1 : index;
-}
-
-function normalizeList(value) {
-  if (!value) return [];
-  if (Array.isArray(value)) return value.filter(Boolean);
-  if (value instanceof Set) return [...value].filter(Boolean);
-  return String(value)
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
 }
 
 function unique(items) {

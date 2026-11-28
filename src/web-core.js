@@ -5,16 +5,18 @@ import { compareObservedOutcome, createDiagnosticReport, createModelAssumptionCo
 import { createFightTrace } from "./fight-trace.js";
 import { createCombatReport } from "./report.js";
 import { estimateRedrawOdds, isRedrawRarityEnabled, parseMinimums } from "./redraw-planner.js";
+import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { planRedrawFarm } from "./redraw-farm-plan.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
 import { analyzeActiveSketches, analyzeSave } from "./save-analysis.js";
-import { decodeSaveText, toNumber } from "./save.js";
+import { decodeSaveText, isFullSteamSave, toNumber } from "./save.js";
 import { enemyFromSketch, sketchForEncounter } from "./combat/steam-encounter.js";
 import { createStrategyPlan, parseStrategyCurrencyGoals } from "./strategy-planner.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 import { RewardProjectionError } from "./rewards.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
+import { describeDecisionReason } from "../web/decision-reasons.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 
 function sortedJsonKeys(_key, value) {
@@ -580,7 +582,8 @@ function createRollWishlist({
   seed,
   assumptions = {},
 }) {
-  const guaranteed = new Set(guaranteedIdsFromState(state));
+  const board = isFullSteamSave(state) && createRedrawBoardSampler(sketches, state);
+  const guaranteed = board ? board.savedGuarantees : new Set(guaranteedIdsFromState(state));
   const hidden = new Set(normalizeIds(state.hiddenSketches));
   const available = new Set(normalizeIds(state.availableSketches));
   const excluded = {
@@ -590,6 +593,7 @@ function createRollWishlist({
     maxed: [],
     invalid: [],
     universeRarityDisabled: [],
+    outsideDrawPool: [],
   };
 
   const candidates = [];
@@ -605,6 +609,10 @@ function createRollWishlist({
     }
     if (!isRedrawRarityEnabled(state, sketch.rarity)) {
       excluded.universeRarityDisabled.push(id);
+      continue;
+    }
+    if (board && !available.has(id) && !board.canAppear(id)) {
+      excluded.outsideDrawPool.push(id);
       continue;
     }
     if (guaranteed.has(id)) {
@@ -786,10 +794,16 @@ function describeNextAction(recommendation, activeSketches, softcap) {
   if (softcap?.decision === "wait_softcap") {
     return {
       type: "softcap", title: "Wait for softcap",
-      detail: softcap.secondsToSoftcap == null ? softcap.reason : `${secondsLabel(softcap.secondsToSoftcap)} · ${softcap.reason}`,
+      detail: [softcap.secondsToSoftcap == null ? null : secondsLabel(softcap.secondsToSoftcap),
+        describeDecisionReason(softcap.reason)].filter(Boolean).join(" · "),
     };
   }
-  return { type: "redraw", title: "Consider redraw", detail: recommendation.reason };
+  let detail = describeDecisionReason(recommendation.reason);
+  if (recommendation.reason === "all_visible_sketches_have_low_odds" && activeSketches.length) {
+    const best = activeSketches[0]; // Active rows are ranked by win rate.
+    detail += ` Best chance: ${best.name} (${percentLabel(best.winRate)}).`;
+  }
+  return { type: "redraw", title: "Consider redraw", detail };
 }
 
 function percentLabel(value) {

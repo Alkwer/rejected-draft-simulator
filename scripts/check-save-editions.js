@@ -80,6 +80,8 @@ async function checkFirstRunAndStorage(browser, url) {
         await completedAnalysis(response);
         await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
         assert.equal(await steam.isVisible(), false);
+        assert.match(await page.locator("#nextActionBody").innerText(), /Every visible opponent has a low estimated win chance\. Best chance: .+\([\d.]+%\)/);
+        assert.match(await page.locator("#strategySoftcapReason").textContent(), /Enter the time to the softcap/);
         if (width === 390) await page.getByRole("button", { name: "Run", exact: true }).click();
         else await page.getByRole("tab", { name: "Run", exact: true }).click();
         await page.locator("#densityModeSelect").selectOption("compact");

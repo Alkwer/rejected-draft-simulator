@@ -79,3 +79,31 @@ test("unknown odds, exhausted redraw limits and a target outside the pool have d
   options.state.rarityChances.masterpiece = 0;
   assert.equal(planRedrawFarm(options).status, "outside_draw_pool");
 });
+
+test("the Paragon chain can advance through a retired Nascent that rolled successfully", () => {
+  const sketches = {
+    nascent_paragon: { id: "nascent_paragon", rarity: "rough" },
+    awakened_paragon: { id: "awakened_paragon", rarity: "framed" },
+  };
+  const state = {
+    saveProfile: "steam",
+    glossaryUnlocks: ["nascent_paragon"],
+    glossaryRarityCounts: { rough: 35, framed: 25 },
+    fundamentals: { roughRarity: 50, framedRarity: 50 },
+    multiverse: { currentUniverseId: "mv-brutal-1", retiredSketchIds: ["nascent_paragon"] },
+    targetedRedrawMins: { framed: 1 },
+  };
+  const sampler = createRedrawBoardSampler(sketches, state);
+  assert.equal(sampler.canAppear("nascent_paragon"), false);
+  assert.equal(sampler.canAppear("awakened_paragon"), true);
+  assert.equal(sampler.alwaysDrawn("awakened_paragon"), false);
+  assert.deepEqual(sampler.sample(() => 0.2), ["awakened_paragon"]);
+  assert.deepEqual(sampler.sample(() => 0.7), []);
+  assert.equal(sampler.exactMinimumChance(), 0.25);
+  const disabled = createRedrawBoardSampler(sketches, {
+    ...state, multiverse: { currentUniverseId: "mv-easy-1" },
+  });
+  assert.deepEqual(disabled.sample(() => 0.2), ["nascent_paragon"]);
+  assert.equal(disabled.canAppear("awakened_paragon"), false);
+  assert.equal(disabled.exactMinimumChance(), 0);
+});

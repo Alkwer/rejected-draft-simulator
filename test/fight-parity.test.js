@@ -58,6 +58,20 @@ test("compareFightParityFixture matches a deterministic observed fight", () => {
   assert.ok(parity.trace.events.some((event) => event.event === "finish"));
 });
 
+test("parity keeps an unverified captured setup from falling back to the current player's stats", () => {
+  const parity = compareFightParityFixture({
+    fixture: { ...deterministicWinFixture, player: null, setupSource: "unverified" },
+    player: deterministicWinFixture.player,
+  });
+  assert.equal(parity.status, "unverified_setup");
+  assert.equal(parity.ok, false);
+  assert.equal(parity.observed.outcome, "win");
+  assert.equal(parity.trace, null);
+  const oldDownload = { ...deterministicWinFixture, source: "browser_save_history",
+    captureDiagnostics: { selectedSource: "browser_save_history" } };
+  assert.equal(compareFightParityFixture({ fixture: oldDownload }).status, "unverified_setup");
+});
+
 test("fight parity recognizes terminal HP codes in both nested and flat observations", () => {
   assert.equal(normalizeFightFixture({ observed: { outcome: "player_hp_zero" } }).observed.outcome, "loss");
   assert.equal(normalizeFightFixture({ result: "enemy_hp_zero" }).observed.outcome, "win");

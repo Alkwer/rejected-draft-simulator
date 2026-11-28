@@ -224,6 +224,7 @@ test("Steam monitor keeps an unverified match manual across restarts", async (t)
     "changed combat stats": { state: { playerStats: { ...slot.state.playerStats, attack: 100 } }, status: "setup-changed" },
     "changed eraser": { state: { erasedSketchIds: [] }, status: "setup-changed" },
     "disabled notifications": { state: { notificationSettings: { VICTORY: { inGame: false } } }, status: "settings" },
+    "changed notification retention": { state: { notificationStyle: "basic" }, withResult: true, status: "history-gap" },
     "changed game version": { meta: { gameVersion: "v0.9772" }, withResult: true, status: "setup-changed" },
     "missing original save": { missingCapture: true, withResult: true, status: "setup-unverified" },
   })) {

@@ -18,9 +18,14 @@ try {
   if (steamDir === true || gameUrl === true || (steamDir && gameUrl)) {
     throw new Error("Select a Steam folder with --steam-dir <folder> or a legacy page with --game-url <url>.");
   }
-  if (args.check) {
+  if (args["fail-if-stale"] !== undefined && args["fail-if-stale"] !== true) {
+    throw new Error("--fail-if-stale does not take a value.");
+  }
+  if (args.check || args["fail-if-stale"]) {
     const freshness = await checkGameDataFreshness({ gameUrl, steamDir, dataPath });
-    printResult(freshness, jsonOutput);
+    const failedCheck = Boolean(args["fail-if-stale"] && freshness.stale);
+    printResult(freshness, jsonOutput, !failedCheck);
+    if (failedCheck) process.exitCode = 2;
   } else {
     const result = await updateGameData({ gameUrl, steamDir, dataPath, offlineFallback });
     printResult(result, jsonOutput);
@@ -35,9 +40,9 @@ try {
   process.exitCode = 1;
 }
 
-function printResult(result, json) {
+function printResult(result, json, ok = true) {
   if (json) {
-    console.log(JSON.stringify({ ok: true, ...result }, null, 2));
+    console.log(JSON.stringify({ ...result, ok }, null, 2));
     return;
   }
 

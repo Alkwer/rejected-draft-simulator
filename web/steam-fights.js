@@ -8,7 +8,7 @@ const watchMessages = {
   settings: "Unlock the Combat Log and enable in-game Victory and Defeat notifications in Steam. Save a new pre-fight state or enter this result manually.",
   unavailable: "Waiting for the original Steam slot and its notification history to become available.",
   "missing-timing": "Steam saved a Hyena Hulk result without a combat start time. Enter this result manually.",
-  "history-gap": "Steam has rotated the saved notifications for this forecast. Save a new pre-fight state just before your next attempt.",
+  "history-gap": "Steam’s saved notifications may be missing an earlier fight. Enter this result manually or capture a new pre-fight state.",
   "setup-changed": "The combat setup or game version changed. Save a new pre-fight state or enter this result manually.",
   "setup-unverified": "The original Steam save could not be checked. Enter this result manually.",
   superseded: "A newer Hyena Hulk forecast was saved for this slot before a result was found.",

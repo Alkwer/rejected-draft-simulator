@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -56,9 +57,23 @@ test("Steam import discovers a secondary library, verifies resources, and replac
   fs.writeFileSync(path.join(library, "steamapps", "appmanifest_4574820.acf"), '"installdir" "Rejected Draft" "buildid" "1234"');
   writeTestArchive(install);
   const options = { roots: [dir], steamDir: null, dataPath };
+  const checkCli = (...args) => {
+    const run = spawnSync(process.execPath, ["src/update-data.js", "--steam-dir", install, "--data", dataPath, "--json", ...args],
+      { encoding: "utf8" });
+    return { status: run.status, result: JSON.parse(run.stdout) };
+  };
   assert.equal(syncSteamCatalog({ ...options, check: true }).stale, true);
+  const stale = checkCli("--fail-if-stale");
+  assert.equal(stale.status, 2);
+  assert.equal(stale.result.stale, true);
+  assert.equal(stale.result.ok, false);
+  assert.equal(checkCli("--check").status, 0);
   assert.equal(fs.existsSync(dataPath), false);
   const first = syncSteamCatalog(options);
+  const fresh = checkCli("--check", "--fail-if-stale");
+  assert.equal(fresh.status, 0);
+  assert.equal(fresh.result.stale, false);
+  assert.equal(fresh.result.ok, true);
   assert.equal(first.metadata.buildId, "1234");
   assert.equal(first.metadata.gameVersion, "v0.99");
   assert.equal(first.metadata.saveVersion, 89);

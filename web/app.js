@@ -1,5 +1,6 @@
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
+import { describeDecisionReason } from "./decision-reasons.js";
 
 // Preserve changes for this page when browser storage is blocked or full.
 const sessionStorageFallback = new Map();
@@ -731,8 +732,8 @@ function renderResult(analysis) {
   els.winRateCi.textContent = `95% CI ${confidenceRange(result.winRateCi95)} | ${result.trials} attempts`;
   els.timeoutRate.textContent = percent(result.timeoutRate ?? 0);
   els.fightTime.textContent = `median ${seconds(result.medianSeconds, result.medianCensored)} | p90 ${seconds(result.p90Seconds, result.p90Censored)}${timeLimitNote(result)}`;
-  els.decision.textContent = analysis.recommendation?.action ?? "--";
-  els.decisionReason.textContent = analysis.recommendation?.targetId ?? analysis.recommendation?.reason ?? "";
+  els.decision.textContent = compactDecision(analysis.recommendation?.action);
+  els.decisionReason.textContent = describeDecisionReason(analysis.recommendation?.reason);
 
   renderBreakdown(analysis.report.breakdowns.failures);
   renderThresholds(analysis.report.thresholds);
@@ -928,6 +929,7 @@ function renderRedrawFarmPlans(result, target) {
     target_unavailable: "The selected target is unavailable for a new fight.",
     outside_draw_pool: "The target cannot appear with the saved redraw settings.",
     target_not_sampled: "The target did not appear in the boards used to search for routes.",
+    insufficient_confirmation_trials: `Even an all-winning sample of ${result?.targetTrials} fights cannot confirm this goal at 95% confidence. Choose a lower win goal.`,
     unsupported_culling: "Another fight can remove a required draft. The search could not verify a safe farm order.",
     not_found: "The search found no farm order that reached the selected win chance.",
   };
@@ -1137,9 +1139,9 @@ function renderStrategyPlan(plan) {
   els.strategyDecision.textContent = compactDecision(plan.approach?.decision);
   els.strategyReadiness.textContent = `win ${percent(winRate?.current)} / ${percent(winRate?.target)}${interval}${qGap?.goal == null ? "" : ` | missing Q ${formatNumber(qGap.missing)}`}`;
   els.strategySoftcap.textContent = compactDecision(plan.softcap?.decision);
+  const softcapReason = describeDecisionReason(plan.softcap?.reason);
   els.strategySoftcapReason.textContent = plan.softcap?.secondsToSoftcap == null
-    ? plan.softcap?.reason ?? "--"
-    : `${seconds(plan.softcap.secondsToSoftcap)} | ${plan.softcap.reason}`;
+    ? softcapReason : `${seconds(plan.softcap.secondsToSoftcap)} | ${softcapReason}`;
   els.strategyFarmGoal.textContent = farmGoal.type === "currency"
     ? farmGoal.currency
     : compactDecision(farmGoal.type);
@@ -1165,15 +1167,15 @@ function renderStrategyPlan(plan) {
     },
     {
       title: "Stop farming",
-      detail: farmRoute ? `Win in order: ${farmRoute}` : `${compactDecision(stop?.decision)} | ${stop?.reason ?? "--"}`,
+      detail: farmRoute ? `Win in order: ${farmRoute}` : `${compactDecision(stop?.decision)} | ${describeDecisionReason(stop?.reason)}`,
     },
     {
       title: "Masterpiece roll",
-      detail: `${compactDecision(plan.masterpieceRoll?.decision)} | ${plan.masterpieceRoll?.reason ?? "--"}`,
+      detail: `${compactDecision(plan.masterpieceRoll?.decision)} | ${describeDecisionReason(plan.masterpieceRoll?.reason)}`,
     },
     {
       title: "Run",
-      detail: `${compactDecision(plan.runCompletion?.decision)} | ${plan.runCompletion?.reason ?? "--"}`,
+      detail: `${compactDecision(plan.runCompletion?.decision)} | ${describeDecisionReason(plan.runCompletion?.reason)}`,
     },
     {
       title: "Booster",

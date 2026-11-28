@@ -26,6 +26,7 @@ test("CLI redraw farm returns ordered wins and joint board odds for the selected
     assert.deepEqual(plan.stages.map(({ id, wins }) => [id, wins]), [["first", 2], ["second", 1]]);
     assert.ok(Math.abs(plan.boardOdds.rate - 0.25) < 0.03);
     assert.match(run().stdout, /First Draft × 2 → Second Draft × 1 → Fight Final Draft/);
+    assert.match(run("--target-win-rate", "0.9999").stdout, /Even 4000 wins in 4000 trials cannot confirm this goal/);
     assert.equal(run("--target-win-rate", "2").status, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

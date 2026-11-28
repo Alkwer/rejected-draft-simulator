@@ -1,13 +1,16 @@
-import { extractCombatLogs } from "./calibration.js";
+import { extractCombatLogs, historicalCombatAssumptions } from "./calibration.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
+import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { resolveTargetId } from "./cli-convenience.js";
 import { compareFightParityFixture } from "./fight-parity.js";
 import { normalizeFightOutcome } from "./fight-outcome.js";
 import { analyzeSave } from "./save-analysis.js";
-import { decodeSaveText, toNumber } from "./save.js";
+import { decodeSaveText, isFullSteamSave, isSteamSave, normalizeStats, toNumber } from "./save.js";
+import { invalidCombatStats, isRecord } from "../web/save-format.js";
 
 export function createCompanionFightFixture({
   saveText,
+  save = decodeSaveText(saveText),
   sketches = {},
   dataMetadata = null,
   targetId = null,
@@ -17,33 +20,29 @@ export function createCompanionFightFixture({
   maxSeconds = 300,
   traceSeconds = 60,
 } = {}) {
-  const save = decodeSaveText(saveText);
   const resolvedTargetId = inferTargetId({ save, sketches, targetId, observed, browserSnapshot });
   const target = sketches[resolvedTargetId];
   if (!Object.hasOwn(sketches, resolvedTargetId)) throw Object.assign(new Error(`Unknown target sketch: ${resolvedTargetId}`), { status: 400 });
 
-  const analysis = analyzeSave({ save, sketches, targetId: resolvedTargetId, dataMetadata });
-  const statSource = analysis.stats.recommendedSource;
-  const player = analysis.stats.sources[statSource] ?? {};
-  const enemy = {
-    id: target.id,
-    name: target.name,
-    ...target.stats,
-    immunities: target.immunities,
-    vulnerability: target.vulnerability,
-  };
   const observedSource = selectObservedFight({ save, sketches, targetId: resolvedTargetId, observed, browserSnapshot });
-  const combatAssumptions = combatAssumptionsFromSave(save);
-  const captureDiagnostics = buildCaptureDiagnostics({ save, browserSnapshot, observedSource, combatAssumptions });
+  const setup = selectFightSetup(save, observedSource);
+  const analysis = analyzeSave({ save: setup?.snapshot ?? save, sketches, targetId: resolvedTargetId, dataMetadata });
+  const statSource = setup?.player ? "recordedPlayerStats" : setup ? analysis.stats.recommendedSource : null;
+  const player = setup?.player ?? analysis.stats.sources[statSource] ?? null;
+  const enemy = enemyFromSketch(target);
+  const combatAssumptions = setup?.assumptions ?? (setup ? combatAssumptionsFromSave(setup.snapshot) : null);
+  const setupSource = setup?.source ?? "unverified";
+  const captureDiagnostics = buildCaptureDiagnostics({ save, browserSnapshot, observedSource, combatAssumptions, setupSource });
   const fixture = {
     id: `companion_${resolvedTargetId}_${observedSource.source}`,
     source: observedSource.source,
     capturedAt: new Date().toISOString(),
     gameVersion: dataMetadata?.gameVersion ?? null,
-    saveVersion: save.version ?? null,
+    saveVersion: setup?.snapshot?.version ?? save.version ?? null,
     targetId: resolvedTargetId,
     targetName: target.name,
     statSource,
+    setupSource,
     seed,
     maxSeconds,
     traceSeconds,
@@ -63,6 +62,10 @@ export function createCompanionFightFixture({
       detail: item.message ?? item.detail ?? String(item),
     })),
     ...observedSource.warnings,
+    ...(!setup ? [{
+      title: "fight setup unverified",
+      detail: "The observation was captured without verified pre-fight stats and combat settings. Parity was not checked.",
+    }] : []),
   ];
   const parity = observedSource.observed ? compareFightParityFixture({ fixture }) : null;
 
@@ -71,18 +74,34 @@ export function createCompanionFightFixture({
     source: observedSource.source,
     targetId: resolvedTargetId,
     targetName: target.name,
-    saveVersion: save.version ?? null,
+    saveVersion: fixture.saveVersion,
     gameVersion: dataMetadata?.gameVersion ?? null,
     statSource,
-    filename: fixtureFilename({ targetId: resolvedTargetId, saveVersion: save.version, source: observedSource.source }),
-    cliEquivalent: `npm.cmd run simulate -- --save <save.txt> --target ${resolvedTargetId} --fight-fixture <downloaded-fixture.json> --export markdown`,
+    filename: fixtureFilename({ targetId: resolvedTargetId, saveVersion: fixture.saveVersion, source: observedSource.source }),
+    cliEquivalent: setup ? `npm.cmd run simulate -- --save <save.txt> --target ${resolvedTargetId} --fight-fixture <downloaded-fixture.json> --export markdown` : null,
     fixture,
     parity,
     warnings,
   };
 }
 
-function buildCaptureDiagnostics({ save, browserSnapshot, observedSource, combatAssumptions = null }) {
+function selectFightSetup(save, { source, observed, snapshot }) {
+  const { playerStats, combatAssumptions } = observed ?? {};
+  const assumptions = historicalCombatAssumptions(combatAssumptions, isFullSteamSave(save) ? "steam" : "web");
+  if (assumptions && invalidCombatStats(playerStats).length === 0) {
+    const { vulnerabilityEffects, ...stats } = playerStats;
+    const player = { ...normalizeStats(stats), ...(isRecord(vulnerabilityEffects) && { vulnerabilityEffects }) };
+    return { source: "fight_log", player, assumptions };
+  }
+  if (snapshot) return { source: "browser_save_history", snapshot };
+  // An explicit observation may be paired with a save supplied by the caller.
+  if (source === "provided_observation" || !observed) {
+    return { source: source === "provided_observation" ? "provided_save" : "current_save", snapshot: save };
+  }
+  return null;
+}
+
+function buildCaptureDiagnostics({ save, browserSnapshot, observedSource, combatAssumptions, setupSource }) {
   const saveLogs = extractCombatLogs(save);
   const history = Array.isArray(browserSnapshot?.saveHistory) ? browserSnapshot.saveHistory : [];
   const localStorageCandidates = Array.isArray(browserSnapshot?.localStorageCandidates)
@@ -92,6 +111,7 @@ function buildCaptureDiagnostics({ save, browserSnapshot, observedSource, combat
   return {
     companionVersion: firstString(browserSnapshot?.companionVersion),
     selectedSource: observedSource.source,
+    setupSource,
     combatLoggingEnabled: save?.state?.combatLoggingEnabled ?? null,
     saveCombatLogCount: saveLogs.length,
     saveCombatLogTargetIds: uniqueStrings(saveLogs.map((log) => log.targetId)).slice(0, 12),
@@ -103,7 +123,7 @@ function buildCaptureDiagnostics({ save, browserSnapshot, observedSource, combat
     browserLastFightPresent: Boolean(browserSnapshot?.lastFight),
     visibleCombatLogPresent: Boolean(visibleCombatLogText),
     visibleCombatLogCharacters: visibleCombatLogText?.length ?? 0,
-    combatSpeedMultiplier: combatAssumptions?.combatSpeedMultiplier ?? combatAssumptionsFromSave(save).combatSpeedMultiplier,
+    combatSpeedMultiplier: combatAssumptions?.combatSpeedMultiplier ?? null,
   };
 }
 
@@ -126,7 +146,7 @@ function selectObservedFight({ save, sketches, targetId, observed, browserSnapsh
   if (saveLog) return { source: "save_combat_log", observed: saveLog, warnings: [] };
 
   const saveHistory = latestSaveHistoryObservation({ save, browserSnapshot, targetId });
-  if (saveHistory) return { source: "browser_save_history", observed: saveHistory, warnings: [] };
+  if (saveHistory) return { source: "browser_save_history", ...saveHistory, warnings: [] };
 
   return {
     source: "no_observed_fight",
@@ -148,7 +168,8 @@ function latestSaveCombatLog(save, targetId, sketches) {
     seconds: Number.isFinite(latest.seconds) ? latest.seconds : null,
     reason: latest.reason,
     damageBreakdown: latest.damageBreakdown,
-    playerStats: latest.playerStats,
+    playerStats: latest.raw.playerStats ?? latest.raw.player?.stats ?? latest.raw.attackerStats,
+    combatAssumptions: latest.combatAssumptions,
     targetStats: latest.targetStats,
     raw: latest.raw,
   };
@@ -170,8 +191,8 @@ function latestLocalStorageCandidate(browserSnapshot, targetId, sketches) {
 function latestSaveHistoryObservation({ save, browserSnapshot, targetId }) {
   const history = normalizeSaveHistory(browserSnapshot, save);
   for (let index = history.length - 1; index > 0; index -= 1) {
-    const observed = compareSaveHistoryPair(history[index - 1], history[index], targetId);
-    if (observed) return observed;
+    const match = compareSaveHistoryPair(history[index - 1], history[index], targetId);
+    if (match) return match;
   }
   return null;
 }
@@ -217,11 +238,30 @@ function compareSaveHistoryPair(beforeEntry, afterEntry, targetId) {
   const beforeTotal = toNumber(beforeState.sketchVictories?.[targetId]);
   const afterTotal = toNumber(afterState.sketchVictories?.[targetId]);
   if (afterRun <= beforeRun && afterTotal <= beforeTotal) return null;
+  const active = beforeState.combatState;
+  const runDelta = afterRun - beforeRun;
+  const totalDelta = afterTotal - beforeTotal;
+  // A counter increase alone can cover several fights or a different loadout.
+  const singleVictory = runDelta >= 0 && totalDelta >= 0 && Math.max(runDelta, totalDelta) === 1;
+  const matchingFight = active?.isFighting === true && active.enemyId === targetId &&
+    !(active.encounterId && afterState.combatState?.isFighting &&
+      active.encounterId === afterState.combatState.encounterId);
+  const beforeSave = { ...beforeEntry.save, state: beforeState };
+  const fields = isSteamSave(beforeSave) ? ["playerStats"] : ["playerStats", "battleStats", "currentRunStats"];
+  const validStats = fields.some((key) =>
+    invalidCombatStats(beforeState[key]).length === 0);
+  const sameRun = ["redrawCount", "lastRedrawTime", "totalDeaths", "totalFlees", "redrawDeaths", "redrawFlees"]
+    .every((key) => beforeState[key] === afterState[key])
+    && beforeState.multiverse?.currentUniverseId === afterState.multiverse?.currentUniverseId;
+  const verified = singleVictory && matchingFight && sameRun && validStats && beforeSave.version === afterEntry.save.version;
   return {
-    targetId, outcome: "win", reason: "Victory count increased in browser save history.",
-    approximateSeconds: approximateSecondsBetween(beforeEntry, afterEntry),
-    raw: { source: "browser_save_history", runVictoriesBefore: beforeRun, runVictoriesAfter: afterRun,
-      totalVictoriesBefore: beforeTotal, totalVictoriesAfter: afterTotal },
+    snapshot: verified ? beforeSave : null,
+    observed: {
+      targetId, outcome: "win", reason: "Victory count increased in browser save history.",
+      approximateSeconds: approximateSecondsBetween(beforeEntry, afterEntry),
+      raw: { source: "browser_save_history", runVictoriesBefore: beforeRun, runVictoriesAfter: afterRun,
+        totalVictoriesBefore: beforeTotal, totalVictoriesAfter: afterTotal },
+    },
   };
 }
 
@@ -240,6 +280,8 @@ function normalizeObservedCandidate(raw) {
     if (entry) {
       entry.targetId ??= firstString(parsed.targetId, parsed.enemyId, parsed.sketchId, parsed.target?.id);
       entry.targetName ??= firstString(parsed.targetName, parsed.enemyName, parsed.sketchName, parsed.target?.name);
+      entry.playerStats ??= parsed.playerStats ?? parsed.player?.stats;
+      entry.combatAssumptions ??= parsed.combatAssumptions ?? parsed.assumptions;
     }
     return entry;
   }
@@ -267,6 +309,8 @@ function normalizeObservedCandidate(raw) {
       combatState.currentEnemyHp,
     ),
     damageBreakdown: parsed.damageBreakdown ?? parsed.damage ?? parsed.trainingState?.damageBreakdown ?? null,
+    playerStats: parsed.playerStats ?? parsed.player?.stats,
+    combatAssumptions: parsed.combatAssumptions ?? parsed.assumptions,
     events: activeBattleLog,
     raw: parsed,
   };
