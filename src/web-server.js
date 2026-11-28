@@ -159,9 +159,15 @@ export function createWebServer({
         if (!body.saveText) {
           return sendJson(res, { ok: false, error: "Missing saveText" }, 400, companionCorsHeaders(req));
         }
-        const { sketches, dataMetadata } = readGameBundle(legacyDataPath);
+        let save;
+        try {
+          save = decodeSaveText(body.saveText);
+        } catch (error) {
+          return sendJson(res, { ok: false, error: error.message }, 400, companionCorsHeaders(req));
+        }
+        const { sketches, dataMetadata } = readGameBundle(isSteamSave(save) ? dataPath : legacyDataPath);
         const fixtureCapture = createCompanionFightFixture({
-          saveText: body.saveText,
+          save,
           sketches,
           dataMetadata,
           targetId: body.targetId,

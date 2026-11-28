@@ -449,7 +449,7 @@ function patchTuningExclusion(logPatch, catalogPatch) {
   return logPatch === catalogPatch ? null : "calibration_log_patch_mismatch";
 }
 
-function historicalCombatAssumptions(assumptions, platform) {
+export function historicalCombatAssumptions(assumptions, platform) {
   if (!Number.isFinite(assumptions?.combatSpeedMultiplier) || assumptions.combatSpeedMultiplier <= 0 ||
       typeof assumptions.flowStateActive !== "boolean") return null;
   if (assumptions.flowStateActive && (!Number.isFinite(assumptions.flowStateLevel) || assumptions.flowStateLevel < 0 ||
@@ -461,7 +461,11 @@ function historicalCombatAssumptions(assumptions, platform) {
     flowStateActive,
     ...(flowStateActive && { flowStateLevel, flowStateKnownTargetIds }),
   };
-  if (steam == null) return platform !== "steam" && battleSpeedup == null ? base : null;
+  if (steam == null) {
+    const bonus = assumptions.inspirationCapBonus;
+    if (platform === "steam" || battleSpeedup != null || (bonus != null && (!Number.isFinite(bonus) || bonus < 0))) return null;
+    return { ...base, ...(bonus != null && { inspirationCapBonus: bonus }) };
+  }
   if (platform === "web") return null;
   if (battleSpeedup != null && (!Number.isFinite(battleSpeedup.multiplier) || battleSpeedup.multiplier <= 0 ||
       !Number.isFinite(battleSpeedup.remainingSeconds) || battleSpeedup.remainingSeconds <= 0)) return null;

@@ -1,14 +1,16 @@
-import { extractCombatLogs } from "./calibration.js";
+import { extractCombatLogs, historicalCombatAssumptions } from "./calibration.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
+import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { resolveTargetId } from "./cli-convenience.js";
 import { compareFightParityFixture } from "./fight-parity.js";
 import { normalizeFightOutcome } from "./fight-outcome.js";
 import { analyzeSave } from "./save-analysis.js";
-import { decodeSaveText, isSteamSave, normalizeStats, toNumber } from "./save.js";
+import { decodeSaveText, isFullSteamSave, isSteamSave, normalizeStats, toNumber } from "./save.js";
 import { invalidCombatStats, isRecord } from "../web/save-format.js";
 
 export function createCompanionFightFixture({
   saveText,
+  save = decodeSaveText(saveText),
   sketches = {},
   dataMetadata = null,
   targetId = null,
@@ -18,7 +20,6 @@ export function createCompanionFightFixture({
   maxSeconds = 300,
   traceSeconds = 60,
 } = {}) {
-  const save = decodeSaveText(saveText);
   const resolvedTargetId = inferTargetId({ save, sketches, targetId, observed, browserSnapshot });
   const target = sketches[resolvedTargetId];
   if (!Object.hasOwn(sketches, resolvedTargetId)) throw Object.assign(new Error(`Unknown target sketch: ${resolvedTargetId}`), { status: 400 });
@@ -28,13 +29,7 @@ export function createCompanionFightFixture({
   const analysis = analyzeSave({ save: setup?.snapshot ?? save, sketches, targetId: resolvedTargetId, dataMetadata });
   const statSource = setup?.player ? "recordedPlayerStats" : setup ? analysis.stats.recommendedSource : null;
   const player = setup?.player ?? analysis.stats.sources[statSource] ?? null;
-  const enemy = {
-    id: target.id,
-    name: target.name,
-    ...target.stats,
-    immunities: target.immunities,
-    vulnerability: target.vulnerability,
-  };
+  const enemy = enemyFromSketch(target);
   const combatAssumptions = setup?.assumptions ?? (setup ? combatAssumptionsFromSave(setup.snapshot) : null);
   const setupSource = setup?.source ?? "unverified";
   const captureDiagnostics = buildCaptureDiagnostics({ save, browserSnapshot, observedSource, combatAssumptions, setupSource });
@@ -92,15 +87,11 @@ export function createCompanionFightFixture({
 
 function selectFightSetup(save, { source, observed, snapshot }) {
   const { playerStats, combatAssumptions } = observed ?? {};
-  if (invalidCombatStats(playerStats).length === 0 && isRecord(combatAssumptions) &&
-      Number.isFinite(combatAssumptions.combatSpeedMultiplier) && combatAssumptions.combatSpeedMultiplier > 0 &&
-      typeof combatAssumptions.flowStateActive === "boolean" &&
-      (!combatAssumptions.flowStateActive || (Number.isFinite(combatAssumptions.flowStateLevel) &&
-        combatAssumptions.flowStateLevel >= 0 && Array.isArray(combatAssumptions.flowStateKnownTargetIds) &&
-        combatAssumptions.flowStateKnownTargetIds.every((id) => typeof id === "string")))) {
+  const assumptions = historicalCombatAssumptions(combatAssumptions, isFullSteamSave(save) ? "steam" : "web");
+  if (assumptions && invalidCombatStats(playerStats).length === 0) {
     const { vulnerabilityEffects, ...stats } = playerStats;
     const player = { ...normalizeStats(stats), ...(isRecord(vulnerabilityEffects) && { vulnerabilityEffects }) };
-    return { source: "fight_log", player, assumptions: combatAssumptions };
+    return { source: "fight_log", player, assumptions };
   }
   if (snapshot) return { source: "browser_save_history", snapshot };
   // An explicit observation may be paired with a save supplied by the caller.

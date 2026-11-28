@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 
 import { createWebServer } from "../src/web-server.js";
 import { compareFightParityFixture } from "../src/fight-parity.js";
+import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 
 test("active Steam slot and uploaded web save select their own catalogs", async (t) => {
   const steamSaveDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-slot-http-"));
@@ -506,6 +507,38 @@ test("web server companion fixture includes diagnostics when no observed fight i
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("Companion accepts Steam logs only with complete recorded Steam encounter settings", async (t) => {
+  const server = createWebServer({ updateDataOnImport: false });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const targetId = "little_stapler";
+  const playerStats = { maxHp: 1000, attack: 10, attackSpeed: 1000 };
+  const save = { version: 87, meta: { profile: "steam" }, state: { playerStats } };
+  const capture = async (combatAssumptions) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/companion/fight-fixture`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ targetId, saveText: JSON.stringify(save), maxSeconds: 2,
+        browserSnapshot: { lastFight: { targetId, outcome: "loss", playerStats, combatAssumptions } } }),
+    });
+    const data = await response.json();
+    assert.equal(response.status, 200, data.error);
+    return data.fixtureCapture;
+  };
+  const legacy = { combatSpeedMultiplier: 1, flowStateActive: false };
+  for (const assumptions of [legacy, { ...legacy, steam: { universeId: "mv-original" } }]) {
+    const result = await capture(assumptions);
+    assert.equal(result.fixture.observed.outcome, "loss");
+    assert.equal(result.parity.status, "unverified_setup");
+    assert.equal(result.parity.simulated, null);
+  }
+  const recorded = combatAssumptionsFromSave({ ...save, state: { ...save.state, erasedSketchIds: [targetId] } });
+  const result = await capture(recorded);
+  assert.equal(result.fixture.setupSource, "fight_log");
+  assert.deepEqual(result.fixture.assumptions.steam, recorded.steam);
+  assert.equal(result.fixture.enemy.source, "catalog");
+  assert.ok(result.parity.simulated);
 });
 
 test("web server companion endpoint reads a visible combat log snapshot", async () => {
