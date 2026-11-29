@@ -35,6 +35,22 @@
         </div>
       </section>
 
+      <section class="redraw-watch" aria-label="Steam redraw watch">
+        <details id="redrawWatchSettings">
+          <summary>Steam redraw watch</summary>
+          <div class="watch-controls">
+            <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
+            <label for="watchTarget">Keep a run with any of these targets</label>
+            <div class="watch-picker">
+              <select id="watchTarget" disabled><option value="">Loading sketches…</option></select>
+              <button id="watchAdd" class="mini-button" type="button" disabled>Add target</button>
+            </div>
+            <ul id="watchTargets" aria-label="Watched targets"></ul>
+          </div>
+        </details>
+        <p id="watchStatus" role="status" hidden></p>
+      </section>
+
       <section id="resourceStrip" class="resource-strip" aria-label="Run resources">
         <div class="resource-tile accent-violet">
           <span>Quintessence</span>

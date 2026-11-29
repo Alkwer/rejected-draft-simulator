@@ -1,6 +1,7 @@
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecisionReason } from "./decision-reasons.js";
+import { initRedrawWatch } from "./redraw-watch.js";
 
 // Preserve changes for this page when browser storage is blocked or full.
 const sessionStorageFallback = new Map();
@@ -162,6 +163,7 @@ const emptyResultFields = [
   els.failureBreakdown, els.thresholds, els.confidenceBadge,
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
+const redrawWatch = initRedrawWatch({ storage, api });
 init();
 
 async function init() {
@@ -387,6 +389,7 @@ async function loadTargets(platform = "steam", refresh = false) {
     if (request !== state.targetRequest) return;
     throw error;
   }
+  if (platform === "steam") redrawWatch.setCatalog(data.targets);
   if (request !== state.targetRequest) return;
   if (state.platform && state.platform !== data.bundle.platform) els.targetFilterInput.value = "";
   state.platform = data.bundle.platform;

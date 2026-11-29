@@ -8,6 +8,53 @@ import { ANALYSIS_MODEL_VERSION } from "../src/model-version.js";
 import { completedAnalysis } from "./browser-analysis.js";
 import { redrawFarmFixture } from "../fixtures/redraw-farm.js";
 
+async function checkRedrawWatch(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    let reads = 0;
+    let snapshot = { ok: true, slotName: "slot-1.json", redrawCount: 10, board: [], framed: { present: 6, selected: 7 } };
+    await page.route("**/api/steam-board", route => {
+      reads++;
+      return route.fulfill({ json: snapshot });
+    });
+    await page.clock.install();
+    await page.goto(url);
+    await page.locator("#redrawWatchSettings summary").click();
+    const picker = page.locator("#watchTarget");
+    for (const id of ["awakened_paragon", "art_istotle"]) {
+      await picker.selectOption(id);
+      await page.getByRole("button", { name: "Add target" }).click();
+    }
+    assert.equal(reads, 0);
+    await page.locator("#watchEnabled").check();
+    const status = page.locator("#watchStatus");
+    await status.getByText(/#10 · Redraw .*Selected Framed 6\/7/).waitFor();
+    await page.locator("#redrawWatchSettings summary").click();
+    snapshot = { ...snapshot, redrawCount: 11, board: ["art_istotle"] };
+    await page.clock.fastForward(5000);
+    await status.getByText(/#11 · Keep · Artistotle/).waitFor();
+    snapshot = { ok: false, error: "No active Steam save found." };
+    await page.clock.fastForward(5000);
+    await status.getByText(/Waiting for the Steam save/).waitFor();
+    snapshot = { ok: true, slotName: "slot-2.json", redrawCount: 3, board: ["awakened_paragon"], framed: null };
+    await page.clock.fastForward(5000);
+    await status.getByText(/slot-2.json · #3 · Keep · Awakened Paragon/).waitFor();
+    await page.reload();
+    await status.getByText(/#3 · Keep · Awakened Paragon/).waitFor();
+    await page.locator("#redrawWatchSettings summary").click();
+    await page.getByRole("button", { name: "Remove Awakened Paragon" }).click();
+    await status.getByText(/#3 · Redraw/).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    await page.locator("#watchEnabled").uncheck();
+    assert.equal(await status.isVisible(), false);
+    const stoppedAt = reads;
+    await page.clock.fastForward(10000);
+    assert.equal(reads, stoppedAt);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkRedrawFarmPlans(browser, dir) {
   const { sketches, state } = redrawFarmFixture();
   const dataPath = path.join(dir, "redraw-catalog.json");
@@ -531,6 +578,7 @@ try {
   await checkMoreTrials(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir);
   await checkRedrawFarmPlans(browser, testDir);
+  await checkRedrawWatch(browser, `http://127.0.0.1:${server.address().port}/`);
   console.log("Passed save imports, responsive layout, queued changes, history replay, censored times, diagnostics, hidden targets and Steam archive checks.");
 } finally {
   await browser.close();
