@@ -34,6 +34,10 @@ To check redraws while playing, open **Advanced settings and tools → Steam red
 
 Select a name under **Current board** to inspect that opponent’s odds and fight duration in place. Expand **Target forecast** to see the planning target’s board status, win-rate interval and model confidence. The fight log’s return link brings you back to the same analysis.
 
+**Next move** keeps a favorable selected target. To choose a farm, it compares favorable opponents within five percentage points of the highest sampled win rate. It ranks the next win’s projected stat and currency gains relative to your current build and balances, scales by win probability, and divides by average simulated fight time. The display counts winning fights. Steam Victory Lap and sampled Overkill can give several victory credits per win.
+
+The suggested batch ends at the reward cap, a board change, a better similarly safe alternative, or when the next fight’s projected reward per second falls to half its starting value. The forecast updates rewards and balances after each projected win and holds sampled combat odds and timing fixed. It looks ahead at most 25 winning fights. Reload the save after the batch to use the actual rewards and board.
+
 Loading a new export clears the previous save's assumed victories, route and hidden sketches. Use **Load export** after pasting. Board odds and actionable fight recommendations appear while strategy and comparisons are still being calculated. When the choice depends on a softcap, the recommendation appears after the planner evaluates it.
 
 A redraw within the same Steam slot also clears the previous run’s scenario, even when a sketch appears in both draws. Ordinary autosaves keep it. For older slots without a redraw counter or timestamp the dashboard detects a changed roster. Select a sketch name to inspect its rewards with the mouse or keyboard. **Restore** brings back the last hidden sketch, including its assumed victories and route positions.

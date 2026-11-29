@@ -767,7 +767,7 @@ function renderBoard(items, recommendation) {
   els.boardEmpty.hidden = items.length > 0;
   els.boardEmpty.textContent = loaded ? "No available opponents in this scenario." : "Load a save to see available opponents.";
   els.boardTable.hidden = !items.length;
-  const preferred = ["fight_target", "finish_first"].includes(recommendation?.action) ? recommendation.targetId : null;
+  const preferred = ["fight_target", "finish_first", "farm_current_run"].includes(recommendation?.action) ? recommendation.targetId : null;
   els.boardRows.innerHTML = items.map((item) => `
     <tr><th scope="row"><button type="button" data-opponent="${escapeHtml(item.id)}"
       aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>
@@ -972,6 +972,17 @@ function renderNextAction(analysis) {
     <h2>${escapeHtml(action.title)}</h2>
     <span>${escapeHtml(action.detail)}</span>
   `;
+  if (action.batch) {
+    const { wins, counter, limit, reason } = action.batch;
+    const line = document.createElement("p");
+    const count = document.createElement("strong");
+    count.textContent = wins === 1 ? "Win 1 fight." : `Win about ${wins} fights.`;
+    line.className = "farm-batch";
+    line.append(count);
+    if (counter != null) line.append(` Expect the victory counter near ${counter}/${limit}.`);
+    line.append(" ", describeDecisionReason(reason));
+    els.nextActionBody.append(line);
+  }
   if (action.type !== "uncertain") return;
   const selectedTrials = Number(els.trialsSelect.value) || 0;
   const nextTrials = Array.from(els.trialsSelect.options, (option) => Number(option.value))

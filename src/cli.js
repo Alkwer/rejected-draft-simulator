@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeFramedQ } from "../web/framed-q-summary.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -163,7 +164,7 @@ if (args["current-run"] || args.remaining || args.recommend && !args["build-advi
     includeHidden: Boolean(args["include-hidden"]),
     assumptions: combatAssumptions,
   });
-  const recommendation = createRunRecommendation({ currentRun, targetId });
+  const recommendation = createRunRecommendation({ currentRun, targetId, rewardContext: { state: save.state, baseStats: player, sketches } });
 
   if (wantsJsonOutput(args)) {
     console.log(JSON.stringify({
@@ -1195,6 +1196,11 @@ function printRunRecommendationBody(recommendation) {
   console.log(`Reason: ${recommendation.reason}`);
   console.log(`Confidence: ${recommendation.confidence}`);
   if (recommendation.targetId) console.log(`Sketch: ${recommendation.targetId}`);
+  if (recommendation.batch) {
+    const { wins, counter, limit, reason } = recommendation.batch;
+    const progress = counter == null ? "" : ` (estimated counter ${counter}/${limit})`;
+    console.log(`Recommended winning fights: ${wins}${progress} · ${describeDecisionReason(reason)}`);
+  }
   if (recommendation.hideCandidates.length > 0) {
     console.log(`Hide candidates: ${recommendation.hideCandidates.map((item) => `${item.id} (${(item.winRate * 100).toFixed(1)}%)`).join(", ")}`);
   } else {

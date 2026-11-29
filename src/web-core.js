@@ -161,6 +161,7 @@ export function createWebAnalysis({
   const recommendation = createRunRecommendation({
     targetId: resolvedTargetId,
     currentRun: { targets: activeSketches },
+    rewardContext: { state, baseStats, sketches },
   });
   onPrimary?.({
     activeSketches, recommendation,
@@ -449,6 +450,8 @@ function createActiveSketchRows({ active, sketches, baseStats, trialsSetting, ma
       maxVictories: item.rewardProgress?.maxVictories ?? 0,
       winRate: round(result.winRate),
       winRateCi95: result.winRateCi95,
+      avgSeconds: result.avgSeconds,
+      ...(result.winCreditCounts && { winCreditCounts: result.winCreditCounts }),
       ci95HalfWidth: round(result.winRateCi95?.halfWidth ?? 0),
       trials: result.trials,
       timeoutRate: round(result.timeoutRate ?? 0),
@@ -821,8 +824,10 @@ function describeNextAction(recommendation, activeSketches, softcap) {
     const target = recommendation.action === "fight_target";
     return {
       type: target ? "target" : "farm",
+      batch: recommendation.batch,
       title: `${target ? "Fight" : "Farm"} ${row.name}`,
-      detail: `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`,
+      detail: `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
+        + (recommendation.reason === "best_board_reward_rate" ? " " + describeDecisionReason(recommendation.reason) : ""),
     };
   }
   if (softcap?.decision === "wait_softcap") {

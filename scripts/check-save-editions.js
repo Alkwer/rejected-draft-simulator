@@ -290,6 +290,9 @@ async function checkMobileImport(browser, server, url) {
     await page.locator("#boardRows").getByRole("button", { name: /Rorschach Bat/ }).waitFor();
     assert.equal(await page.locator("#boardRows").getByRole("button", { name: /Little Stapler/ }).count(), 0);
     await page.locator("#nextActionPanel").getByText(/Rorschach Bat/).first().waitFor();
+    const batch = page.locator("#nextActionBody .farm-batch strong");
+    await batch.waitFor();
+    const initialBatch = await batch.innerText();
     assert.ok(await page.locator("#winRateCi").isHidden());
     await openDetails(page, "#forecastDetails");
     assert.ok(await page.locator("#winRateCi").isVisible());
@@ -299,6 +302,7 @@ async function checkMobileImport(browser, server, url) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     releaseCompletion();
     const { analysis } = await completedAnalysis(second);
+    assert.equal(await batch.innerText(), initialBatch);
     assert.deepEqual(analysis.assumedVictories, {});
     assert.equal(analysis.finalStats.berserk, 0);
     await ready();
@@ -382,6 +386,8 @@ async function checkDefaultSteamImport(browser, url) {
       assert.equal(slotName, "slot-1.json");
       assert.equal(analysis.bundle.platform, "steam");
       await page.locator("#nextActionPanel").waitFor();
+      const { wins } = analysis.recommendation.batch;
+      await page.locator("#nextActionPanel").getByText(wins === 1 ? "Win 1 fight." : `Win about ${wins} fights.`, { exact: true }).waitFor();
       assert.ok(await page.locator("#boardPanel").isVisible());
       await page.locator("#boardRows").getByRole("button", { name: /Little Stapler/ }).waitFor();
       assert.deepEqual(await options.evaluateAll((elements) => elements.map((element) => element.open)), [false, false, false, false]);

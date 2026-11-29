@@ -1,5 +1,6 @@
 import { isFullSteamSave, toNumber } from "./save.js";
 import { steamEncounterContext } from "./combat/steam-encounter.js";
+import { victoryCreditRules } from "./victory-limit.js";
 
 export function combatAssumptionsFromSave(save = {}) {
   const state = save?.state ?? save ?? {};
@@ -8,6 +9,7 @@ export function combatAssumptionsFromSave(save = {}) {
   const flowTarget = steam ? steamFlowTarget(state, save.meta?.savedAt ?? state.lastSaveTime) : null;
   const knownTargets = normalizeStringList(state.glossaryUnlocks);
   const inspirationCapBonus = steam ? 0 : positiveFiniteOrDefault(state.fundamentals?.inspirationCapBonus, 0);
+  const victoryCredits = steam ? victoryCreditRules(state) : undefined;
   return {
     combatSpeedMultiplier: steam ? baseCombatSpeedMultiplier(state) : combatSpeedMultiplierFromState(state),
     ...(battleSpeedup && { battleSpeedup }),
@@ -16,6 +18,7 @@ export function combatAssumptionsFromSave(save = {}) {
     flowStateLevel: positiveFiniteOrDefault(state.fundamentals?.flowStateLevel, 0),
     flowStateKnownTargetIds: steam ? knownTargets.filter((id) => id === flowTarget) : knownTargets,
     ...(steam && { steam: steamEncounterContext(state) }),
+    ...(victoryCredits && { victoryCredits }),
   };
 }
 

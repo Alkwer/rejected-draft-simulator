@@ -7,7 +7,7 @@ import { isFullSteamSave, toNumber } from "./save.js";
 import { estimateSteamQuintessence } from "./steam-quintessence.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
-import { remainingSketchVictories } from "./victory-limit.js";
+import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 // Re-sample after a few fights so earlier stat rewards can unlock harder targets.
 const FIGHTS_PER_SAMPLE = 8;
@@ -16,8 +16,7 @@ const MAX_PROJECTED_FIGHTS = 4096;
 function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, seed }) {
   const enemy = enemyFromSketch(sketch);
   const remaining = remainingSketchVictories(state, sketch.id);
-  const lap = state.victoryLapActive ? 1 + toNumber(state.fundamentals?.extraVictoriesPerWin) : 0;
-  const overkill = toNumber(state.fundamentals?.overkillMultiplier);
+  const creditRules = victoryCreditRules(state);
   let wins = 0;
   let credits = 0;
   let seconds = 0;
@@ -26,7 +25,7 @@ function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, se
     seconds += Math.max(0.033, fight.seconds);
     if (fight.winner === "player") {
       wins++;
-      credits += Math.min(remaining, 1 + lap + Math.min(1000, Math.floor(fight.overkillRatio * overkill) || 0));
+      credits += Math.min(remaining, creditsForVictory(fight.overkillRatio, creditRules));
     } else {
       const recovery = fight.winner === "timeout" ? toNumber(state.fundamentals?.fleePenalty, 5)
         : toNumber(state.fundamentals?.deathRecovery, 10);
