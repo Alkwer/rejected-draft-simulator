@@ -8,6 +8,36 @@ import { createWebServer } from "../src/web-server.js";
 import { compareFightParityFixture } from "../src/fight-parity.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 
+test("Steam board watch follows redraws and slot changes without treating unreadable saves as misses", async (t) => {
+  const steamSaveDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-board-"));
+  t.after(() => fs.rmSync(steamSaveDir, { recursive: true, force: true }));
+  const server = createWebServer({ steamSaveDir });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/steam-board`;
+  const save = (slot, state) => {
+    const data = { meta: { profile: "steam" }, state: { playerStats: { maxHp: 1, attack: 1, attackSpeed: 1 }, ...state } };
+    fs.writeFileSync(path.join(steamSaveDir, `slot-${slot}.json`), Buffer.from(JSON.stringify(data)).toString("base64"));
+  };
+  assert.equal((await fetch(url, { headers: { origin: "https://example.com" } })).status, 403);
+  assert.equal((await fetch(url)).status, 404);
+  save(1, { redrawCount: 17, availableSketches: ["a", "boss"], guaranteedSketchSelections: { framed: ["a", "b"] } });
+  fs.writeFileSync(path.join(steamSaveDir, "last-slot.txt"), "1");
+  const response = await fetch(url);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { ok: true, slotName: "slot-1.json", redrawCount: 17,
+    board: ["a", "boss"], framed: { selected: 2, present: 1 } });
+  save(1, { redrawCount: 18, availableSketches: { 0: "other" } });
+  assert.deepEqual((await fetch(url).then(r => r.json())).board, ["other"]);
+  save(2, {});
+  fs.writeFileSync(path.join(steamSaveDir, "last-slot.txt"), "2");
+  assert.equal((await fetch(url)).status, 422);
+  save(2, { availableSketches: ["boss"] });
+  assert.deepEqual(await fetch(url).then(r => r.json()), {
+    ok: true, slotName: "slot-2.json", redrawCount: null, board: ["boss"], framed: null,
+  });
+});
+
 test("active Steam slot and uploaded web save select their own catalogs", async (t) => {
   const steamSaveDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-slot-http-"));
   t.after(() => fs.rmSync(steamSaveDir, { recursive: true, force: true }));

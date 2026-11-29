@@ -47,6 +47,22 @@ export function createWebServer({
       if (url.pathname === "/api/health") {
         return sendJson(res, { ok: true });
       }
+      if (url.pathname === "/api/steam-board" && req.method === "GET") {
+        res.setHeader("cache-control", "no-store");
+        if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to watch the active slot." }, 403);
+        const file = findActiveSteamSave(steamSaveDir);
+        if (!file) return sendJson(res, { ok: false, error: "No active Steam save found." }, 404);
+        const save = readSaveFile(file);
+        const board = sketchIds(save.state.availableSketches);
+        if (!isSteamSave(save) || board === null) {
+          return sendJson(res, { ok: false, error: "The active save has no readable Steam board." }, 422);
+        }
+        const framed = sketchIds(save.state.guaranteedSketchSelections?.framed);
+        return sendJson(res, {
+          ok: true, slotName: path.basename(file), redrawCount: save.state.redrawCount ?? null, board,
+          framed: framed && { selected: framed.length, present: framed.filter(id => board.includes(id)).length },
+        });
+      }
       if (url.pathname === "/api/steam-fights" || url.pathname.startsWith("/api/steam-fights/")) {
         res.setHeader("cache-control", "no-store");
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the Steam fight log on localhost." }, 403);
@@ -201,6 +217,12 @@ const COMPANION_ALLOWED_ORIGINS = new Set([
   "https://kuzzigames.com",
   "https://www.kuzzigames.com",
 ]);
+
+function sketchIds(value) {
+  if (!value || typeof value !== "object") return null;
+  const ids = Object.values(value);
+  return ids.every(id => typeof id === "string" && id.length > 0) ? [...new Set(ids)] : null;
+}
 
 function steamRunKey(state) {
   const { redrawCount, lastRedrawTime, availableSketches, multiverse } = state;

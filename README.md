@@ -30,6 +30,8 @@ npm.cmd run dev:open
 
 Open the printed local URL, usually `http://127.0.0.1:5173`. Click **Use active Steam slot** or **Choose save file** to get started. Under **Run**, you can also paste an export and choose a target. Further simulations using Steam follow the active slot on disk. Changing slots in Steam clears the previous slot’s assumed victories, route and manually hidden sketches on the next analysis. The simulator reads saves locally. Each fight starts at full health.
 
+To check redraws while playing, open **Steam redraw watch**, add the sketches you want and turn on **Watch active Steam slot**. Leave the dashboard open. Every four seconds it checks the latest saved board and shows **Keep** if any selected target is present, or **Redraw** if all are absent. The result also counts the selected Framed guarantees present on the board. Watching is off by default. Your browser remembers the targets and switch. The watch reads the active Steam slot independently of battle simulations and uploaded exports.
+
 Loading a new export clears the previous save's assumed victories, route and hidden sketches. On a phone, use **Run simulation** below the pasted export. The battle result appears as soon as it is ready. Strategy and comparisons follow when their simulations finish.
 
 A redraw within the same Steam slot also clears the previous run’s scenario, even when a sketch appears in both draws. Ordinary autosaves keep it. For older slots without a redraw counter or timestamp the dashboard detects a changed roster. Select a sketch name to inspect its rewards with the mouse or keyboard. **Restore** brings back the last hidden sketch, including its assumed victories and route positions.
