@@ -98,21 +98,21 @@ test("runCombatSimulation supports trials auto and records stability metadata", 
 });
 
 test("auto trials reuse the fixed seed sequence without repeating fights", () => {
-  let reads = 0;
+  let seededFights = 0;
   const fighter = { maxHp: 100, attack: 10, attackSpeed: 1000, dodge: 20, critChance: 15 };
   const options = {
-    player: { ...fighter, get maxHp() { reads += 1; return fighter.maxHp; } },
+    player: fighter,
     enemy: fighter,
     maxSeconds: 20,
-    seed: "balanced-auto-trials",
+    seed: { toString() { seededFights++; return "balanced-auto-trials"; } },
   };
   const { autoTrials, ...auto } = runCombatSimulation({ ...options, trialsSetting: parseTrialsSetting("auto", {
     initialTrials: 16,
     maxTrials: 96,
     targetHalfWidth: 0.01,
   }) });
-  const autoReads = reads;
-  reads = 0;
+  assert.equal(seededFights, auto.trials);
+  seededFights = 0;
   const { autoTrials: fixedTrials, ...fixed } = runCombatSimulation({
     ...options,
     trialsSetting: parseTrialsSetting(auto.trials),
@@ -123,7 +123,7 @@ test("auto trials reuse the fixed seed sequence without repeating fights", () =>
   assert.equal(auto.trials, 96);
   assert.equal(fixedTrials.mode, "fixed");
   assert.ok(auto.wins > 0 && auto.losses > 0);
-  assert.equal(autoReads, reads);
+  assert.equal(seededFights, fixed.trials);
   assert.deepEqual(auto, fixed);
 });
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runMonteCarlo, runMonteCarloWinRate } from "../src/combat.js";
+import { createMonteCarloAccumulator, runMonteCarlo, runMonteCarloWinRate } from "../src/combat.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 
 const player = { maxHp: 90, attack: 25, attackSpeed: 1000, critChance: 25, poisonChance: 100, accuracy: 10 };
@@ -32,4 +32,22 @@ test("win-rate-only simulation preserves Steam encounter scaling, Seppuku and vi
   assert.equal(long.winCreditCounts[2], long.wins);
   assert.equal(runMonteCarloWinRate({ ...options, maxSeconds: 4.5 }), short.winRate);
   assert.equal(runMonteCarloWinRate({ ...options, maxSeconds: 5.5 }), long.winRate);
+});
+
+test("resumed trials start fresh and read the current player and combat assumptions", () => {
+  const player = { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 };
+  const enemy = { id: "target", maxHp: 50, attack: 5, attackSpeed: 1000 };
+  const assumptions = { flowStateActive: true, flowStateLevel: 50, flowStateKnownTargetIds: new Set() };
+  const simulation = createMonteCarloAccumulator({ player, enemy, assumptions, maxSeconds: 1 });
+
+  simulation.advanceTo(3);
+  assert.equal(simulation.finish().timeouts, 3);
+
+  player.attack = 60;
+  assumptions.flowStateKnownTargetIds.add(enemy.id);
+  simulation.advanceTo(6);
+  const results = simulation.finish();
+  assert.equal(results.wins, 3);
+  assert.equal(results.timeouts, 3);
+  assert.equal(results.avgSeconds, 0.75);
 });

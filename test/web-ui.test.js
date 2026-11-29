@@ -124,7 +124,7 @@ test("web UI exposes strategy planner controls and output panel", () => {
 test("web UI auto-runs analysis after target selection changes when a save is loaded", () => {
   const app = fs.readFileSync(path.join(projectRoot, "web", "app.js"), "utf8");
 
-  assert.match(app, /targetSelect\.addEventListener\("change", \(\) => \{\s*state\.chosenPlanningTarget = els\.targetSelect\.value;\s*analyzeIfReady\(\);/);
+  assert.match(app, /targetSelect\.addEventListener\("change", \(\) => \{\s*choosePlanningTarget\(els\.targetSelect\.value\);\s*analyzeIfReady\(\);/);
   assert.match(app, /function analyzeIfReady\(\)/);
   assert.match(app, /els\.saveInput\.value\.trim\(\)/);
 });

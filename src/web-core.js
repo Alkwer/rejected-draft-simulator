@@ -172,17 +172,19 @@ export function createWebAnalysis({
     action: qPlan.status !== "ok" ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
     targetId: qPlan.bestId, qPlan,
   } : createRunRecommendation({
-    targetId: resolvedTargetId,
+    targetId: nextMoveGoal === "board" ? null : resolvedTargetId,
     currentRun: { targets: activeSketches },
     rewardContext: { state, baseStats, sketches },
-    targetFarmOptions: { trials: trialsSetting.trials ?? trialsSetting.initialTrials,
+    targetFarmOptions: nextMoveGoal === "board" ? null : { trials: trialsSetting.trials ?? trialsSetting.initialTrials,
       maxSeconds: currentSimulation.effectiveMaxSeconds, seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions },
   });
+  const recommendationBoardStatus = nextMoveGoal === "board" ? null : targetBoardStatus;
   onPrimary?.({
+    nextMoveGoal,
     activeSketches, recommendation,
     // A redraw decision can still change once the planner evaluates the softcap.
     nextAction: recommendation.targetId || recommendation.action !== "redraw"
-      ? describeNextAction(recommendation, activeSketches, target, targetBoardStatus) : null,
+      ? describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus) : null,
     target: targetSummary(target), targetBoardStatus, statSource, baseStats, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
     bundle: summarizeGameBundle({ sketches, dataMetadata }), warnings: analysis.warnings,
   });
@@ -325,7 +327,8 @@ export function createWebAnalysis({
     fightTrace,
     activeSketches,
     recommendation,
-    nextAction: describeNextAction(recommendation, activeSketches, target, targetBoardStatus, strategicPlan?.softcap),
+    nextMoveGoal,
+    nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
     strategicPlan,
     targetComparisons,
     activeDeltas,

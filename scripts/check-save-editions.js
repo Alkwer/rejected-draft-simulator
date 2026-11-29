@@ -72,6 +72,12 @@ async function checkRedrawWatch(browser, url, dir) {
     await status.getByText(/#1173 · Keep · Artistotle$/).waitFor();
     await page.locator("#startSteamButton").click();
     await page.getByRole("heading", { name: "Fight Artistotle", exact: true }).waitFor();
+    const boardGoal = page.waitForResponse(response => response.url().endsWith("/api/analyze") && response.request().postDataJSON().nextMoveGoal === "board");
+    await page.locator("#nextMoveGoal").selectOption("board");
+    await completedAnalysis(boardGoal);
+    const boardReload = page.waitForResponse(response => response.url().endsWith("/api/analyze"));
+    await page.locator("#startSteamButton").click();
+    assert.equal((await completedAnalysis(boardReload)).analysis.nextMoveGoal, "board");
     await openDetails(page, "#farmPlanner");
     await page.locator("#targetSelect").selectOption("duct_taped_banana");
     await page.getByRole("heading", { name: "Redraw for Duct-Taped Banana" }).waitFor();
@@ -103,7 +109,8 @@ async function checkRedrawWatch(browser, url, dir) {
     await page.reload();
     await status.getByText(/Keep · Artistotle/).waitFor();
     await page.locator("#startSteamButton").click();
-    await page.getByRole("heading", { name: "Redraw for Duct-Taped Banana" }).waitFor();
+    await page.getByRole("heading", { name: /Artistotle$/ }).waitFor();
+    assert.equal(await page.locator("#nextMoveGoal").inputValue(), "board");
   } finally {
     await page.close();
   }
@@ -323,7 +330,8 @@ async function checkFirstRunAndStorage(browser, url) {
         await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
         assert.ok(await steam.isVisible());
         assert.ok(await otherSave.locator("#saveInput").isHidden());
-        assert.match(await page.locator("#nextActionBody").innerText(), /No tested farm batch raised the estimated win chance against Duct-Taped Banana/);
+        assert.equal(await page.locator("#nextMoveGoal").inputValue(), "board");
+        assert.ok(await page.locator("#nextActionBody h2").isVisible());
         assert.match(await page.locator("#strategySoftcapReason").textContent(), /Enter the time to the softcap/);
         await openDetails(page, "#advancedTools");
         await page.locator("#densityModeSelect").selectOption("compact");
@@ -516,8 +524,9 @@ async function checkDefaultSteamImport(browser, url) {
       assert.equal(slotName, "slot-1.json");
       assert.equal(analysis.bundle.platform, "steam");
       await page.locator("#nextActionPanel").waitFor();
-      assert.equal(analysis.recommendation.action, "no_target_farm");
-      await page.locator("#nextActionPanel").getByText("No measurable farm gain", { exact: true }).waitFor();
+      assert.equal(analysis.nextMoveGoal, "board");
+      assert.ok(analysis.activeSketches.some(row => row.id === analysis.recommendation.targetId));
+      await page.locator("#nextActionPanel").getByRole("heading", { name: analysis.nextAction.title, exact: true }).waitFor();
       assert.ok(await page.locator("#boardPanel").isVisible());
       await page.locator("#boardRows").getByRole("button", { name: /Little Stapler/ }).waitFor();
       assert.deepEqual(await options.evaluateAll((elements) => elements.map((element) => element.open)), [false, false, false, false]);
@@ -534,6 +543,10 @@ async function checkDefaultSteamImport(browser, url) {
       assert.ok(await page.evaluate((height) => document.documentElement.scrollHeight > height, closedHeight));
       const openBackground = await page.screenshot({ clip });
       assert.ok(closedBackground.equals(openBackground), `Page background shifts at ${width}px when farm controls open`);
+      const targeted = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await page.locator("#nextMoveGoal").selectOption("target");
+      assert.equal((await completedAnalysis(targeted)).analysis.recommendation.action, "no_target_farm");
+      await page.getByRole("heading", { name: "No measurable farm gain" }).waitFor();
     } finally {
       await page.close();
     }
