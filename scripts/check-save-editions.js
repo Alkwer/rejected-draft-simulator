@@ -104,6 +104,7 @@ async function checkRedrawFarmPlans(browser, dir) {
       buffer: Buffer.from(JSON.stringify({ state })) });
     await completedAnalysis(loaded);
     await page.getByRole("tab", { name: "Planner", exact: true }).click();
+    await page.locator("#longFarmStatus").getByText(/Load a Steam save/).waitFor();
     const plan = page.locator("#redrawFarmPlans details").first();
     await plan.getByText("Farm First Draft × 2").waitFor();
     assert.deepEqual(await plan.locator("li").allTextContents(), [
@@ -127,6 +128,49 @@ async function checkRedrawFarmPlans(browser, dir) {
   } finally {
     await page.close();
     if (server.listening) await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+async function checkLongFarm(browser, dir) {
+  const { sketches, state, targetId } = redrawFarmFixture();
+  const dataPath = path.join(dir, "long-farm-catalog.json");
+  await writeFile(dataPath, JSON.stringify({ metadata: { platform: "steam" }, sketches, shopUpgrades: {} }));
+  const server = createWebServer({ dataPath, updateDataOnImport: false });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const loaded = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    const save = { meta: { profile: "steam" }, state: { ...state, redrawCount: 7, sketchVictories: {},
+      availableSketches: [targetId, "first", "second"], fundamentals: { ...state.fundamentals, maxVictories: 5 } } };
+    await page.locator("#saveFile").setInputFiles({ name: "long-farm.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(save)) });
+    await completedAnalysis(loaded);
+    await page.getByRole("tab", { name: "Planner", exact: true }).click();
+    const panel = page.locator("#longFarmPanel");
+    const button = panel.getByRole("button", { name: "Find farm route" });
+    await panel.getByLabel(/Generator time/).fill("0");
+    await page.route("**/api/long-farm", route => route.fulfill({ status: 503, json: { ok: false, error: "Please retry." } }), { times: 1 });
+    await button.click();
+    await panel.getByText("Please retry.").waitFor();
+    const planned = page.waitForResponse(r => r.url().endsWith("/api/long-farm"));
+    await button.click();
+    const { plan } = await (await planned).json();
+    assert.equal(plan.status, "found");
+    await panel.getByText(/Board #7 · Route reaches your win goal/).waitFor();
+    await panel.getByText(/Farm First Draft first/).waitFor();
+    await panel.getByText(/Lower 95% bound .*win goal 50.0%/).waitFor();
+    await panel.locator("summary").first().press("Enter");
+    assert.match(await panel.locator("ol li").first().innerText(), /First Draft.*0 →/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Planner", exact: true }).click();
+    assert.ok(await panel.locator("ol").isVisible());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    await panel.getByLabel(/Generator time/).fill("15");
+    assert.equal(await panel.locator("ol").count(), 0);
+  } finally {
+    await page.close();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
   }
 }
 
@@ -646,6 +690,7 @@ try {
   await checkMoreTrials(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir);
   await checkRedrawFarmPlans(browser, testDir);
+  await checkLongFarm(browser, testDir);
   await checkFramedQ(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkRedrawWatch(browser, `http://127.0.0.1:${server.address().port}/`);
   console.log("Passed save imports, responsive layout, queued changes, history replay, censored times, diagnostics, hidden targets and Steam archive checks.");

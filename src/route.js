@@ -152,6 +152,17 @@ function createRewardLedger(state, baseStats) {
   };
 }
 
+function rewardLedgerState(ledger) {
+  return {
+    ...ledger.fightState,
+    ...ledger.projection?.statePatch(),
+    currencies: ledger.currencies,
+    totalEarnedCurrencies: ledger.totalEarnedCurrencies,
+    totalBattleEarnedCurrencies: ledger.totalBattleEarnedCurrencies,
+    ...(ledger.removedIds.size && { [PROJECTED_REMOVALS]: [...ledger.removedIds] }),
+  };
+}
+
 function routeFightEligibility(ledger, sketch, id) {
   const availability = getSketchFightEligibility(sketch, ledger.fightState);
   if (sketch?.id && !availability.eligible && remainingSketchVictories(ledger.fightState, id) <= 0) {
@@ -202,7 +213,7 @@ export function projectVictories({ state, baseStats, sketches, ids, boostedIds =
   const appliedIds = [];
   const skippedUnavailableIds = [];
   const skippedVictories = [];
-  if (!ids.length) return { state, stats: baseStats, tools, appliedIds, skippedUnavailableIds, skippedVictories };
+  if (!ids.length && !boostedIds.length) return { state, stats: baseStats, tools, appliedIds, skippedUnavailableIds, skippedVictories };
   const ledger = createRewardLedger(state, baseStats);
   const boosters = applyRequestedBoosters({ requestedIds: boostedIds, sketches, state, ledger, tools });
   let lastReward;
@@ -230,12 +241,24 @@ export function projectVictories({ state, baseStats, sketches, ids, boostedIds =
     appliedIds,
     skippedUnavailableIds,
     skippedVictories,
-    state: { ...ledger.fightState, ...ledger.projection?.statePatch(), ...(tools.boostedApplied.length && { boostedSketchIds: [...boosters] }),
-      currencies: ledger.currencies, totalEarnedCurrencies: ledger.totalEarnedCurrencies,
-      totalBattleEarnedCurrencies: ledger.totalBattleEarnedCurrencies,
-      ...(ledger.removedIds.size && { [PROJECTED_REMOVALS]: [...ledger.removedIds] }),
+    state: { ...rewardLedgerState(ledger), ...(tools.boostedApplied.length && { boostedSketchIds: [...boosters] }),
       ...(perkWins && { currentUniverseBoostedCurrencyWins: toNumber(state.currentUniverseBoostedCurrencyWins) + perkWins }) },
   };
+}
+
+// Preserve unrounded balances and raw/effective stat projection between checkpoints.
+export function projectRouteEconomy({ state, baseStats, waitSeconds = 0, buyUpgradeIds = [] }) {
+  const ledger = createRewardLedger(state, baseStats);
+  const { stats, projection, currencies, totalEarnedCurrencies } = ledger;
+  const generatedCurrencies = {};
+  const shop = { purchased: [], skipped: [], levels: numericObject(state.shopLevels ?? {}) };
+  const secretStash = createSecretStashState({ state, buySecretStash: false });
+  if (waitSeconds > 0) {
+    addGeneratedCurrencies({ seconds: waitSeconds, state, currencies, totalEarnedCurrencies, generatedCurrencies });
+  }
+  buyAffordableUpgrades({ enabled: true, upgradeIds: buyUpgradeIds, stats, projection, currencies, shop,
+    fundamentals: state.fundamentals ?? {}, state, secretStash });
+  return { state: { ...rewardLedgerState(ledger), shopLevels: shop.levels }, stats, generatedCurrencies };
 }
 
 export function simulateRoute({

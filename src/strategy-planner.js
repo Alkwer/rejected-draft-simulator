@@ -462,7 +462,8 @@ function resolveStrategyProfile(value, { targetId } = {}) {
   return createCustomProfile({ targetId });
 }
 
-function resolveTargetWinRate(profile, override) {
+export function resolveTargetWinRate(profile, override) {
+  if (profile == null || typeof profile !== "object") profile = resolveStrategyProfile(profile);
   return toNumber(override ?? profile.targetWinRate, DEFAULT_TARGET_WIN_RATE);
 }
 

@@ -8,6 +8,32 @@ import { createWebServer } from "../src/web-server.js";
 import { compareFightParityFixture } from "../src/fight-parity.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 
+test("long-farm requests follow the active Steam run and reject stale boards and invalid settings", async t => {
+  const steamSaveDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-long-farm-"));
+  t.after(() => fs.rmSync(steamSaveDir, { recursive: true, force: true }));
+  const server = createWebServer({ steamSaveDir });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/long-farm`;
+  const request = (settings, headers) => fetch(url, { method: "POST", headers,
+    body: JSON.stringify({ saveSource: "steam", targetId: "stick man", ...settings }) });
+  assert.equal((await request({}, { origin: "https://example.com" })).status, 403);
+  assert.equal((await request({})).status, 404);
+  const state = { redrawCount: 7, availableSketches: ["stick man"], sketchVictories: {}, fundamentals: { maxVictories: 200 },
+    playerStats: { attack: 1e12, maxHp: 1e12, attackSpeed: 500 } };
+  const encoded = Buffer.from(JSON.stringify({ meta: { profile: "steam" }, state })).toString("base64");
+  fs.writeFileSync(path.join(steamSaveDir, "slot-1.json"), encoded);
+  assert.equal((await request({ scenarioSlot: "slot-2.json" })).status, 409);
+  assert.equal((await request({ scenarioRunKey: "earlier redraw" })).status, 409);
+  assert.equal((await request({ waitSeconds: -1 })).status, 400);
+  const { plan, slotName, redrawCount } = await (await request({ waitSeconds: 0 })).json();
+  assert.equal(slotName, "slot-1.json");
+  assert.equal(redrawCount, 7);
+  assert.equal(plan.status, "ready");
+  const hidden = await (await request({ hiddenSketchIds: ["stick man"] })).json();
+  assert.equal(hidden.plan.status, "unavailable");
+});
+
 test("Steam board watch follows redraws and slot changes without treating unreadable saves as misses", async (t) => {
   const steamSaveDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-board-"));
   t.after(() => fs.rmSync(steamSaveDir, { recursive: true, force: true }));

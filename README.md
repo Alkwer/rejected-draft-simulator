@@ -42,7 +42,11 @@ Under **Run**, choose a target and optionally set **Target win chance**. Open **
 
 The planner uses separate samples for route discovery and board odds. It checks the proposed sets on 4,000 fresh draws and counts overlapping alternatives once. Steam forecasts use saved rarity chances, Scrap, glossary progression, guaranteed selections, banishments and universe restrictions. They restart victory counts and rebuild starting stats with the saved fundamentals, before buying upgrades or applying tools. For legacy exports the model uses exported player stats as the starting build. Forecasts cover up to six routes and up to 256 farm wins per route. Each confirmed step must reach a lower 95% win-rate bound of 50% for helpers or the selected goal for the final target. A bounded search can miss winning combinations.
 
-The same forecast is available from the command line. Add `--json` for per-set counts, confidence intervals and ordered steps.
+For the current Steam board, open **Planner → Long farm on this board** and select **Find farm route**. Choose the generator time after farming (zero for immediate purchases) and optionally assign an additional Reward Booster. The planner starts from saved victories and tools, lists helpers in order, and gives the victory count to reach on each one. A helper must win at least 25% of its simulated fights at the start, middle and end of a stage. Count bonuses such as Victory Lap can reduce the number of fights you need.
+
+The result shows the target’s odds now, after farming and after any useful wait, along with projected shop levels. The route buys affordable stat upgrades in catalog order before farming, after each stage and after waiting. It confirms the goal when the lower bound of the target’s 95% win-rate interval reaches the selected threshold. The search can miss other winning routes. Active slots are reread for each request. Imported Steam saves use the uploaded snapshot.
+
+The redraw forecast is also available from the command line. Add `--json` for per-set counts, confidence intervals and ordered steps.
 
 ```powershell
 npm.cmd run simulate -- --save latest --target sharper --redraw-farm --target-win-rate 0.5

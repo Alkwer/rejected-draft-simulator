@@ -101,7 +101,7 @@ export function createWebServer({
           modelVersion: ANALYSIS_MODEL_VERSION,
         });
       }
-      if (url.pathname === "/api/analyze" && req.method === "POST") {
+      if (["/api/analyze", "/api/long-farm"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req);
         let save;
         let slotName;
@@ -126,6 +126,20 @@ export function createWebServer({
         const runKey = slotName && steamRunKey(save.state);
         const runChanged = Boolean(slotName && !slotChanged && body.scenarioRunKey && body.scenarioRunKey !== runKey);
         const resetScenario = slotChanged || runChanged;
+        if (url.pathname === "/api/long-farm") {
+          if (resetScenario) return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
+          const { targetWinRate = 0.5, waitSeconds = 3600, maxSeconds = 300 } = body;
+          if (!Number.isFinite(targetWinRate) || targetWinRate <= 0 || targetWinRate > 1
+              || !Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 86400
+              || !Number.isFinite(maxSeconds) || maxSeconds <= 0 || maxSeconds > 600) {
+            return sendJson(res, { ok: false, error: "Invalid win goal, generator time or fight limit." }, 400);
+          }
+          const plan = await analysisRunner.runLongFarm(dataPath, {
+            save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, boosterId: body.boosterId,
+            seed: body.seed ?? "long-farm", targetWinRate, waitSeconds, maxSeconds,
+          });
+          return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName });
+        }
         const onPrimary = req.headers.accept === "application/x-ndjson" ? (primary) => {
           if (res.destroyed) return;
           res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
