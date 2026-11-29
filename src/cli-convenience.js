@@ -8,6 +8,7 @@ import { chooseBoardFight } from "./board-farm.js";
 import { findActiveSteamSave, toNumber } from "./save.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
+import { rankTargetFarms } from "./target-farm.js";
 
 export const TARGET_ALIASES = {
   duct: "duct_taped_banana",
@@ -229,7 +230,7 @@ export function createCurrentRunReport({
   };
 }
 
-export function createRunRecommendation({ currentRun, targetId = null, rewardContext } = {}) {
+export function createRunRecommendation({ currentRun, targetId = null, rewardContext, targetFarmOptions } = {}) {
   const targets = (currentRun?.targets ?? []).filter((item) => !item.hidden && item.remainingToMax !== 0)
     .sort((a, b) => b.winRate - a.winRate);
   const target = targetId ? targets.find((item) => item.id === targetId) : null;
@@ -254,6 +255,28 @@ export function createRunRecommendation({ currentRun, targetId = null, rewardCon
   }
 
   const favorable = (item) => (recommendationInterval(item)?.lower ?? item.winRate) >= 0.5;
+  if (targetFarmOptions && rewardContext?.sketches[targetId]?.stats) {
+    const farm = rankTargetFarms({ ...rewardContext, ...targetFarmOptions, targetId, rows: targets });
+    const common = { farm, hideCandidates };
+    if (target && favorable(target)) return {
+      ...common, action: "fight_target", targetId, reason: "target_present_and_favorable", confidence: confidenceForEstimate(target),
+    };
+    if (farm.baseline.purchases.length && (!farm.best || target && farm.baseline.winRate >= 0.5)) return {
+      ...common, action: "buy_upgrades", targetId: null, reason: "buy_for_target", confidence: "medium",
+    };
+    if (farm.best) return {
+      ...common, action: "finish_first", targetId: farm.best.id, reason: "target_gain_per_minute", confidence: "medium",
+      batch: { wins: farm.best.wins, upTo: farm.best.upTo,
+        reason: farm.best.purchasePlans.length ? "buy_after_target_farm" : "recheck_target_farm" },
+    };
+    if (target && recommendationInterval(target)?.upper >= 0.5) return {
+      ...common, action: "increase_trials", targetId, confidence: "low", reason: "win_interval_crosses_fight_threshold",
+    };
+    if (!target && farm.baseline.winRate === 1) return {
+      ...common, action: "redraw", targetId: null, confidence: "medium", reason: "requested_target_not_in_visible_run",
+    };
+    return { ...common, action: "no_target_farm", targetId: null, confidence: "low", reason: "no_measured_target_farm" };
+  }
   const safe = targets.filter(favorable);
   if (safe.length) {
     const requested = target && favorable(target);

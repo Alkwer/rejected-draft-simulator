@@ -18,6 +18,7 @@ import { remainingSketchVictories } from "./victory-limit.js";
 import { RewardProjectionError } from "./rewards.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
+import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 
 function sortedJsonKeys(_key, value) {
@@ -149,7 +150,7 @@ export function createWebAnalysis({
   const currentTarget = analysis.run.active.target;
   const targetBoardStatus = describeBoardStatus(currentTarget, state.availableSketches);
   const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.defeatedThisRun;
-  const currentSimulation = assumedRouteIds.length && currentTargetVisible
+  const currentSimulation = assumedRouteIds.length
     ? simulateTargetWithAdaptiveLimit({ target, player: baseStats, trialsSetting, maxSeconds,
       seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions })
     : targetSimulation;
@@ -162,11 +163,13 @@ export function createWebAnalysis({
     targetId: resolvedTargetId,
     currentRun: { targets: activeSketches },
     rewardContext: { state, baseStats, sketches },
+    targetFarmOptions: { trials: trialsSetting.trials ?? trialsSetting.initialTrials,
+      maxSeconds: currentSimulation.effectiveMaxSeconds, seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions },
   });
   onPrimary?.({
     activeSketches, recommendation,
     // A redraw decision can still change once the planner evaluates the softcap.
-    nextAction: recommendation.targetId ? describeNextAction(recommendation, activeSketches) : null,
+    nextAction: recommendation.targetId || recommendation.action !== "redraw" ? describeNextAction(recommendation, activeSketches) : null,
     target: targetSummary(target), targetBoardStatus, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
     bundle: summarizeGameBundle({ sketches, dataMetadata }), warnings: analysis.warnings,
   });
@@ -816,18 +819,26 @@ function describeBoardStatus(target, board) {
 
 function describeNextAction(recommendation, activeSketches, softcap) {
   const row = activeSketches.find((item) => item.id === recommendation.targetId);
+  const farm = recommendation.farm && describeTargetFarm(recommendation);
+  if (recommendation.action === "no_target_farm" || recommendation.action === "buy_upgrades") {
+    return { type: recommendation.action, title: recommendation.action === "buy_upgrades"
+      ? `Buy upgrades for ${recommendation.farm.targetName}` : "No measurable farm gain", ...farm };
+  }
   if (row && recommendation.action === "increase_trials") return {
     type: "uncertain", targetId: row.id, trials: row.trials, title: `Run more trials for ${row.name}`,
     detail: "The 95% win-rate interval crosses the 50% fight threshold.",
   };
   if (row) {
     const target = recommendation.action === "fight_target";
+    const showFarm = farm && (!target || recommendation.farm.best || recommendation.farm.baseline.purchases.length);
     return {
       type: target ? "target" : "farm",
       batch: recommendation.batch,
       title: `${target ? "Fight" : "Farm"} ${row.name}`,
-      detail: `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
+      detail: farm && !target ? farm.detail : `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
+        + (showFarm ? " " + farm.detail : "")
         + (recommendation.reason === "best_board_reward_rate" ? " " + describeDecisionReason(recommendation.reason) : ""),
+      ...(showFarm && { notes: farm.notes }),
     };
   }
   if (softcap?.decision === "wait_softcap") {

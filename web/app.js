@@ -979,12 +979,25 @@ function renderNextAction(analysis) {
     const { wins, counter, limit, reason } = action.batch;
     const line = document.createElement("p");
     const count = document.createElement("strong");
-    count.textContent = wins === 1 ? "Win 1 fight." : `Win about ${wins} fights.`;
+    count.textContent = wins === 1 ? "Win 1 fight." : `Win ${action.batch.upTo ? "up to" : "about"} ${wins} fights.`;
     line.className = "farm-batch";
     line.append(count);
     if (counter != null) line.append(` Expect the victory counter near ${counter}/${limit}.`);
     line.append(" ", describeDecisionReason(reason));
     els.nextActionBody.append(line);
+  }
+  if (action.notes?.length) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = action.type === "buy_upgrades" ? "Upgrades to buy"
+      : action.batch?.reason === "buy_after_target_farm" ? "Upgrades and farm calculation" : "Farm calculation";
+    details.append(summary);
+    for (const note of action.notes) {
+      const line = document.createElement("p");
+      line.textContent = note;
+      details.append(line);
+    }
+    els.nextActionBody.append(details);
   }
   if (action.type !== "uncertain") return;
   const selectedTrials = Number(els.trialsSelect.value) || 0;

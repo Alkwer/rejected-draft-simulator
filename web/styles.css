@@ -1292,6 +1292,9 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 .next-action-body span { display: block; margin-top: 10px; color: var(--muted-dark); font-size: 16px; }
 .next-action-body button { margin-top: 12px; }
 .next-action-body .farm-batch { max-width: 70ch; margin-top: 8px; line-height: 1.5; }
+.next-action-body details { max-width: 72ch; margin-top: 8px; }
+.next-action-body details summary { padding: 4px 0; cursor: pointer; }
+.next-action-body details p { margin-top: 4px; line-height: 1.45; }
 .board-panel .section-head { padding: 0 0 10px; align-items: baseline; }
 .board-panel .section-head h2, .result-panel .section-head h2 { font-size: 23px; }
 .board-empty { color: var(--muted-dark); }
