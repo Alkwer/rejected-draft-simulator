@@ -150,11 +150,16 @@ function softcapPenalty(simulation) {
   const milestoneTierCount = Math.floor(tier / 10);
   const factor = SOFTCAP_FACTORS[universe] ?? 1;
   const reduction = Math.floor(scalar(effects.softcapMilestonePenaltyReduction, 0));
-  let denominator = (2 * factor) ** (tier - milestoneTierCount);
-  for (let index = 1; index <= milestoneTierCount && Number.isFinite(denominator); index++) {
-    denominator *= Math.max(2, 10 * index - reduction) * factor;
+  // Steam evaluates these penalties as JS numbers before applying them to
+  // decimal Q. An overflowing denominator really does stop production.
+  const regular = (2 * factor) ** (tier - milestoneTierCount);
+  if (!Number.isFinite(regular)) return ZERO;
+  let milestones = 1;
+  for (let index = 1; index <= milestoneTierCount; index++) {
+    milestones *= Math.max(2, 10 * index - reduction) * factor;
+    if (!Number.isFinite(milestones)) return ZERO;
   }
-  return Number.isFinite(denominator) ? Amount.from(1 / denominator) : ZERO;
+  return Amount.from(1 / (regular * milestones));
 }
 
 function qMultiplier(simulation) {

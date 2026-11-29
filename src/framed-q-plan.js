@@ -1,4 +1,5 @@
 import { simulateFight } from "./combat.js";
+import { steamAutoRepeatTarget } from "./combat-assumptions.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { createRng } from "./rng.js";
 import { projectVictories } from "./route.js";
@@ -73,6 +74,7 @@ function planFights({ state, sketches, baseStats, rows, assumptions, horizonSeco
   const resources = {};
   let stats = baseStats;
   let elapsed = 0;
+  let lastWonId = null;
   let progress;
   do {
     progress = false;
@@ -89,7 +91,8 @@ function planFights({ state, sketches, baseStats, rows, assumptions, horizonSeco
         const fightAssumptions = { ...assumptions, battleSpeedup: speedupRemaining
           ? { ...assumptions.battleSpeedup, remainingSeconds: speedupRemaining } : undefined };
         if (elapsed > 0) {
-          fightAssumptions.flowStateActive = Boolean(state.autoChallengeActive && step.fights && state.glossaryUnlocks?.includes(step.id));
+          fightAssumptions.flowStateActive = steamAutoRepeatTarget(state, lastWonId, lastWonId) === step.id &&
+            state.glossaryUnlocks?.includes(step.id) === true;
           fightAssumptions.flowStateKnownTargetIds = fightAssumptions.flowStateActive ? [step.id] : [];
         }
         const sample = sampleFight({ sketch, state, stats, assumptions: fightAssumptions, trials, maxSeconds,
@@ -116,6 +119,9 @@ function planFights({ state, sketches, baseStats, rows, assumptions, horizonSeco
           phases.push(result.phase);
           elapsed += sample.secondsPerWin;
           progress = true;
+          const switchedTarget = lastWonId !== step.id;
+          lastWonId = step.id;
+          if (switchedTarget) break;
           if (speedupRemaining && fightAssumptions.battleSpeedup.remainingSeconds <= (fight + 1) * sample.secondsPerWin) break;
         }
       }

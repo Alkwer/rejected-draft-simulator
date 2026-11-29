@@ -74,6 +74,19 @@ test("timed-out attempts use the configured flee penalty and active speedup halv
     (boosted.preparationSeconds - fast.preparationSeconds)) < 1e-8);
 });
 
+test("Auto Retry preserves Flow State across repeat batches against a known Framed", () => {
+  const fastEnemy = { ...sketch, stats: { ...sketch.stats, attack: 1e5, attackSpeed: 800, minDamage: 100, maxDamage: 100 } };
+  const state = { ...save, playerStats: { ...player, attackSpeed: 1000 },
+    fundamentals: { maxVictories: 16, flowStateLevel: 40 }, autoRetryActive: true, autoRetryUnlocked: true,
+    combatState: { isFighting: true, isInFlowState: true, enemyId: sketch.id } };
+  const options = { sketches: { helper: fastEnemy }, farmSeconds: 30 };
+  const repeat = compare(state, options);
+  assert.equal(repeat.route[0].victories, 16);
+  assert.equal(repeat.route[0].fights, 16);
+  const manual = compare({ ...state, autoRetryActive: false }, options);
+  assert.equal(manual.route[0].victories, 1);
+});
+
 test("strategy profile excludes hidden, maxed and non-Framed sketches and handles unsupported saves", () => {
   const hidden = { ...sketch, id: "hidden" };
   const rough = { ...sketch, id: "rough", rarity: "rough" };

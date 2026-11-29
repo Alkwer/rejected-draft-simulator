@@ -29,11 +29,15 @@ function steamFlowTarget(state, savedAt) {
       || savedAt < victory.time || savedAt - victory.time >= 5000
       || state.queuedChallenge || state.trainingState?.isActive || state.combatDiscoveryAnimation?.blocking) return null;
   if (Math.max(savedAt, toNumber(state.challengeCooldownUntil)) - victory.time >= 5000) return null;
-  // The next target can differ with randomizer/advance. Only credit a known start.
+  return steamAutoRepeatTarget(state, victory.enemyId, state.lastEnemyId, combat.isPlayerDefeated);
+}
+
+// The next target can differ with randomizer/advance. Only credit a known start.
+export function steamAutoRepeatTarget(state, victoryId, lastEnemyId, playerDefeated = false) {
   const retry = state.autoRetryActive && state.autoRetryUnlocked;
-  const challenge = state.autoChallengeActive && state.autoChallengeUnlocked && !combat.isPlayerDefeated
-    && (!Array.isArray(state.availableSketches) || state.availableSketches.includes(victory.enemyId));
-  const target = retry ? state.lastEnemyId : challenge ? victory.enemyId : null;
+  const challenge = state.autoChallengeActive && state.autoChallengeUnlocked && !playerDefeated
+    && (!Array.isArray(state.availableSketches) || state.availableSketches.includes(victoryId));
+  const target = retry ? lastEnemyId : challenge ? victoryId : null;
   if (!target || (retry && state.randomizerActive && state.randomizerUnlocked)) return null;
   const limit = state.reviewAuditUnlocked && state.autoAdvanceActive && state.autoAdvanceUnlocked
     ? state.reviewAuditLimit : state.fundamentals?.maxVictories;

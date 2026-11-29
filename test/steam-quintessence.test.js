@@ -189,6 +189,15 @@ test("Steam Q projection keeps native exponents beyond Number range", () => {
   close(result.secondsToSoftcap, 0.1);
 });
 
+test("the native softcap multiplier reaches zero even for a large Concept balance", () => {
+  const result = estimateSteamQuintessence(steamState({ redrawCount: 1, pendingQuintessence: "1e240",
+    totalQuintessenceGained: "1", concepts: { Graphite: "1e800" } }), { horizonSeconds: 1 });
+  assert.equal(result.currentTier, 798);
+  assert.equal(result.quintessencePerSecond, "0");
+  assert.equal(result.secondsToSoftcap, null);
+  assert.equal(result.projectedPendingQuintessence, "1e240");
+});
+
 test("Steam scaled currency generators reach synthesis milestones beyond Number range", () => {
   const result = estimateSteamQuintessence(steamState({
     redrawCount: 1,
