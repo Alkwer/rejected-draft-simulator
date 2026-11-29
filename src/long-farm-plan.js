@@ -3,11 +3,11 @@ import { buildSteamEnemy, enemyFromSketch, steamEncounterContext } from "./comba
 import { createMonteCarloAccumulator } from "./combat.js";
 import { STEAM_GENERATORS } from "./currency-generators.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
-import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
+import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { steamShopUpgrades } from "./steam-economy-data.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { boosterRestriction, getSketchFightEligibility } from "./tool-rules.js";
-import { remainingSketchVictories } from "./victory-limit.js";
+import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 const HELPER_TRIALS = 16;
 const MIN_HELPER_WIN_RATE = 0.25;
@@ -15,8 +15,8 @@ const PROBE_TRIALS = 8;
 const MIN_TARGET_TRIALS = 96;
 const MAX_TARGET_TRIALS = 512;
 const MAX_COMBAT_TRIALS = 10000;
-const MAX_STAGE_WINS = 250;
-const MAX_PROJECTED_WINS = 16000;
+const MAX_STAGE_CREDITS = 250;
+const MAX_PROJECTED_CREDITS = 16000;
 const MAX_REWARD_APPLICATIONS = 32000;
 
 export function planLongFarm({
@@ -45,9 +45,11 @@ export function planLongFarm({
 
   // Every estimate represents a fresh challenge. The snapshot can contain Flow State
   // for a different encounter and temporary speed effects that will expire mid-farm.
+  const creditRules = victoryCreditRules(state);
   const fightAssumptions = {
     ...assumptions, flowStateActive: false, flowStateKnownTargetIds: [], battleSpeedup: undefined,
     ...(state.trainingState?.isActive === true && { combatSpeedMultiplier: toNumber(state.fundamentals?.timeAcceleration, 1) }),
+    victoryCredits: creditRules,
     steam: steamEncounterContext(state),
   };
   const enemies = new Map();
@@ -67,6 +69,9 @@ export function planLongFarm({
   const buyUpgradeIds = isRecord(state.shopLevels) && isRecord(state.currencies) ? Object.keys(steamShopUpgrades(state)) : [];
   const generatorWait = STEAM_GENERATORS.some(([flag]) => state[flag] === true) ? wait : 0;
   const targetSamples = new WeakMap();
+  const maxPayout = creditsForVictory(Infinity, creditRules);
+  const targetCanBeCulledAtCap = state.gameMode === "madman" && toNumber(state.sketchRunVictories?.[targetId]) <= 0;
+  const farmedFights = new Map();
   let budgetHit = false;
   let rewardApplications = 0;
   let rewardRangeHit = false;
@@ -87,9 +92,10 @@ export function planLongFarm({
     });
     simulation.advanceTo(trials);
     result.combatTrials += newTrials;
-    const { wins, winRate, winRateCi95 } = simulation.finish();
+    const { wins, winRate, winRateCi95, winCreditCounts } = simulation.finish();
     const summary = { wins, trials, winRate, winRateLower95: winRateCi95.lower };
     if (isTarget) targetSamples.set(player, { simulation, summary });
+    else summary.creditsPerWin = winCreditCounts ? Math.min(...Object.keys(winCreditCounts).map(Number)) : 1;
     return summary;
   }
 
@@ -100,38 +106,52 @@ export function planLongFarm({
     return projected;
   }
 
-  function credit(node, sketch, wins) {
-    if (!wins) return node;
-    if (rewardApplications + wins > MAX_REWARD_APPLICATIONS) {
+  function credit(node, sketch, fights, creditsPerWin, available) {
+    if (!fights) return node;
+    const remaining = remainingSketchVictories(node.state, sketch.id);
+    const payout = Math.min(remaining, fights * creditsPerWin);
+    if (fights > Math.ceil(remaining / creditsPerWin) || payout > available) return null;
+    if (rewardApplications + payout > MAX_REWARD_APPLICATIONS) {
       budgetHit = true;
       return null;
     }
-    rewardApplications += wins;
+    rewardApplications += payout;
     const projected = projectVictories({
-      state: node.state, baseStats: node.stats, sketches, ids: Array(wins).fill(sketch.id), requireAvailability: true,
+      state: node.state, baseStats: node.stats, sketches, ids: Array(fights).fill(sketch.id), requireAvailability: true,
+      steamVictoriesPerFight: creditsPerWin,
     });
     requireFiniteEconomy(projected);
-    if (projected.appliedIds.length !== wins || sketchAvailabilityReason(target, projected.state, retired)) return null;
+    if (projected.appliedIds.length !== fights || sketchAvailabilityReason(target, projected.state, retired)) return null;
     if (sameStats(projected.stats, node.stats)) projected.stats = node.stats;
     return projected;
   }
 
-  function farmStage(node, sketch, wins, opening) {
-    const middle = Math.floor(wins / 2);
-    const midState = credit(node, sketch, middle);
+  function farmStage(node, sketch, fights, opening, stageBudget) {
+    const from = toNumber(node.state.sketchVictories[sketch.id]);
+    const creditsLeft = (projected) => stageBudget - (toNumber(projected.state.sketchVictories[sketch.id]) - from);
+    if (targetCanBeCulledAtCap && creditRules?.overkillMultiplier > 0) {
+      const initialRemaining = remainingSketchVictories(state, sketch.id);
+      const earliestCap = Math.ceil(initialRemaining / maxPayout);
+      const latestCap = Math.ceil(initialRemaining / creditRules.baseCredits);
+      // A payout outside the combat sample can hit the cap and cull the target sooner.
+      if (earliestCap < latestCap && (farmedFights.get(sketch.id) ?? 0) + fights >= earliestCap) return null;
+    }
+    const middle = Math.floor(fights / 2);
+    const midState = credit(node, sketch, middle, opening.creditsPerWin, stageBudget);
     if (!midState) return null;
     const mid = midState.stats === node.stats ? opening : sample(midState.stats, sketch, HELPER_TRIALS);
     if (!meetsRate(mid, MIN_HELPER_WIN_RATE)) return null;
-    const endState = credit(midState, sketch, wins - middle - 1);
+    const endState = credit(midState, sketch, fights - middle - 1, mid.creditsPerWin, creditsLeft(midState));
     if (!endState) return null;
     const end = endState.stats === midState.stats ? mid : sample(endState.stats, sketch, HELPER_TRIALS);
     if (!meetsRate(end, MIN_HELPER_WIN_RATE)) return null;
-    const after = credit(endState, sketch, 1);
+    const after = credit(endState, sketch, 1, end.creditsPerWin, creditsLeft(endState));
     if (!after) return null;
-    const from = toNumber(node.state.sketchVictories[sketch.id]);
+    const to = toNumber(after.state.sketchVictories[sketch.id]);
     return {
       ...economy(after),
-      stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to: from + wins, wins,
+      fights,
+      stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
         winRate: Math.min(opening.winRate, mid.winRate, end.winRate),
         openingWinRate: opening.winRate, midWinRate: mid.winRate, endWinRate: end.winRate },
     };
@@ -200,18 +220,20 @@ export function planLongFarm({
       for (const sketch of helpers) {
         if (budgetHit) break;
         if (sketchAvailabilityReason(sketch, node.state, retired)) continue;
-        const available = MAX_PROJECTED_WINS - totalWins;
+        const available = MAX_PROJECTED_CREDITS - totalWins;
         if (available === 0) {
           budgetHit = true;
           break;
         }
         const opening = sample(node.stats, sketch, HELPER_TRIALS);
         if (!meetsRate(opening, MIN_HELPER_WIN_RATE)) continue;
-        const stageLimit = Math.min(remainingSketchVictories(node.state, sketch.id), MAX_STAGE_WINS, available);
+        const stageBudget = Math.min(available, Math.max(MAX_STAGE_CREDITS, opening.creditsPerWin));
+        const stageLimit = Math.min(Math.ceil(remainingSketchVictories(node.state, sketch.id) / opening.creditsPerWin),
+          Math.max(1, Math.floor(stageBudget / opening.creditsPerWin)));
         let projected;
-        for (let wins = stageLimit; wins >= 1 && !budgetHit; wins = Math.floor(wins / 2)) {
+        for (let fights = stageLimit; fights >= 1 && !budgetHit; fights = Math.floor(fights / 2)) {
           try {
-            projected = farmStage(node, sketch, wins, opening);
+            projected = farmStage(node, sketch, fights, opening, stageBudget);
           } catch (error) {
             if (!(error instanceof RewardProjectionError)) throw error;
             rewardRangeHit = true;
@@ -219,6 +241,7 @@ export function planLongFarm({
           if (projected) break;
         }
         if (!projected) continue;
+        farmedFights.set(sketch.id, (farmedFights.get(sketch.id) ?? 0) + projected.fights);
         node = projected;
         totalWins += projected.stage.wins;
         result.stages.push(projected.stage);
@@ -308,12 +331,6 @@ function meetsRate(summary, winRate) {
 
 function meetsGoal(summary, winRate) {
   return summary != null && summary.winRateLower95 >= winRate;
-}
-
-function sketchIds(value) {
-  if (!value || typeof value !== "object") return null;
-  const ids = value instanceof Set ? [...value] : Object.values(value);
-  return ids.every((id) => typeof id === "string" && id.length > 0) ? [...new Set(ids)] : null;
 }
 
 function isRecord(value) {

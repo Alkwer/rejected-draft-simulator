@@ -1288,6 +1288,7 @@ function printCalibrationReport({ statSource, calibration }) {
   console.log(`Combat logging: ${calibration.logs.combatLoggingEnabled === false ? "disabled" : calibration.logs.combatLoggingEnabled === true ? "enabled" : "unknown"}`);
   console.log(`Combat logs: ${calibration.logs.used}/${calibration.logs.total} used (save ${calibration.logs.fromSave}, external ${calibration.logs.external})`);
   console.log(`Logs eligible for tuning: ${calibration.logs.tuningEligible}`);
+  if (calibration.logs.duplicates) console.log(`Duplicate encounter records: ${calibration.logs.duplicates}`);
   if (calibration.logs.targetFilter) console.log(`Target filter: ${calibration.logs.targetFilter}`);
   console.log("");
 

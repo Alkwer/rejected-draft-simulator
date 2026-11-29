@@ -1,7 +1,7 @@
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecisionReason } from "./decision-reasons.js";
-import { boardQDigits, boardQReason, describeFramedQ, formatPendingQ } from "./framed-q-summary.js";
+import { boardQDigits, boardQReason, boardWins, describeFramedQ, formatPendingQ } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
 import { initLongFarm } from "./long-farm.js";
 
@@ -49,6 +49,7 @@ const els = {
   stripDecision: document.querySelector("#stripDecision"),
   stripBundle: document.querySelector("#stripBundle"),
   currentSpecsGrid: document.querySelector("#currentSpecsGrid"),
+  specsSource: document.querySelector("#specsSource"),
   importBundleButton: document.querySelector("#importBundleButton"),
   analyzeButton: document.querySelector("#analyzeButton"),
   runAnalyzeButton: document.querySelector("#runAnalyzeButton"),
@@ -157,6 +158,7 @@ const state = {
   selectedSketchId: null,
   autoAnalyzeTimer: null,
   pendingAnalysis: false,
+  secondaryController: null,
   analysisGeneration: 0,
   lastAnalysis: null,
   isBusy: false,
@@ -356,6 +358,7 @@ function resetSaveAnalysis() {
 function analyzeIfReady() {
   if (state.isBusy) {
     state.pendingAnalysis = true;
+    if (analysisTargetId()) state.secondaryController?.abort();
     return;
   }
   if (!(els.saveInput.value.trim() || state.slotName) || !analysisTargetId()) return;
@@ -370,7 +373,9 @@ function openTargetForecast() {
 function scheduleAnalyze() {
   longFarm.setAnalysis(null);
   if (state.isBusy) {
+    if (!analysisTargetId()) return;
     state.pendingAnalysis = true;
+    state.secondaryController?.abort();
     return;
   }
   if (!(els.saveInput.value.trim() || state.slotName) || !analysisTargetId()) return;
@@ -494,6 +499,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
   longFarm.setAnalysis(null);
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
+  const controller = new AbortController();
   let showImportedBoard = loadSlot || importing || Boolean(planningTarget);
   function finishImportView() {
     if (!showImportedBoard) return;
@@ -509,6 +515,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
   showMessage("Reading the save and checking the current board…", "ok");
   try {
     const exportText = els.saveInput.value;
+    let expectedInput = exportText;
     const fromSlot = Boolean(loadSlot || state.slotName || (replay?.saveSource === "steam" && !exportText.trim()));
     if (replay && !fromSlot && !exportText.trim()) throw new Error("Load the original save to repeat this analysis.");
     const edition = fromSlot || isSteamSave(parseSaveEnvelope(exportText)) ? "steam" : "web";
@@ -556,18 +563,43 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       expectedSaveHash: replay?.saveHash, expectedCatalogHash: replay?.catalogHash,
       expectedModelVersion: replay?.modelVersion,
     };
+    let sourceAccepted = false;
+    function acceptSource(data) {
+      if (sourceAccepted) return;
+      sourceAccepted = true;
+      if (loadSlot || data.slotChanged || data.runChanged) {
+        state.assumed.clear();
+        state.routeIds = [];
+        state.hiddenSketchIds.clear();
+        state.selectedSketchId = null;
+        expectedInput = els.saveInput.value = "";
+        els.saveFile.value = "";
+        els.saveFileLabel.textContent = "Choose save file";
+        if (data.slotChanged || data.runChanged) Object.assign(settings, { assumedVictories: {}, routeIds: [], hiddenSketchIds: [] });
+      }
+      if (data.slotName) {
+        state.slotName = data.slotName;
+        state.runKey = data.runKey;
+        els.saveInput.placeholder = `Using Steam ${data.slotName}. Paste an export to switch saves.`;
+      }
+      if (replay) restoreAnalysisSettings(settings);
+    }
     const response = await fetch("/api/analyze", {
       method: "POST",
+      signal: controller.signal,
       headers: { "content-type": "application/json", accept: "application/x-ndjson" },
       body: JSON.stringify(payload),
     });
-    const data = await readAnalysisResponse(response, (primary) => {
+    const data = await readAnalysisResponse(response, (primary, source) => {
       if (generation !== state.analysisGeneration || state.pendingAnalysis || els.saveInput.value !== exportText) return;
+      acceptSource(source);
+      state.seed = settings.seed;
+      state.secondaryController = controller;
+      els.targetSelect.disabled = false;
       document.body.classList.add("primary-result-only", "has-analysis");
-      if (loadSlot) state.selectedSketchId = null;
       renderBundle(primary.bundle);
-      els.saveSourceLabel.textContent = fromSlot ? "Reading Steam slot" : (els.saveFile.files[0]?.name || "Pasted export");
-      renderCurrentSpecs(primary.finalStats);
+      els.saveSourceLabel.textContent = fromSlot ? `Steam · ${source.slotName}` : (els.saveFile.files[0]?.name || "Pasted export");
+      renderCurrentSpecs(primary);
       renderResourceStrip(primary);
       renderResult(primary);
       renderBoard(primary.activeSketches, primary.recommendation);
@@ -575,27 +607,12 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       finishImportView();
       showMessage(["Calculating strategy and comparisons.", ...primary.warnings.map((item) => item.message)].join(" "), "ok");
     });
-    if (generation !== state.analysisGeneration || els.saveInput.value !== exportText) return;
-    if (loadSlot || data.slotChanged || data.runChanged) {
-      state.assumed.clear();
-      state.routeIds = [];
-      state.hiddenSketchIds.clear();
-      if (!loadSlot || !document.body.classList.contains("primary-result-only")) state.selectedSketchId = null;
-      els.saveInput.value = "";
-      els.saveFile.value = "";
-      els.saveFileLabel.textContent = "Choose save file";
-      if (data.slotChanged || data.runChanged) Object.assign(settings, { assumedVictories: {}, routeIds: [], hiddenSketchIds: [] });
-    }
-    if (data.slotName) {
-      state.slotName = data.slotName;
-      state.runKey = data.runKey;
-      els.saveInput.placeholder = `Using Steam ${data.slotName}. Paste an export to switch saves.`;
-    }
+    if (controller.signal.aborted || generation !== state.analysisGeneration || els.saveInput.value !== expectedInput) return;
+    acceptSource(data);
     if (data.analysis.bundle.platform && state.platform !== data.analysis.bundle.platform) {
       await loadTargets(data.analysis.bundle.platform);
     }
-    if (generation !== state.analysisGeneration || state.pendingAnalysis) return;
-    if (replay) restoreAnalysisSettings(settings);
+    if (controller.signal.aborted || generation !== state.analysisGeneration || state.pendingAnalysis) return;
     state.seed = settings.seed;
     els.saveSourceLabel.textContent = data.slotName ? `Steam · ${data.slotName}` : (els.saveFile.files[0]?.name || "Pasted export");
     document.body.classList.remove("primary-result-only");
@@ -614,7 +631,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     renderHistory(replay);
     return true;
   } catch (error) {
-    if (generation === state.analysisGeneration && !state.pendingAnalysis) {
+    if (!controller.signal.aborted && generation === state.analysisGeneration && !state.pendingAnalysis) {
       if (document.body.classList.contains("primary-result-only")) {
         els.forecastConfidenceLabel.textContent = "Model confidence unavailable";
         els.forecastConfidenceReason.textContent = "Run the simulation again to complete the model checks.";
@@ -622,6 +639,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       showMessage(error.message);
     }
   } finally {
+    state.secondaryController = null;
     setBusy(false);
   }
 }
@@ -630,7 +648,7 @@ function renderAnalysis(analysis) {
   longFarm.setAnalysis(analysis);
   renderBundle(analysis.bundle);
   renderResourceStrip(analysis);
-  renderCurrentSpecs(analysis.finalStats);
+  renderCurrentSpecs(analysis);
   renderActiveSketches(analysis.activeSketches);
   renderResult(analysis);
   renderDiagnostics(analysis.diagnostics);
@@ -675,12 +693,21 @@ function renderResourceStrip(analysis) {
   els.stripDecision.textContent = compactDecision(analysis.recommendation?.action ?? "--");
 }
 
-function renderCurrentSpecs(stats = {}) {
+function renderCurrentSpecs(analysis) {
   if (!els.currentSpecsGrid) return;
+  const count = analysis?.assumedVictoryIds?.length ?? 0;
+  const source = analysis?.statSource === "runStats" ? "currentRunStats" : analysis?.statSource;
+  els.specsSource.textContent = source ? `${source} · saved` + (count ? ` → after ${count} assumed ${count === 1 ? "victory" : "victories"}` : "") : "";
   for (const cell of els.currentSpecsGrid.querySelectorAll("[data-stat-key]")) {
     const key = cell.dataset.statKey;
-    const value = stats?.[key];
-    cell.querySelector("strong").textContent = value == null ? "--" : formatNumber(value);
+    const saved = analysis?.baseStats[key];
+    const projected = analysis?.finalStats[key];
+    const label = saved == null ? "--" : formatNumber(saved);
+    const changed = count && saved !== projected && projected != null;
+    const after = formatNumber(projected);
+    cell.querySelector("strong").textContent = changed
+      ? label === after ? `${saved} → ${projected}` : `${label} → ${after}`
+      : label;
   }
 }
 
@@ -1069,13 +1096,13 @@ function renderBoardQComparison(plan) {
       <thead><tr><th scope="col">Route</th><th scope="col">Pending Q</th></tr></thead>
       <tbody>${routes.map(row => {
         const info = [];
-        if (row.wins > 0) info.push(row.wins === 1 ? "1 win" : `${row.wins} wins`);
+        if (row.wins > 0) info.push(boardWins(row));
         if (row.status && row.status !== "ok") info.push(boardQReason(row.reason ?? row.status));
         return `<tr><th scope="row">${escapeHtml(row.name)}${info.length ? `<small>${escapeHtml(info.join(" · "))}</small>` : ""}</th>
           <td title="${escapeHtml(row.pendingQ ?? "")}">${escapeHtml(formatPendingQ(row.pendingQ, digits))}</td></tr>`;
       }).join("")}</tbody>
     </table>
-    <p>Synthesis runs throughout each route and claims affordable milestones. Each farm repeats one opponent with current upgrades. Fight times include estimated retries and recovery.</p>`;
+    <p>Synthesis runs throughout each route and claims affordable milestones. Each farm repeats one opponent with current upgrades. When fight outcomes vary, pending Q is the average across sampled routes, including losses and recovery.</p>`;
   els.nextActionBody.append(details);
 }
 

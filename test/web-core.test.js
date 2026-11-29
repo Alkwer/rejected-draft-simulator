@@ -242,6 +242,11 @@ test("Best next click keeps the current odds while the target result credits ass
   assert.equal(current.result.winRate, 0);
   assert.equal(projected.result.winRate, 1);
   assert.deepEqual(primary.assumedVictoryIds, ["farm_a"]);
+  for (const phase of [primary, projected]) {
+    assert.equal(phase.statSource, "playerStats");
+    assert.deepEqual(phase.baseStats, state.playerStats);
+    assert.ok(phase.finalStats.attack > phase.baseStats.attack);
+  }
   assert.deepEqual(projected.activeSketches, current.activeSketches);
   assert.deepEqual(projected.nextAction, current.nextAction);
   assert.equal(projected.recommendation.targetId, "farm_a");

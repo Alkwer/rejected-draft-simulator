@@ -13,6 +13,34 @@ import {
 } from "../src/calibration.js";
 
 const legacyCombatAssumptions = { combatSpeedMultiplier: 1, flowStateActive: false };
+
+test("calibration counts one encounter across save and export without merging anonymous fights", () => {
+  const log = { encounterId: "fight-1", targetId: "dummy", patchVersion: "v0.874", outcome: "win", seconds: 1,
+    playerStats: { maxHp: 10, attack: 100, attackSpeed: 1000 }, targetStats: { maxHp: 1, attack: 0, attackSpeed: 1000 },
+    combatAssumptions: legacyCombatAssumptions };
+  const options = { save: { state: { combatLog: [{ ...log, combatAssumptions: undefined }] } },
+    dataMetadata: { gameVersion: "v0.874", platform: "web" }, trials: 2, maxSeconds: 3 };
+  const report = createCalibrationReport({ ...options, externalLogs: parseCombatLogText(JSON.stringify(Array(4).fill(log))) });
+  assert.equal(report.logs.total, 5);
+  assert.equal(report.logs.duplicates, 4);
+  assert.equal(report.logs.tuningEligible, 1);
+  assert.equal(report.tuning.durationMultiplier.sampleCount, 1);
+  assert.equal(report.tuning.durationMultiplier.confidence, "low");
+  const anonymous = { ...log, encounterId: undefined };
+  const different = createCalibrationReport({ ...options, externalLogs: [anonymous, anonymous, { ...log, encounterId: "fight-2" }] });
+  assert.equal(different.logs.duplicates, 0);
+  assert.equal(different.logs.tuningEligible, 3);
+  const conflict = createCalibrationReport({ ...options, externalLogs: [log, { ...log, outcome: "loss" }] });
+  assert.equal(conflict.logs.tuningEligible, 0);
+  assert.equal(conflict.comparisons[0].tuningExclusion, "calibration_encounter_conflict");
+  const mismatched = createCalibrationReport({ ...options, targetId: "dummy", externalLogs: [log, { ...log, targetId: "other" }] });
+  assert.equal(mismatched.comparisons[0].tuningExclusion, "calibration_encounter_conflict");
+  const richer = { ...log, damageBreakdown: { enemy: { status: 2 } } };
+  const details = createCalibrationReport({ ...options, externalLogs: [log, richer] });
+  assert.equal(details.comparisons[0].actual.damageBreakdown.enemy.status, 2);
+  const damageConflict = createCalibrationReport({ ...options, externalLogs: [richer, { ...log, damageBreakdown: { enemy: { status: 5 } } }] });
+  assert.equal(damageConflict.logs.tuningEligible, 0);
+});
 const steamCombatAssumptions = {
   ...legacyCombatAssumptions,
   steam: {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compareBoardQ } from "../src/framed-q-plan.js";
+import { describeBoardQ } from "../web/framed-q-summary.js";
 import { comparePendingQuintessence, estimateSteamQuintessence } from "../src/steam-quintessence.js";
 
 const playerStats = { maxHp: 100, attack: 100, attackSpeed: 500, minDamage: 100, maxDamage: 100 };
@@ -17,6 +18,55 @@ function compare(board, overrides = {}, options = {}) {
   const state = { ...steam, availableSketches: Object.keys(sketches), ...overrides };
   return compareBoardQ({ state, sketches, farmSeconds: 10, trials: 4, maxSeconds: 8, seed: "test", ...options });
 }
+
+const overkillStats = { maxHp: 100, attack: 10, attackSpeed: 5000, minDamage: 100, maxDamage: 100,
+  accuracy: 100, critDmg: 300, critChance: 50 };
+const overkillSave = { concepts: {}, conceptMilestones: {}, playerStats: overkillStats,
+  fundamentals: { maxVictories: 3, overkillMultiplier: 1 } };
+const overkillOptions = { farmSeconds: 9, trials: 24, maxSeconds: 10, seed: "foo" };
+
+function overkillTarget(amount) {
+  const target = sketch("test", "rough", 10, [{ name: "Graphite", amount }]);
+  target.stats.attackSpeed = 30000;
+  return target;
+}
+
+test("deadline Q ranks a mix of small and Overkill payouts across a synthesis milestone", () => {
+  const target = overkillTarget(900);
+  const plan = compare([target], overkillSave, overkillOptions);
+  const [row] = plan.rows;
+  // Eleven trials unlock synthesis at five seconds with three credits. The
+  // other thirteen award one credit, below the 1618 Graphite milestone.
+  assert.equal(row.sampledPaths, 24);
+  assert.equal(row.wins, 1);
+  assert.equal(row.fightSeconds, 5);
+  assert.ok(Math.abs(row.credits - 46 / 24) < 1e-12);
+  assert.ok(Math.abs(row.resources.Graphite - (11 * 1650 + 13 * 900) / 24) < 1e-12);
+  assert.ok(Math.abs(Number(row.pendingQ) - 11 * 4 / 24) < 1e-12);
+  assert.match(describeBoardQ(plan).detail, /1\.833 pending Q on average/);
+  assert.equal(plan.bestId, "test");
+  assert.deepEqual(compare([target], overkillSave, overkillOptions), plan);
+});
+
+test("repeated wins synthesize their own partial payouts at the corresponding fight time", () => {
+  const plan = compare([overkillTarget(1100)], overkillSave, { ...overkillOptions, farmSeconds: 12 });
+  const [row] = plan.rows;
+  // Triple credits max the target at five seconds. On every other path the
+  // second win unlocks the milestone at ten seconds, even with one credit.
+  assert.ok(Math.abs(row.wins - (11 + 13 * 2) / 24) < 1e-12);
+  assert.ok(Math.abs(row.fightSeconds - (11 * 5 + 13 * 10) / 24) < 1e-12);
+  assert.ok(Math.abs(Number(row.pendingQ) - (11 * 7 + 13 * 2) / 24) < 1e-12);
+});
+
+test("averaging pending Q after different Pinnacle outcomes preserves large exponents", () => {
+  const state = { ...overkillSave, redrawCount: 1, totalQuintessenceGained: "1e410",
+    concepts: { Graphite: "1e400" }, conceptMilestones: { Graphite: 1 },
+    fundamentals: { ...overkillSave.fundamentals, quintessencePinnacle: 1 } };
+  const result = compare([overkillTarget(0)], state, overkillOptions);
+  assert.equal(result.baseline, "9e400");
+  assert.equal(result.bestId, "test");
+  assert.equal(comparePendingQuintessence(result.rows[0].pendingQ, "9.018883333333333e400", 1e-13), 0);
+});
 
 test("the best deadline strategy can reach the next softcap later than another strategy", () => {
   const early = sketch("early", "rough", 1, [{ name: "Graphite", amount: 3.2e9 }]);
@@ -113,6 +163,26 @@ test("failed attempts and recovery delay a payout at the same deadline", () => {
   assert.deepEqual(fast.rows[0].resources, slow.rows[0].resources);
   assert.ok(slow.rows[0].fightSeconds > fast.rows[0].fightSeconds);
   assert.ok(comparePendingQuintessence(fast.rows[0].pendingQ, slow.rows[0].pendingQ) > 0);
+});
+
+test("when recovery exceeds the deadline, early wins keep their payout and retries earn zero", () => {
+  const target = overkillTarget(3.2e9);
+  target.stats.dodge = 60;
+  target.stats.maxHp = 1;
+  const state = { ...overkillSave, playerStats: { ...overkillStats, attackSpeed: 500, accuracy: 0 },
+    fundamentals: { maxVictories: 1, fleePenalty: 10 } };
+  const options = { ...overkillOptions, farmSeconds: 2, maxSeconds: 0.51 };
+  const slow = compare([target], state, options);
+  const fast = compare([target], { ...state, fundamentals: { ...state.fundamentals, fleePenalty: 0 } }, options);
+  const [row] = slow.rows;
+  const win = estimateSteamQuintessence({ ...steam, ...state }, { horizonSeconds: 2,
+    phases: [{ seconds: 0.5, victoryRarity: "rough", victories: 1, maxedSketches: 1, currencyGains: { Graphite: 3.2e9 } }] });
+  assert.equal(row.wins, 8 / 24);
+  assert.equal(row.softcapProbability, 8 / 24);
+  assert.ok(Math.abs(row.secondsToSoftcap - win.secondsToSoftcap) < 1e-12);
+  assert.ok(Math.abs(Number(row.pendingQ) - Number(win.projectedPendingQuintessence) / 3) < 1e-9);
+  assert.ok(fast.rows[0].wins > row.wins);
+  assert.equal(slow.bestId, "test");
 });
 
 test("a zero-win sample and missing catalog entries leave a partial comparison with the best known estimate", () => {

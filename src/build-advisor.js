@@ -1,116 +1,9 @@
+import { targetProfile } from "./target-profile.js";
 import { toNumber } from "./save.js";
 import { sketchForEncounter } from "./combat/steam-encounter.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
-
-const TARGET_PROFILES = {
-  duct_taped_banana: {
-    id: "duct_taped_banana",
-    label: "Duct-Taped Banana",
-    strategy: "Bleed pressure, Leap uptime, sustain, accuracy and banana-status cleanup.",
-    statWeights: {
-      bleedChance: 10,
-      leapChance: 8,
-      accuracy: 7,
-      maxHp: 5,
-      regen: 4,
-      lifesteal: 4,
-      remedy: 3,
-      armor: 2,
-    },
-    minimums: {
-      bleedChance: 10,
-      leapChance: 5,
-      accuracy: 50,
-      maxHpRatio: 6,
-    },
-    tags: ["bleed", "leap", "sustain", "accuracy", "anti_banana"],
-  },
-  rose_window: {
-    id: "rose_window",
-    label: "Rose Window",
-    strategy: "Freeze control, armor/regen breaking, Remedy or Opacity handling and sustain.",
-    statWeights: {
-      freezeChance: 10,
-      armorPen: 9,
-      attack: 6,
-      execute: 5,
-      remedy: 4,
-      maxHp: 4,
-      regen: 4,
-      lifesteal: 3,
-      accuracy: 2,
-    },
-    minimums: {
-      freezeChance: 10,
-      armorPenRatio: 0.6,
-      maxHpRatio: 5,
-    },
-    tags: ["freeze", "armor_pen", "regen_break", "remedy_opacity", "sustain"],
-  },
-  mobius_strip: {
-    id: "mobius_strip",
-    label: "Mobius Strip",
-    strategy: "Burn scaling, anti-burn sustain, Remedy and enough Leap/defense to survive setup.",
-    statWeights: {
-      burnChance: 10,
-      burnDamage: 10,
-      remedy: 6,
-      maxHp: 5,
-      regen: 5,
-      lifesteal: 4,
-      leapChance: 4,
-      armor: 3,
-    },
-    minimums: {
-      burnChance: 10,
-      burnDamage: 100,
-      remedy: 10,
-      maxHpRatio: 8,
-    },
-    tags: ["burn", "anti_burn", "remedy", "leap", "sustain"],
-  },
-  transcendent_paragon: {
-    id: "transcendent_paragon",
-    label: "Transcendent Paragon",
-    strategy: "Armor penetration, execute, raw damage and sustain against armor/regen pressure.",
-    statWeights: {
-      armorPen: 10,
-      execute: 8,
-      attack: 6,
-      maxHp: 5,
-      regen: 4,
-      lifesteal: 4,
-      blockChance: 3,
-      dodge: 2,
-    },
-    minimums: {
-      armorPenRatio: 0.7,
-      execute: 5,
-      maxHpRatio: 6,
-    },
-    tags: ["armor_pen", "execute", "damage", "sustain", "regen_break"],
-  },
-};
-
-const DEFAULT_PROFILE = {
-  id: "default",
-  label: "Generic Target",
-  strategy: "Raw damage, survivability and target-specific status counters.",
-  statWeights: {
-    attack: 6,
-    armorPen: 5,
-    maxHp: 5,
-    regen: 3,
-    lifesteal: 3,
-    accuracy: 2,
-  },
-  minimums: {
-    maxHpRatio: 5,
-  },
-  tags: ["damage", "sustain"],
-};
 
 const MEDITATION_EXCLUDED_STATS = new Set(["maxHp", "attack", "attackSpeed", "minDamage", "maxDamage"]);
 const GUARANTEE_RARITIES = new Set(["rough", "framed", "opus", "masterpiece"]);
@@ -131,7 +24,7 @@ export function analyzeBuildAdvice({
   limit = 8,
 } = {}) {
   const target = sketchForEncounter(sketches[targetId], assumptions) ?? { id: targetId, name: targetId, stats: {} };
-  const profile = getTargetProfile(targetId, target);
+  const profile = targetProfile(target, targetId);
   const savedStats = assumptions.steam ? state.playerStats : state.runStats ?? state.battleStats ?? state.playerStats;
   const stats = numericObject(baseStats ?? savedStats);
   const activeIds = state.availableSketches == null ? Object.keys(sketches) : normalizeList(state.availableSketches);
@@ -175,16 +68,6 @@ function createTargetPlan({ target, profile, stats }) {
         current: roundNumber(toNumber(stats[stat])),
       })),
   };
-}
-
-function getTargetProfile(targetId, target) {
-  if (TARGET_PROFILES[targetId]) return TARGET_PROFILES[targetId];
-  const haystack = `${targetId ?? ""} ${target?.name ?? ""}`.toLowerCase();
-  if (haystack.includes("duct") || haystack.includes("banana")) return TARGET_PROFILES.duct_taped_banana;
-  if (haystack.includes("rose")) return TARGET_PROFILES.rose_window;
-  if (haystack.includes("mobius")) return TARGET_PROFILES.mobius_strip;
-  if (haystack.includes("transcendent") || haystack.includes("paragon")) return TARGET_PROFILES.transcendent_paragon;
-  return DEFAULT_PROFILE;
 }
 
 function detectBuildProblems({ stats, target, profile }) {

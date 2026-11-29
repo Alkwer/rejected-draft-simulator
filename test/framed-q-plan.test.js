@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compareFramedQ } from "../src/framed-q-plan.js";
+import { describeFramedQ } from "../web/framed-q-summary.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { createStrategyPlan } from "../src/strategy-planner.js";
 
@@ -29,6 +30,31 @@ test("a single Overkill payout unlocks synthesis after the fight and reaches the
   assert.ok(Math.abs(plan.resources.Graphite - 2e7 * (1 + 1 / 2 + 1 / 3)) < 1e-6);
   assert.ok(Math.abs(plan.framed.secondsToSoftcap - (plan.preparationSeconds + 1)) < 1e-8);
   assert.equal(plan.complete, true);
+});
+
+test("Framed farming averages each path's Q and reports its chance of reaching the softcap", () => {
+  const target = { ...sketch, id: "test", stats: { maxHp: 10, attack: 0, attackSpeed: 30000 },
+    currencyRewards: [{ name: "Graphite", amount: 1e7 }] };
+  const state = { ...save, availableSketches: [target.id], glossaryUnlocks: [],
+    playerStats: { ...player, attack: 10, attackSpeed: 5000, accuracy: 100, critDmg: 300, critChance: 50 } };
+  const options = { sketches: { [target.id]: target }, rows: [{ ...target, winRate: 1 }],
+    farmSeconds: 9, trials: 24, seed: "foo", maxSeconds: 10 };
+  const plan = compare(state, options);
+  const { framed, direct } = plan;
+  assert.equal(plan.sampledPaths, 24);
+  assert.equal(plan.complete, false);
+  assert.equal(plan.route[0].victories, 2);
+  assert.equal(plan.route[0].fights, 1);
+  assert.equal(direct.secondsToSoftcap, null);
+  assert.equal(framed.softcapProbability, 0.5);
+  const summary = describeFramedQ(plan);
+  assert.match(summary.verdict, /better chance/);
+  assert.match(summary.rows[1].detail, /50% of paths · average 6 s when reached/);
+  assert.ok(Math.abs(framed.secondsToSoftcap - 6) < 1e-12);
+  // Twelve paths gain 4 Q, and twelve gain 2250 Q after two softcaps.
+  assert.ok(Math.abs(Number(framed.projectedPendingQuintessence) - 1127) < 1e-9);
+  assert.equal(plan.decision, "farm_framed");
+  assert.deepEqual(compare(state, options), plan);
 });
 
 test("a payout outside the window appears only in the instant-clear scenario", () => {

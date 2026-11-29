@@ -1,4 +1,4 @@
-import { toNumber } from "../save.js";
+import { sketchIds, toNumber } from "../save.js";
 import {
   STEAM_ENEMY_BASE_STATS,
   STEAM_ENEMY_STAT_GROUPS,
@@ -37,9 +37,7 @@ export function steamEncounterContext(state) {
   const seppuku = state.seppukuConfig;
   return {
     universeId: multiverse.currentUniverseId ?? "mv-original",
-    erasedSketchIds: state.erasedSketchIds instanceof Set || Array.isArray(state.erasedSketchIds)
-      ? [...state.erasedSketchIds]
-      : [],
+    erasedSketchIds: sketchIds(state.erasedSketchIds) ?? [],
     eraserDivisor: 2 * (1 - 4 * Math.expm1(-eraserEffect / 4)),
     buffStackCapBonuses: {
       Haste: toNumber(multiverse.resolvedEffects?.hasteStackCapBonus),

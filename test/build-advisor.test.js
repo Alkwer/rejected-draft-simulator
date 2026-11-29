@@ -2,6 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { analyzeBuildAdvice } from "../src/build-advisor.js";
+import { explainTarget } from "../src/report.js";
+
+test("advice and reports reserve the Transcendent profile for its exact catalog ID", () => {
+  for (const id of ["nascent_paragon", "the_false_paragon", "training_dummy_3", "transcendent_paragon"]) {
+    const target = { id, name: "Transcendent Paragon", stats: { maxHp: 100, armor: 0 } };
+    const advice = analyzeBuildAdvice({ targetId: id, sketches: { [id]: target } });
+    const { thresholds } = explainTarget({ target });
+    const transcendent = id === "transcendent_paragon";
+    const legacySketch = { name: target.name, stats: target.stats };
+    const keyed = analyzeBuildAdvice({ targetId: id, sketches: { [id]: legacySketch } });
+    assert.equal(keyed.targetPlan.priorityStats.some((row) => row.stat === "execute"), transcendent);
+    assert.equal(advice.targetPlan.priorityStats.some((row) => row.stat === "execute"), transcendent);
+    assert.equal(advice.targetPlan.priorityStats.some((row) => row.stat === "armorPen"), transcendent);
+    assert.equal(thresholds.some((row) => row.stat === "execute"), transcendent);
+  }
+});
 
 test("build advice keeps late-game HP in the exported priorities", () => {
   const { targetPlan } = analyzeBuildAdvice({ targetId: "duct_taped_banana", baseStats: { maxHp: 1e305 } });

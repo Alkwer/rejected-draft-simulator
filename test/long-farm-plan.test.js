@@ -121,6 +121,71 @@ test("stops a stage before a saved-board cull can remove the target", () => {
   assert.equal(planLongFarm({ ...options, state: { ...options.state, gameMode: "standard" } }).status, "found");
 });
 
+test("projects a whole Victory Lap payout before checking whether the target remains", () => {
+  const options = settings({ target: sketch("target", 17), helper: sketch("helper", 1, {
+    rewards: [{ statName: "attack", amount: 8 }],
+  }) }, { gameMode: "madman", sketchRunVictories: {}, victoryLapActive: true });
+
+  const culled = planLongFarm(options);
+  assert.equal(culled.status, "limited");
+  assert.equal(culled.totalWins, 0);
+  assert.deepEqual(culled.stages, []);
+
+  const safe = planLongFarm({
+    ...options, state: { ...options.state, fundamentals: { maxVictories: 3, rewardDecay: 0 } },
+  });
+  assert.equal(safe.status, "found");
+  assert.equal(safe.totalWins, 2);
+  assert.deepEqual(safe.stages.map(({ from, to, wins }) => ({ from, to, wins })), [{ from: 0, to: 2, wins: 2 }]);
+  assert.equal(safe.forecast.winRate, 1);
+});
+
+test("applies the sampled Overkill credits up to the helper's cap", () => {
+  const options = settings({ target: sketch("target", 40), helper: sketch("helper", 1, {
+    rewards: [{ statName: "attack", amount: 8 }],
+  }) }, { fundamentals: { maxVictories: 4, rewardDecay: 0, overkillMultiplier: 1 } });
+  const plan = planLongFarm(options);
+  assert.equal(plan.status, "found");
+  assert.equal(plan.totalWins, 4);
+  assert.deepEqual(plan.stages.map(({ from, to, wins }) => ({ from, to, wins })), [{ from: 0, to: 4, wins: 4 }]);
+  assert.equal(plan.forecast.winRate, 1);
+});
+
+test("uses the first-clear currency perk once for all credits from a Victory Lap win", () => {
+  const options = settings({ target: sketch("target", 17), helper: sketch("helper", 1, {
+    currencyRewards: [{ name: "Graphite", amount: 10 }],
+  }) }, {
+    victoryLapActive: true, currencies: { Graphite: 0 }, shopLevels: { attack: 0 },
+    multiverse: { firstClearPerkIds: ["first-ten-wins-currency"] }, currentUniverseBoostedCurrencyWins: 9,
+    [STEAM_SHOP_CATALOG]: { attack: { id: "attack", statName: "attack", currency: "Graphite", baseCost: 150,
+      costMultiplier: 2, perLevel: 1, maxLevel: 1 } },
+  });
+  const plan = planLongFarm(options);
+  assert.equal(plan.status, "found");
+  assert.equal(plan.totalWins, 2);
+  assert.deepEqual(plan.purchases, [{ id: "attack", from: 0, to: 1 }]);
+});
+
+test("does not depend on a low Overkill payout when a higher payout could cull the target", () => {
+  const options = settings({ target: sketch("target", 17), helper: sketch("helper", 1, {
+    rewards: [{ statName: "attack", amount: 8 }],
+  }) }, {
+    gameMode: "madman", sketchRunVictories: {},
+    playerStats: { ...playerStats, minDamage: 100, maxDamage: 125 },
+    fundamentals: { maxVictories: 2, rewardDecay: 0, overkillMultiplier: 0.1 },
+  });
+  const plan = planLongFarm(options);
+  assert.equal(plan.status, "limited");
+  assert.equal(plan.totalWins, 0);
+  assert.deepEqual(plan.stages, []);
+
+  const targetAlreadyWon = planLongFarm({
+    ...options, state: { ...options.state, sketchVictories: { target: 1 }, sketchRunVictories: { target: 1 } },
+  });
+  assert.equal(targetAlreadyWon.status, "found");
+  assert.equal(targetAlreadyWon.forecast.winRate, 1);
+});
+
 test("models the saved eraser for fresh challenges and excludes stale Flow State and battle speedup", () => {
   const options = settings({ target: sketch("target", 20) });
   const state = { ...options.state, activeBattleSpeedupRemainingSeconds: 30,
