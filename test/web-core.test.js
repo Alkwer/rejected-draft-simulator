@@ -72,6 +72,25 @@ test("next move names the missing planning target and recognizes a saved rematch
   assert.deepEqual(primary.nextAction, rematch.nextAction);
 });
 
+test("board farming ranks the saved opponents independently of the target forecast", () => {
+  const state = { availableSketches: ["farm_a"], playerStats: { maxHp: 1e6, attack: 1e6, attackSpeed: 100 } };
+  const options = { save: { state }, sketches, trials: 20, maxSeconds: 5, nextMoveGoal: "board" };
+  let primary;
+  const result = createWebAnalysis(options, value => { primary = value; });
+  assert.equal(primary.nextMoveGoal, "board");
+  assert.equal(result.recommendation.targetId, "farm_a");
+  assert.equal(result.recommendation.farm, undefined);
+  assert.deepEqual(primary.nextAction, result.nextAction);
+  const other = createWebAnalysis({ ...options, targetId: "mobius_strip" });
+  assert.deepEqual(other.recommendation, result.recommendation);
+  const target = createWebAnalysis({ ...options, nextMoveGoal: "target" });
+  assert.deepEqual(target.activeSketches, result.activeSketches);
+  assert.deepEqual(target.result, result.result);
+  assert.equal(target.nextAction.title, "Redraw for Duct-Taped Banana");
+  const empty = createWebAnalysis({ ...options, save: { state: { ...state, availableSketches: [] } } });
+  assert.equal(empty.nextAction.title, "Consider redraw");
+});
+
 test("streamed and complete forecasts distinguish a planning target from the saved board", () => {
   const targetId = "duct_taped_banana";
   for (const [roster, expected] of [

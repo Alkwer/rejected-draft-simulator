@@ -153,6 +153,7 @@ const state = {
   hiddenSketchIds: new Set(),
   targetOptions: [],
   chosenPlanningTarget: null,
+  manuallySelectedGoal: false,
   activeSketches: [],
   boardItems: [],
   selectedSketchId: null,
@@ -224,21 +225,22 @@ function bindEvents() {
     syncExportTargets();
   });
   els.targetSelect.addEventListener("change", () => {
-    state.chosenPlanningTarget = els.targetSelect.value;
+    choosePlanningTarget(els.targetSelect.value);
     analyzeIfReady();
   });
   els.targetFilterInput.addEventListener("input", () => {
     const previous = els.targetSelect.value;
     renderTargetOptions();
     if (els.targetSelect.value !== previous) {
-      state.chosenPlanningTarget = els.targetSelect.value;
+      if (hasSelectedTarget()) choosePlanningTarget(els.targetSelect.value);
       scheduleAnalyze();
     }
   });
   els.trialsSelect.addEventListener("change", scheduleAnalyze);
   els.nextMoveGoal.addEventListener("change", () => {
+    state.manuallySelectedGoal = true;
     els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q";
-    if (els.redrawWindow.hidden && !hasSelectedTarget()) selectTarget(state.lastAnalysis?.target.id);
+    if (els.nextMoveGoal.value === "target" && !hasSelectedTarget()) selectTarget(state.lastAnalysis?.target.id);
     analyzeIfReady();
   });
   els.redrawMinutes.addEventListener("input", scheduleAnalyze);
@@ -469,8 +471,8 @@ function hasSelectedTarget() {
 
 function analysisTargetId() {
   if (hasSelectedTarget()) return els.targetSelect.value;
-  // The separate fight forecast still needs an opponent when the Q goal is active.
-  if (els.nextMoveGoal.value === "pending_q") return state.lastAnalysis?.target.id ?? state.targetOptions[0]?.id;
+  // Board goals still include a separate fight forecast.
+  if (els.nextMoveGoal.value !== "target") return state.lastAnalysis?.target.id ?? state.targetOptions[0]?.id;
   return null;
 }
 
@@ -528,9 +530,10 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       selectTarget(planningTarget);
       els.nextMoveGoal.value = "target";
       els.redrawWindow.hidden = true;
-    } else if (loadSlot && state.chosenPlanningTarget !== els.targetSelect.value) {
+    } else if (loadSlot && !state.manuallySelectedGoal && state.chosenPlanningTarget !== els.targetSelect.value) {
       const watched = redrawWatch.soleWatchedTarget();
       if (watched) selectTarget(watched, { explicit: false });
+      els.nextMoveGoal.value = watched ? "target" : "board";
     }
     if ((loadSlot || importing) && !hasSelectedTarget()) {
       els.targetFilterInput.value = "";
@@ -1063,7 +1066,7 @@ function renderNextAction(analysis) {
   }
   els.nextActionBody.className = "next-action-body";
   const qPlan = analysis.recommendation?.qPlan;
-  document.querySelector("#nextActionLabel").textContent = qPlan ? "Next move" : `Next move for ${analysis.target.name}`;
+  document.querySelector("#nextActionLabel").textContent = analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move";
   els.nextActionBody.innerHTML = `
     <h2>${escapeHtml(action.title)}</h2>
     <span>${escapeHtml(action.detail)}</span>
@@ -1107,7 +1110,7 @@ function renderNextAction(analysis) {
   button.textContent = `Run ${nextTrials} trials`;
   button.disabled = state.isBusy;
   button.addEventListener("click", () => {
-    selectTarget(action.targetId);
+    selectTarget(action.targetId, { explicit: false });
     els.trialsSelect.value = String(nextTrials);
     analyzeIfReady();
   });
@@ -1616,9 +1619,14 @@ function addRouteId(id) {
   state.routeIds.push(id);
 }
 
+function choosePlanningTarget(id) {
+  state.chosenPlanningTarget = id;
+  if (els.nextMoveGoal.value === "board") els.nextMoveGoal.value = "target";
+}
+
 function selectTarget(id, { explicit = true } = {}) {
   if (!state.targetOptions.some((target) => target.id === id)) return;
-  if (explicit) state.chosenPlanningTarget = id;
+  if (explicit) choosePlanningTarget(id);
   els.targetFilterInput.value = "";
   renderTargetOptions();
   const option = [...els.targetSelect.options].find((item) => item.value === id);
@@ -1933,6 +1941,7 @@ function strategyOptionsPayload() {
 
 function restoreAnalysisSettings(settings) {
   selectTarget(settings.targetId);
+  state.manuallySelectedGoal = true;
   els.nextMoveGoal.value = settings.nextMoveGoal ?? "target";
   els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q";
   els.redrawMinutes.value = settings.redrawInSeconds === null ? "" : (settings.redrawInSeconds ?? 3600) / 60;

@@ -5,7 +5,7 @@ export function clamp(value, min, max) {
 export function rollPercent(rng, chance, label = "rollPercent") {
   const roll = rng(label);
   const success = roll * 100 < chance;
-  annotateRng(rng, label, {
+  if (typeof rng.annotateLast === "function") rng.annotateLast(label, {
     kind: "percent",
     chance: roundTraceNumber(chance),
     threshold: roundTraceNumber(Number(chance) / 100),
@@ -20,7 +20,7 @@ export function rollStacks(rng, chance, label = "rollStacks") {
   const fractionalChance = chance % 100;
   const fractionalSuccess = rollPercent(rng, fractionalChance, `${label}.fractional`);
   const stacks = guaranteed + (fractionalSuccess ? 1 : 0);
-  annotateRng(rng, `${label}.fractional`, {
+  if (typeof rng.annotateLast === "function") rng.annotateLast(`${label}.fractional`, {
     totalChance: roundTraceNumber(chance),
     guaranteedStacks: guaranteed,
     fractionalChance: roundTraceNumber(fractionalChance),
@@ -38,7 +38,7 @@ export function rollMultistrikeHitCount(rng, chance, label = "multiStrike") {
     const rangeLabel = `${label}.guaranteedRange`;
     const roll = rng(rangeLabel);
     extras = Math.floor(roll * (fullHundreds - minimumExtras + 1)) + minimumExtras;
-    annotateRng(rng, rangeLabel, {
+    if (typeof rng.annotateLast === "function") rng.annotateLast(rangeLabel, {
       kind: "integerRange",
       min: minimumExtras,
       max: fullHundreds,
@@ -52,18 +52,13 @@ export function rollMultistrikeHitCount(rng, chance, label = "multiStrike") {
 export function randomBetween(rng, min, max, label = "randomBetween") {
   const roll = rng(label);
   const result = min + (max - min) * roll;
-  annotateRng(rng, label, {
+  if (typeof rng.annotateLast === "function") rng.annotateLast(label, {
     kind: "range",
     min: roundTraceNumber(min),
     max: roundTraceNumber(max),
     result: roundTraceNumber(result),
   });
   return result;
-}
-
-function annotateRng(rng, label, metadata) {
-  if (typeof rng?.annotateLast !== "function") return;
-  rng.annotateLast(label, metadata);
 }
 
 function roundTraceNumber(value) {
