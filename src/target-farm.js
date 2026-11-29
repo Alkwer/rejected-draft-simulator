@@ -7,7 +7,7 @@ import { RewardProjectionError } from "./steam-stat-projection.js";
 import { createTargetFarmShop } from "./target-farm-shop.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 
-const CHECKPOINTS = [1, 5, 25];
+const CHECKPOINTS = [1, 2, 3, 4, 5, 25];
 const CREDIT_PATHS = 12;
 
 // Compare the same target fights for every build. A replay of the same fight is

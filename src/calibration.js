@@ -2,6 +2,7 @@ import { runMonteCarlo, simulateFight } from "./combat.js";
 import { createRng } from "./rng.js";
 import { toNumber } from "./save.js";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { STEAM_UNIVERSES } from "./combat/steam-universes.js";
@@ -331,8 +332,10 @@ export function createCalibrationReport({
   }
 
   const fallbackAssumptions = combatAssumptionsFromSave(save);
-  let tuningIndex = 0;
-  const comparisons = filteredLogs.map((log, index) => {
+  const encounters = new Map();
+  const matchingIds = new Set(filteredLogs.map(log => log.encounterId).filter(Boolean));
+  for (const log of allLogs) {
+    if (targetId && log.targetId !== targetId && !matchingIds.has(log.encounterId)) continue;
     const knownPatch = Object.hasOwn(GAME_DATA_VERSIONS, log.patchVersion) ? GAME_DATA_VERSIONS[log.patchVersion] : null;
     const platform = knownPatch?.platform ?? (log.patchVersion === gameDataVersion ? dataMetadata?.platform : null)
       ?? (knownPatch ? "web" : null);
@@ -348,6 +351,14 @@ export function createCalibrationReport({
       ?? (log.combatAssumptions === undefined ? "calibration_combat_assumptions_missing" : null)
       ?? (!historicalAssumptions ? "calibration_combat_assumptions_invalid" : null)
       ?? target.exclusion;
+    const key = log.encounterId ?? log;
+    const copies = encounters.get(key) ?? [];
+    copies.push({ log, historicalAssumptions, target, tuningExclusion });
+    encounters.set(key, copies);
+  }
+  let tuningIndex = 0;
+  const comparisons = [...encounters.values()].map((copies, index) => {
+    const { log, historicalAssumptions, target, tuningExclusion } = selectEncounterCopy(copies, targetId);
     // Diagnostic-only fights cannot change the RNG sequence used for tuning.
     const simulationIndex = tuningExclusion ? index : tuningIndex++;
     const comparison = compareLogToSimulation({
@@ -361,12 +372,14 @@ export function createCalibrationReport({
     });
     return {
       ...comparison,
+      ...(log.encounterId && { encounterId: log.encounterId }),
       patchVersion: log.patchVersion,
       tuningExclusion,
     };
   });
   const deviations = comparisons.flatMap((comparison) => comparison.deviations);
   const tuningWarnings = {
+    calibration_encounter_conflict: "copies of the same encounter contain conflicting evidence",
     calibration_catalog_patch_missing: "the sketch catalog has no game patch metadata",
     calibration_log_patch_missing: "the logs specify no game patch",
     calibration_log_patch_mismatch: `the logs specify a different game patch than the catalog (${gameDataVersion})`,
@@ -395,7 +408,8 @@ export function createCalibrationReport({
       total: allLogs.length,
       fromSave: saveLogs.length,
       external: normalizedExternalLogs.length,
-      used: filteredLogs.length,
+      used: comparisons.length,
+      duplicates: filteredLogs.length - comparisons.length,
       tuningEligible: comparisons.filter((comparison) => comparison.tuningExclusion === null).length,
       targetFilter: targetId,
       combatLoggingEnabled: save?.state?.combatLoggingEnabled ?? null,
@@ -407,6 +421,37 @@ export function createCalibrationReport({
     regression: runKnownRegressionScenarios({ sketches }),
     warnings,
   };
+}
+
+function selectEncounterCopy(copies, targetId) {
+  if (copies.length === 1) return copies[0];
+  const eligible = copies.filter((item) => !item.tuningExclusion);
+  const candidates = targetId ? copies.filter(({ log }) => log.targetId === targetId) : copies;
+  const score = ({ log, tuningExclusion }) => Number(!tuningExclusion) * 8
+    + Number(log.outcome !== "unknown") * 2 + Number(Number.isFinite(log.seconds)) * 2 + Number(Boolean(log.damageBreakdown));
+  const selected = candidates.reduce((best, entry) => score(entry) > score(best) ? entry : best);
+  const breakdown = { player: {}, enemy: {} };
+  let damageConflict = false;
+  for (const { log } of eligible) {
+    for (const side of Object.keys(breakdown)) {
+      for (const [key, value] of Object.entries(log.damageBreakdown?.[side] ?? {})) {
+        if (Object.hasOwn(breakdown[side], key) && breakdown[side][key] !== value) damageConflict = true;
+        breakdown[side][key] = value;
+      }
+    }
+  }
+  const conflicts = ["targetId", "patchVersion", "outcome", "seconds"].some((key) => {
+    const known = copies.map(({ log }) => log[key]).filter((value) =>
+      value != null && value !== "unknown" && !Number.isNaN(value));
+    return new Set(known).size > 1;
+  }) || eligible.some((entry) => !isDeepStrictEqual(entry.historicalAssumptions, selected.historicalAssumptions)
+    || !isDeepStrictEqual(entry.target.enemy, selected.target.enemy)
+    || !isDeepStrictEqual(entry.log.playerStats, selected.log.playerStats)
+    || !isDeepStrictEqual(entry.log.playerImmunities, selected.log.playerImmunities)
+    || !isDeepStrictEqual(entry.log.playerVulnerability, selected.log.playerVulnerability));
+  if (conflicts || damageConflict) return { ...selected, tuningExclusion: "calibration_encounter_conflict" };
+  return eligible.some(({ log }) => log.damageBreakdown)
+    ? { ...selected, log: { ...selected.log, damageBreakdown: breakdown } } : selected;
 }
 
 export function suggestCalibrationTuning(comparisons = []) {
@@ -830,6 +875,7 @@ function normalizeLogEntry(raw, sourceKey, index, collectionPatch) {
   return {
     sourceKey,
     index,
+    encounterId: firstString(raw.encounterId),
     targetId,
     targetName,
     outcome,

@@ -13,7 +13,7 @@ export async function readAnalysisResponse(response, onPrimary) {
     for (const line of lines.slice(0, -1)) {
       const record = JSON.parse(buffer + line);
       buffer = "";
-      if (record.primary) onPrimary?.(record.primary);
+      if (record.primary) onPrimary?.(record.primary, record);
       else if (record.ok && record.analysis) complete = record;
       else throw new Error(record.error ?? "Invalid analysis response.");
     }

@@ -10,6 +10,15 @@ import { simulateRoute } from "../src/route.js";
 const player = { maxHp: 10000, attack: 1, attackSpeed: 1000 };
 const enemy = { id: "sketch", source: "catalog", maxHp: 5, attack: 1, attackSpeed: 500 };
 
+test("saved Eraser IDs in indexed objects, arrays and sets give the same fight outcome", () => {
+  for (const erasedSketchIds of [["sketch"], { 0: "sketch" }, new Set(["sketch"]), []]) {
+    const assumptions = combatAssumptionsFromSave({ state: { saveProfile: "steam", erasedSketchIds } });
+    const fight = simulateFight({ player: { ...player, attack: 10, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+      enemy: { ...enemy, maxHp: 17, attack: 0 }, assumptions, maxSeconds: 5, rng: () => 0.5 });
+    assert.equal(fight.winner, Array.isArray(erasedSketchIds) && !erasedSketchIds.length ? "timeout" : "player");
+  }
+});
+
 test("an oversized critical hit reports numeric overflow instead of predicting a timeout", () => {
   const options = { player: { ...player, attack: 1e308, minDamage: 100, maxDamage: 100, critChance: 100, critDmg: 200 },
     enemy: { ...enemy, attackSpeed: 10000 }, assumptions: combatAssumptionsFromSave({ saveProfile: "steam" }),

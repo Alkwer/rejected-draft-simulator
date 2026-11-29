@@ -22,53 +22,86 @@ if (workerData === workerName && parentPort) {
 // Each runner serializes CPU-heavy work while HTTP and Steam monitoring callbacks run on the main thread.
 export function createAnalysisRunner() {
   let worker;
+  let active;
+  let closed = false;
   let nextId = 0;
   const pending = new Map();
-  function disconnect(instance, error) {
-    if (worker !== instance) return;
-    worker = undefined;
-    for (const request of pending.values()) request.reject(error);
-    pending.clear();
+
+  function finish(request, error, analysis) {
+    pending.delete(request.id);
+    request.signal?.removeEventListener("abort", request.cancel);
+    if (request === active) active = undefined;
+    if (error) request.reject(error);
+    else request.resolve(analysis);
   }
-  function runRequest(payload, onPrimary) {
-    if (!worker) {
-      const instance = new Worker(new URL(import.meta.url), { workerData: workerName, execArgv: [] });
-      worker = instance;
-      instance.on("message", ({ id, primary, analysis, error, status }) => {
-        const request = pending.get(id);
-        if (!request) return;
-        if (primary) {
-          request.onPrimary(primary);
-          return;
-        }
-        pending.delete(id);
-        if (error !== undefined) request.reject(Object.assign(new Error(error), { status }));
-        else request.resolve(analysis);
-      });
-      instance.once("error", (error) => disconnect(instance, error));
-      instance.once("exit", (code) => disconnect(instance, new Error(`Analysis worker exited (${code}).`)));
+
+  function dispatch() {
+    if (closed || active || !pending.size) return;
+    const request = pending.values().next().value;
+    active = request;
+    try {
+      if (!worker) {
+        const instance = new Worker(new URL(import.meta.url), { workerData: workerName, execArgv: [] });
+        worker = instance;
+        instance.on("message", ({ id, primary, analysis, error, status }) => {
+          if (worker !== instance || id !== active?.id) return;
+          if (primary) {
+            active.onPrimary(primary);
+            return;
+          }
+          finish(active, error === undefined ? null : Object.assign(new Error(error), { status }), analysis);
+          dispatch();
+        });
+        const disconnected = (error) => {
+          if (worker !== instance) return;
+          worker = undefined;
+          if (active) finish(active, error);
+          dispatch();
+        };
+        instance.once("error", disconnected);
+        instance.once("exit", (code) => disconnected(new Error(`Analysis worker exited (${code}).`)));
+      }
+      worker.postMessage({ id: request.id, ...request.payload, progressive: Boolean(request.onPrimary) });
+    } catch (error) {
+      finish(request, error);
+      dispatch();
     }
-    const id = nextId++;
+  }
+
+  function runRequest(payload, onPrimary, signal) {
     return new Promise((resolve, reject) => {
-      worker.postMessage({ id, ...payload, progressive: Boolean(onPrimary) });
-      pending.set(id, { resolve, reject, onPrimary });
+      if (closed) return reject(new Error("Simulator server closed."));
+      signal?.throwIfAborted();
+      const request = { id: nextId++, payload, onPrimary, signal, resolve, reject };
+      request.cancel = () => {
+        if (active === request) {
+          void worker.terminate();
+          worker = undefined;
+        }
+        finish(request, signal.reason);
+        dispatch();
+      };
+      signal?.addEventListener("abort", request.cancel, { once: true });
+      pending.set(request.id, request);
+      dispatch();
     });
   }
   return {
-    run(dataPath, options, companion = false, onPrimary) {
-      return runRequest({ dataPath, options, mode: companion ? "companion" : "dashboard" }, onPrimary);
+    run(dataPath, options, companion = false, onPrimary, signal) {
+      return runRequest({ dataPath, options, mode: companion ? "companion" : "dashboard" }, onPrimary, signal);
     },
     runSteamForecast(options) {
       return runRequest({ mode: "steamForecast", options });
     },
-    runLongFarm(dataPath, options) {
-      return runRequest({ dataPath, options, mode: "longFarm" });
+    runLongFarm(dataPath, options, signal) {
+      return runRequest({ dataPath, options, mode: "longFarm" }, undefined, signal);
     },
     close() {
+      closed = true;
+      for (const request of pending.values()) finish(request, new Error("Simulator server closed."));
       if (worker) {
-        const instance = worker;
-        disconnect(instance, new Error("Simulator server closed."));
-        void instance.terminate();
+        void worker.terminate();
+        worker = undefined;
       }
     },
   };

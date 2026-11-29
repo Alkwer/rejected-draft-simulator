@@ -511,3 +511,45 @@ export function estimateSteamQuintessence(state, {
     return { status: "unsupported", reason: error.message };
   }
 }
+
+// Combine completed forecasts after each path has applied its own milestone
+// unlocks and softcaps. Weight the normalized amounts before converting to text.
+export function averageSteamQuintessence(paths) {
+  const first = paths[0].result;
+  if (paths.length === 1 || paths.every(({ result }) => result === first)) return first;
+  const unsupported = paths.find(({ result }) => result.status === "unsupported");
+  if (unsupported) return unsupported.result;
+  const totalWeight = paths.reduce((sum, { weight }) => sum + weight, 0);
+  const reached = paths.filter(({ result }) => result.secondsToSoftcap != null);
+  const reachedWeight = reached.reduce((sum, { weight }) => sum + weight, 0);
+  const meanAmount = key => {
+    if (paths.every(({ result }) => result[key] === first[key])) return first[key];
+    if (paths.some(({ result }) => result[key] == null)) return null;
+    return paths.reduce((sum, { weight, result }) => sum.plus(Amount.from(result[key]).times(Amount.from(weight))), ZERO)
+      .div(Amount.from(totalWeight)).toString();
+  };
+  const meanNumber = (key, entries, weightTotal) => entries.length && entries.every(({ result }) => result[key] != null)
+    ? entries.reduce((sum, { weight, result }) => sum + result[key] * (weight / weightTotal), 0) : null;
+  const projectedConceptMilestones = Object.fromEntries(CURRENCIES.map(currency => {
+    const level = first.projectedConceptMilestones[currency];
+    return [currency, paths.every(({ result }) => result.projectedConceptMilestones[currency] === level) ? level : null];
+  }));
+  const reason = reachedWeight ? "softcap_within_horizon"
+    : paths.every(({ result }) => result.reason === first.reason) ? first.reason : "softcap_beyond_horizon";
+  return {
+    ...first,
+    status: reachedWeight ? "reached" : "not_reached",
+    reason,
+    preparationSeconds: meanNumber("preparationSeconds", paths, totalWeight),
+    preparationComplete: paths.every(({ result }) => result.preparationComplete),
+    pendingAfterPreparation: meanAmount("pendingAfterPreparation"),
+    reachedDuringPreparation: paths.every(({ result }) => result.reachedDuringPreparation),
+    waitSeconds: meanNumber("waitSeconds", reached, reachedWeight),
+    secondsToSoftcap: meanNumber("secondsToSoftcap", reached, reachedWeight),
+    ...(reachedWeight && reachedWeight < totalWeight && { softcapProbability: reachedWeight / totalWeight }),
+    projectedPendingQuintessence: meanAmount("projectedPendingQuintessence"),
+    projectedQuintessencePerSecond: meanAmount("projectedQuintessencePerSecond"),
+    projectedTier: paths.every(({ result }) => result.projectedTier === first.projectedTier) ? first.projectedTier : null,
+    projectedConceptMilestones,
+  };
+}

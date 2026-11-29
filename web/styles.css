@@ -308,6 +308,12 @@ h3,
   background: var(--charcoal-2);
 }
 
+#specsSource {
+  text-transform: none;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
 .stat-matrix > div {
   min-width: 0;
   padding: 9px 8px;
@@ -329,6 +335,11 @@ h3,
   font: 800 13px/1.1 ui-monospace, SFMono-Regular, Consolas, monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.current-specs .stat-matrix strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 label {

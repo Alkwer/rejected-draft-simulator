@@ -8,7 +8,7 @@ export async function completedAnalysis(pendingResponse) {
   assert.equal(records.length, 2);
   const [{ primary }, complete] = records;
   assert.equal(complete.ok, true, complete.error);
-  for (const key of ["target", "result", "report", "finalStats", "bundle"]) {
+  for (const key of ["target", "result", "report", "baseStats", "statSource", "finalStats", "bundle"]) {
     assert.deepEqual(primary[key], complete.analysis[key]);
   }
   return complete;

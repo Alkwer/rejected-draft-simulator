@@ -45,11 +45,15 @@ export function describeBoardQ(plan) {
     detail: boardQReason(plan.reason ?? plan.status) };
   const best = plan.rows.find(row => row.id === plan.bestId);
   const digits = boardQDigits(plan);
-  const detail = `${amount(best ? best.pendingQ : plan.baseline, digits)} pending Q at redraw in ${duration(plan.horizonSeconds)}.`;
-  const comparison = best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. The farm projects ${best.wins} ${best.wins === 1 ? "win" : "wins"} before switching to synthesis alone.`
+  const detail = `${amount(best ? best.pendingQ : plan.baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(plan.horizonSeconds)}.`;
+  const comparison = best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. The farm projects ${boardWins(best)} before switching to synthesis alone.`
     : "No evaluated farm gives more pending Q than synthesis alone.";
   return { type: best ? "farm_for_q" : "synthesis_only", title: best ? `Farm ${best.name}` : "Synthesize until redraw",
     detail: `${detail} ${comparison}${plan.complete ? "" : " Some opponents could not be fully evaluated."}` };
+}
+
+export function boardWins(row) {
+  return `${amount(row.wins)} ${row.wins === 1 ? "win" : "wins"}${row.sampledPaths ? " on average" : ""}`;
 }
 
 export function boardQDigits(plan) {
@@ -63,10 +67,15 @@ export function formatPendingQ(value, digits) {
   return value == null ? "Unavailable" : amount(value, digits);
 }
 
-function forecast(result, horizon) {
+function forecast(result, horizon, sampledPaths) {
   if (result.status === "unsupported") return "Projection unavailable.";
-  const eta = result.secondsToSoftcap == null ? "Softcap outside the window" : `Softcap in ${duration(result.secondsToSoftcap)}`;
-  return `${eta} · ${amount(result.projectedPendingQuintessence)} pending Q after ${duration(horizon)}`;
+  let eta = "Softcap outside the window";
+  if (result.secondsToSoftcap != null) {
+    eta = result.softcapProbability != null
+      ? `Softcap reached in ${amount(100 * result.softcapProbability, 3)}% of paths · average ${duration(result.secondsToSoftcap)} when reached`
+      : `Softcap in ${duration(result.secondsToSoftcap)}${sampledPaths ? " on average" : ""}`;
+  }
+  return `${eta} · ${amount(result.projectedPendingQuintessence)} pending Q${sampledPaths ? " on average" : ""} after ${duration(horizon)}`;
 }
 
 export function describeFramedQ(plan) {
@@ -78,13 +87,17 @@ export function describeFramedQ(plan) {
       `Forecast unavailable for this save (${(plan.reason ?? "unknown").replaceAll("_", " ")}).`, rows: [], details: [] };
   }
   const { direct, framed, route, preparationSeconds, horizonSeconds } = plan;
-  const verdict = decisions[plan.decision];
+  let verdict = decisions[plan.decision];
+  if (framed.softcapProbability != null && ["farm_framed", "start_now"].includes(plan.decision)) {
+    verdict = plan.decision === "farm_framed" ? "Farming Framed gives a better chance of reaching the softcap in time."
+      : "Starting Q farming now gives a better chance of reaching the softcap in time.";
+  }
   const complete = route.filter(step => step.victories === step.goal).length;
   const details = [
-    `${complete} of ${route.length} eligible Framed maxed in ${duration(preparationSeconds)} of estimated combat and retries.`,
+    `${complete} of ${route.length} eligible Framed maxed${plan.sampledPaths ? " on every sampled path" : ""}. Estimated combat and retries: ${duration(preparationSeconds)}${plan.sampledPaths ? " on average" : ""}.`,
     ...route.map(step => {
       const reason = step.reason === "no_sampled_win" ? " · no sampled win" : step.reason === "removed" ? " · removed from the board" : "";
-      return `${step.name} · ${step.victories}/${step.goal} remaining victories credited${reason}`;
+      return `${step.name} · ${amount(step.victories)}/${step.goal} remaining victories credited${plan.sampledPaths ? " on average" : ""}${reason}`;
     }),
   ];
   const currency = Object.entries(plan.resources).filter(([, gain]) => gain > 0);
@@ -94,11 +107,11 @@ export function describeFramedQ(plan) {
   if (framed.reason === "quintessence_time_cap") details.push("This universe limits Q production to the first hour of the redraw.");
   const rows = [
     { title: "Start Q now", detail: forecast(direct, horizonSeconds) },
-    { title: "Farm Framed first", detail: forecast(framed, horizonSeconds) },
+    { title: "Farm Framed first", detail: forecast(framed, horizonSeconds, plan.sampledPaths) },
   ];
   if (plan.allFramedNow?.status && plan.allFramedNow.status !== "unsupported") {
     rows.push({ title: "If all Framed paid out now", detail: `${forecast(plan.allFramedNow, horizonSeconds)} · hypothetical instant clear` });
   }
   return { verdict, target: `Tier ${direct.nextTier} at ${amount(direct.threshold)} pending Q.`,
-    coverage: route.length ? `${complete}/${route.length} Framed maxed within ${duration(horizonSeconds)}.` : "", rows, details };
+    coverage: route.length ? `${complete}/${route.length} Framed maxed${plan.sampledPaths ? " on every sampled path" : ""} within ${duration(horizonSeconds)}.` : "", rows, details };
 }

@@ -9,7 +9,7 @@ import { createAnalysisRunner } from "./analysis-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
 import { readGameBundle } from "./sketch-data.js";
-import { decodeSaveText, findActiveSteamSave, isSteamSave, readSaveFile, toNumber } from "./save.js";
+import { decodeSaveText, findActiveSteamSave, isSteamSave, readSaveFile, sketchIds, toNumber } from "./save.js";
 import { createSteamFightMonitor, handleSteamFightRequest } from "./steam-fight-log.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -127,6 +127,9 @@ export function createWebServer({
         const runKey = slotName && steamRunKey(save.state);
         const runChanged = Boolean(slotName && !slotChanged && body.scenarioRunKey && body.scenarioRunKey !== runKey);
         const resetScenario = slotChanged || runChanged;
+        const source = { slotName, runKey, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) };
+        const controller = new AbortController();
+        res.once("close", () => { if (!res.writableFinished) controller.abort(); });
         if (url.pathname === "/api/long-farm") {
           if (resetScenario) return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
           const { targetWinRate = 0.5, waitSeconds = 3600, maxSeconds = 300 } = body;
@@ -138,13 +141,13 @@ export function createWebServer({
           const plan = await analysisRunner.runLongFarm(dataPath, {
             save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, boosterId: body.boosterId,
             seed: body.seed ?? "long-farm", targetWinRate, waitSeconds, maxSeconds,
-          });
+          }, controller.signal);
           return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName });
         }
         const onPrimary = req.headers.accept === "application/x-ndjson" ? (primary) => {
           if (res.destroyed) return;
           res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
-          res.write(JSON.stringify({ primary }) + "\n");
+          res.write(JSON.stringify({ primary, ...source }) + "\n");
         } : undefined;
         const analysis = await analysisRunner.run(isSteamSave(save) ? dataPath : legacyDataPath, {
           identifyInputs: true,
@@ -167,8 +170,8 @@ export function createWebServer({
           observedOutcome: body.observedOutcome,
           traceSeconds: body.traceSeconds,
           interactiveDiagnostics: body.interactiveDiagnostics === true,
-        }, false, onPrimary);
-        const result = { ok: true, analysis, slotName, runKey, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) };
+        }, false, onPrimary, controller.signal);
+        const result = { ok: true, analysis, ...source };
         if (res.destroyed) return;
         if (res.headersSent) return res.end(JSON.stringify(result) + "\n");
         return sendJson(res, result);
@@ -234,12 +237,6 @@ const COMPANION_ALLOWED_ORIGINS = new Set([
   "https://kuzzigames.com",
   "https://www.kuzzigames.com",
 ]);
-
-function sketchIds(value) {
-  if (!value || typeof value !== "object") return null;
-  const ids = Object.values(value);
-  return ids.every(id => typeof id === "string" && id.length > 0) ? [...new Set(ids)] : null;
-}
 
 function steamRunKey(state) {
   const { redrawCount, lastRedrawTime, availableSketches, multiverse } = state;

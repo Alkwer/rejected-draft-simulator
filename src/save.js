@@ -6,6 +6,12 @@ export { isFullSteamSave, isSteamSave } from "../web/save-format.js";
 
 const STEAM_SLOT_COUNT = 6;
 
+export function sketchIds(value) {
+  if (!value || typeof value !== "object") return null;
+  const ids = value instanceof Set ? [...value] : Object.values(value);
+  return ids.every((id) => typeof id === "string" && id.length > 0) ? [...new Set(ids)] : null;
+}
+
 export function findActiveSteamSave(steamSaveDir = defaultSteamSaveDir()) {
   if (!steamSaveDir) return null;
 

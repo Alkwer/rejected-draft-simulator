@@ -21,6 +21,14 @@ function analyze(rows, { state = {}, shop = {}, target = boss } = {}) {
 const damage = [{ statName: "attack", amount: 100 }];
 const cash = [{ name: "Wax", amount: 3 }];
 
+test("recommends stopping as soon as a short farm reaches the best target odds", () => {
+  const result = analyze([{ id: "helper", rewards: [{ statName: "attack", amount: 2.5 }] }]);
+  assert.equal(result.farm.best.wins, 3);
+  assert.equal(result.farm.best.seconds, 15);
+  assert.equal(result.farm.best.afterWinRate, 1);
+  assert.equal(result.farm.best.pointsPerMinute, 400);
+});
+
 test("chooses target odds per minute across all winnable fights, including losses and recovery", () => {
   const { farm, targetId } = analyze([
     { id: "rich", currencyRewards: [{ name: "Coffee", amount: 1e10 }] },

@@ -1,3 +1,4 @@
+import { targetProfile } from "./target-profile.js";
 import { toNumber } from "./save.js";
 import { confidenceInterval95 } from "./combat/math.js";
 
@@ -81,7 +82,7 @@ export function explainTarget({ target = {}, player = {}, maxSeconds = 300 } = {
   const playerStats = numericObject(player);
   const id = target.id ?? "";
   const name = target.name ?? id;
-  const key = targetProfileKey({ id, name });
+  const key = targetProfile(target).id;
   const interactions = [];
 
   if (toNumber(targetStats.attack) > 0) {
@@ -223,15 +224,6 @@ function createThresholds({ key, targetStats, playerStats, maxSeconds }) {
   }
 
   return dedupeThresholds(thresholds);
-}
-
-function targetProfileKey({ id, name }) {
-  const text = `${id} ${name}`.toLowerCase();
-  if (text.includes("duct") || text.includes("banana")) return "duct_taped_banana";
-  if (text.includes("rose")) return "rose_window";
-  if (text.includes("mobius")) return "mobius_strip";
-  if (text.includes("transcendent") || text.includes("paragon")) return "transcendent_paragon";
-  return "generic";
 }
 
 function targetMaxHpRatio(key) {

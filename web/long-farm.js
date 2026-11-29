@@ -106,14 +106,14 @@ export function initLongFarm({ api, requestSettings }) {
         const win = plan.forecast;
         const stages = plan.stages;
         const odds = [`Now ${rate(plan.baseline.winRate)}`];
-        if (stages.length) odds.push(`after ${count(plan.totalWins)} more wins ${rate(plan.beforeWait.winRate)}`);
+        if (stages.length) odds.push(`after ${count(plan.totalWins)} credited victories ${rate(plan.beforeWait.winRate)}`);
         else if (plan.baseline.winRate !== plan.beforeWait.winRate) odds.push(`after purchases and tools ${rate(plan.beforeWait.winRate)}`);
         if (plan.waitSeconds) odds.push(`after ${plan.waitSeconds / 60} min and purchases ${rate(win.winRate)}`);
         output.append(element("p", odds.join(" → ") + ` (${count(win.wins)}/${count(win.trials)} final trials).`));
         output.append(element("p", `Lower 95% bound ${rate(win.winRateLower95)} · win goal ${rate(plan.requestedTargetWinRate)}.`));
         if (stages.length) {
           const first = stages[0];
-          output.append(element("strong", `Farm ${first.name} first · ${count(first.wins)} more wins to reach ${count(first.to)}.`));
+          output.append(element("strong", `Farm ${first.name} first · reach ${count(first.to)} credited victories (+${count(first.wins)}).`));
           const details = document.createElement("details");
           const list = document.createElement("ol");
           for (const step of stages) list.append(element("li",

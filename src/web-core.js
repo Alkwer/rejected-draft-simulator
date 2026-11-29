@@ -182,7 +182,7 @@ export function createWebAnalysis({
     // A redraw decision can still change once the planner evaluates the softcap.
     nextAction: recommendation.targetId || recommendation.action !== "redraw"
       ? describeNextAction(recommendation, activeSketches, target, targetBoardStatus) : null,
-    target: targetSummary(target), targetBoardStatus, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
+    target: targetSummary(target), targetBoardStatus, statSource, baseStats, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
     bundle: summarizeGameBundle({ sketches, dataMetadata }), warnings: analysis.warnings,
   });
   const assumptionComparisons = createModelAssumptionComparisons({
@@ -315,6 +315,7 @@ export function createWebAnalysis({
     warnings: [...analysis.warnings, ...Array.from(projectionWarnings, (message) => ({ code: "reward_projection_unavailable", message }))],
     assumedVictories: assumedVictoryPlan,
     assumedVictoryIds: assumedRouteIds,
+    baseStats,
     finalStats,
     result,
     report,

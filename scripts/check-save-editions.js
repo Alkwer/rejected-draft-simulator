@@ -169,7 +169,8 @@ async function checkNextMoveQ(browser, url) {
     const { analysis } = await finish(compared);
     assert.equal(analysis.recommendation.targetId, "pickle_oh");
     await body.getByRole("heading", { name: "Farm Pickle-Oh" }).waitFor();
-    assert.match(await body.innerText(), /2152 pending Q at redraw in 1 h/);
+    const pickle = analysis.recommendation.qPlan.rows.find(row => row.id === "pickle_oh");
+    assert.ok((await body.innerText()).includes(`2152 pending Q${pickle.sampledPaths ? " on average" : ""} at redraw in 1 h`));
     await page.locator("#boardRows tr").filter({ hasText: "Pickle-Oh" }).getByText("Recommended fight").waitFor();
     await body.getByText("Compare pending Q at redraw").press("Enter");
     const rows = body.getByRole("table").locator("tbody tr");
@@ -356,7 +357,7 @@ async function checkMobileImport(browser, server, url) {
     const archive = page.locator("#steamFightLogLink");
     assert.ok(await archive.isVisible());
     await openDetails(page, "#otherSave");
-    await page.locator("#saveInput").fill(steamExport(["little_stapler", "rorschach_bat"]));
+    await page.locator("#saveInput").fill(steamExport(["little_stapler", "rorschach_bat", "smudge"]));
     const first = response();
     await simulate.click();
     await completedAnalysis(first);
@@ -379,6 +380,15 @@ async function checkMobileImport(browser, server, url) {
     await ready();
     assert.equal(await page.locator("#resultAssumptions").textContent(), "Forecast after 1 assumed victory.");
     assert.ok(await page.locator("#resultAssumptions").isVisible());
+    const projected = response();
+    await page.locator('[data-sketch-id="smudge"] .assume-one-button').click();
+    const { analysis: preview } = await completedAnalysis(projected);
+    await ready();
+    await openDetails(page, "#advancedTools");
+    await openDetails(page, "#diagnosticsDetails");
+    assert.equal(await page.locator("#specsSource").textContent(), "playerStats · saved → after 2 assumed victories");
+    assert.ok(preview.finalStats.maxHp > stats.maxHp);
+    assert.match(await page.locator('#currentSpecsGrid [data-stat-key="maxHp"] strong').innerText(), /^45\.00K → /);
     await openDetails(page, "#otherSave");
 
     // Keep the real primary record flowing, but hold the final response until the UI displays it.
@@ -413,6 +423,7 @@ async function checkMobileImport(browser, server, url) {
     assert.equal(await batch.innerText(), initialBatch);
     assert.deepEqual(analysis.assumedVictories, {});
     assert.equal(analysis.finalStats.berserk, 0);
+    assert.equal(await page.locator("#specsSource").textContent(), "playerStats · saved");
     await ready();
     assert.ok(await page.locator("#nextActionPanel").isVisible());
     assert.equal(await page.locator("#forecastConfidenceLabel").innerText(), `Model confidence: ${analysis.diagnostics.confidence.level}`);
@@ -529,7 +540,51 @@ async function checkDefaultSteamImport(browser, url) {
   }
 }
 
-async function checkSteamSlotSwitch(browser, url, dir) {
+async function checkRetargetDuringAnalysis(browser, server, url) {
+  const page = await browser.newPage();
+  let heldResponse;
+  const holdFinal = (req, res) => {
+    if (req.url !== "/api/analyze") return;
+    server.off("request", holdFinal);
+    heldResponse = res;
+    // Send the board normally, but keep this HTTP stream open until the browser cancels it.
+    res.end = () => res;
+  };
+  try {
+    await page.goto(url);
+    await openDetails(page, "#farmPlanner");
+    await page.locator("#targetSelect").selectOption("little_stapler");
+    await openDetails(page, "#advancedTools");
+    await page.locator("#trialsSelect").selectOption("100");
+    await page.locator("#maxSecondsInput").fill("5");
+    server.prependListener("request", holdFinal);
+    await page.locator("#startSteamButton").click();
+    await page.getByText(/Calculating strategy and comparisons/).waitFor();
+    assert.ok(await page.locator("#analyzeButton").isDisabled());
+    await openDetails(page, "#farmPlanner");
+    const target = page.locator("#targetSelect");
+    assert.ok(await target.isEnabled());
+    const replacement = page.waitForResponse(r => r.url().endsWith("/api/analyze") && r.request().postDataJSON().targetId === "rorschach_bat");
+    await target.selectOption("rorschach_bat");
+    const response = await replacement;
+    const request = response.request().postDataJSON();
+    assert.equal(request.saveSource, "steam");
+    assert.equal(request.scenarioSlot, "slot-1.json");
+    assert.ok(request.scenarioRunKey);
+    assert.equal((await completedAnalysis(response)).analysis.target.id, "rorschach_bat");
+    await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+    assert.ok(heldResponse.destroyed);
+    assert.equal(await target.inputValue(), "rorschach_bat");
+    const history = await page.evaluate(() => JSON.parse(localStorage.getItem("rd-sim-history")));
+    assert.deepEqual(history.map(entry => entry.replay.settings.targetId), ["rorschach_bat"]);
+  } finally {
+    server.off("request", holdFinal);
+    heldResponse?.destroy();
+    await page.close();
+  }
+}
+
+async function checkSteamSlotSwitch(browser, url, dir, server) {
   const page = await browser.newPage();
   try {
     for (const slot of [1, 2]) {
@@ -541,6 +596,7 @@ async function checkSteamSlotSwitch(browser, url, dir) {
     const marker = path.join(dir, "last-slot.txt");
     await writeFile(marker, "1");
     await checkDefaultSteamImport(browser, url);
+    await checkRetargetDuringAnalysis(browser, server, url);
     await page.goto(url);
     await openDetails(page, "#farmPlanner");
     await page.locator("#targetSelect").selectOption("little_stapler");
@@ -919,7 +975,7 @@ try {
   assert.deepEqual(errors, []);
   await checkMobileImport(browser, server, `http://127.0.0.1:${server.address().port}/`);
   await checkMoreTrials(browser, `http://127.0.0.1:${server.address().port}/`);
-  await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir);
+  await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir, server);
   await checkRedrawFarmPlans(browser, testDir);
   await checkLongFarm(browser, testDir);
   await checkFramedQ(browser, `http://127.0.0.1:${server.address().port}/`);
