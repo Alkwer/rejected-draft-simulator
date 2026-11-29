@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createMonteCarloAccumulator, runMonteCarlo } from "./combat.js";
 import { confidenceInterval95 } from "./combat/math.js";
+import { chooseBoardFight } from "./board-farm.js";
 import { findActiveSteamSave, toNumber } from "./save.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
@@ -196,6 +197,8 @@ export function createCurrentRunReport({
       runVictories: runVictoryCount,
       remainingToMax,
       trials: simulation.trials,
+      avgSeconds: simulation.avgSeconds,
+      ...(simulation.winCreditCounts && { winCreditCounts: simulation.winCreditCounts }),
       winRate: round(simulation.winRate),
       winRateCi95: simulation.winRateCi95,
       ci95HalfWidth: round(simulation.winRateCi95?.halfWidth ?? 0),
@@ -226,9 +229,9 @@ export function createCurrentRunReport({
   };
 }
 
-export function createRunRecommendation({ currentRun, targetId = null } = {}) {
-  const targets = (currentRun?.targets ?? []).filter((item) => !item.hidden)
-    .sort((a, b) => b.winRate - a.winRate || a.id.localeCompare(b.id));
+export function createRunRecommendation({ currentRun, targetId = null, rewardContext } = {}) {
+  const targets = (currentRun?.targets ?? []).filter((item) => !item.hidden && item.remainingToMax !== 0)
+    .sort((a, b) => b.winRate - a.winRate);
   const target = targetId ? targets.find((item) => item.id === targetId) : null;
   const best = targets[0];
   const hideCandidates = targets
@@ -251,23 +254,17 @@ export function createRunRecommendation({ currentRun, targetId = null } = {}) {
   }
 
   const favorable = (item) => (recommendationInterval(item)?.lower ?? item.winRate) >= 0.5;
-  if (target && favorable(target)) {
+  const safe = targets.filter(favorable);
+  if (safe.length) {
+    const requested = target && favorable(target);
+    const { row, batch, rankedByReward } = chooseBoardFight(safe, rewardContext, { preferred: requested ? target : null });
     return {
-      action: "fight_target",
-      targetId: target.id,
-      confidence: confidenceForEstimate(target),
-      reason: "target_present_and_favorable",
-      hideCandidates,
-    };
-  }
-
-  const alternative = targets.find(favorable);
-  if (alternative) {
-    return {
-      action: "finish_first",
-      targetId: alternative.id,
-      confidence: confidenceForEstimate(alternative),
-      reason: "best_visible_sketch_has_good_odds",
+      action: requested ? "fight_target" : "finish_first",
+      targetId: row.id,
+      confidence: confidenceForEstimate(row),
+      reason: requested ? "target_present_and_favorable"
+        : rankedByReward ? "best_board_reward_rate" : "best_visible_sketch_has_good_odds",
+      batch,
       hideCandidates,
     };
   }
@@ -289,11 +286,13 @@ export function createRunRecommendation({ currentRun, targetId = null } = {}) {
   }
 
   if (best && best.winRate >= 0.15) {
+    const { row, batch } = chooseBoardFight(targets.filter(item => item.winRate >= 0.15), rewardContext, { risky: true });
     return {
       action: "farm_current_run",
-      targetId: best.id,
+      targetId: row.id,
       confidence: "low",
       reason: "best_visible_sketch_is_possible_but_risky",
+      batch,
       hideCandidates,
     };
   }

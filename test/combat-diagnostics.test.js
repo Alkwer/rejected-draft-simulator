@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { runMonteCarlo, simulateFight } from "../src/combat.js";
+import { createMonteCarloAccumulator, runMonteCarlo, simulateFight } from "../src/combat.js";
+import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { createRng } from "../src/rng.js";
 
 test("fight result separates status damage from direct damage", () => {
@@ -288,6 +289,73 @@ test("monte carlo summary includes confidence interval, percentiles and outcome 
   assert.equal(summary.timeoutRate, summary.timeouts / summary.trials);
   assert.ok(Object.keys(summary.victoryCauses).length > 0);
   assert.deepEqual(summary.defeatCauses, {});
+});
+
+test("Steam victory credits follow individual wins across adaptive samples", () => {
+  const assumptions = combatAssumptionsFromSave({
+    saveProfile: "steam",
+    victoryLapActive: true,
+    fundamentals: { maxVictories: 5, extraVictoriesPerWin: "2", overkillMultiplier: 2 },
+  });
+  const options = {
+    player: { maxHp: 100, attack: 100, attackSpeed: 1000, minDamage: 50, maxDamage: 200, critChance: 50 },
+    enemy: { maxHp: 40, attack: 10, dodge: 30, attackSpeed: 8000 },
+    maxSeconds: 1.2,
+    seed: "victory-credits",
+    assumptions,
+  };
+  const simulation = createMonteCarloAccumulator(options);
+  simulation.advanceTo(6);
+  const first = simulation.finish().winCreditCounts;
+  const firstCounts = { ...first };
+  simulation.advanceTo(24);
+  const summary = simulation.finish();
+  assert.deepEqual(first, firstCounts);
+  assert.deepEqual(summary, runMonteCarlo({ ...options, trials: 24 }));
+
+  const expected = {};
+  for (let trial = 0; trial < 24; trial++) {
+    const result = simulateFight({ ...options, rng: createRng(`${options.seed}:${trial}`) });
+    if (result.winner !== "player") continue;
+    const credits = 4 + Math.min(1000, Math.floor(result.overkillRatio * 2));
+    expected[credits] = (expected[credits] ?? 0) + 1;
+  }
+  assert.ok(Object.keys(expected).length > 1);
+  assert.ok(Object.keys(expected).some(credits => Number(credits) > 5));
+  assert.ok(summary.timeouts > 0);
+  assert.equal(Object.values(expected).reduce((sum, count) => sum + count, 0), summary.wins);
+  assert.deepEqual(summary.winCreditCounts, expected);
+
+  const withoutCredits = { ...assumptions, victoryCredits: undefined };
+  const { winCreditCounts, ...withoutHistogram } = summary;
+  assert.deepEqual(withoutHistogram, runMonteCarlo({ ...options, trials: 24, assumptions: withoutCredits }));
+});
+
+test("Steam victory credit counts cap Overkill and fall back to one without bonus rules", () => {
+  const options = {
+    player: { maxHp: 100, attack: 100, attackSpeed: 500, minDamage: 100, maxDamage: 100 },
+    enemy: { maxHp: 1, attack: 0, attackSpeed: 8000 },
+    maxSeconds: 1,
+    trials: 3,
+  };
+  const bonuses = { fundamentals: { maxVictories: 5, extraVictoriesPerWin: 2, overkillMultiplier: 999 } };
+  const run = (state, combat = {}) => runMonteCarlo({ ...options, ...combat, assumptions: combatAssumptionsFromSave(state) });
+  assert.deepEqual(run({ saveProfile: "steam", ...bonuses }).winCreditCounts, { 1001: 3 });
+  assert.deepEqual(run({ saveProfile: "steam", victoryLapActive: true }).winCreditCounts, { 2: 3 });
+  const noWins = run({ saveProfile: "steam", ...bonuses }, { maxSeconds: 0.1 });
+  assert.equal(noWins.wins, 0);
+  assert.equal(noWins.winCreditCounts, undefined);
+
+  for (const state of [
+    { saveProfile: "steam" },
+    { saveProfile: "steam", fundamentals: { extraVictoriesPerWin: 2 } },
+    { saveProfile: "steam-demo", victoryLapActive: true, ...bonuses },
+    { saveProfile: "web", victoryLapActive: true, ...bonuses },
+  ]) {
+    const summary = run(state);
+    assert.equal(summary.wins, 3);
+    assert.equal(summary.winCreditCounts, undefined);
+  }
 });
 
 test("victory causes follow the damage that landed against a resistant target", () => {

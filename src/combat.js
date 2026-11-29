@@ -1,4 +1,5 @@
 import { createRng } from "./rng.js";
+import { creditsForVictory } from "./victory-limit.js";
 import {
   addBreakdown,
   cloneBreakdowns,
@@ -97,6 +98,8 @@ export function createMonteCarloAccumulator({
   };
   const durations = [];
   let totalSeconds = 0;
+  const victoryCreditRules = assumptions.steam && assumptions.victoryCredits;
+  let winCreditCounts;
   const effectiveEnemy = buildSteamEnemy(enemy, assumptions.steam);
 
   function advanceTo(trials) {
@@ -122,6 +125,11 @@ export function createMonteCarloAccumulator({
       if (result.winner === "player") {
         const cause = result.victoryCause;
         summary.victoryCauses[cause] = (summary.victoryCauses[cause] ?? 0) + 1;
+        if (victoryCreditRules) {
+          const credits = creditsForVictory(result.overkillRatio, victoryCreditRules);
+          winCreditCounts ??= {};
+          winCreditCounts[credits] = (winCreditCounts[credits] ?? 0) + 1;
+        }
       } else {
         const cause = classifyDefeatCause({ result, player, enemy: effectiveEnemy });
         summary.defeatCauses[cause] = (summary.defeatCauses[cause] ?? 0) + 1;
@@ -145,6 +153,8 @@ export function createMonteCarloAccumulator({
     const safeTrials = Math.max(1, summary.trials);
     return {
       ...summary,
+      // With no histogram, each win counts for one victory.
+      ...(winCreditCounts && { winCreditCounts: { ...winCreditCounts } }),
       winRate: summary.wins / safeTrials,
       timeoutRate: summary.timeouts / safeTrials,
       winRateCi95: winRateCi95(),

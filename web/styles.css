@@ -1275,6 +1275,7 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 .next-action-body h2 { margin: 0; color: #a9edba; font: 700 40px/1.08 Georgia, serif; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .next-action-body span { display: block; margin-top: 10px; color: var(--muted-dark); font-size: 16px; }
 .next-action-body button { margin-top: 12px; }
+.next-action-body .farm-batch { max-width: 70ch; margin-top: 8px; line-height: 1.5; }
 .board-panel .section-head { padding: 0 0 10px; align-items: baseline; }
 .board-panel .section-head h2, .result-panel .section-head h2 { font-size: 23px; }
 .board-empty { color: var(--muted-dark); }
