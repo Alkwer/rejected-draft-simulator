@@ -64,6 +64,17 @@
         <div id="messageBar" class="message-bar hidden" role="status"></div>
         <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
           <p id="nextActionLabel" class="action-label">Next move</p>
+          <div class="next-move-settings">
+            <label><span id="nextMoveGoalLabel">Goal</span>
+              <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
+                <option value="target">Beat the selected target</option>
+                <option value="pending_q">Most Q this run</option>
+              </select>
+            </label>
+            <label id="redrawWindow" hidden>Redraw in (minutes)
+              <input id="redrawMinutes" type="number" min="0" step="any" value="60" required>
+            </label>
+          </div>
           <div id="nextActionBody" class="next-action-body" tabindex="-1"></div>
         </section>
         <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">

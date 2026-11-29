@@ -1,10 +1,10 @@
 import { simulateFight } from "./combat.js";
-import { steamAutoRepeatTarget } from "./combat-assumptions.js";
+import { combatAssumptionsFromSave, steamAutoRepeatTarget } from "./combat-assumptions.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { createRng } from "./rng.js";
 import { projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
-import { estimateSteamQuintessence } from "./steam-quintessence.js";
+import { comparePendingQuintessence, estimateSteamQuintessence } from "./steam-quintessence.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
@@ -12,6 +12,8 @@ import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from 
 // Re-sample after a few fights so earlier stat rewards can unlock harder targets.
 const FIGHTS_PER_SAMPLE = 8;
 const MAX_PROJECTED_FIGHTS = 4096;
+const MAX_BOARD_COMBAT_TRIALS = 24_000;
+const Q_RELATIVE_TOLERANCE = 1e-11;
 
 function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, seed }) {
   const enemy = enemyFromSketch(sketch);
@@ -40,15 +42,27 @@ function creditFight({ state, baseStats, sketches, id, count, seconds, resources
   const currencyGains = {};
   for (const { name, amount } of result.lastReward.currencyRewards) {
     if (!Number.isFinite(amount) || !Number.isFinite((resources[name] ?? 0) + amount)) {
-      throw new RewardProjectionError("Framed currency rewards exceed the supported numeric range.");
+      throw new RewardProjectionError("Battle currency rewards exceed the supported numeric range.");
     }
     currencyGains[name] = (currencyGains[name] ?? 0) + amount;
     resources[name] = (resources[name] ?? 0) + amount;
   }
-  const phase = { seconds, currencyGains, victoryRarity: "framed", victories: count,
+  const phase = { seconds, currencyGains, victoryRarity: result.lastReward.rarity, victories: count,
     maxedSketches: Number(remainingSketchVictories(result.state, id) === 0),
     glossaryMultiplier: result.state.glossaryMultiplier, availableSketchCountsByRarity: result.state.availableSketchCountsByRarity };
   return { stats: result.stats, state: result.state, phase };
+}
+
+function assumptionsAt({ state, assumptions, elapsed, targetId, lastWonId }) {
+  const speedupRemaining = Math.max(0, (assumptions.battleSpeedup?.remainingSeconds ?? 0) - elapsed);
+  const fightAssumptions = { ...assumptions, battleSpeedup: speedupRemaining
+    ? { ...assumptions.battleSpeedup, remainingSeconds: speedupRemaining } : undefined };
+  if (elapsed > 0) {
+    fightAssumptions.flowStateActive = steamAutoRepeatTarget(state, lastWonId, lastWonId) === targetId &&
+      state.glossaryUnlocks?.includes(targetId) === true;
+    fightAssumptions.flowStateKnownTargetIds = fightAssumptions.flowStateActive ? [targetId] : [];
+  }
+  return fightAssumptions;
 }
 
 function instantClear({ state, baseStats, sketches, route, horizonSeconds }) {
@@ -86,14 +100,8 @@ function planFights({ state, sketches, baseStats, rows, assumptions, horizonSeco
       }
       let projectedCredits = 0;
       while (step.victories < step.goal && elapsed < horizonSeconds && phases.length < MAX_PROJECTED_FIGHTS) {
-        const speedupRemaining = Math.max(0, (assumptions.battleSpeedup?.remainingSeconds ?? 0) - elapsed);
-        const fightAssumptions = { ...assumptions, battleSpeedup: speedupRemaining
-          ? { ...assumptions.battleSpeedup, remainingSeconds: speedupRemaining } : undefined };
-        if (elapsed > 0) {
-          fightAssumptions.flowStateActive = steamAutoRepeatTarget(state, lastWonId, lastWonId) === step.id &&
-            state.glossaryUnlocks?.includes(step.id) === true;
-          fightAssumptions.flowStateKnownTargetIds = fightAssumptions.flowStateActive ? [step.id] : [];
-        }
+        const fightAssumptions = assumptionsAt({ state, assumptions, elapsed, targetId: step.id, lastWonId });
+        const speedupRemaining = fightAssumptions.battleSpeedup?.remainingSeconds;
         const sample = sampleFight({ sketch, state, stats, assumptions: fightAssumptions, trials, maxSeconds,
           seed: `${seed}:framed:${step.id}:${phases.length}` });
         if (!sample) {
@@ -165,4 +173,133 @@ export function compareFramedQ({ state, sketches, baseStats, rows, assumptions, 
   else decision = framed.secondsToSoftcap < direct.secondsToSoftcap ? "farm_framed" : "start_now";
   return { status: "ok", horizonSeconds, direct, framed, allFramedNow, decision, complete, limited,
     preparationSeconds: elapsed, resources, route };
+}
+
+function sketchIds(value) {
+  const list = value instanceof Set ? [...value] : typeof value === "string" ? value.split(",").map(id => id.trim())
+    : value && typeof value === "object" ? Object.values(value) : [];
+  return list.filter(id => typeof id === "string" && id.length > 0);
+}
+
+function boardCandidates(state, sketches, rows) {
+  const rowById = new Map(rows.map(row => [row.id, row]));
+  const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds));
+  const ids = state.availableSketches == null ? [...rowById.keys()] : sketchIds(state.availableSketches);
+  return [...new Set(ids)].flatMap(id => {
+    const sketch = Object.hasOwn(sketches, id) ? sketches[id] : null;
+    const row = rowById.get(id);
+    if (retired.has(id) || row?.hidden || row?.defeatedThisRun ||
+        !getSketchFightEligibility({ id }, state).eligible) return [];
+    return [{ id, name: sketch?.name ?? row?.name ?? id, rarity: sketch?.rarity ?? row?.rarity, sketch }];
+  });
+}
+
+function projectBoardCandidate({ candidate, state, sketches, baseStats, assumptions, horizonSeconds, trials, maxSeconds, seed,
+  trialBudget, baseline }) {
+  const { id, name, rarity, sketch } = candidate;
+  const row = { id, name, rarity, status: "ok", pendingQ: null, wins: 0, credits: 0, fightSeconds: 0, resources: {} };
+  if (!sketch?.stats || !rarity) return { ...row, status: "unavailable", reason: "missing_sketch_data" };
+
+  const phases = [];
+  let projected = state;
+  let stats = baseStats;
+  let creditsCarry = 0;
+  try {
+    while (remainingSketchVictories(projected, id) > 0 && getSketchFightEligibility(sketch, projected).eligible) {
+      if (row.fightSeconds >= horizonSeconds) break;
+      if (horizonSeconds - row.fightSeconds < 0.033) {
+        if (!row.wins) row.status = "outside_window";
+        break;
+      }
+      if (row.wins >= MAX_PROJECTED_FIGHTS || trials < 1 || trialBudget < trials) {
+        row.status = "capped";
+        row.reason = row.wins >= MAX_PROJECTED_FIGHTS ? "fight_budget" : "trial_budget";
+        break;
+      }
+      const fightAssumptions = assumptionsAt({ state: projected, assumptions, elapsed: row.fightSeconds,
+        targetId: id, lastWonId: row.wins ? id : null });
+      trialBudget -= trials;
+      const sample = sampleFight({ sketch, state: projected, stats, assumptions: fightAssumptions, trials, maxSeconds,
+        seed: `${seed}:board-q:${id}:${row.wins}` });
+      if (!sample) {
+        row.status = "no_sampled_win";
+        row.reason = "no_sampled_win";
+        break;
+      }
+
+      const before = row.fightSeconds;
+      for (let index = 0; index < FIGHTS_PER_SAMPLE && row.wins < MAX_PROJECTED_FIGHTS; index++) {
+        const remaining = remainingSketchVictories(projected, id);
+        if (remaining <= 0 || !getSketchFightEligibility(sketch, projected).eligible ||
+            row.fightSeconds + sample.secondsPerWin > horizonSeconds) break;
+        creditsCarry += sample.creditsPerWin;
+        const count = Math.min(remaining, Math.floor(creditsCarry));
+        creditsCarry -= count;
+        const result = creditFight({ state: projected, baseStats: stats, sketches, id, count,
+          seconds: sample.secondsPerWin, resources: row.resources });
+        projected = result.state;
+        stats = result.stats;
+        row.wins++;
+        row.credits += count;
+        row.fightSeconds += sample.secondsPerWin;
+        phases.push(result.phase);
+        const nextAssumptions = assumptionsAt({ state: projected, assumptions, elapsed: row.fightSeconds,
+          targetId: id, lastWonId: id });
+        if (fightAssumptions.flowStateActive !== nextAssumptions.flowStateActive ||
+            fightAssumptions.flowStateKnownTargetIds?.includes(id) !== nextAssumptions.flowStateKnownTargetIds?.includes(id) ||
+            fightAssumptions.battleSpeedup?.remainingSeconds !== nextAssumptions.battleSpeedup?.remainingSeconds) break;
+      }
+      if (before === row.fightSeconds) {
+        if (!row.wins) row.status = "outside_window";
+        break;
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof RewardProjectionError)) throw error;
+    return { ...row, status: "unavailable", reason: "reward_range" };
+  }
+  const projection = phases.length ? estimateSteamQuintessence(state, { phases, horizonSeconds }) : baseline;
+  if (projection.projectedPendingQuintessence == null) {
+    return { ...row, status: "unavailable", reason: projection.reason };
+  }
+  return { ...row, pendingQ: projection.projectedPendingQuintessence, secondsToSoftcap: projection.secondsToSoftcap };
+}
+
+export function compareBoardQ({ state, sketches = {}, baseStats = state?.playerStats, rows = [],
+  assumptions = combatAssumptionsFromSave(state), farmSeconds, trials = 12, maxSeconds = 300, seed = "board-q" }) {
+  const horizonSeconds = Number(farmSeconds);
+  const result = { status: "unavailable", horizonSeconds: Number.isFinite(horizonSeconds) ? horizonSeconds : null,
+    baseline: null, bestId: null, complete: false, rows: [] };
+  if (!isFullSteamSave(state)) return { ...result, reason: "steam_only" };
+  if (!Number.isFinite(horizonSeconds) || horizonSeconds <= 0) return { ...result, reason: "invalid_window" };
+
+  const baseline = estimateSteamQuintessence(state, { horizonSeconds });
+  if (baseline.projectedPendingQuintessence == null) return { ...result, reason: baseline.reason };
+  result.baseline = baseline.projectedPendingQuintessence;
+  result.baselineSecondsToSoftcap = baseline.secondsToSoftcap;
+  if (state.availableSketches == null && !rows.length) return { ...result, reason: "missing_board" };
+  const candidates = boardCandidates(state, sketches, rows);
+  if (candidates.length && (!baseStats || !Number.isFinite(toNumber(baseStats.maxHp, NaN)))) {
+    return { ...result, reason: "missing_player_stats" };
+  }
+
+  // Reserve the same allowance for every eligible target so an early long
+  // streak cannot take the samples needed to evaluate the rest of the board.
+  const simulatedCount = candidates.filter(({ sketch, rarity }) => sketch?.stats && rarity).length;
+  const trialBudget = Math.floor(MAX_BOARD_COMBAT_TRIALS / Math.max(1, simulatedCount));
+  const sampleTrials = Math.min(trialBudget, Math.max(1, Math.min(24, Math.floor(toNumber(trials, 12)))));
+  result.rows = candidates.map(candidate => projectBoardCandidate({ candidate, state, sketches, baseStats, assumptions,
+    horizonSeconds, trials: sampleTrials, maxSeconds, seed, trialBudget, baseline }));
+  // A partial plan can still recommend the explicitly modeled prefix followed
+  // by synthesis. It says nothing about how much a longer streak could yield.
+  const ranked = result.rows.filter(row => row.wins > 0 && row.pendingQ != null)
+    .sort((a, b) => comparePendingQuintessence(b.pendingQ, a.pendingQ) || a.id.localeCompare(b.id));
+  const maximum = ranked[0]?.pendingQ ?? result.baseline;
+  const improvesBaseline = comparePendingQuintessence(maximum, result.baseline, Q_RELATIVE_TOLERANCE) > 0;
+  const ties = improvesBaseline ? ranked.filter(row =>
+    comparePendingQuintessence(maximum, row.pendingQ, Q_RELATIVE_TOLERANCE) === 0) : [];
+  result.bestId = ties.reduce((best, row) => best == null || row.id.localeCompare(best) < 0 ? row.id : best, null);
+  result.complete = result.rows.every(row => row.status === "ok" || row.status === "outside_window");
+  result.status = "ok";
+  return result;
 }

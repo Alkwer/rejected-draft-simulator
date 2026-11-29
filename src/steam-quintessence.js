@@ -111,6 +111,19 @@ const MILESTONE_AMOUNTS = MILESTONE_THRESHOLDS.map((threshold) => Amount.from(th
 const MILESTONE_PRODUCTION = MILESTONE_PRODUCTION_EXPONENTS.map((exponent) => new Amount(1, exponent));
 const SCALING_GENERATOR_RATE = new Amount(1, -4);
 
+// Phase boundaries can change the order of floating-point operations. Ignore
+// insignificant differences on the normalized mantissas when ranking runs.
+export function comparePendingQuintessence(left, right, relativeTolerance = 0) {
+  const a = Amount.from(left);
+  const b = Amount.from(right);
+  const order = a.compare(b);
+  if (!relativeTolerance || !order || !a.m || !b.m || Math.abs(a.e - b.e) > 1) return order;
+  const exponent = Math.max(a.e, b.e);
+  const normalizedA = a.m * 10 ** (a.e - exponent);
+  const normalizedB = b.m * 10 ** (b.e - exponent);
+  return Math.abs(normalizedA - normalizedB) <= relativeTolerance * Math.max(normalizedA, normalizedB) ? 0 : order;
+}
+
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

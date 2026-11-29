@@ -160,6 +160,8 @@ export function createWebServer({
           seed: body.seed ?? "web-ui",
           referenceTimeMs: body.referenceTimeMs,
           strategyOptions: body.strategyOptions,
+          nextMoveGoal: body.nextMoveGoal,
+          redrawInSeconds: body.redrawInSeconds,
           routeIds: resetScenario ? [] : body.routeIds,
           hiddenSketchIds: resetScenario ? [] : body.hiddenSketchIds,
           observedOutcome: body.observedOutcome,

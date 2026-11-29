@@ -19,6 +19,8 @@ import { RewardProjectionError } from "./rewards.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
+import { compareBoardQ } from "./framed-q-plan.js";
+import { describeBoardQ } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 
 function sortedJsonKeys(_key, value) {
@@ -71,6 +73,8 @@ export function createWebAnalysis({
   seed = "web-ui",
   referenceTimeMs,
   strategyOptions = {},
+  nextMoveGoal = "target",
+  redrawInSeconds = 3600,
   routeIds = [],
   hiddenSketchIds = [],
   observedOutcome = null,
@@ -159,7 +163,14 @@ export function createWebAnalysis({
     maxSeconds: currentTargetVisible ? currentSimulation.effectiveMaxSeconds : normalizeMaxSeconds(maxSeconds),
     seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: currentSimulation.result,
   });
-  const recommendation = createRunRecommendation({
+  const qPlan = nextMoveGoal === "pending_q" && compareBoardQ({
+    state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: redrawInSeconds,
+    trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
+  });
+  const recommendation = qPlan ? {
+    action: qPlan.status !== "ok" ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
+    targetId: qPlan.bestId, qPlan,
+  } : createRunRecommendation({
     targetId: resolvedTargetId,
     currentRun: { targets: activeSketches },
     rewardContext: { state, baseStats, sketches },
@@ -819,6 +830,7 @@ function describeBoardStatus(target, board) {
 }
 
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
+  if (recommendation.qPlan) return describeBoardQ(recommendation.qPlan);
   const row = activeSketches.find((item) => item.id === recommendation.targetId);
   const farm = recommendation.farm && describeTargetFarm(recommendation);
   if (recommendation.action === "no_target_farm" || recommendation.action === "buy_upgrades") {

@@ -90,6 +90,36 @@ test("streamed and complete forecasts distinguish a planning target from the sav
   }
 });
 
+test("Next move forecasts pending Q on the saved board independently of fight and route goals", () => {
+  const state = { playerStats: { maxHp: 1000, attack: 1000, attackSpeed: 500 },
+    redrawCount: 0, pendingQuintessence: "12", fundamentals: { maxVictories: 1 },
+    conceptMilestones: {}, concepts: {}, totalEarnedCurrencies: { Graphite: 1600 },
+    availableSketches: ["farm_a", "duct_taped_banana"], glossaryUnlocks: ["farm_a"] };
+  const options = { save: { state, meta: { profile: "steam" } }, sketches, trials: 2, maxSeconds: 5,
+    nextMoveGoal: "pending_q", redrawInSeconds: 60, seed: "board-q-test" };
+  let primary;
+  const farm = createWebAnalysis(options, forecast => { primary = forecast; });
+  assert.equal(farm.recommendation.action, "farm_for_q");
+  assert.equal(farm.recommendation.targetId, "farm_a");
+  assert.deepEqual(primary.nextAction, farm.nextAction);
+  assert.deepEqual(primary.recommendation, farm.recommendation);
+  const projected = createWebAnalysis({ ...options, targetId: "rose_window",
+    assumedVictories: { farm_a: 1 }, routeIds: ["farm_a"] });
+  assert.deepEqual(projected.recommendation, farm.recommendation);
+  const hidden = createWebAnalysis({ ...options, hiddenSketchIds: ["farm_a"] });
+  assert.equal(hidden.nextAction.type, "synthesis_only");
+  assert.deepEqual(hidden.recommendation.qPlan.rows.map(row => row.id), ["duct_taped_banana"]);
+  for (const [overrides, reason] of [
+    [{ redrawInSeconds: 0 }, "invalid_window"],
+    [{ save: { state } }, "steam_only"],
+    [{ save: { meta: { profile: "steam" }, state: { ...state, concepts: null } } }, "missing_synthesis_state"],
+  ]) {
+    const unavailable = createWebAnalysis({ ...options, ...overrides });
+    assert.equal(unavailable.nextAction.type, "q_forecast_unavailable");
+    assert.equal(unavailable.recommendation.qPlan.reason, reason);
+  }
+});
+
 test("replay fingerprints retain array order and the catalog order used for redraw odds", () => {
   const state = { playerStats: { maxHp: 100, attack: 100, attackSpeed: 1000 },
     availableSketches: ["farm_a", "duct_taped_banana"] };
