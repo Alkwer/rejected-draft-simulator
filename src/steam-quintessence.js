@@ -1,0 +1,495 @@
+import { STEAM_GENERATORS } from "./currency-generators.js";
+
+// Synthesis and softcaps verified in Steam v0.9773 (build 26933131).
+const CURRENCIES = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
+const FUNDAMENTAL_KEYS = ["graphite", "wax", "charcoal", "coffee", "ink", "marker", "acrylic", "spray", "photon", "goldLeaf"];
+const MILESTONE_THRESHOLDS = ["1618", "16777216", "3.2e9", "1e15", "6.626e34", "1e80",
+  "1e150", "1.79769e308", "1e616", "1e1024", "1e1618"];
+const MILESTONE_PRODUCTION_EXPONENTS = [0, 0, 3, 6, 9, 15, 21, 27, 36, 45, 54, 66];
+const GENERATORS_BY_CURRENCY = CURRENCIES.map(currency => STEAM_GENERATORS.filter(([, name]) => name === currency));
+const VICTORY_BOOSTS = {
+  Wax: { rarity: "rough", rate: 1e-5 },
+  Charcoal: { rarity: "framed", rate: 3e-5 },
+  Coffee: { rarity: "opus", rate: 5e-5 },
+  Ink: { rarity: "masterpiece", rate: 1e-4 },
+};
+const RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
+const SOFTCAP_FACTORS = { "mv-easy-1": 2, "mv-medium-1": 3, "mv-hard-1": 4, "mv-brutal-3": 5 };
+const KNOWN_UNIVERSE = /^mv-(?:original|(?:easy|medium|hard)-[1-5]|brutal-[1-3])$/;
+const LOG10_2 = Math.log10(2);
+
+class InvalidProjection extends Error {}
+
+// Keep the same significant-digit representation as the Steam save. A Number
+// alone would lose both higher synthesis milestones and late-game Q amounts.
+class Amount {
+  constructor(mantissa, exponent = 0) {
+    if (!Number.isFinite(mantissa) || mantissa < 0 || !Number.isSafeInteger(exponent)) {
+      throw new InvalidProjection("invalid_decimal");
+    }
+    if (mantissa === 0) {
+      this.m = 0;
+      this.e = 0;
+      return;
+    }
+    while (mantissa >= 10) {
+      mantissa /= 10;
+      exponent++;
+    }
+    while (mantissa < 1) {
+      mantissa *= 10;
+      exponent--;
+    }
+    this.m = mantissa;
+    this.e = exponent;
+  }
+
+  static from(value) {
+    if (value instanceof Amount) return value;
+    if (value && typeof value === "object") {
+      return Amount.from(value.mantissa ?? value.m).times(
+        new Amount(1, Number(value.exponent ?? value.e)),
+      );
+    }
+    if (typeof value !== "number" && typeof value !== "string") throw new InvalidProjection("invalid_decimal");
+    const match = String(value).trim().match(/^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i);
+    if (!match) throw new InvalidProjection("invalid_decimal");
+    const [whole, fraction = ""] = match[1].split(".");
+    const digits = whole + fraction;
+    const first = digits.search(/[1-9]/);
+    if (first < 0) return ZERO;
+    const exponent = Number(match[2] ?? 0) + whole.length - first - 1;
+    return new Amount(Number(`${digits[first]}.${digits.slice(first + 1, first + 17)}`), exponent);
+  }
+
+  static powerOfTwo(power) {
+    const remainder = power % 1023;
+    if (power === remainder) return Amount.from(2 ** remainder);
+    const logarithm = (power - remainder) * LOG10_2;
+    const exponent = Math.floor(logarithm);
+    return new Amount(10 ** (logarithm - exponent), exponent).times(Amount.from(2 ** remainder));
+  }
+
+  compare(other) {
+    if (!this.m || !other.m) return Math.sign(this.m - other.m);
+    return Math.sign(this.e - other.e || this.m - other.m);
+  }
+
+  plus(other) {
+    if (this.compare(other) < 0) return other.plus(this);
+    if (!other.m || this.e - other.e > 16) return this;
+    return new Amount(this.m + other.m * 10 ** (other.e - this.e), this.e);
+  }
+
+  minus(other) {
+    if (this.compare(other) <= 0) return ZERO;
+    if (!other.m || this.e - other.e > 16) return this;
+    return new Amount(this.m - other.m * 10 ** (other.e - this.e), this.e);
+  }
+
+  times(other) {
+    return new Amount(this.m * other.m, this.e + other.e);
+  }
+
+  div(other) {
+    return new Amount(this.m / other.m, this.e - other.e);
+  }
+
+  asNumber() {
+    return Number(this.toString());
+  }
+
+  toString() {
+    return this.m === 0 ? "0" : `${this.m}e${this.e}`;
+  }
+}
+
+const ZERO = new Amount(0);
+const ONE = new Amount(1);
+const TWO = new Amount(2);
+const MILESTONE_AMOUNTS = MILESTONE_THRESHOLDS.map((threshold) => Amount.from(threshold));
+const MILESTONE_PRODUCTION = MILESTONE_PRODUCTION_EXPONENTS.map((exponent) => new Amount(1, exponent));
+const SCALING_GENERATOR_RATE = new Amount(1, -4);
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function scalar(value, fallback, lower = 0) {
+  const number = value == null ? fallback : value;
+  if ((typeof number !== "number" && typeof number !== "string") || String(number).trim() === "" ||
+      !Number.isFinite(Number(number)) || Number(number) < lower) {
+    throw new InvalidProjection("invalid_modifier");
+  }
+  return Number(number);
+}
+
+function count(value, fallback = 0) {
+  const number = scalar(value, fallback);
+  if (!Number.isSafeInteger(number)) throw new InvalidProjection("invalid_count");
+  return number;
+}
+
+function amountOrZero(value) {
+  return value == null ? ZERO : Amount.from(value);
+}
+
+function tierAt(pending, base) {
+  if (pending.compare(base) < 0) return 0;
+  const ratio = pending.div(base);
+  let tier = 1 + Math.floor((Math.log10(ratio.m) + ratio.e) / LOG10_2);
+  if (!Number.isSafeInteger(tier)) throw new InvalidProjection("unsupported_softcap_tier");
+  // Resolve rounding around a doubled boundary using the amounts themselves.
+  if (pending.compare(base.times(Amount.powerOfTwo(tier))) >= 0) tier++;
+  if (pending.compare(base.times(Amount.powerOfTwo(tier - 1))) < 0) tier--;
+  return tier;
+}
+
+function softcapPenalty(simulation) {
+  const { tier, universe, effects } = simulation;
+  const milestoneTierCount = Math.floor(tier / 10);
+  const factor = SOFTCAP_FACTORS[universe] ?? 1;
+  const reduction = Math.floor(scalar(effects.softcapMilestonePenaltyReduction, 0));
+  let denominator = (2 * factor) ** (tier - milestoneTierCount);
+  for (let index = 1; index <= milestoneTierCount && Number.isFinite(denominator); index++) {
+    denominator *= Math.max(2, 10 * index - reduction) * factor;
+  }
+  return Number.isFinite(denominator) ? Amount.from(1 / denominator) : ZERO;
+}
+
+function qMultiplier(simulation) {
+  const { effects, equipped, recycled, universe, fundamentals, galleryCounts } = simulation;
+  const isEmpty = simulation.redrawVictories > 0 && RARITIES.every((rarity) => !galleryCounts[rarity]);
+  const bonus = Math.max(1e-4, 1 + scalar(effects.quintessenceSquaredMultiplier, 0, -Infinity));
+  const qBrush = Amount.from(bonus + scalar(recycled.qe, 0)).times(Amount.from(scalar(equipped.qe, 1) || 1));
+  const doubles = scalar(effects.quintessenceFirstClearDoublings, 0);
+  const originalBoost = universe === "mv-original" ? Math.max(1, scalar(effects.originalUniverseQuintessenceMultiplier, 1)) : 1;
+  const galleryBoost = isEmpty ? 1 + scalar(effects.emptyGalleryQuintessenceMultiplier, 0) : 1;
+  let multiplier = simulation.pinnacle.times(qBrush).times(Amount.from(2 ** doubles))
+    .times(Amount.from(originalBoost)).times(Amount.from(galleryBoost))
+    .times(Amount.from(1 + scalar(fundamentals.quintessenceGain, 0) / 100));
+  if (universe === "mv-easy-4") {
+    for (let index = 0; index < 100; index++) multiplier = multiplier.times(simulation.glossaryMultiplier);
+  }
+  return multiplier;
+}
+
+function synthesisRates(simulation) {
+  const { milestones, effects, equipped, recycled, universe, fundamentals, victoryBoostCounts } = simulation;
+  const time = scalar(fundamentals.timeAcceleration, 1) || 1;
+  const modeMultiplier = simulation.gameMode === "easy" ? 10 : 1;
+  return CURRENCIES.map((currency, index) => {
+    const milestone = milestones[index];
+    if (!milestone || (index > 0 && universe === "mv-easy-4")) return ZERO;
+    let multiplier = MILESTONE_PRODUCTION[milestone].times(Amount.from(time)).times(Amount.from(modeMultiplier));
+    if (index === 0) return multiplier.times(qMultiplier(simulation));
+
+    const key = FUNDAMENTAL_KEYS[index];
+    const boost = VICTORY_BOOSTS[currency];
+    const rarityMultiplier = boost && fundamentals[`${key}RarityVictoryConceptBoost`] > 0
+      ? 1 + victoryBoostCounts[currency] * boost.rate
+      : 1;
+    const multiverseBoost = index === CURRENCIES.length - 1
+      ? 1 : Math.max(1e-4, 1 + scalar(effects[`${key}ConceptProductionMultiplier`], 0, -Infinity));
+    const collectibleKey = `concept:${currency}`;
+    return multiplier
+      .times(Amount.from(1 + scalar(fundamentals[`${key}ConceptBoost`], 0) / 100))
+      .times(Amount.from(rarityMultiplier))
+      .times(Amount.from(multiverseBoost + scalar(recycled[collectibleKey], 0)))
+      .times(Amount.from(scalar(equipped[collectibleKey], 1) || 1));
+  });
+}
+
+function generatorRates(simulation) {
+  const { fundamentals, effects } = simulation;
+  const globalMultiplier = Amount.from(scalar(fundamentals.generatorMultiplier, 1) || 1)
+    .times(Amount.from(scalar(fundamentals.timeAcceleration, 1) || 1))
+    .times(Amount.from(Math.max(1e-4, 1 + scalar(effects.generatorMultiplier, 0, -Infinity))));
+  return CURRENCIES.map((currency, index) => {
+    let baseRate = ZERO;
+    for (const [flag, , flat] of GENERATORS_BY_CURRENCY[index]) {
+      if (!simulation.generatorUnlocks[flag]) continue;
+      baseRate = baseRate.plus(flat == null
+        ? simulation.battleEarned[index].times(SCALING_GENERATOR_RATE)
+        : Amount.from(flat));
+    }
+    return baseRate.times(globalMultiplier)
+      .times(Amount.from(scalar(fundamentals[`${FUNDAMENTAL_KEYS[index]}GeneratorMultiplier`], 1)));
+  });
+}
+
+function upgradeMilestone(simulation, index) {
+  if (simulation.milestones[index]++ === 0) simulation.concepts[index] = simulation.concepts[index].plus(ONE);
+}
+
+function nextMilestoneAmount(simulation, index) {
+  if (simulation.milestonePolicy === "fixed" || (index > 0 && simulation.universe === "mv-easy-4") ||
+      (simulation.milestonePolicy === "bridge" && (!simulation.bridge ||
+        simulation.milestones[index] >= simulation.bestMilestones[index]))) return null;
+  return MILESTONE_AMOUNTS[simulation.milestones[index]];
+}
+
+function synthesizeAvailableMilestones(simulation) {
+  for (let index = 0; index < CURRENCIES.length; index++) {
+    let required = nextMilestoneAmount(simulation, index);
+    while (required && simulation.totalEarned[index].compare(required) >= 0) {
+      upgradeMilestone(simulation, index);
+      required = nextMilestoneAmount(simulation, index);
+    }
+  }
+}
+
+function getMilestones(milestones) {
+  return CURRENCIES.map((currency) => {
+    const level = count(milestones?.[currency]);
+    if (level > MILESTONE_THRESHOLDS.length) throw new InvalidProjection("unsupported_synthesis_milestone");
+    return level;
+  });
+}
+
+function getProjectionState(state, milestonePolicy) {
+  if (!isRecord(state) || !isRecord(state.concepts) || !isRecord(state.conceptMilestones) ||
+      !isRecord(state.fundamentals) || state.redrawCount == null || state.pendingQuintessence == null) {
+    throw new InvalidProjection("missing_synthesis_state");
+  }
+  if ((state.saveProfile && state.saveProfile !== "steam") ||
+      (state.lastOpenedGameVersion && !/^v?0\.9773(?:\.0)?$/.test(state.lastOpenedGameVersion))) {
+    throw new InvalidProjection("unsupported_steam_build");
+  }
+  const universe = state.multiverse?.currentUniverseId ?? "mv-original";
+  if (!KNOWN_UNIVERSE.test(universe)) throw new InvalidProjection("unsupported_steam_universe");
+  const gameMode = state.gameMode ?? "standard";
+  if (!["standard", "easy", "speedrun", "madman"].includes(gameMode)) {
+    throw new InvalidProjection("unsupported_steam_mode");
+  }
+  const effects = state.multiverse?.resolvedEffects ?? {};
+  const pending = Amount.from(state.pendingQuintessence);
+  const base = count(state.redrawCount) === 0
+    ? Amount.from(1000).plus(Amount.from(scalar(effects.firstSoftcapAndRedrawQuintessenceBonus, 0)))
+    : Amount.from(state.totalQuintessenceGained);
+  if (!base.m) throw new InvalidProjection("invalid_softcap_base");
+  const tier = tierAt(pending, base);
+  return {
+    universe, gameMode, effects, milestonePolicy, pending, base, tier,
+    equipped: state.multiverse?.collectibles?.equippedEffects ?? {},
+    recycled: state.multiverse?.collectibles?.recycled ?? {},
+    bridge: state.conceptualBridgeUnlocked === true,
+    runTime: scalar(state.activeTime, 0) + scalar(state.offlineTime, 0),
+    qTimeCap: universe === "mv-brutal-1" ? 3600 : Infinity,
+    milestones: getMilestones(state.conceptMilestones),
+    bestMilestones: getMilestones(state.maxReachedConceptMilestones),
+    concepts: CURRENCIES.map((currency) => amountOrZero(state.concepts[currency])),
+    totalEarned: CURRENCIES.map((currency) => amountOrZero(state.totalEarnedCurrencies?.[currency])),
+    battleEarned: CURRENCIES.map((currency) => amountOrZero(state.totalBattleEarnedCurrencies?.[currency])),
+    generatorUnlocks: Object.fromEntries(STEAM_GENERATORS.map(([flag]) => [flag, state[flag] === true])),
+    victoryBoostCounts: Object.fromEntries(Object.keys(VICTORY_BOOSTS)
+      .map((currency) => [currency, count(state.conceptVictoryBoostCounts?.[currency])])),
+    redrawVictories: count(state.redrawVictories),
+    maxedSketches: count(state.maxedSketchesThisRedraw),
+    galleryCounts: { ...state.availableSketchCountsByRarity },
+    pinnacle: Amount.from(state.quintessencePinnacleMultiplier ?? 1),
+    glossaryMultiplier: Amount.from(state.glossaryMultiplier ?? 1),
+    fundamentals: { ...state.fundamentals },
+    elapsed: 0,
+    hit: null,
+  };
+}
+
+function applyPhase(simulation, phase) {
+  const { victoryRarity, victories, maxedSketches, currencyGains, generatorUnlocks, fundamentals } = phase;
+  const creditedVictories = count(victories);
+  for (let index = 0; index < CURRENCIES.length; index++) {
+    const currency = CURRENCIES[index];
+    const reward = amountOrZero(currencyGains?.[currency]);
+    simulation.totalEarned[index] = simulation.totalEarned[index].plus(reward);
+    simulation.battleEarned[index] = simulation.battleEarned[index].plus(reward);
+    const boost = VICTORY_BOOSTS[currency];
+    if (boost && boost.rarity === victoryRarity &&
+        simulation.fundamentals[`${FUNDAMENTAL_KEYS[index]}RarityVictoryConceptBoost`] > 0) {
+      simulation.victoryBoostCounts[currency] += creditedVictories;
+    }
+    if (phase.conceptVictoryBoostCounts?.[currency] != null && boost) {
+      simulation.victoryBoostCounts[currency] = count(phase.conceptVictoryBoostCounts[currency]);
+    }
+    const suppliedMilestone = phase.conceptMilestones?.[currency];
+    if (suppliedMilestone != null) {
+      const level = count(suppliedMilestone);
+      if (level > MILESTONE_THRESHOLDS.length || level < simulation.milestones[index]) {
+        throw new InvalidProjection("invalid_milestone_transition");
+      }
+      while (simulation.milestones[index] < level) upgradeMilestone(simulation, index);
+    }
+  }
+  simulation.redrawVictories += creditedVictories;
+  simulation.fundamentals = { ...simulation.fundamentals, ...fundamentals };
+  Object.assign(simulation.generatorUnlocks, generatorUnlocks);
+  const addedMaxed = count(maxedSketches);
+  simulation.maxedSketches += addedMaxed;
+  if (addedMaxed || fundamentals?.maxVictories != null || fundamentals?.quintessencePinnacle != null) {
+    const cap = scalar(simulation.fundamentals.maxVictories, 0);
+    const pinnacle = scalar(simulation.fundamentals.quintessencePinnacle, 0);
+    simulation.pinnacle = Amount.from(cap > 0 && pinnacle > 0
+      ? Math.max(1, (1 + (cap + 100) / 10000) ** simulation.maxedSketches)
+      : 1);
+  }
+  if (phase.glossaryMultiplier != null) simulation.glossaryMultiplier = Amount.from(phase.glossaryMultiplier);
+  if (RARITIES.includes(victoryRarity) && addedMaxed) {
+    simulation.galleryCounts[victoryRarity] = Math.max(0, (simulation.galleryCounts[victoryRarity] ?? 0) - addedMaxed);
+  }
+  Object.assign(simulation.galleryCounts, phase.availableSketchCountsByRarity);
+  synthesizeAvailableMilestones(simulation);
+}
+
+function integratedPolynomial(coefficients, seconds) {
+  const duration = Amount.from(seconds);
+  return coefficients.reduceRight((value, coefficient) => value.times(duration).plus(coefficient), ZERO);
+}
+
+function synthesisPolynomials(concepts, rates) {
+  const coefficients = concepts.map((amount) => [amount]);
+  for (let index = CURRENCIES.length - 1; index > 0; index--) {
+    if (!rates[index].m) continue;
+    coefficients[index].forEach((coefficient, power) => {
+      coefficients[index - 1][power + 1] = coefficient.times(rates[index]).div(Amount.from(power + 1));
+    });
+  }
+  const pending = [ZERO, ...coefficients[0]
+    .map((coefficient, power) => coefficient.times(rates[0]).div(Amount.from(power + 1)))];
+  return { concepts: coefficients, pending };
+}
+
+function solveArrival(coefficients, target, duration) {
+  let low = 0;
+  let high = duration;
+  for (let step = 0; step < 60; step++) {
+    const middle = (low + high) / 2;
+    if (middle === low || middle === high) break;
+    if (integratedPolynomial(coefficients, middle).compare(target) >= 0) high = middle;
+    else low = middle;
+  }
+  return high;
+}
+
+function growPending(simulation, coefficients, duration) {
+  const qSeconds = Math.min(duration, Math.max(0, simulation.qTimeCap - simulation.runTime - simulation.elapsed));
+  let rawRemaining = integratedPolynomial(coefficients, qSeconds);
+  let rawSpent = ZERO;
+  let target = simulation.base.times(Amount.powerOfTwo(simulation.tier));
+  while (rawRemaining.m) {
+    const penalty = softcapPenalty(simulation);
+    if (!penalty.m) return;
+    const rawToTarget = target.minus(simulation.pending).div(penalty);
+    if (rawRemaining.compare(rawToTarget) < 0) {
+      simulation.pending = simulation.pending.plus(rawRemaining.times(penalty));
+      return;
+    }
+    rawRemaining = rawRemaining.minus(rawToTarget);
+    rawSpent = rawSpent.plus(rawToTarget);
+    if (simulation.hit == null) simulation.hit = simulation.elapsed + solveArrival(coefficients, rawSpent, qSeconds);
+    simulation.pending = target;
+    simulation.tier++;
+    target = target.times(TWO);
+  }
+}
+
+function advance(simulation, duration) {
+  const end = simulation.elapsed + duration;
+  while (simulation.elapsed < end) {
+    const generators = generatorRates(simulation);
+    let interval = end - simulation.elapsed;
+    const arrivals = [];
+    for (let index = 0; index < CURRENCIES.length; index++) {
+      const required = nextMilestoneAmount(simulation, index);
+      if (!required || !generators[index].m) continue;
+      const seconds = required.minus(simulation.totalEarned[index]).div(generators[index]).asNumber();
+      if (seconds > interval) continue;
+      if (seconds < interval) arrivals.length = 0;
+      interval = seconds;
+      arrivals.push({ index, required });
+    }
+    const rates = synthesisRates(simulation);
+    const polynomials = synthesisPolynomials(simulation.concepts, rates);
+    growPending(simulation, polynomials.pending, interval);
+    simulation.concepts = polynomials.concepts.map((coefficients) => integratedPolynomial(coefficients, interval));
+    simulation.totalEarned = simulation.totalEarned.map((amount, index) =>
+      amount.plus(generators[index].times(Amount.from(interval))));
+    simulation.elapsed = Math.min(end, simulation.elapsed + interval);
+    // Set event thresholds directly to avoid rounding a crossing below its milestone.
+    for (const { index, required } of arrivals) {
+      if (simulation.totalEarned[index].compare(required) < 0) simulation.totalEarned[index] = required;
+    }
+    synthesizeAvailableMilestones(simulation);
+  }
+}
+
+function pendingRate(simulation) {
+  if (simulation.runTime + simulation.elapsed >= simulation.qTimeCap) return ZERO;
+  return simulation.concepts[0].times(synthesisRates(simulation)[0]).times(softcapPenalty(simulation));
+}
+
+/**
+ * Forecast pending Q with the continuous synthesis model used by the Steam
+ * game for its offline gain and time-to-goal estimates. Phase effects are
+ * applied at the end of each phase. The comparison target is the next tier
+ * in the starting save and the horizon covers preparation and waiting.
+ */
+export function estimateSteamQuintessence(state, {
+  phases = [], horizonSeconds, maxWaitSeconds = 1800, milestonePolicy = "affordable",
+} = {}) {
+  try {
+    const horizon = scalar(horizonSeconds ?? maxWaitSeconds, 1800);
+    if (!["affordable", "bridge", "fixed"].includes(milestonePolicy) || !Array.isArray(phases) ||
+        phases.some((phase) => !isRecord(phase) || phase.seconds == null)) {
+      throw new InvalidProjection("invalid_projection_options");
+    }
+    const durations = phases.map((phase) => scalar(phase.seconds, 0));
+    const preparationSeconds = durations.reduce((total, seconds) => total + seconds, 0);
+    if (!Number.isFinite(preparationSeconds)) throw new InvalidProjection("invalid_projection_options");
+    const simulation = getProjectionState(state, milestonePolicy);
+    const startPending = simulation.pending;
+    const currentTier = simulation.tier;
+    const threshold = simulation.base.times(Amount.powerOfTwo(currentTier));
+    const quintessencePerSecond = pendingRate(simulation).toString();
+    synthesizeAvailableMilestones(simulation);
+
+    for (let index = 0; index < phases.length; index++) {
+      const duration = durations[index];
+      const remaining = Math.max(0, horizon - simulation.elapsed);
+      advance(simulation, Math.min(duration, remaining));
+      if (duration > remaining) break;
+      applyPhase(simulation, phases[index]);
+    }
+    const preparationComplete = preparationSeconds <= horizon;
+    const pendingAfterPreparation = preparationComplete ? simulation.pending.toString() : null;
+    advance(simulation, Math.max(0, horizon - simulation.elapsed));
+    const reached = simulation.hit != null;
+    const reason = reached ? "softcap_within_horizon"
+      : simulation.runTime + simulation.elapsed >= simulation.qTimeCap ? "quintessence_time_cap"
+      : simulation.pending.compare(startPending) === 0 ? "no_quintessence_gained_in_horizon"
+      : "softcap_beyond_horizon";
+    return {
+      status: reached ? "reached" : "not_reached",
+      reason,
+      milestonePolicy,
+      horizonSeconds: horizon,
+      currentTier,
+      nextTier: currentTier + 1,
+      threshold: threshold.toString(),
+      pendingQuintessence: startPending.toString(),
+      quintessencePerSecond,
+      preparationSeconds,
+      preparationComplete,
+      pendingAfterPreparation,
+      reachedDuringPreparation: reached && preparationSeconds > 0 && simulation.hit <= preparationSeconds,
+      waitSeconds: reached && preparationComplete ? Math.max(0, simulation.hit - preparationSeconds) : null,
+      secondsToSoftcap: simulation.hit,
+      projectedPendingQuintessence: simulation.pending.toString(),
+      projectedQuintessencePerSecond: pendingRate(simulation).toString(),
+      projectedTier: simulation.tier,
+      projectedConceptMilestones: Object.fromEntries(CURRENCIES.map((currency, index) => [currency, simulation.milestones[index]])),
+    };
+  } catch (error) {
+    if (!(error instanceof InvalidProjection)) throw error;
+    return { status: "unsupported", reason: error.message };
+  }
+}

@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { compareFramedQ } from "../src/framed-q-plan.js";
+import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
+import { createStrategyPlan } from "../src/strategy-planner.js";
+
+const player = { maxHp: 100, attack: 100, attackSpeed: 500, minDamage: 100, maxDamage: 100 };
+const sketch = { id: "helper", name: "Framed helper", rarity: "framed",
+  stats: { maxHp: 1, attack: 0, attackSpeed: 3000 }, rewards: [], currencyRewards: [{ name: "Graphite", amount: 2e7 }] };
+const sketches = { helper: sketch };
+const save = { saveProfile: "steam", lastOpenedGameVersion: "v0.9773", availableSketches: ["helper"],
+  redrawCount: 0, pendingQuintessence: "0", concepts: {}, conceptMilestones: {}, playerStats: player,
+  fundamentals: { maxVictories: 3, overkillMultiplier: 1 }, glossaryUnlocks: ["helper"] };
+const rows = [{ id: "helper", name: sketch.name, rarity: sketch.rarity, winRate: 1, p90Seconds: 0.5 }];
+function compare(state = save, options = {}) {
+  return compareFramedQ({ state, sketches, rows, baseStats: state.playerStats, assumptions: combatAssumptionsFromSave(state),
+    farmSeconds: 10, trials: 12, maxSeconds: 5, seed: "framed", ...options });
+}
+
+test("a single Overkill payout unlocks synthesis after the fight and reaches the same target within the window", () => {
+  const original = structuredClone(save);
+  const plan = compare();
+  assert.deepEqual(save, original);
+  assert.equal(plan.decision, "farm_framed");
+  assert.equal(plan.direct.secondsToSoftcap, null);
+  assert.equal(plan.direct.threshold, plan.framed.threshold);
+  assert.equal(plan.route[0].fights, 1);
+  assert.equal(plan.route[0].victories, 3);
+  assert.ok(Math.abs(plan.resources.Graphite - 2e7 * (1 + 1 / 2 + 1 / 3)) < 1e-6);
+  assert.ok(Math.abs(plan.framed.secondsToSoftcap - (plan.preparationSeconds + 1)) < 1e-8);
+  assert.equal(plan.complete, true);
+});
+
+test("a payout outside the window appears only in the instant-clear scenario", () => {
+  const plan = compare(save, { farmSeconds: 0.1 });
+  assert.equal(plan.complete, false);
+  assert.equal(plan.decision, "outside_window");
+  assert.equal(plan.framed.projectedPendingQuintessence, plan.direct.projectedPendingQuintessence);
+  assert.deepEqual(plan.resources, {});
+  assert.equal(plan.route[0].victories, 0);
+  assert.ok(Number(plan.allFramedNow.projectedPendingQuintessence) > 0);
+});
+
+test("a failed fight contributes no battle earnings while existing concepts keep producing", () => {
+  const state = { ...save, playerStats: { ...player, attack: 0 }, concepts: { Graphite: 1000 }, conceptMilestones: { Graphite: 1 } };
+  const plan = compare(state);
+  assert.equal(plan.decision, "same_time");
+  assert.equal(plan.route[0].reason, "no_sampled_win");
+  assert.equal(plan.framed.secondsToSoftcap, plan.direct.secondsToSoftcap);
+  assert.deepEqual(plan.resources, {});
+});
+
+test("Victory Lap clips a batch at the remaining limit and the first-ten perk applies per encounter", () => {
+  const state = { ...save, victoryLapActive: true, fundamentals: { maxVictories: 5, extraVictoriesPerWin: 2 },
+    multiverse: { firstClearPerkIds: ["first-ten-wins-currency"] }, currentUniverseBoostedCurrencyWins: 9 };
+  const plan = compare(state);
+  assert.equal(plan.route[0].fights, 2);
+  assert.equal(plan.route[0].victories, 5);
+  assert.ok(Math.abs(plan.resources.Graphite - 2e7 * (10 * (1 + 1 / 2 + 1 / 3 + 1 / 4) + 1 / 5)) < 1e-5);
+});
+
+test("strategy profile excludes hidden, maxed and non-Framed sketches and handles unsupported saves", () => {
+  const hidden = { ...sketch, id: "hidden" };
+  const rough = { ...sketch, id: "rough", rarity: "rough" };
+  const state = { ...save, hiddenSketches: ["hidden"], sketchVictories: { helper: 3 }, availableSketches: ["helper", "hidden", "rough"] };
+  const options = { state, sketches: { ...sketches, hidden, rough }, targetId: "rough", strategyProfile: "farm-q", trials: 5, maxSeconds: 2 };
+  assert.equal(createStrategyPlan(options).framedQ.decision, "no_framed");
+  assert.equal(compare({ ...save, saveProfile: "web" }).status, "steam_only");
+  assert.equal(compare({ ...save, concepts: undefined }).status, "unavailable");
+  assert.equal(compare(save, { farmSeconds: -1 }).status, "invalid_window");
+});

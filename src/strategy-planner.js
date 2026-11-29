@@ -5,6 +5,7 @@ import { confidenceInterval95 } from "./combat/math.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { generatorRates } from "./currency-generators.js";
 import { createEconomyPlan, resolveSoftcapSeconds } from "./economy.js";
+import { compareFramedQ } from "./framed-q-plan.js";
 import { RewardProjectionError, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./rewards.js";
 import { createRng } from "./rng.js";
 import { currencyRewardAmount, projectVictories, simulateRoute } from "./route.js";
@@ -131,6 +132,7 @@ export function createStrategyPlan({
   targetSimulation = null,
   targetComparisons = [],
   currentRun = null,
+  framedQBoard = null,
   goalQuintessence = null,
   goalCurrencies = {},
   targetWinRate = null,
@@ -359,6 +361,9 @@ export function createStrategyPlan({
     approach,
     softcap,
     farmPlan,
+    ...(profileConfig.id === "farm-q" && { framedQ: compareFramedQ({
+      state, sketches, baseStats: stats, rows: currentRows, ...framedQBoard, assumptions, farmSeconds, trials, maxSeconds, seed,
+    }) }),
     profileProgress,
     profileRecommendations,
     profileModes,

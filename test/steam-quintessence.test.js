@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
+
+function steamState(overrides = {}) {
+  return {
+    saveProfile: "steam",
+    lastOpenedGameVersion: "v0.9773",
+    redrawCount: 0,
+    pendingQuintessence: "0",
+    totalQuintessenceGained: "0",
+    concepts: { Graphite: "1" },
+    conceptMilestones: { Graphite: 1 },
+    totalEarnedCurrencies: {},
+    totalBattleEarnedCurrencies: {},
+    fundamentals: {},
+    ...overrides,
+  };
+}
+
+function close(actual, expected) {
+  assert.ok(Math.abs(Number(actual) - expected) <= 1e-11 * Math.max(1, Math.abs(expected)),
+    `Expected ${actual} to be close to ${expected}`);
+}
+
+test("Steam synthesis integrates every active concept link with native production modifiers", () => {
+  const state = steamState({
+    concepts: { Graphite: "2", Wax: "3", Charcoal: "4" },
+    conceptMilestones: { Graphite: 1, Wax: 1, Charcoal: 1 },
+    quintessencePinnacleMultiplier: "3",
+    fundamentals: { timeAcceleration: 2, quintessenceGain: 100 },
+  });
+  const result = estimateSteamQuintessence(state, { horizonSeconds: 2 });
+  assert.equal(result.status, "not_reached");
+  close(result.quintessencePerSecond, 24);
+  // G(t) = 2 + 6t + 8t², and dQ/dt = 12G(t).
+  close(result.projectedPendingQuintessence, 448);
+  close(result.projectedQuintessencePerSecond, 552);
+  assert.equal(state.concepts.Graphite, "2");
+});
+
+test("Steam forecast reaches the original next tier and continues applying later softcaps", () => {
+  const state = steamState({
+    pendingQuintessence: "900",
+    concepts: { Graphite: "100" },
+  });
+  const result = estimateSteamQuintessence(state, { horizonSeconds: 25, phases: [{ seconds: 3 }] });
+  assert.equal(result.status, "reached");
+  assert.equal(result.nextTier, 1);
+  assert.equal(Number(result.threshold), 1000);
+  close(result.secondsToSoftcap, 1);
+  assert.equal(result.reachedDuringPreparation, true);
+  assert.equal(result.waitSeconds, 0);
+  assert.equal(result.projectedTier, 2);
+  close(result.pendingAfterPreparation, 1100);
+  close(result.projectedPendingQuintessence, 2100);
+});
+
+test("Steam softcaps use lifetime Q after first redraw and escalation penalties at tier ten", () => {
+  const result = estimateSteamQuintessence(steamState({
+    redrawCount: 5,
+    totalQuintessenceGained: "500",
+    pendingQuintessence: "256000",
+    concepts: { Graphite: "100" },
+    multiverse: {
+      currentUniverseId: "mv-medium-1",
+      resolvedEffects: { firstSoftcapAndRedrawQuintessenceBonus: 750, softcapMilestonePenaltyReduction: 2 },
+    },
+  }), { horizonSeconds: 2 });
+  assert.equal(result.currentTier, 10);
+  assert.equal(result.nextTier, 11);
+  assert.equal(Number(result.threshold), 512000);
+  close(result.quintessencePerSecond, 100 / (6 ** 9 * 8 * 3));
+  assert.equal(result.secondsToSoftcap, null);
+});
+
+test("Steam generator income starts milestone synthesis from gross earned currency", () => {
+  const state = steamState({
+    concepts: {},
+    conceptMilestones: {},
+    currencies: { Graphite: "0" },
+    totalEarnedCurrencies: { Graphite: "1617" },
+    graphiteGeneratorUnlocked: true,
+    maxReachedConceptMilestones: { Graphite: 1 },
+  });
+  const auto = estimateSteamQuintessence(state, { horizonSeconds: 10 });
+  const fixed = estimateSteamQuintessence(state, { horizonSeconds: 10, milestonePolicy: "fixed" });
+  const bridge = estimateSteamQuintessence({ ...state, conceptualBridgeUnlocked: true }, {
+    horizonSeconds: 10, milestonePolicy: "bridge",
+  });
+  assert.equal(auto.projectedConceptMilestones.Graphite, 1);
+  close(auto.projectedPendingQuintessence, 8);
+  close(bridge.projectedPendingQuintessence, 8);
+  assert.equal(fixed.projectedPendingQuintessence, "0");
+  assert.equal(fixed.reason, "no_quintessence_gained_in_horizon");
+  const walletOnly = estimateSteamQuintessence({
+    ...state, totalEarnedCurrencies: { Graphite: "0" }, currencies: { Graphite: "1e100" },
+  }, { horizonSeconds: 10 });
+  assert.equal(walletOnly.projectedConceptMilestones.Graphite, 0);
+});
+
+test("Steam phase currency rewards affect the generator only after the win is credited", () => {
+  const result = estimateSteamQuintessence(steamState({
+    concepts: {},
+    conceptMilestones: {},
+    totalEarnedCurrencies: { Graphite: "1600" },
+    graphitePlusUnlocked: true,
+  }), {
+    horizonSeconds: 8005,
+    phases: [{ seconds: 2, currencyGains: { Graphite: "10" } }],
+  });
+  // The win at 2 s takes lifetime currency to 1610. The scaled generator
+  // takes 8000 additional seconds to earn the last 8 and seed Graphite.
+  assert.equal(result.pendingAfterPreparation, "0");
+  close(result.projectedPendingQuintessence, 3);
+  assert.equal(result.projectedConceptMilestones.Graphite, 1);
+});
+
+test("Steam timed preparation updates rarity study and Pinnacle from the credited victory event", () => {
+  const result = estimateSteamQuintessence(steamState({
+    concepts: { Graphite: "0", Wax: "1" },
+    conceptMilestones: { Graphite: 1, Wax: 1 },
+    fundamentals: { waxRarityVictoryConceptBoost: 1, maxVictories: 200, quintessencePinnacle: 1 },
+  }), {
+    horizonSeconds: 2,
+    phases: [{ seconds: 1, victoryRarity: "rough", victories: 100000, maxedSketches: 1 }],
+  });
+  close(result.pendingAfterPreparation, 0.5);
+  // At t=1 Graphite is 1. The rarity boost doubles its growth, and the new
+  // maxed sketch applies a 1.03 Pinnacle multiplier from then on.
+  close(result.projectedPendingQuintessence, 0.5 + 2 * 1.03);
+});
+
+test("Steam horizon and the original first-ever softcap are shared across preparation", () => {
+  const state = steamState({
+    concepts: { Graphite: "100" },
+    multiverse: {
+      currentUniverseId: "mv-original",
+      resolvedEffects: { firstSoftcapAndRedrawQuintessenceBonus: 500 },
+    },
+  });
+  const phases = [{ seconds: 10, conceptMilestones: { Graphite: 2 } }];
+  const clipped = estimateSteamQuintessence(state, { phases, maxWaitSeconds: 5 });
+  const full = estimateSteamQuintessence(state, { phases, horizonSeconds: 12 });
+  assert.equal(clipped.preparationComplete, false);
+  assert.equal(clipped.pendingAfterPreparation, null);
+  assert.equal(clipped.secondsToSoftcap, null);
+  close(clipped.projectedPendingQuintessence, 500);
+  assert.equal(clipped.threshold, full.threshold);
+  assert.equal(Number(full.threshold), 1500);
+  close(full.secondsToSoftcap, 10.005);
+  close(full.waitSeconds, 0.005);
+  assert.ok(Number(full.projectedPendingQuintessence) > Number(full.threshold));
+});
+
+test("Steam universe Q multipliers and the Brutal Q time cap apply independently", () => {
+  const glossary = estimateSteamQuintessence(steamState({
+    concepts: { Graphite: "1", Wax: "1" },
+    conceptMilestones: { Graphite: 1, Wax: 1 },
+    glossaryMultiplier: "1.01",
+    multiverse: { currentUniverseId: "mv-easy-4" },
+    gameMode: "easy",
+  }), { horizonSeconds: 2 });
+  close(glossary.projectedPendingQuintessence, 20 * 1.01 ** 100);
+
+  const capped = estimateSteamQuintessence(steamState({
+    activeTime: 3550,
+    offlineTime: 49,
+    multiverse: { currentUniverseId: "mv-brutal-1" },
+  }), { horizonSeconds: 5 });
+  assert.equal(capped.reason, "quintessence_time_cap");
+  close(capped.projectedPendingQuintessence, 1);
+  assert.equal(capped.projectedQuintessencePerSecond, "0");
+});
+
+test("Steam Q projection keeps native exponents beyond Number range", () => {
+  const result = estimateSteamQuintessence(steamState({
+    redrawCount: 1,
+    pendingQuintessence: { mantissa: 9, exponent: 399 },
+    totalQuintessenceGained: "1e400",
+    concepts: { Graphite: "1e400" },
+  }), { horizonSeconds: 2 });
+  assert.equal(result.status, "reached");
+  assert.equal(result.threshold, "1e400");
+  assert.equal(result.projectedTier, 1);
+  const [mantissa, exponent] = result.projectedPendingQuintessence.split("e");
+  close(mantissa, 1.95);
+  assert.equal(exponent, "400");
+  close(result.secondsToSoftcap, 0.1);
+});
+
+test("Steam scaled currency generators reach synthesis milestones beyond Number range", () => {
+  const result = estimateSteamQuintessence(steamState({
+    redrawCount: 1,
+    totalQuintessenceGained: "1e500",
+    conceptMilestones: { Graphite: 8 },
+    totalEarnedCurrencies: { Graphite: "9e615" },
+    totalBattleEarnedCurrencies: { Graphite: "1e615" },
+    graphitePlusUnlocked: true,
+  }), { horizonSeconds: 10002 });
+  assert.equal(result.status, "not_reached");
+  assert.equal(result.projectedConceptMilestones.Graphite, 9);
+  // The missing 1e615 arrives at 1e611/s. Two more seconds produce at 1e45/s.
+  close(result.projectedPendingQuintessence, 1e4 * 1e36 + 2 * 1e45);
+});
+
+test("Steam forecast reports unverified and malformed inputs without inventing a Q rate", () => {
+  assert.deepEqual(estimateSteamQuintessence({}), { status: "unsupported", reason: "missing_synthesis_state" });
+  assert.deepEqual(estimateSteamQuintessence(steamState({ lastOpenedGameVersion: "v0.9780" })), {
+    status: "unsupported", reason: "unsupported_steam_build",
+  });
+  assert.deepEqual(estimateSteamQuintessence(steamState({ pendingQuintessence: "Infinity" })), {
+    status: "unsupported", reason: "invalid_decimal",
+  });
+});

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { describeFramedQ } from "../web/framed-q-summary.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -812,6 +813,14 @@ function printStrategyPlan({ target, statSource, strategicPlan }) {
   }
   console.log("");
 
+  if (strategicPlan.framedQ) {
+    const comparison = describeFramedQ(strategicPlan.framedQ);
+    console.log("Framed farming and the next Q softcap");
+    console.log([comparison.target, comparison.verdict, comparison.coverage].filter(Boolean).join(" "));
+    for (const { title, detail } of comparison.rows) console.log(`  ${title}: ${detail}`);
+    for (const detail of comparison.details) console.log(`  ${detail}`);
+    console.log("");
+  }
   console.log("Softcap vs redraw:");
   console.log(`  Decision: ${strategicPlan.softcap.decision}`);
   console.log(`  Reason: ${strategicPlan.softcap.reason}`);

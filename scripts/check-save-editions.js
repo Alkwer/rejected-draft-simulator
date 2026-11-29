@@ -55,6 +55,40 @@ async function checkRedrawWatch(browser, url) {
   }
 }
 
+async function checkFramedQ(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const state = { redrawCount: 0, pendingQuintessence: "990", conceptMilestones: { Graphite: 1 }, concepts: { Graphite: 1 },
+    playerStats: { attack: 1e12, maxHp: 1e12, attackSpeed: 500 }, availableSketches: ["pickle_oh"],
+    fundamentals: { maxVictories: 2, overkillMultiplier: 1 }, glossaryUnlocks: ["pickle_oh"] };
+  try {
+    await page.goto(url);
+    const response = () => page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    const loaded = response();
+    await page.locator("#saveFile").setInputFiles({ name: "q.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
+    await completedAnalysis(loaded);
+    await page.getByRole("tab", { name: "Run", exact: true }).click();
+    const compared = response();
+    await page.getByRole("button", { name: "Q farm", exact: true }).click();
+    const { analysis } = await completedAnalysis(compared);
+    assert.equal(analysis.strategicPlan.framedQ.route[0].victories, 2);
+    assert.equal(await page.locator("#strategySoftcapSecondsInput").inputValue(), "");
+    await page.getByRole("tab", { name: "Planner", exact: true }).click();
+    const panel = page.locator("#framedQPlan");
+    await panel.getByText("Start Q now", { exact: true }).waitFor();
+    assert.match(await panel.innerText(), /Tier 1 at 1000 pending Q/);
+    assert.match(await panel.innerText(), /1\/1 Framed maxed/);
+    await panel.locator("summary").press("Enter");
+    await panel.getByText(/Pickle-Oh · 2\/2/).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Planner", exact: true }).click();
+    assert.ok(await panel.getByText("Farm Framed first", { exact: true }).isVisible());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkRedrawFarmPlans(browser, dir) {
   const { sketches, state } = redrawFarmFixture();
   const dataPath = path.join(dir, "redraw-catalog.json");
@@ -612,6 +646,7 @@ try {
   await checkMoreTrials(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir);
   await checkRedrawFarmPlans(browser, testDir);
+  await checkFramedQ(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkRedrawWatch(browser, `http://127.0.0.1:${server.address().port}/`);
   console.log("Passed save imports, responsive layout, queued changes, history replay, censored times, diagnostics, hidden targets and Steam archive checks.");
 } finally {

@@ -166,7 +166,7 @@ function allowsHypotheticalVictory({ ledger, id, initialAvailability, requireAva
     && !initialAvailability.eligible;
 }
 
-function creditVictory({ ledger, state, sketches, id, boosted, availability, hypothetical }) {
+function creditVictory({ ledger, state, sketches, id, boosted, availability, hypothetical, victoryCount = 1 }) {
   const sketch = sketches[id];
   const victoriesBefore = toNumber(ledger.victories[id]);
   const runVictoriesBefore = toNumber(ledger.runVictories[id]);
@@ -177,7 +177,7 @@ function creditVictory({ ledger, state, sketches, id, boosted, availability, hyp
     return { status: "skipped_unavailable", victoriesBefore, runVictoriesBefore };
   }
   const fundamentals = state.fundamentals ?? {};
-  const steamRewards = steamSketchRewards({ state, id, sketch, victoriesBefore, boosted, newWins: ledger.newWins });
+  const steamRewards = steamSketchRewards({ state, id, sketch, victoriesBefore, boosted, newWins: ledger.newWins, victoryCount });
   const rewardMultiplier = createRewardMultiplier({ victoriesBefore, boosted, fundamentals, steamRewards });
   const multiplier = rewardMultiplier.total;
   const statRewards = ledger.projection
@@ -185,8 +185,8 @@ function creditVictory({ ledger, state, sketches, id, boosted, availability, hyp
       .map(([statName, amount]) => ({ statName, amount: roundNumber(amount), finalValue: roundNumber(ledger.stats[statName]) }))
     : applyRewardsToStats({ stats: ledger.stats, rewards: sketch.rewards, multiplier });
   const currencyRewards = applyCurrencyRewards({ ...ledger, rewards: sketch.currencyRewards, multiplier, fundamentals, steamRewards });
-  ledger.victories[id] = victoriesBefore + 1;
-  ledger.runVictories[id] = runVictoriesBefore + 1;
+  ledger.victories[id] = victoriesBefore + victoryCount;
+  ledger.runVictories[id] = runVictoriesBefore + victoryCount;
   ledger.newWins += 1;
   const availabilityChanges = availability.eligible ? applySteamVictoryAvailability({
     state: ledger.fightState, sketches, id, victoriesBefore, runVictoriesBefore, listIds: normalizeList,
@@ -197,7 +197,7 @@ function creditVictory({ ledger, state, sketches, id, boosted, availability, hyp
     ...(availabilityChanges.length && { availabilityChanges }) };
 }
 
-export function projectVictories({ state, baseStats, sketches, ids, boostedIds = [], requireAvailability = false, afterRedraw = false }) {
+export function projectVictories({ state, baseStats, sketches, ids, boostedIds = [], requireAvailability = false, afterRedraw = false, steamVictoriesPerFight = 1 }) {
   const tools = { boostedApplied: [], boostedSkipped: [] };
   const appliedIds = [];
   const skippedUnavailableIds = [];
@@ -215,7 +215,9 @@ export function projectVictories({ state, baseStats, sketches, ids, boostedIds =
     const availability = routeFightEligibility(ledger, sketch, id);
     const hypothetical = allowsHypotheticalVictory({ ledger, id, initialAvailability: getSketchFightEligibility(sketch, state),
       requireAvailability, afterRedraw });
-    lastReward = creditVictory({ ledger, state, sketches, id, boosted: boosters.has(id), availability, hypothetical });
+    const victoryCount = Math.min(remainingSketchVictories(state, id, ledger.victories[id]),
+      steamVictoriesPerFight > 1 && ledger.projection ? Math.floor(steamVictoriesPerFight) : 1);
+    lastReward = creditVictory({ ledger, state, sketches, id, boosted: boosters.has(id), availability, hypothetical, victoryCount });
     if (lastReward.status === "defeated") appliedIds.push(id);
     else skippedVictories.push({ id, reason: availability.reason });
     if (lastReward.status === "skipped_unavailable") skippedUnavailableIds.push(id);

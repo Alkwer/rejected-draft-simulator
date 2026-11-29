@@ -421,7 +421,11 @@ function finish(winner, reason, combat, extra = {}) {
     deathCause,
     ...extra,
   };
-  if (winner === "player") result.victoryCause = classifyVictoryCause(combat);
+  if (winner === "player") {
+    result.victoryCause = classifyVictoryCause(combat);
+    const maxHp = combatantMaxHp(combat.enemy);
+    result.overkillRatio = Math.max(0, -combat.enemyHp) / (maxHp > 0 ? maxHp : 1);
+  }
   if (combat.trace) {
     recordTrace(combat, "finish", { winner, reason, deathCause });
     result.trace = combat.trace.events;

@@ -1,7 +1,7 @@
 import { isFullSteamSave, toNumber } from "./save.js";
 
 // Flat and battle-income based Steam generators in build 26885190.
-const STEAM_GENERATORS = [
+export const STEAM_GENERATORS = [
   ["graphiteGeneratorUnlocked", "Graphite", 0.5],
   ["waxGeneratorUnlocked", "Wax", 0.5],
   ["photonGeneratorUnlocked", "Photon", 1],
