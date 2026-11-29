@@ -1270,7 +1270,9 @@ body[data-density="dense"] td {
 .watch-toggle input { width: 18px; height: 18px; accent-color: var(--mint); }
 .watch-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .watch-picker select { min-width: 0; }
-#watchTargets { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 2px 0 0; }
+#watchTargets { display: grid; gap: 6px; list-style: none; padding: 0; margin: 2px 0 0; }
+#watchTargets li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+#watchTargets li span { flex: 1 1 8rem; overflow-wrap: anywhere; }
 #watchTargets:empty { display: none; }
 #watchStatus { padding: 6px 0 2px; color: var(--muted-dark); overflow-wrap: anywhere; }
 #watchStatus[data-verdict="keep"] { color: var(--mint); }

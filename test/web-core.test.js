@@ -53,6 +53,25 @@ function encodeSave(state) {
   return Buffer.from(JSON.stringify({ version: 52, state }), "utf8").toString("base64");
 }
 
+test("next move names the missing planning target and recognizes a saved rematch", () => {
+  const targetId = "duct_taped_banana";
+  const state = { availableSketches: ["farm_a"], playerStats: { maxHp: 1e6, attack: 1e6, attackSpeed: 100 } };
+  const analyze = (overrides, onPrimary) => createWebAnalysis({ sketches, targetId, trials: 20, maxSeconds: 5,
+    save: { state: { ...state, ...overrides } } }, onPrimary);
+  assert.equal(analyze({}).nextAction.title, "Redraw for Duct-Taped Banana");
+  const board = { availableSketches: ["farm_a", targetId] };
+  assert.equal(analyze({ ...board, hiddenSketches: [targetId] }).nextAction.title, "Duct-Taped Banana is hidden");
+  assert.equal(analyze({ ...board, sketchVictories: { [targetId]: 250 } }).nextAction.title, "Duct-Taped Banana reached the victory limit");
+  assert.equal(analyze({ availableSketches: [targetId], sketchVictories: { [targetId]: 250 } }).nextAction.title,
+    "Duct-Taped Banana reached the victory limit");
+  assert.equal(analyze({ ...board, sketchVictories: { [targetId]: 5 } }).nextAction.title, "Fight Duct-Taped Banana");
+  let primary;
+  const rematch = analyze({ ...board, sketchVictories: { [targetId]: 6 }, sketchRunVictories: { [targetId]: 1 } },
+    sample => { primary = sample; });
+  assert.equal(rematch.nextAction.title, "Rematch Duct-Taped Banana");
+  assert.deepEqual(primary.nextAction, rematch.nextAction);
+});
+
 test("streamed and complete forecasts distinguish a planning target from the saved board", () => {
   const targetId = "duct_taped_banana";
   for (const [roster, expected] of [

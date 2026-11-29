@@ -9,7 +9,7 @@ import { createAnalysisRunner } from "./analysis-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
 import { readGameBundle } from "./sketch-data.js";
-import { decodeSaveText, findActiveSteamSave, isSteamSave, readSaveFile } from "./save.js";
+import { decodeSaveText, findActiveSteamSave, isSteamSave, readSaveFile, toNumber } from "./save.js";
 import { createSteamFightMonitor, handleSteamFightRequest } from "./steam-fight-log.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -60,6 +60,7 @@ export function createWebServer({
         const framed = sketchIds(save.state.guaranteedSketchSelections?.framed);
         return sendJson(res, {
           ok: true, slotName: path.basename(file), redrawCount: save.state.redrawCount ?? null, board,
+          beatenThisRun: board.filter(id => toNumber(save.state.sketchRunVictories?.[id]) > 0),
           framed: framed && { selected: framed.length, present: framed.filter(id => board.includes(id)).length },
         });
       }

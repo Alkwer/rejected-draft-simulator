@@ -47,12 +47,13 @@ test("Steam board watch follows redraws and slot changes without treating unread
   };
   assert.equal((await fetch(url, { headers: { origin: "https://example.com" } })).status, 403);
   assert.equal((await fetch(url)).status, 404);
-  save(1, { redrawCount: 17, availableSketches: ["a", "boss"], guaranteedSketchSelections: { framed: ["a", "b"] } });
+  save(1, { redrawCount: 17, availableSketches: ["a", "boss"], guaranteedSketchSelections: { framed: ["a", "b"] },
+    sketchVictories: { a: 20, boss: 3 }, sketchRunVictories: { boss: "2", outside: 1 } });
   fs.writeFileSync(path.join(steamSaveDir, "last-slot.txt"), "1");
   const response = await fetch(url);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), { ok: true, slotName: "slot-1.json", redrawCount: 17,
-    board: ["a", "boss"], framed: { selected: 2, present: 1 } });
+    board: ["a", "boss"], beatenThisRun: ["boss"], framed: { selected: 2, present: 1 } });
   save(1, { redrawCount: 18, availableSketches: { 0: "other" } });
   assert.deepEqual((await fetch(url).then(r => r.json())).board, ["other"]);
   save(2, {});
@@ -60,7 +61,7 @@ test("Steam board watch follows redraws and slot changes without treating unread
   assert.equal((await fetch(url)).status, 422);
   save(2, { availableSketches: ["boss"] });
   assert.deepEqual(await fetch(url).then(r => r.json()), {
-    ok: true, slotName: "slot-2.json", redrawCount: null, board: ["boss"], framed: null,
+    ok: true, slotName: "slot-2.json", redrawCount: null, board: ["boss"], beatenThisRun: [], framed: null,
   });
 });
 

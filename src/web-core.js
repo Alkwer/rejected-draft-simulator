@@ -169,7 +169,8 @@ export function createWebAnalysis({
   onPrimary?.({
     activeSketches, recommendation,
     // A redraw decision can still change once the planner evaluates the softcap.
-    nextAction: recommendation.targetId || recommendation.action !== "redraw" ? describeNextAction(recommendation, activeSketches) : null,
+    nextAction: recommendation.targetId || recommendation.action !== "redraw"
+      ? describeNextAction(recommendation, activeSketches, target, targetBoardStatus) : null,
     target: targetSummary(target), targetBoardStatus, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
     bundle: summarizeGameBundle({ sketches, dataMetadata }), warnings: analysis.warnings,
   });
@@ -311,7 +312,7 @@ export function createWebAnalysis({
     fightTrace,
     activeSketches,
     recommendation,
-    nextAction: describeNextAction(recommendation, activeSketches, strategicPlan?.softcap),
+    nextAction: describeNextAction(recommendation, activeSketches, target, targetBoardStatus, strategicPlan?.softcap),
     strategicPlan,
     targetComparisons,
     activeDeltas,
@@ -817,7 +818,7 @@ function describeBoardStatus(target, board) {
   return "available";
 }
 
-function describeNextAction(recommendation, activeSketches, softcap) {
+function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
   const row = activeSketches.find((item) => item.id === recommendation.targetId);
   const farm = recommendation.farm && describeTargetFarm(recommendation);
   if (recommendation.action === "no_target_farm" || recommendation.action === "buy_upgrades") {
@@ -830,13 +831,17 @@ function describeNextAction(recommendation, activeSketches, softcap) {
   };
   if (row) {
     const target = recommendation.action === "fight_target";
+    const singleFight = target || recommendation.batch?.reason === "board_progress";
+    const rematch = singleFight && row.runVictories > 0;
+    const optionalRematch = rematch && recommendation.batch?.reason === "board_progress";
     const showFarm = farm && (!target || recommendation.farm.best || recommendation.farm.baseline.purchases.length);
     return {
       type: target ? "target" : "farm",
-      batch: recommendation.batch,
-      title: `${target ? "Fight" : "Farm"} ${row.name}`,
+      batch: optionalRematch ? undefined : recommendation.batch,
+      title: `${rematch ? "Rematch" : singleFight ? "Fight" : "Farm"} ${row.name}`,
       detail: farm && !target ? farm.detail : `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
         + (showFarm ? " " + farm.detail : "")
+        + (optionalRematch ? " Further farming has no projected net gain." : "")
         + (recommendation.reason === "best_board_reward_rate" ? " " + describeDecisionReason(recommendation.reason) : ""),
       ...(showFarm && { notes: farm.notes }),
     };
@@ -847,6 +852,18 @@ function describeNextAction(recommendation, activeSketches, softcap) {
       detail: [softcap.secondsToSoftcap == null ? null : secondsLabel(softcap.secondsToSoftcap),
         describeDecisionReason(softcap.reason)].filter(Boolean).join(" · "),
     };
+  }
+  const name = planningTarget.name ?? planningTarget.id;
+  if (boardStatus === "hidden") {
+    return { type: "unavailable", title: `${name} is hidden`,
+      detail: "This opponent is on the analyzed board and hidden from available fights." };
+  }
+  if (boardStatus === "completed") {
+    return { type: "unavailable", title: `${name} reached the victory limit`,
+      detail: "This opponent has no remaining reward victories." };
+  }
+  if (boardStatus === "absent") {
+    return { type: "redraw", title: `Redraw for ${name}`, detail: `${name} is outside the analyzed board.` };
   }
   let detail = describeDecisionReason(recommendation.reason);
   if (recommendation.reason === "all_visible_sketches_have_low_odds" && activeSketches.length) {
