@@ -1,4 +1,5 @@
 const byId = (id) => document.getElementById(id);
+const dashboardFrame = window.frameElement?.id === "steamFightLogFrame" ? window.frameElement : null;
 const endpoint = "/api/steam-fights";
 const outcomeLabels = { win: "Victory", loss: "Defeat", timeout: "Still fighting" };
 const rangeLabels = { below: "Shorter than forecast range", within: "Within forecast range",
@@ -91,9 +92,13 @@ function showFight(fight, monitorStatus, preserveDraft = false) {
   else picker.prepend(option);
   picker.value = fight.id;
   byId("retryForecast").hidden = true;
-  const url = new URL(location.href);
-  url.searchParams.set("fight", fight.id);
-  history.replaceState(null, "", url);
+  if (dashboardFrame) {
+    dashboardFrame.dispatchEvent(new CustomEvent("fight-log-selection", { detail: fight.id }));
+  } else {
+    const url = new URL(location.href);
+    url.searchParams.set("fight", fight.id);
+    history.replaceState(null, "", url);
+  }
 
   byId("emptyFights").hidden = true;
   byId("fightPickerLabel").hidden = false;
@@ -183,6 +188,12 @@ async function loadComparisons() {
       const link = document.createElement("a");
       link.href = `?fight=${encodeURIComponent(group.exampleId)}`;
       link.textContent = "View this setup";
+      if (dashboardFrame) link.addEventListener("click", async (event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        await selectFight(group.exampleId);
+        byId("fightPicker").focus();
+      });
       const table = document.createElement("table");
       table.className = "log-table";
       table.setAttribute("aria-label", `Observed and expected outcomes for ${group.target.name}`);

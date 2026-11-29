@@ -50,7 +50,7 @@ const els = {
   currentSpecsGrid: document.querySelector("#currentSpecsGrid"),
   importBundleButton: document.querySelector("#importBundleButton"),
   analyzeButton: document.querySelector("#analyzeButton"),
-  mobileAnalyzeButton: document.querySelector("#mobileAnalyzeButton"),
+  runAnalyzeButton: document.querySelector("#runAnalyzeButton"),
   compareTargetsButton: document.querySelector("#compareTargetsButton"),
   saveInput: document.querySelector("#saveInput"),
   steamSlotButton: document.querySelector("#steamSlotButton"),
@@ -80,15 +80,23 @@ const els = {
   activeCount: document.querySelector("#activeCount"),
   restoreSketchButton: document.querySelector("#restoreSketchButton"),
   messageBar: document.querySelector("#messageBar"),
-  nextActionBadge: document.querySelector("#nextActionBadge"),
   nextActionBody: document.querySelector("#nextActionBody"),
+  boardRows: document.querySelector("#boardRows"),
+  boardInspector: document.querySelector("#boardInspector"),
+  boardEmpty: document.querySelector("#boardEmpty"),
+  boardCount: document.querySelector("#boardCount"),
+  boardTable: document.querySelector("#boardTable"),
+  plannerTarget: document.querySelector("#plannerTarget"),
+  plannerTargetSummary: document.querySelector("#plannerTargetSummary"),
+  saveSourceLabel: document.querySelector("#saveSourceLabel"),
   targetLabel: document.querySelector("#targetLabel"),
+  targetAvailability: document.querySelector("#targetAvailability"),
+  forecastConfidenceLabel: document.querySelector("#forecastConfidenceLabel"),
+  forecastConfidenceReason: document.querySelector("#forecastConfidenceReason"),
   winRate: document.querySelector("#winRate"),
   winRateCi: document.querySelector("#winRateCi"),
   timeoutRate: document.querySelector("#timeoutRate"),
   fightTime: document.querySelector("#fightTime"),
-  decision: document.querySelector("#decision"),
-  decisionReason: document.querySelector("#decisionReason"),
   failureBreakdown: document.querySelector("#failureBreakdown"),
   thresholds: document.querySelector("#thresholds"),
   confidenceBadge: document.querySelector("#confidenceBadge"),
@@ -158,8 +166,8 @@ const state = {
 
 const emptyResultFields = [
   els.stripQ, els.stripQDelta, els.stripTarget, els.stripWin, els.stripWinDetail, els.stripTimeout,
-  els.stripTimeDetail, els.stripDecision, els.nextActionBadge, els.nextActionBody, els.targetLabel,
-  els.winRate, els.winRateCi, els.timeoutRate, els.fightTime, els.decision, els.decisionReason,
+  els.stripTimeDetail, els.stripDecision, els.nextActionBody, els.targetLabel, els.targetAvailability,
+  els.winRate, els.winRateCi, els.timeoutRate, els.fightTime, els.forecastConfidenceLabel, els.forecastConfidenceReason,
   els.failureBreakdown, els.thresholds, els.confidenceBadge,
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
@@ -185,7 +193,21 @@ function bindEvents() {
   els.importBundleButton.addEventListener("click", importBundle);
   const rerun = () => analyze({ newSeed: true });
   els.analyzeButton.addEventListener("click", rerun);
-  els.mobileAnalyzeButton.addEventListener("click", rerun);
+  els.runAnalyzeButton.addEventListener("click", rerun);
+  document.querySelector("#openTargetForecast").addEventListener("click", () => {
+    setFunctionTab("results");
+    setMobileTab("results");
+    document.querySelector("#forecastHeading").focus();
+  });
+  els.boardRows.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-opponent]");
+    if (!button) return;
+    setFunctionTab("strategy");
+    setMobileTab("planner");
+    inspectSketch(button.dataset.opponent);
+    button.focus({ preventScroll: true });
+    document.querySelector("#boardPanel").scrollIntoView({ block: "nearest" });
+  });
   els.steamSlotButton.addEventListener("click", () => analyze({ loadSlot: true }));
   els.saveInput.addEventListener("input", () => {
     resetSaveAnalysis();
@@ -307,6 +329,8 @@ function resetSaveAnalysis() {
   state.hiddenSketchIds.clear();
   state.selectedSketchId = null;
   state.lastAnalysis = null;
+  els.plannerTarget.hidden = true;
+  els.saveSourceLabel.textContent = "Save not loaded";
   document.body.classList.remove("has-analysis");
   els.resultAssumptions.hidden = true;
   document.body.classList.remove("primary-result-only");
@@ -457,6 +481,18 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}
   if (state.isBusy) return;
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
+  let openBattle = !replay && (loadSlot || !state.lastAnalysis);
+  const { functionTab, mobileTab } = document.body.dataset;
+  function showImportedBattle() {
+    if (!openBattle) return;
+    openBattle = false;
+    if (document.body.dataset.functionTab !== functionTab || document.body.dataset.mobileTab !== mobileTab) return;
+    setFunctionTab("results");
+    setMobileTab("results");
+    const bar = window.matchMedia("(max-width: 620px)").matches ? els.mobileTabBar : els.functionTabBar;
+    bar.querySelector(".selected").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
   setBusy(true);
   hideMessage();
   try {
@@ -500,7 +536,9 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}
     const data = await readAnalysisResponse(response, (primary) => {
       if (generation !== state.analysisGeneration || state.pendingAnalysis || els.saveInput.value !== exportText) return;
       document.body.classList.add("primary-result-only", "has-analysis");
+      showImportedBattle();
       renderBundle(primary.bundle);
+      els.saveSourceLabel.textContent = fromSlot ? "Reading Steam slot" : (els.saveFile.files[0]?.name || "Pasted export");
       renderCurrentSpecs(primary.finalStats);
       renderResourceStrip(primary);
       renderResult(primary);
@@ -528,10 +566,12 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}
     if (generation !== state.analysisGeneration || state.pendingAnalysis) return;
     if (replay) restoreAnalysisSettings(settings);
     state.seed = settings.seed;
+    els.saveSourceLabel.textContent = data.slotName ? `Steam · ${data.slotName}` : (els.saveFile.files[0]?.name || "Pasted export");
     document.body.classList.remove("primary-result-only");
     hideMessage();
     state.lastAnalysis = data.analysis;
     document.body.classList.add("has-analysis");
+    showImportedBattle();
     renderAnalysis(data.analysis);
     const messages = data.analysis.warnings.map((item) => item.message);
     if (data.slotChanged) messages.unshift(`Switched to Steam ${data.slotName}. Cleared the previous slot's assumed victories, route and hidden sketches.`);
@@ -541,7 +581,13 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}
     else if (!data.analysis.warnings.length) showMessage("Repeated the saved analysis with its original settings.", "ok");
     renderHistory();
   } catch (error) {
-    if (generation === state.analysisGeneration && !state.pendingAnalysis) showMessage(error.message);
+    if (generation === state.analysisGeneration && !state.pendingAnalysis) {
+      if (document.body.classList.contains("primary-result-only")) {
+        els.forecastConfidenceLabel.textContent = "Model confidence unavailable";
+        els.forecastConfidenceReason.textContent = "Run the simulation again to complete the model checks.";
+      }
+      showMessage(error.message);
+    }
   } finally {
     setBusy(false);
   }
@@ -624,6 +670,7 @@ function renderActiveSketches(items) {
   if (!state.selectedSketchId || !visibleItems.some((item) => item.id === state.selectedSketchId)) {
     state.selectedSketchId = visibleItems[0]?.id ?? null;
   }
+  renderBoard(visibleItems);
   els.activeCount.textContent = String(visibleItems.length);
   els.activeSketches.innerHTML = "";
   if (visibleItems.length === 0) {
@@ -673,13 +720,7 @@ function renderActiveSketches(items) {
     };
     row.addEventListener("click", (event) => {
       if (event.target.closest("button,input") && !event.target.closest(".sketch-main")) return;
-      state.selectedSketchId = item.id;
-      for (const other of els.activeSketches.children) {
-        const selected = other === row;
-        other.classList.toggle("inspected", selected);
-        other.querySelector(".sketch-main").setAttribute("aria-pressed", String(selected));
-      }
-      renderSketchDelta(state.lastAnalysis);
+      inspectSketch(item.id);
     });
     toggle.addEventListener("change", () => {
       setAssumedCount(item.id, toggle.checked ? Math.max(1, getAssumedCount(item.id)) : 0, maxCount);
@@ -725,18 +766,73 @@ function renderActiveSketches(items) {
   }
 }
 
+function renderBoard(items) {
+  const loaded = Boolean(state.lastAnalysis);
+  els.boardCount.textContent = loaded ? `${items.length} available` : "";
+  els.boardEmpty.hidden = items.length > 0;
+  els.boardEmpty.textContent = loaded ? "No available opponents in this scenario." : "Load a save to see available opponents.";
+  els.boardTable.hidden = !items.length;
+  const recommendation = state.lastAnalysis?.recommendation;
+  const preferred = ["fight_target", "finish_first"].includes(recommendation?.action) ? recommendation.targetId : null;
+  els.boardRows.innerHTML = items.map((item) => `
+    <tr><th scope="row"><button type="button" data-opponent="${escapeHtml(item.id)}"
+      aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)} in planner">${escapeHtml(item.name)}</button>
+      ${item.id === preferred ? '<small class="board-pick">Recommended fight</small>' : ""}</th>
+    <td>${percent(item.winRate)}</td><td>${seconds(item.p90Seconds, item.p90Censored)}</td></tr>
+  `).join("");
+  renderBoardInspector();
+}
+
+function inspectSketch(id) {
+  state.selectedSketchId = id;
+  for (const row of els.activeSketches.querySelectorAll("[data-sketch-id]")) {
+    const selected = row.dataset.sketchId === id;
+    row.classList.toggle("inspected", selected);
+    row.querySelector(".sketch-main").setAttribute("aria-pressed", String(selected));
+  }
+  renderBoardInspector();
+  renderSketchDelta(state.lastAnalysis);
+}
+
+function renderBoardInspector() {
+  const item = state.activeSketches.find((row) => row.id === state.selectedSketchId);
+  for (const button of els.boardRows.querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.opponent === item?.id));
+  }
+  els.boardInspector.hidden = !item;
+  els.boardInspector.innerHTML = item ? `
+    <h3>${escapeHtml(item.name)}</h3>
+    <dl><dt>Win chance</dt><dd>${percent(item.winRate)}</dd>
+    <dt>95% interval</dt><dd>${confidenceRange(item.winRateCi95)}</dd>
+    <dt>Median fight time</dt><dd>${seconds(item.medianSeconds, item.medianCensored)}</dd>
+    <dt>Timeout</dt><dd>${percent(item.timeoutRate)}</dd></dl>
+    <p>${item.trials} simulated fights with the current build.</p>` : "";
+}
+
 function renderResult(analysis) {
   const result = analysis.result;
   const assumedCount = analysis.assumedVictoryIds?.length ?? 0;
   els.resultAssumptions.hidden = assumedCount === 0;
   els.resultAssumptions.textContent = `Forecast after ${assumedCount} assumed ${assumedCount === 1 ? "victory" : "victories"}.`;
   els.targetLabel.textContent = analysis.target.name;
+  const boardStatuses = {
+    available: "On the current board", absent: "Outside the current board",
+    completed: "On the board · victory limit reached", hidden: "On the board · hidden from available fights",
+    unknown: "Board unavailable in this save",
+  };
+  els.targetAvailability.textContent = boardStatuses[analysis.targetBoardStatus] ?? boardStatuses.unknown;
   els.winRate.textContent = percent(result.winRate);
-  els.winRateCi.textContent = `95% CI ${confidenceRange(result.winRateCi95)} | ${result.trials} attempts`;
+  els.winRateCi.textContent = `${result.wins} wins in ${result.trials} attempts · 95% CI ${confidenceRange(result.winRateCi95)}`;
   els.timeoutRate.textContent = percent(result.timeoutRate ?? 0);
   els.fightTime.textContent = `median ${seconds(result.medianSeconds, result.medianCensored)} | p90 ${seconds(result.p90Seconds, result.p90Censored)}${timeLimitNote(result)}`;
-  els.decision.textContent = compactDecision(analysis.recommendation?.action);
-  els.decisionReason.textContent = describeDecisionReason(analysis.recommendation?.reason);
+  const confidence = analysis.diagnostics?.confidence;
+  els.forecastConfidenceLabel.textContent = confidence ? `Model confidence: ${confidence.level}` : "Assessing model confidence…";
+  els.forecastConfidenceLabel.dataset.level = confidence?.level ?? "";
+  els.forecastConfidenceReason.textContent = confidence
+    ? confidence.reasons.map(describeDecisionReason).join(" ") || "The sample, encounter mechanics and game build passed the model’s confidence checks."
+    : "The target simulation is ready. Model checks are still running.";
+  els.plannerTarget.hidden = !confidence;
+  if (confidence) els.plannerTargetSummary.textContent = `${analysis.target.name} · ${els.targetAvailability.textContent} · ${percent(result.winRate)} win chance · ${confidence.level} model confidence`;
 
   renderBreakdown(analysis.report.breakdowns.failures);
   renderThresholds(analysis.report.thresholds);
@@ -872,10 +968,9 @@ function traceStatuses(statuses = {}) {
 
 function renderNextAction(analysis) {
   const action = analysis.nextAction;
-  els.nextActionBadge.textContent = action.type;
   els.nextActionBody.className = "next-action-body";
   els.nextActionBody.innerHTML = `
-    <strong>${escapeHtml(action.title)}</strong>
+    <h2>${escapeHtml(action.title)}</h2>
     <span>${escapeHtml(action.detail)}</span>
   `;
   if (action.type !== "uncertain") return;
@@ -883,7 +978,7 @@ function renderNextAction(analysis) {
   const nextTrials = Array.from(els.trialsSelect.options, (option) => Number(option.value))
     .find((count) => count > action.trials && count >= selectedTrials);
   if (!nextTrials) {
-    els.nextActionBody.querySelector("strong").textContent = "Fight odds remain close to 50%";
+    els.nextActionBody.querySelector("h2").textContent = "Fight odds remain close to 50%";
     return;
   }
   const button = document.createElement("button");
@@ -1169,15 +1264,15 @@ function renderStrategyPlan(plan) {
       detail: `${plan.profile?.id ?? "custom"} | ${plan.profile?.mode?.id ?? "auto"} | ${profileProgressLabel(plan.profileProgress)}`,
     },
     {
-      title: "Stop farming",
+      title: "If farming for the planning target",
       detail: farmRoute ? `Win in order: ${farmRoute}` : `${compactDecision(stop?.decision)} | ${describeDecisionReason(stop?.reason)}`,
     },
     {
-      title: "Masterpiece roll",
+      title: "If looking for a Masterpiece",
       detail: `${compactDecision(plan.masterpieceRoll?.decision)} | ${describeDecisionReason(plan.masterpieceRoll?.reason)}`,
     },
     {
-      title: "Run",
+      title: "If finishing this run",
       detail: `${compactDecision(plan.runCompletion?.decision)} | ${describeDecisionReason(plan.runCompletion?.reason)}`,
     },
     {
@@ -1560,7 +1655,7 @@ function setBusy(isBusy) {
   const retryTrials = els.nextActionBody.querySelector("button");
   if (retryTrials) retryTrials.disabled = isBusy;
   els.analyzeButton.disabled = isBusy;
-  els.mobileAnalyzeButton.disabled = isBusy;
+  els.runAnalyzeButton.disabled = isBusy;
   els.steamSlotButton.disabled = isBusy;
   els.startSteamButton.disabled = isBusy;
   els.startFileButton.disabled = isBusy;

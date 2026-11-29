@@ -130,8 +130,10 @@ export function createWebAnalysis({
   const result = targetSimulation.result;
   const targetMaxSeconds = targetSimulation.effectiveMaxSeconds;
   const report = createCombatReport({ target, player: finalStats, simulation: result });
+  const currentTarget = analysis.run.active.target;
+  const targetBoardStatus = describeBoardStatus(currentTarget, state.availableSketches);
   onPrimary?.({
-    target: targetSummary(target), finalStats, result, report, assumedVictoryIds: assumedRouteIds,
+    target: targetSummary(target), targetBoardStatus, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
     bundle: summarizeGameBundle({ sketches, dataMetadata }), warnings: analysis.warnings,
   });
   const assumptionComparisons = createModelAssumptionComparisons({
@@ -169,7 +171,6 @@ export function createWebAnalysis({
       outcome, compareObservedOutcome({ observedOutcome: outcome, simulation: result, diagnostics }),
     ]));
   }
-  const currentTarget = analysis.run.active.target;
   const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.defeatedThisRun;
   const currentSimulation = assumedRouteIds.length && currentTargetVisible
     ? simulateTargetWithAdaptiveLimit({ target, player: baseStats, trialsSetting, maxSeconds,
@@ -270,6 +271,7 @@ export function createWebAnalysis({
     ...(replayIdentity && { replayIdentity }),
     saveVersion: save.version ?? null,
     target: targetSummary(target),
+    targetBoardStatus,
     statSource,
     statsReason: analysis.stats.reason,
     warnings: [...analysis.warnings, ...Array.from(projectionWarnings, (message) => ({ code: "reward_projection_unavailable", message }))],
@@ -775,6 +777,14 @@ function inferCompanionTargetId({ save, sketches, targetId }) {
   }
 
   throw new Error("No available sketch target found in save or bundle.");
+}
+
+function describeBoardStatus(target, board) {
+  if (!board || typeof board !== "object") return "unknown";
+  if (!target) return "absent";
+  if (target.defeatedThisRun) return "completed";
+  if (target.hidden) return "hidden";
+  return "available";
 }
 
 function describeNextAction(recommendation, activeSketches, softcap) {
