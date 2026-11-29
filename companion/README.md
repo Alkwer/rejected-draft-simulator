@@ -1,6 +1,6 @@
 # Rejected Draft Simulator Companion
 
-This is a read-only Tampermonkey bridge for the legacy browser edition. Its endpoints use the archived web catalog. For the Steam edition, open the local simulator and select **Run → Use active Steam slot**.
+This is a read-only Tampermonkey bridge for the legacy browser edition. Its endpoints use the archived web catalog. For the Steam edition, open the local simulator and select **Use active Steam slot**.
 
 ## Install
 

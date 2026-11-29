@@ -8,6 +8,13 @@ import { ANALYSIS_MODEL_VERSION } from "../src/model-version.js";
 import { completedAnalysis } from "./browser-analysis.js";
 import { redrawFarmFixture } from "../fixtures/redraw-farm.js";
 
+async function openDetails(page, selector) {
+  const details = page.locator(selector);
+  if (!await details.evaluate((element) => element.open)) {
+    await details.locator(":scope > summary").press("Enter");
+  }
+}
+
 async function checkRedrawWatch(browser, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   try {
@@ -19,7 +26,8 @@ async function checkRedrawWatch(browser, url) {
     });
     await page.clock.install();
     await page.goto(url);
-    await page.locator("#redrawWatchSettings summary").click();
+    await openDetails(page, "#advancedTools");
+    await openDetails(page, "#redrawWatchSettings");
     const picker = page.locator("#watchTarget");
     for (const id of ["awakened_paragon", "art_istotle"]) {
       await picker.selectOption(id);
@@ -40,8 +48,9 @@ async function checkRedrawWatch(browser, url) {
     await page.clock.fastForward(5000);
     await status.getByText(/slot-2.json · #3 · Keep · Awakened Paragon/).waitFor();
     await page.reload();
+    await openDetails(page, "#advancedTools");
     await status.getByText(/#3 · Keep · Awakened Paragon/).waitFor();
-    await page.locator("#redrawWatchSettings summary").click();
+    await openDetails(page, "#redrawWatchSettings");
     await page.getByRole("button", { name: "Remove Awakened Paragon" }).click();
     await status.getByText(/#3 · Redraw/).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
@@ -67,13 +76,17 @@ async function checkFramedQ(browser, url) {
     await page.locator("#saveFile").setInputFiles({ name: "q.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
     await completedAnalysis(loaded);
-    await page.getByRole("tab", { name: "Run", exact: true }).click();
+    await openDetails(page, "#farmPlanner");
     const compared = response();
     await page.getByRole("button", { name: "Q farm", exact: true }).click();
     const { analysis } = await completedAnalysis(compared);
     assert.equal(analysis.strategicPlan.framedQ.route[0].victories, 2);
-    assert.equal(await page.locator("#strategySoftcapSecondsInput").inputValue(), "");
-    await page.getByRole("tab", { name: "Planner", exact: true }).click();
+    const softcap = page.locator("#farmOptions #strategySoftcapSecondsInput");
+    assert.ok(await softcap.isHidden());
+    await openDetails(page, "#farmOptions");
+    assert.ok(await softcap.isVisible());
+    assert.equal(await softcap.inputValue(), "");
+    await page.locator("#farmOptions > summary").press("Enter");
     const panel = page.locator("#framedQPlan");
     await panel.getByText("Start Q now", { exact: true }).waitFor();
     assert.match(await panel.innerText(), /Tier 1 at 1000 pending Q/);
@@ -81,7 +94,6 @@ async function checkFramedQ(browser, url) {
     await panel.locator("summary").press("Enter");
     await panel.getByText(/Pickle-Oh · 2\/2/).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "Planner", exact: true }).click();
     assert.ok(await panel.getByText("Farm Framed first", { exact: true }).isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   } finally {
@@ -103,7 +115,7 @@ async function checkRedrawFarmPlans(browser, dir) {
     await page.locator("#saveFile").setInputFiles({ name: "redraw.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify({ state })) });
     await completedAnalysis(loaded);
-    await page.getByRole("tab", { name: "Planner", exact: true }).click();
+    await openDetails(page, "#farmPlanner");
     await page.locator("#longFarmStatus").getByText(/Load a Steam save/).waitFor();
     const plan = page.locator("#redrawFarmPlans details").first();
     await plan.getByText("Farm First Draft × 2").waitFor();
@@ -114,15 +126,12 @@ async function checkRedrawFarmPlans(browser, dir) {
     await plan.locator("summary").press("Enter");
     assert.equal(await plan.locator("ol").isVisible(), false);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "Planner", exact: true }).click();
     await plan.locator("summary").press("Enter");
     assert.ok(await plan.locator("ol").isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
-    await page.getByRole("button", { name: "Run", exact: true }).click();
     const changed = response();
     await page.locator("#targetSelect").selectOption("first");
     await completedAnalysis(changed);
-    await page.getByRole("button", { name: "Planner", exact: true }).click();
     await plan.getByText(/No farming needed/).waitFor();
     assert.equal(await plan.locator("li").count(), 1);
   } finally {
@@ -146,7 +155,7 @@ async function checkLongFarm(browser, dir) {
     await page.locator("#saveFile").setInputFiles({ name: "long-farm.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(save)) });
     await completedAnalysis(loaded);
-    await page.getByRole("tab", { name: "Planner", exact: true }).click();
+    await openDetails(page, "#farmPlanner");
     const panel = page.locator("#longFarmPanel");
     const button = panel.getByRole("button", { name: "Find farm route" });
     await panel.getByLabel(/Generator time/).fill("0");
@@ -163,7 +172,6 @@ async function checkLongFarm(browser, dir) {
     await panel.locator("summary").first().press("Enter");
     assert.match(await panel.locator("ol li").first().innerText(), /First Draft.*0 →/);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "Planner", exact: true }).click();
     assert.ok(await panel.locator("ol").isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await panel.getByLabel(/Generator time/).fill("15");
@@ -191,30 +199,32 @@ async function checkFirstRunAndStorage(browser, url) {
       try {
         await page.goto(url);
         const steam = page.locator("#startSteamButton");
-        const file = page.locator("#startFileButton");
+        const otherSave = page.locator("#otherSave");
+        const otherSaveSummary = otherSave.locator(":scope > summary");
         assert.ok(await steam.isVisible());
-        assert.ok(await file.isVisible());
-        const bounds = await file.boundingBox();
+        assert.ok(await otherSaveSummary.isVisible());
+        assert.ok(await otherSave.locator("#saveInput").isHidden());
+        const bounds = await otherSaveSummary.boundingBox();
         assert.ok(bounds.y + bounds.height <= 900);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        await openDetails(page, "#otherSave");
         const chooser = page.waitForEvent("filechooser");
-        await file.click();
+        await otherSave.locator("label").filter({ has: page.locator("#saveFile") }).click();
         const saveText = await readFile(new URL("../fixtures/synthetic-save.txt", import.meta.url));
         const response = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
         await (await chooser).setFiles({ name: "save.txt", mimeType: "text/plain", buffer: saveText });
         await completedAnalysis(response);
         await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
-        assert.equal(await steam.isVisible(), false);
+        assert.ok(await steam.isVisible());
+        assert.ok(await otherSave.locator("#saveInput").isHidden());
         assert.match(await page.locator("#nextActionBody").innerText(), /Every visible opponent has a low estimated win chance\. Best chance: .+\([\d.]+%\)/);
         assert.match(await page.locator("#strategySoftcapReason").textContent(), /Enter the time to the softcap/);
-        if (width === 390) await page.getByRole("button", { name: "Run", exact: true }).click();
-        else await page.getByRole("tab", { name: "Run", exact: true }).click();
+        await openDetails(page, "#advancedTools");
         await page.locator("#densityModeSelect").selectOption("compact");
         assert.equal(await page.locator("body").getAttribute("data-density"), "compact");
-        if (width === 390) await page.getByRole("button", { name: "Results", exact: true }).click();
-        else await page.getByRole("tab", { name: "Compare", exact: true }).click();
+        await openDetails(page, "#compareDetails");
         assert.ok(await page.locator("#historyList .history-item").count() > 0);
-        await page.locator("#clearHistoryButton").evaluate((button) => button.click());
+        await page.locator("#clearHistoryButton").click();
         assert.equal(await page.locator("#historyList").textContent(), "No history");
         assert.deepEqual(errors, []);
       } finally { await page.close(); }
@@ -227,9 +237,9 @@ async function checkMobileImport(browser, server, url) {
   let releaseCompletion;
   try {
     await page.goto(url);
-    await page.getByRole("button", { name: "Run", exact: true }).click();
-    assert.equal(await page.getByRole("button", { name: "Run", exact: true }).getAttribute("aria-pressed"), "true");
+    await openDetails(page, "#farmPlanner");
     await page.locator("#targetSelect").selectOption("little_stapler");
+    await openDetails(page, "#advancedTools");
     await page.locator("#trialsSelect").selectOption("100");
     await page.locator("#maxSecondsInput").fill("5");
     const stats = { maxHp: 45000, attack: 1000, attackSpeed: 800, berserk: 0 };
@@ -237,30 +247,34 @@ async function checkMobileImport(browser, server, url) {
       state: { playerStats: stats, availableSketches: ids } });
     const response = () => page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
     const ready = () => page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
-    const simulate = page.getByRole("button", { name: "Run simulation", exact: true });
-    const archive = page.getByRole("link", { name: /Steam fight log/ });
+    const simulate = page.locator("#runAnalyzeButton");
+    const archive = page.locator("#steamFightLogLink");
     assert.ok(await archive.isVisible());
+    await openDetails(page, "#otherSave");
     await page.locator("#saveInput").fill(steamExport(["little_stapler", "rorschach_bat"]));
     const first = response();
     await simulate.click();
     await completedAnalysis(first);
     await ready();
-    assert.equal(await page.locator("#targetAvailability").innerText(), "On the current board");
-    const inspect = page.getByRole("button", { name: "Inspect Rorschach Bat in planner" });
+    const planner = page.locator("#farmPlanner");
+    assert.equal(await planner.evaluate((element) => element.open), false);
+    const inspect = page.locator("#boardRows").getByRole("button", { name: /Rorschach Bat/ });
     await inspect.press("Enter");
-    assert.equal(await page.getByRole("button", { name: "Planner", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.equal(await planner.evaluate((element) => element.open), false);
+    assert.ok(await page.locator("#boardPanel #boardInspector").isVisible());
     assert.equal(await page.locator("#boardInspector h3").innerText(), "Rorschach Bat");
     assert.equal(await page.locator("#targetSelect").inputValue(), "little_stapler");
-    await page.getByRole("button", { name: "View target forecast" }).click();
-    assert.equal(await page.getByRole("button", { name: "Results", exact: true }).getAttribute("aria-pressed"), "true");
+    await openDetails(page, "#farmPlanner");
+    await page.locator("#openTargetForecast").click();
+    assert.ok(await page.locator("#forecastDetails").evaluate((element) => element.open));
+    assert.equal(await page.locator("#targetAvailability").innerText(), "On the current board");
     const selected = response();
     await page.locator('[data-sketch-id="little_stapler"] .assume-one-button').click();
     assert.equal((await completedAnalysis(selected)).analysis.finalStats.berserk, 0.7);
     await ready();
-    await page.getByRole("button", { name: "Results", exact: true }).click();
     assert.equal(await page.locator("#resultAssumptions").textContent(), "Forecast after 1 assumed victory.");
     assert.ok(await page.locator("#resultAssumptions").isVisible());
-    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await openDetails(page, "#otherSave");
 
     // Keep the real primary record flowing, but hold the final response until the UI displays it.
     const gate = new Promise((resolve) => { releaseCompletion = resolve; });
@@ -272,13 +286,16 @@ async function checkMobileImport(browser, server, url) {
     const second = response();
     await page.locator("#saveFile").setInputFiles({ name: "next-run.json", mimeType: "application/json",
       buffer: Buffer.from(steamExport(["rorschach_bat"])) });
-    await page.getByRole("button", { name: "Results", exact: true }).click();
-    await page.getByText(/Fight result ready/).waitFor();
+    await page.getByText(/Calculating strategy and comparisons/).waitFor();
+    await page.locator("#boardRows").getByRole("button", { name: /Rorschach Bat/ }).waitFor();
+    assert.equal(await page.locator("#boardRows").getByRole("button", { name: /Little Stapler/ }).count(), 0);
+    await page.locator("#nextActionPanel").getByText(/Rorschach Bat/).first().waitFor();
+    assert.ok(await page.locator("#winRateCi").isHidden());
+    await openDetails(page, "#forecastDetails");
     assert.ok(await page.locator("#winRateCi").isVisible());
     assert.match(await page.locator("#winRateCi").textContent(), /100 attempts/);
     assert.equal(await page.locator("#targetAvailability").innerText(), "Outside the current board");
     assert.match(await page.locator("#forecastConfidenceLabel").innerText(), /Assessing/);
-    assert.equal(await page.locator("#nextActionPanel").isVisible(), false);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     releaseCompletion();
     const { analysis } = await completedAnalysis(second);
@@ -290,6 +307,7 @@ async function checkMobileImport(browser, server, url) {
     const sample = await page.locator("#winRateCi").textContent();
     let recalculations = 0;
     page.on("request", req => { if (req.url().endsWith("/api/analyze")) recalculations++; });
+    await openDetails(page, "#advancedTools");
     await archive.click();
     const journal = page.frameLocator("#steamFightLogFrame");
     await journal.locator("#captureForm").waitFor();
@@ -309,8 +327,9 @@ async function checkMoreTrials(browser, url) {
     // The analysis seed comes from Date.now(). Keep this borderline encounter reproducible.
     await page.clock.setFixedTime(new Date(1760000000000));
     await page.goto(url);
-    await page.getByRole("tab", { name: "Run", exact: true }).click();
+    await openDetails(page, "#farmPlanner");
     await page.locator("#targetSelect").selectOption("duct_taped_banana");
+    await openDetails(page, "#advancedTools");
     await page.locator("#trialsSelect").selectOption("500");
     await page.locator("#maxSecondsInput").fill("5");
     const save = { version: 86, meta: { profile: "steam" }, state: { availableSketches: ["little_stapler"],
@@ -320,7 +339,6 @@ async function checkMoreTrials(browser, url) {
     const { analysis } = await completedAnalysis(first);
     assert.equal(analysis.nextAction.targetId, "little_stapler");
     assert.equal(analysis.nextAction.trials, 100);
-    await page.getByRole("tab", { name: "Battle", exact: true }).click();
     const button = page.getByRole("button", { name: "Run 500 trials", exact: true });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
@@ -339,6 +357,42 @@ async function checkMoreTrials(browser, url) {
   }
 }
 
+async function checkDefaultSteamImport(browser, url) {
+  for (const [width, rememberedTab] of [[390, "run"], [1440, "diagnostics"]]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    try {
+      await page.addInitScript((tab) => localStorage.setItem("rd-sim-function-tab", tab), rememberedTab);
+      await page.goto(url);
+      assert.equal(await page.getByRole("tablist").count(), 0);
+      assert.equal(await page.locator("[data-mobile-tab], [data-function-tab]").count(), 0);
+      const steam = page.locator("#startSteamButton");
+      assert.ok(await steam.isVisible());
+      const options = page.locator("#otherSave, #farmPlanner, #advancedTools, #forecastDetails");
+      assert.equal(await options.count(), 4);
+      assert.deepEqual(await options.evaluateAll((elements) => elements.map((element) => element.open)), [false, false, false, false]);
+      const trials = page.locator("#trialsSelect");
+      const fightLimit = page.locator("#maxSecondsInput");
+      assert.equal(await trials.inputValue(), "auto");
+      assert.equal(await fightLimit.inputValue(), "300");
+      const response = page.waitForResponse((result) => result.url().endsWith("/api/analyze"));
+      await steam.press("Enter");
+      const { analysis, slotName } = await completedAnalysis(response);
+      const { saveSource, trials: sentTrials, maxSeconds } = (await response).request().postDataJSON();
+      assert.deepEqual({ saveSource, trials: sentTrials, maxSeconds }, { saveSource: "steam", trials: "auto", maxSeconds: 300 });
+      assert.equal(slotName, "slot-1.json");
+      assert.equal(analysis.bundle.platform, "steam");
+      await page.locator("#nextActionPanel").waitFor();
+      assert.ok(await page.locator("#boardPanel").isVisible());
+      await page.locator("#boardRows").getByRole("button", { name: /Little Stapler/ }).waitFor();
+      assert.deepEqual(await options.evaluateAll((elements) => elements.map((element) => element.open)), [false, false, false, false]);
+      assert.ok(await steam.isVisible());
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function checkSteamSlotSwitch(browser, url, dir) {
   const page = await browser.newPage();
   try {
@@ -350,9 +404,11 @@ async function checkSteamSlotSwitch(browser, url, dir) {
     }
     const marker = path.join(dir, "last-slot.txt");
     await writeFile(marker, "1");
+    await checkDefaultSteamImport(browser, url);
     await page.goto(url);
-    await page.getByRole("tab", { name: "Run", exact: true }).click();
+    await openDetails(page, "#farmPlanner");
     await page.locator("#targetSelect").selectOption("little_stapler");
+    await openDetails(page, "#advancedTools");
     await page.locator("#trialsSelect").selectOption("100");
     await page.locator("#maxSecondsInput").fill("5");
     async function analyze(button) {
@@ -362,9 +418,9 @@ async function checkSteamSlotSwitch(browser, url, dir) {
       await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
       return data;
     }
-    await analyze(page.getByRole("button", { name: "Use active Steam slot" }));
-    assert.equal(await page.getByRole("tab", { name: "Battle" }).getAttribute("aria-selected"), "true");
-    await page.getByRole("tab", { name: "Run", exact: true }).click();
+    const steam = page.locator("#startSteamButton");
+    await analyze(steam);
+    await openDetails(page, "#farmPlanner");
     const assumed = page.locator('[data-sketch-id="little_stapler"] .assume-one-button');
     assert.equal((await analyze(assumed)).analysis.finalStats.berserk, 0.7);
     const stapler = page.locator('[data-sketch-id="little_stapler"]');
@@ -386,33 +442,41 @@ async function checkSteamSlotSwitch(browser, url, dir) {
     const slot = JSON.parse(await readFile(file, "utf8"));
     slot.meta.savedAt = Date.now();
     await writeFile(file, JSON.stringify(slot));
-    const sameRun = await analyze(page.locator("#runAnalyzeButton"));
+    await openDetails(page, "#advancedTools");
+    const rerun = page.locator("#analyzeButton");
+    const sameRun = await analyze(rerun);
     assert.equal(sameRun.analysis.assumedVictories.little_stapler, 1);
     assert.deepEqual(sameRun.analysis.routePreview.routeIds, ["little_stapler"]);
     slot.state.redrawCount++;
     await writeFile(file, JSON.stringify(slot));
-    const redraw = await analyze(page.locator("#runAnalyzeButton"));
+    const redraw = await analyze(rerun);
     assert.equal(redraw.runChanged, true);
     assert.deepEqual(redraw.analysis.assumedVictories, {});
     assert.deepEqual(redraw.analysis.routePreview.steps, []);
     assert.equal(redraw.analysis.finalStats.berserk, 0);
     assert.ok(redraw.analysis.activeSketches.some((item) => item.id === "rorschach_bat"));
+    await openDetails(page, "#farmPlanner");
     assert.equal(await page.locator("#restoreSketchButton").isVisible(), false);
     await analyze(assumed);
     await writeFile(marker, "2");
-    const switched = await analyze(page.locator("#runAnalyzeButton"));
+    const switched = await analyze(rerun);
     assert.equal(switched.slotName, "slot-2.json");
     assert.equal(switched.analysis.finalStats.attack, 200);
     assert.equal(switched.analysis.finalStats.berserk, 0);
     assert.deepEqual(switched.analysis.assumedVictories, {});
     await page.getByText(/Switched to Steam slot-2.json/).waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("rd-sim-history"))[0].replay.settings.assumedVictories), {});
-    assert.equal((await analyze(page.locator("#runAnalyzeButton"))).analysis.finalStats.berserk, 0);
+    await openDetails(page, "#advancedTools");
+    assert.equal((await analyze(rerun)).analysis.finalStats.berserk, 0);
+    await openDetails(page, "#farmPlanner");
     const farm = page.locator('[data-sketch-id="rorschach_bat"] .route-button');
     const projected = await analyze(farm);
     assert.equal(projected.analysis.routePreview.targetAvailabilityReasonAfterRoute, "sketch_not_available");
     assert.match(await page.locator("#routePreviewSummary").textContent(), /route removes target from this run/);
     assert.match(await page.locator("#routePreviewList").textContent(), /Removed from this run: Little Stapler/);
+    const refreshed = await analyze(steam);
+    assert.equal(refreshed.slotName, "slot-2.json");
+    assert.deepEqual(refreshed.analysis.routePreview.steps, []);
   } finally {
     await page.close();
   }
@@ -443,25 +507,24 @@ try {
   await page.waitForFunction(() => document.querySelector("#targetSelect").options.length > 0);
   assert.equal(await page.locator("#messageBar").isVisible(), false);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("tab", { name: "Compare", exact: true }).click();
+  await openDetails(page, "#advancedTools");
+  await openDetails(page, "#compareDetails");
   const archivedRow = page.locator(".history-item").filter({ hasText: "Archived target" });
   assert.ok(await archivedRow.getByText(/replay unavailable with model/).isVisible());
   assert.equal(await archivedRow.getByRole("button").count(), 0);
   await page.locator("#clearHistoryButton").click();
-  await page.getByRole("tab", { name: "Battle", exact: true }).click();
   await page.locator("#importBundleButton").click();
   await page.locator("#messageBar").getByText("Steam catalog is current.").waitFor();
-  const battleTab = page.getByRole("tab", { name: "Battle", exact: true });
-  await battleTab.press("ArrowRight");
-  const runTab = page.getByRole("tab", { name: "Run", exact: true });
-  assert.equal(await runTab.getAttribute("aria-selected"), "true");
-  await runTab.press("End");
-  await page.getByRole("tab", { name: "Compare", exact: true }).press("ArrowRight");
-  assert.equal(await battleTab.evaluate((tab) => tab === document.activeElement && tab.tabIndex === 0), true);
-  await battleTab.press("ArrowLeft");
-  await page.getByRole("tab", { name: "Compare", exact: true }).press("Home");
-  assert.equal(await battleTab.getAttribute("aria-selected"), "true");
-  await page.getByRole("tab", { name: "Run", exact: true }).press("Enter");
+  await openDetails(page, "#otherSave");
+  await openDetails(page, "#farmPlanner");
+  const saveSummary = page.locator("#otherSave > summary");
+  await saveSummary.press("Space");
+  assert.ok(await page.locator("#saveInput").isHidden());
+  assert.ok(await page.locator("#targetSelect").isVisible());
+  assert.ok(await page.locator("#trialsSelect").isVisible());
+  assert.ok(await saveSummary.evaluate((summary) => summary === document.activeElement));
+  await saveSummary.press("Space");
+  assert.ok(await page.locator("#saveInput").isVisible());
   const target = page.locator("#targetSelect");
   await page.evaluate(() => {
     const readText = File.prototype.text;
@@ -488,19 +551,17 @@ try {
   assert.equal(web.ok, true, web.error);
   assert.equal(web.analysis.bundle.platform, "web");
   assert.equal(web.analysis.target.id, "duct_taped_banana");
+  await openDetails(page, "#forecastDetails");
   await page.waitForFunction(() => document.querySelector("#winRateCi").textContent.includes("95% CI"));
   const { lower, upper } = web.analysis.result.winRateCi95;
   const range = `${(100 * lower).toFixed(1)}%–${(100 * upper).toFixed(1)}%`;
   assert.ok((await page.locator("#winRateCi").textContent()).includes(range));
 
-  await page.getByRole("tab", { name: "Battle", exact: true }).press("Enter");
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `Battle panel overflows at ${width}px`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("tab", { name: "Run", exact: true }).press("Enter");
-
   const { state } = JSON.parse(Buffer.from(saveText, "base64").toString());
   state.nextSoftcapAt = Date.now() + 60000;
   const steamFile = JSON.stringify({ meta: { profile: "steam" }, version: 86, state });
@@ -513,7 +574,8 @@ try {
   assert.equal(await target.locator('option[value="little_stapler"]').count(), 1);
   await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
 
-  await page.getByRole("tab", { name: "Run", exact: true }).click();
+  await openDetails(page, "#advancedTools");
+  await openDetails(page, "#farmPlanner");
   const attempts = page.locator("#trialsSelect");
   const requests = [];
   let release;
@@ -528,14 +590,14 @@ try {
   assert.equal(await target.inputValue(), "duct_taped_banana");
   assert.equal(await page.locator("#analyzeButton").isEnabled(), true);
   await page.locator("#targetFilterInput").fill("");
-  await page.locator("#runAnalyzeButton").press("Enter");
+  await page.locator("#analyzeButton").press("Enter");
   await firstRequest;
   await attempts.selectOption("2000");
   await attempts.selectOption("500");
   release();
   await page.waitForFunction(() => document.querySelector("#winRateCi").textContent.includes("500 attempts"));
   assert.deepEqual(requests, ["100", "500"]);
-  await page.getByRole("tab", { name: "Compare", exact: true }).click();
+  await openDetails(page, "#compareDetails");
   const historyRow = page.locator(".history-item").filter({ hasText: "Steam" }).filter({ hasText: "trials 100 ·" }).last();
   const repeatResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
   await historyRow.getByRole("button", { name: "Repeat analysis" }).click();
@@ -546,7 +608,6 @@ try {
   assert.ok(history.every((row) => row.replay.saveHash && row.replay.catalogHash && row.replay.modelVersion &&
     Number.isSafeInteger(row.replay.settings.referenceTimeMs) && !("saveText" in row.replay.settings)));
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Planner", exact: true }).click();
   assert.ok(await historyRow.getByRole("button", { name: "Repeat analysis" }).isVisible());
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -554,7 +615,7 @@ try {
   await page.locator(".history-item").filter({ hasText: "Legacy web" }).getByRole("button", { name: "Repeat analysis" }).click();
   assert.equal((await changedResponse).status(), 409);
   await page.getByText("The save has changed.", { exact: false }).waitFor();
-  await page.getByRole("tab", { name: "Run", exact: true }).click();
+  await openDetails(page, "#otherSave");
   await page.locator("#clearButton").press("Enter");
   assert.equal(await page.locator("#saveInput").inputValue(), "");
   assert.equal(await page.locator("#targetLabel").textContent(), "none");
@@ -566,24 +627,29 @@ try {
   const timingSave = { version: 86, meta: { profile: "steam", gameVersion: "qa-mismatch" },
     state: { availableSketches: ["little_stapler"], currencyGeneratorRates: { Graphite: 2 },
       playerStats: { maxHp: 1e20, attack: 0, attackSpeed: 1000 } } };
+  await openDetails(page, "#farmPlanner");
   await page.locator("#targetSelect").selectOption("little_stapler");
+  await openDetails(page, "#advancedTools");
   await page.locator("#maxSecondsInput").fill("15");
+  const timingResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
   await page.locator("#saveFile").setInputFiles({ name: "timing.json", mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(timingSave)) });
-  await page.getByRole("tab", { name: "Battle", exact: true }).click();
+  await completedAnalysis(timingResponse);
+  await openDetails(page, "#forecastDetails");
+  await page.locator("#forecastDetails").getByText("Fight details", { exact: true }).press("Enter");
   await page.waitForFunction(() => document.querySelector("#fightTime").textContent.includes("p90 ≥15.0s"));
-  await page.getByRole("tab", { name: "Diagnostics", exact: true }).click();
+  assert.ok(await page.locator("#fightTime").isVisible());
+  await openDetails(page, "#advancedTools");
+  await openDetails(page, "#diagnosticsDetails");
   await page.locator("#modelBuildStatus").getByText(/qa-mismatch/).waitFor();
   assert.match(await page.locator("#diagnosticSample").textContent(), /95% CI.*100 attempts/);
   assert.match(await page.locator("#assumptionSample").textContent(), /100 paired trials/);
-  await page.getByRole("tab", { name: "Run", exact: true }).click();
   const settingRequests = requests.length;
   const traceRows = page.locator("#fightTraceList > *");
   const initialTraceCount = await traceRows.count();
   const winSample = await page.locator("#winRateCi").textContent();
   await page.locator("#observedOutcomeSelect").selectOption("win");
   await page.locator("#traceSecondsInput").fill("5");
-  await page.getByRole("tab", { name: "Diagnostics", exact: true }).click();
   await page.locator("#observationMismatch").getByText(/Observed win/).waitFor();
   assert.ok(await traceRows.count() < initialTraceCount);
   assert.equal(await page.locator("#winRateCi").textContent(), winSample);
@@ -593,21 +659,19 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `Diagnostics overflow at ${width}px`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("tab", { name: "Planner", exact: true }).click();
+  await openDetails(page, "#farmPlanner");
   await page.locator("#economyForecastList").getByText(/full route \(battle only\)/).waitFor();
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    const planner = page.getByRole("button", { name: "Planner", exact: true });
-    if (await planner.isVisible()) await planner.click();
     assert.ok(await page.locator("#economyForecastList").isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `Strategy overflows at ${width}px`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("tab", { name: "Run", exact: true }).click();
   const hiddenResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
   await page.getByRole("button", { name: "Hide", exact: true }).click();
   assert.deepEqual((await completedAnalysis(hiddenResponse)).analysis.strategicPlan.runEV.sketches, []);
-  await page.getByRole("tab", { name: "Compare", exact: true }).click();
+  await openDetails(page, "#advancedTools");
+  await openDetails(page, "#compareDetails");
   await page.getByRole("cell", { name: "No active farm target" }).waitFor();
   await page.goto(`http://127.0.0.1:${server.address().port}/steam-fights.html`);
   await page.locator("#logSource").selectOption("export");
@@ -674,6 +738,7 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `Archive overflows at ${width}px`);
   }
   await page.locator("#returnToDashboard").click();
+  await openDetails(page, "#advancedTools");
   await page.locator("#steamFightLogLink").click();
   const journalFrame = page.frameLocator("#steamFightLogFrame");
   await journalFrame.getByText("Compare recorded fights by setup").click();

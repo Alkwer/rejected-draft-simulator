@@ -148,7 +148,24 @@ export function createWebAnalysis({
   const report = createCombatReport({ target, player: finalStats, simulation: result });
   const currentTarget = analysis.run.active.target;
   const targetBoardStatus = describeBoardStatus(currentTarget, state.availableSketches);
+  const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.defeatedThisRun;
+  const currentSimulation = assumedRouteIds.length && currentTargetVisible
+    ? simulateTargetWithAdaptiveLimit({ target, player: baseStats, trialsSetting, maxSeconds,
+      seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions })
+    : targetSimulation;
+  const activeSketches = createActiveSketchRows({
+    active: analysis.run.active, sketches, baseStats, trialsSetting: auxiliaryTrialsSetting,
+    maxSeconds: currentTargetVisible ? currentSimulation.effectiveMaxSeconds : normalizeMaxSeconds(maxSeconds),
+    seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: currentSimulation.result,
+  });
+  const recommendation = createRunRecommendation({
+    targetId: resolvedTargetId,
+    currentRun: { targets: activeSketches },
+  });
   onPrimary?.({
+    activeSketches, recommendation,
+    // A redraw decision can still change once the planner evaluates the softcap.
+    nextAction: recommendation.targetId ? describeNextAction(recommendation, activeSketches) : null,
     target: targetSummary(target), targetBoardStatus, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
     bundle: summarizeGameBundle({ sketches, dataMetadata }), warnings: analysis.warnings,
   });
@@ -187,25 +204,11 @@ export function createWebAnalysis({
       outcome, compareObservedOutcome({ observedOutcome: outcome, simulation: result, diagnostics }),
     ]));
   }
-  const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.defeatedThisRun;
-  const currentSimulation = assumedRouteIds.length && currentTargetVisible
-    ? simulateTargetWithAdaptiveLimit({ target, player: baseStats, trialsSetting, maxSeconds,
-      seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions })
-    : targetSimulation;
-  const activeSketches = createActiveSketchRows({
-    active: analysis.run.active, sketches, baseStats, trialsSetting: auxiliaryTrialsSetting,
-    maxSeconds: currentTargetVisible ? currentSimulation.effectiveMaxSeconds : normalizeMaxSeconds(maxSeconds),
-    seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: currentSimulation.result,
-  });
   const projectedActive = assumedRouteIds.length ? createActiveSketchRows({
     active: analyzeActiveSketches({ state: rewardState, sketches, targetId: resolvedTargetId }),
     sketches, baseStats: finalStats, trialsSetting: auxiliaryTrialsSetting, maxSeconds: targetMaxSeconds,
     seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: result,
   }) : activeSketches;
-  const recommendation = createRunRecommendation({
-    targetId: resolvedTargetId,
-    currentRun: { targets: activeSketches },
-  });
   const targetComparisons = createTargetComparisons({
     analyzedId: resolvedTargetId,
     analyzedResult: result,
