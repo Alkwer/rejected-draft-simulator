@@ -7,12 +7,13 @@ import { createCombatReport } from "./report.js";
 import { estimateRedrawOdds, isRedrawRarityEnabled, parseMinimums } from "./redraw-planner.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { planRedrawFarm } from "./redraw-farm-plan.js";
+import { getLongFarmBoosterOptions, planLongFarm } from "./long-farm-plan.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
-import { analyzeActiveSketches, analyzeSave } from "./save-analysis.js";
+import { analyzeActiveSketches, analyzeSave, analyzeStats } from "./save-analysis.js";
 import { decodeSaveText, isFullSteamSave, toNumber } from "./save.js";
 import { enemyFromSketch, sketchForEncounter } from "./combat/steam-encounter.js";
-import { createStrategyPlan, parseStrategyCurrencyGoals } from "./strategy-planner.js";
+import { createStrategyPlan, parseStrategyCurrencyGoals, resolveTargetWinRate } from "./strategy-planner.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 import { RewardProjectionError } from "./rewards.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
@@ -39,6 +40,21 @@ const WEB_LONG_FIGHT_TIMEOUT_DELTA = 0.25;
 const ROLL_WISHLIST_SCAN_LIMIT = 60;
 const ROLL_WISHLIST_RESULT_LIMIT = 12;
 const ROLL_WISHLIST_RARITIES = new Set(["rough", "framed", "opus", "masterpiece"]);
+
+export function createWebLongFarmPlan({ save, sketches, shopUpgrades, targetId, hiddenSketchIds, ...options }) {
+  if (!isFullSteamSave(save) || !Object.hasOwn(sketches, targetId)) {
+    throw Object.assign(new Error("Choose a Steam save and a target from its catalog."), { status: 400 });
+  }
+  const hidden = new Set([...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)]);
+  const state = { ...save.state, saveProfile: "steam", hiddenSketches: [...hidden], [STEAM_SHOP_CATALOG]: shopUpgrades };
+  const stats = analyzeStats(state, { steamSave: true });
+  const plan = planLongFarm({ ...options, state, sketches, baseStats: stats.sources[stats.recommendedSource], targetId });
+  for (const purchase of plan.purchases) {
+    const upgrade = shopUpgrades?.[purchase.id];
+    if (upgrade) Object.assign(purchase, { stat: upgrade.statName, currency: upgrade.currency });
+  }
+  return plan;
+}
 
 export function createWebAnalysis({
   saveText,
@@ -261,9 +277,11 @@ export function createWebAnalysis({
     maxSeconds: targetMaxSeconds,
     seed,
   }));
+  const farmWinGoal = strategicPlan?.assumptions.targetWinRate ?? resolveTargetWinRate(
+    strategyOptions.strategyProfile ?? strategyOptions.profile, blankToNull(strategyOptions.targetWinRate));
   const redrawFarmPlan = includeRedrawFarmPlan ? optionalProjection("Redraw farm plans", () => planRedrawFarm({
     sketches, state, baseStats, targetId: resolvedTargetId,
-    targetWinRate: strategicPlan?.assumptions.targetWinRate ?? toNumber(strategyOptions.targetWinRate, 0.5),
+    targetWinRate: farmWinGoal,
     trials: trialsSetting.mode === "fixed" ? trialsSetting.trials : trialsSetting.initialTrials,
     maxSeconds: targetMaxSeconds, seed,
   })) : null;
@@ -293,6 +311,8 @@ export function createWebAnalysis({
     routePreview,
     rollWishlist,
     redrawFarmPlan,
+    farmWinGoal,
+    longFarmBoosters: isFullSteamSave(save) ? getLongFarmBoosterOptions(state, sketches, resolvedTargetId) : null,
     buildComparison: createBuildComparison({ targetComparisons, activeSketches: projectedActive }),
     bundle: summarizeGameBundle({ sketches, dataMetadata }),
     performance: {

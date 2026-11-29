@@ -3,6 +3,7 @@ import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecisionReason } from "./decision-reasons.js";
 import { describeFramedQ } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
+import { initLongFarm } from "./long-farm.js";
 
 // Preserve changes for this page when browser storage is blocked or full.
 const sessionStorageFallback = new Map();
@@ -173,6 +174,12 @@ const emptyResultFields = [
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
 const redrawWatch = initRedrawWatch({ storage, api });
+const longFarm = initLongFarm({ api, requestSettings: () => ({
+  saveSource: state.slotName ? "steam" : "export",
+  saveText: state.slotName ? undefined : els.saveInput.value,
+  scenarioSlot: state.slotName, scenarioRunKey: state.runKey, targetId: els.targetSelect.value,
+  hiddenSketchIds: [...state.hiddenSketchIds], maxSeconds: Number(els.maxSecondsInput.value || 300), seed: state.seed,
+}) });
 init();
 
 async function init() {
@@ -319,6 +326,7 @@ function bindEvents() {
 }
 
 function resetSaveAnalysis() {
+  longFarm.setAnalysis(null);
   state.runKey = null;
   state.seed = null;
   state.analysisGeneration += 1;
@@ -366,6 +374,7 @@ function analyzeIfReady() {
 }
 
 function scheduleAnalyze() {
+  longFarm.setAnalysis(null);
   if (state.isBusy) {
     state.pendingAnalysis = true;
     return;
@@ -480,6 +489,7 @@ async function importBundle() {
 
 async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}) {
   if (state.isBusy) return;
+  longFarm.setAnalysis(null);
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
   let openBattle = !replay && (loadSlot || !state.lastAnalysis);
@@ -595,6 +605,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}
 }
 
 function renderAnalysis(analysis) {
+  longFarm.setAnalysis(analysis);
   renderBundle(analysis.bundle);
   renderResourceStrip(analysis);
   renderCurrentSpecs(analysis.finalStats);

@@ -1,16 +1,17 @@
 import { Worker, parentPort, workerData } from "node:worker_threads";
 import { readGameBundle } from "./sketch-data.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
-import { createCompanionAnalysis, createWebAnalysis } from "./web-core.js";
+import { createCompanionAnalysis, createWebAnalysis, createWebLongFarmPlan } from "./web-core.js";
 
 const workerName = "simulator-analysis";
 
 if (workerData === workerName && parentPort) {
-  parentPort.on("message", ({ id, companion, dataPath, options, steamForecast, progressive }) => {
+  const catalogAnalyses = { dashboard: createWebAnalysis, companion: createCompanionAnalysis, longFarm: createWebLongFarmPlan };
+  parentPort.on("message", ({ id, mode, dataPath, options, progressive }) => {
     try {
-      const analyze = companion ? createCompanionAnalysis : createWebAnalysis;
       const onPrimary = progressive ? (primary) => parentPort.postMessage({ id, primary }) : undefined;
-      const analysis = steamForecast ? createSteamFightForecast(options) : analyze({ ...options, ...readGameBundle(dataPath) }, onPrimary);
+      const analysis = mode === "steamForecast" ? createSteamFightForecast(options)
+        : catalogAnalyses[mode]({ ...options, ...readGameBundle(dataPath) }, onPrimary);
       parentPort.postMessage({ id, analysis });
     } catch (error) {
       parentPort.postMessage({ id, error: error.message ?? String(error), status: error.status });
@@ -55,10 +56,13 @@ export function createAnalysisRunner() {
   }
   return {
     run(dataPath, options, companion = false, onPrimary) {
-      return runRequest({ dataPath, options, companion }, onPrimary);
+      return runRequest({ dataPath, options, mode: companion ? "companion" : "dashboard" }, onPrimary);
     },
     runSteamForecast(options) {
-      return runRequest({ steamForecast: true, options });
+      return runRequest({ mode: "steamForecast", options });
+    },
+    runLongFarm(dataPath, options) {
+      return runRequest({ dataPath, options, mode: "longFarm" });
     },
     close() {
       if (worker) {

@@ -900,6 +900,20 @@ h3 {
 #redrawFarmPlans li { padding-block: 2px; overflow-wrap: anywhere; }
 #redrawFarmPlans:empty { display: none; }
 
+#longFarmPanel { align-self: start; }
+#longFarmPanel .section-head { flex-wrap: wrap; }
+.long-farm-body { padding: 10px 16px 16px; line-height: 1.5; }
+.long-farm-body p { margin: 0; }
+#longFarmForm:not([hidden]) { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 12px; }
+#longFarmForm label { flex: 1 1 12rem; min-width: 0; }
+#longFarmStatus { color: var(--muted); }
+#longFarmResult { overflow-wrap: anywhere; }
+#longFarmResult > * { margin-top: 12px; }
+#longFarmResult > strong { display: block; }
+#longFarmResult summary { cursor: pointer; }
+#longFarmResult ol, #longFarmResult ul { padding-inline-start: 1.6rem; }
+#longFarmResult li { margin-block: 4px; }
+
 .sketch-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

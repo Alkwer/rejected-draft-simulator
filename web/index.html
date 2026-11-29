@@ -364,6 +364,26 @@
             </div>
           </section>
 
+          <section id="longFarmPanel" class="panel" data-function-panel="strategy" data-mobile-panel="planner" aria-labelledby="longFarmTitle">
+            <div class="section-head">
+              <h2 id="longFarmTitle">Long farm on this board</h2>
+              <span id="longFarmTarget" class="counter"></span>
+            </div>
+            <div class="long-farm-body">
+              <form id="longFarmForm" hidden>
+                <label>Generator time after farming (min)
+                  <input id="longFarmMinutes" type="number" min="0" max="1440" step="1" value="60" required>
+                </label>
+                <label>Additional Reward Booster
+                  <select id="longFarmBooster"><option value="">Use saved boosters</option></select>
+                </label>
+                <button class="mini-button" type="submit">Find farm route</button>
+              </form>
+              <p id="longFarmStatus" role="status">Load a Steam save and choose a target on its board.</p>
+              <div id="longFarmResult"></div>
+            </div>
+          </section>
+
           <section id="redrawFarmPanel" class="panel" data-function-panel="strategy" data-mobile-panel="planner" aria-labelledby="redrawFarmTitle">
             <div class="section-head">
               <h2 id="redrawFarmTitle">Redraw farm plans</h2>
