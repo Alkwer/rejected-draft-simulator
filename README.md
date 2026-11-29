@@ -30,6 +30,8 @@ npm.cmd run dev:open
 
 Open the printed local URL, usually `http://127.0.0.1:5173`. Click **Use active Steam slot** to see the recommended next move and the odds for opponents on your current board. For a file or pasted export, expand **Other save**. Further simulations using Steam follow the active slot on disk. Changing slots in Steam clears the previous slot’s assumed victories, route and manually hidden sketches on the next analysis. The simulator reads saves locally. Each fight starts at full health.
 
+The dashboard shows the opponents as soon as it reads the save, then fills in win chances and fight times before the farm recommendation arrives. **Why this result?** shows how long the analysis waited for the simulation worker. The queue time excludes the simulations themselves.
+
 To check redraws while playing, open **Steam redraw watch → Edit targets** beside the save controls, add the sketches you want and turn on **Watch active Steam slot**. Every four seconds it checks the latest saved board and shows **Keep** if any watched target is present, or **Redraw** if all are absent. It marks targets already beaten this run and counts the selected Framed guarantees on the board. Watching is off by default. Your browser remembers the targets and switch.
 
 In **Next move**, the default goal is **Beat the selected target**. When you load the active Steam slot with one target on an enabled watch list, the planner uses that sketch by default. A manually selected planning target takes priority. To choose a specific watched sketch, use **Plan in Steam slot** beside its name. Editing the watch list or polling a new board leaves the current analysis in place.

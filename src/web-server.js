@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createCompanionFightFixture } from "./companion-fight-fixture.js";
-import { createTargetOptions, summarizeGameBundle } from "./web-core.js";
+import { createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
 import { createAnalysisRunner } from "./analysis-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
@@ -144,12 +144,23 @@ export function createWebServer({
           }, controller.signal);
           return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName });
         }
-        const onPrimary = req.headers.accept === "application/x-ndjson" ? (primary) => {
+        const streaming = req.headers.accept === "application/x-ndjson";
+        const streamBoard = streaming && body.streamBoard === true;
+        let queueWaitMs;
+        function sendProgress(record) {
           if (res.destroyed) return;
-          res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
-          res.write(JSON.stringify({ primary, ...source }) + "\n");
-        } : undefined;
-        const analysis = await analysisRunner.run(isSteamSave(save) ? dataPath : legacyDataPath, {
+          if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+          res.write(JSON.stringify({ ...record, ...source, queueWaitMs }) + "\n");
+        }
+        const catalogPath = isSteamSave(save) ? dataPath : legacyDataPath;
+        const hiddenSketchIds = resetScenario ? [] : body.hiddenSketchIds;
+        // A replay must verify its saved identity before showing any part of a different board.
+        if (streamBoard && !body.expectedSaveHash && !body.expectedCatalogHash && !body.expectedModelVersion) {
+          const { sketches } = readGameBundle(catalogPath);
+          sendProgress({ roster: createBoardRoster({ state: save.state, sketches, hiddenSketchIds }) });
+        }
+        const onPrimary = streaming ? primary => sendProgress({ primary }) : undefined;
+        const analysis = await analysisRunner.run(catalogPath, {
           identifyInputs: true,
           expectedSaveHash: body.expectedSaveHash,
           expectedCatalogHash: body.expectedCatalogHash,
@@ -166,12 +177,15 @@ export function createWebServer({
           nextMoveGoal: body.nextMoveGoal,
           redrawInSeconds: body.redrawInSeconds,
           routeIds: resetScenario ? [] : body.routeIds,
-          hiddenSketchIds: resetScenario ? [] : body.hiddenSketchIds,
+          hiddenSketchIds,
           observedOutcome: body.observedOutcome,
           traceSeconds: body.traceSeconds,
           interactiveDiagnostics: body.interactiveDiagnostics === true,
-        }, false, onPrimary, controller.signal);
-        const result = { ok: true, analysis, ...source };
+        }, false, onPrimary, controller.signal, {
+          onStart: ms => { queueWaitMs = ms; },
+          onBoard: streamBoard ? board => sendProgress({ board }) : undefined,
+        });
+        const result = { ok: true, analysis, ...source, queueWaitMs };
         if (res.destroyed) return;
         if (res.headersSent) return res.end(JSON.stringify(result) + "\n");
         return sendJson(res, result);

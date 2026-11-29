@@ -7,11 +7,12 @@ const workerName = "simulator-analysis";
 
 if (workerData === workerName && parentPort) {
   const catalogAnalyses = { dashboard: createWebAnalysis, companion: createCompanionAnalysis, longFarm: createWebLongFarmPlan };
-  parentPort.on("message", ({ id, mode, dataPath, options, progressive }) => {
+  parentPort.on("message", ({ id, mode, dataPath, options, progressive, streamBoard }) => {
     try {
       const onPrimary = progressive ? (primary) => parentPort.postMessage({ id, primary }) : undefined;
+      const onBoard = streamBoard ? (board) => parentPort.postMessage({ id, board }) : undefined;
       const analysis = mode === "steamForecast" ? createSteamFightForecast(options)
-        : catalogAnalyses[mode]({ ...options, ...readGameBundle(dataPath) }, onPrimary);
+        : catalogAnalyses[mode]({ ...options, ...readGameBundle(dataPath) }, onPrimary, onBoard);
       parentPort.postMessage({ id, analysis });
     } catch (error) {
       parentPort.postMessage({ id, error: error.message ?? String(error), status: error.status });
@@ -40,11 +41,16 @@ export function createAnalysisRunner() {
     const request = pending.values().next().value;
     active = request;
     try {
+      request.onStart?.(Math.round(performance.now() - request.queuedAt));
       if (!worker) {
         const instance = new Worker(new URL(import.meta.url), { workerData: workerName, execArgv: [] });
         worker = instance;
-        instance.on("message", ({ id, primary, analysis, error, status }) => {
+        instance.on("message", ({ id, board, primary, analysis, error, status }) => {
           if (worker !== instance || id !== active?.id) return;
+          if (board) {
+            active.onBoard(board);
+            return;
+          }
           if (primary) {
             active.onPrimary(primary);
             return;
@@ -61,18 +67,18 @@ export function createAnalysisRunner() {
         instance.once("error", disconnected);
         instance.once("exit", (code) => disconnected(new Error(`Analysis worker exited (${code}).`)));
       }
-      worker.postMessage({ id: request.id, ...request.payload, progressive: Boolean(request.onPrimary) });
+      worker.postMessage({ id: request.id, ...request.payload, progressive: Boolean(request.onPrimary), streamBoard: Boolean(request.onBoard) });
     } catch (error) {
       finish(request, error);
       dispatch();
     }
   }
 
-  function runRequest(payload, onPrimary, signal) {
+  function runRequest(payload, onPrimary, signal, { onBoard, onStart } = {}) {
     return new Promise((resolve, reject) => {
       if (closed) return reject(new Error("Simulator server closed."));
       signal?.throwIfAborted();
-      const request = { id: nextId++, payload, onPrimary, signal, resolve, reject };
+      const request = { id: nextId++, payload, onPrimary, onBoard, onStart, queuedAt: performance.now(), signal, resolve, reject };
       request.cancel = () => {
         if (active === request) {
           void worker.terminate();
@@ -87,8 +93,8 @@ export function createAnalysisRunner() {
     });
   }
   return {
-    run(dataPath, options, companion = false, onPrimary, signal) {
-      return runRequest({ dataPath, options, mode: companion ? "companion" : "dashboard" }, onPrimary, signal);
+    run(dataPath, options, companion = false, onPrimary, signal, progress) {
+      return runRequest({ dataPath, options, mode: companion ? "companion" : "dashboard" }, onPrimary, signal, progress);
     },
     runSteamForecast(options) {
       return runRequest({ mode: "steamForecast", options });

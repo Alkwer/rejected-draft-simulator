@@ -1,4 +1,4 @@
-import { runMonteCarlo } from "./combat.js";
+import { runMonteCarloWinRate } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { projectVictories } from "./route.js";
 import { createRng } from "./rng.js";
@@ -19,7 +19,7 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
   function forecast(player) {
     const key = JSON.stringify(player);
     if (!cache.has(key)) {
-      cache.set(key, runMonteCarlo({ player, enemy, seed, trials, assumptions, maxSeconds }).winRate);
+      cache.set(key, runMonteCarloWinRate({ player, enemy, seed, trials, assumptions, maxSeconds }));
     }
     return cache.get(key);
   }

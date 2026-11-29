@@ -333,6 +333,7 @@ function resetSaveAnalysis() {
   els.startSteamButton.textContent = "Use active Steam slot";
   els.nextActionPanel.hidden = true;
   document.body.classList.remove("has-analysis");
+  document.body.classList.remove("board-preview");
   els.resultAssumptions.hidden = true;
   document.body.classList.remove("primary-result-only");
   hideMessage();
@@ -512,6 +513,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     heading.focus();
   }
   setBusy(true);
+  if (loadSlot) els.startSteamButton.textContent = "Loading Steam slot…";
   showMessage("Reading the save and checking the current board…", "ok");
   try {
     const exportText = els.saveInput.value;
@@ -557,7 +559,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       ...settings, saveSource, saveText: fromSlot ? undefined : exportText,
       scenarioSlot: fromSlot && !loadSlot && !replay ? state.slotName : undefined,
       scenarioRunKey: fromSlot && !loadSlot && !replay ? state.runKey : undefined,
-      interactiveDiagnostics: true,
+      interactiveDiagnostics: true, streamBoard: true,
       // Earlier history entries included their analysis time in the generated seed.
       referenceTimeMs: settings.referenceTimeMs ?? Number(/^web-(\d+)$/.exec(settings.seed)?.[1] ?? now),
       expectedSaveHash: replay?.saveHash, expectedCatalogHash: replay?.catalogHash,
@@ -590,15 +592,21 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       headers: { "content-type": "application/json", accept: "application/x-ndjson" },
       body: JSON.stringify(payload),
     });
+    const isCurrent = () => !controller.signal.aborted && generation === state.analysisGeneration &&
+      !state.pendingAnalysis && els.saveInput.value === expectedInput;
+    const sourceLabel = name => fromSlot ? `Steam · ${name}` : (els.saveFile.files[0]?.name || "Pasted export");
     const data = await readAnalysisResponse(response, (primary, source) => {
-      if (generation !== state.analysisGeneration || state.pendingAnalysis || els.saveInput.value !== exportText) return;
+      if (!isCurrent()) return;
+      // Older servers identify the active slot only in the completed response.
+      if (fromSlot && !source.slotName) return;
       acceptSource(source);
       state.seed = settings.seed;
       state.secondaryController = controller;
       els.targetSelect.disabled = false;
+      document.body.classList.remove("board-preview");
       document.body.classList.add("primary-result-only", "has-analysis");
       renderBundle(primary.bundle);
-      els.saveSourceLabel.textContent = fromSlot ? `Steam · ${source.slotName}` : (els.saveFile.files[0]?.name || "Pasted export");
+      els.saveSourceLabel.textContent = sourceLabel(source.slotName);
       renderCurrentSpecs(primary);
       renderResourceStrip(primary);
       renderResult(primary);
@@ -606,6 +614,13 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       renderNextAction(primary);
       finishImportView();
       showMessage(["Calculating strategy and comparisons.", ...primary.warnings.map((item) => item.message)].join(" "), "ok");
+    }, progress => {
+      if (!isCurrent()) return;
+      document.body.classList.add("board-preview");
+      renderBoard(progress.board ?? progress.roster, null, true);
+      const status = progress.board ? "Choosing the next move…" : "Waiting for fight estimates…";
+      const wait = progress.queueWaitMs >= 1000 ? ` (queued for ${seconds(progress.queueWaitMs / 1000)})` : "";
+      showMessage(`${sourceLabel(progress.slotName)}${wait} · ${status}`, "ok");
     });
     if (controller.signal.aborted || generation !== state.analysisGeneration || els.saveInput.value !== expectedInput) return;
     acceptSource(data);
@@ -615,12 +630,11 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     if (controller.signal.aborted || generation !== state.analysisGeneration || state.pendingAnalysis) return;
     state.seed = settings.seed;
     els.saveSourceLabel.textContent = data.slotName ? `Steam · ${data.slotName}` : (els.saveFile.files[0]?.name || "Pasted export");
-    document.body.classList.remove("primary-result-only");
+    document.body.classList.remove("primary-result-only", "board-preview");
     hideMessage();
     state.lastAnalysis = data.analysis;
     document.body.classList.add("has-analysis");
-    els.startSteamButton.textContent = data.slotName ? "Reload Steam slot" : "Use active Steam slot";
-    renderAnalysis(data.analysis);
+    renderAnalysis(data.analysis, data.queueWaitMs);
     finishImportView();
     const messages = data.analysis.warnings.map((item) => item.message);
     if (data.slotChanged) messages.unshift(`Switched to Steam ${data.slotName}. Cleared the previous slot's assumed victories, route and hidden sketches.`);
@@ -639,19 +653,24 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       showMessage(error.message);
     }
   } finally {
+    if (document.body.classList.contains("board-preview")) {
+      document.body.classList.remove("board-preview");
+      renderBoard(state.boardItems, state.lastAnalysis?.recommendation);
+    }
     state.secondaryController = null;
+    els.startSteamButton.textContent = state.slotName ? "Reload Steam slot" : "Use active Steam slot";
     setBusy(false);
   }
 }
 
-function renderAnalysis(analysis) {
+function renderAnalysis(analysis, queueWaitMs) {
   longFarm.setAnalysis(analysis);
   renderBundle(analysis.bundle);
   renderResourceStrip(analysis);
   renderCurrentSpecs(analysis);
   renderActiveSketches(analysis.activeSketches);
   renderResult(analysis);
-  renderDiagnostics(analysis.diagnostics);
+  renderDiagnostics(analysis.diagnostics, queueWaitMs);
   renderAssumptionComparisons(analysis.assumptionComparisons);
   renderFightTrace(analysis.fightTrace);
   renderNextAction(analysis);
@@ -697,11 +716,17 @@ function renderCurrentSpecs(analysis) {
   if (!els.currentSpecsGrid) return;
   const count = analysis?.assumedVictoryIds?.length ?? 0;
   const source = analysis?.statSource === "runStats" ? "currentRunStats" : analysis?.statSource;
-  els.specsSource.textContent = source ? `${source} · saved` + (count ? ` → after ${count} assumed ${count === 1 ? "victory" : "victories"}` : "") : "";
+  const stages = [];
+  if (!count || analysis.baseStats) stages.push("saved");
+  if (count) stages.push(`after ${count} assumed ${count === 1 ? "victory" : "victories"}`);
+  const description = stages.join(" → ");
+  els.specsSource.textContent = source ? `${source} · ${description}` : "";
+  // Older reports contain only the final build, including any assumed victories.
+  const displayedStats = analysis?.baseStats ?? analysis?.finalStats;
   for (const cell of els.currentSpecsGrid.querySelectorAll("[data-stat-key]")) {
     const key = cell.dataset.statKey;
-    const saved = analysis?.baseStats[key];
-    const projected = analysis?.finalStats[key];
+    const projected = analysis?.finalStats?.[key];
+    const saved = displayedStats?.[key];
     const label = saved == null ? "--" : formatNumber(saved);
     const changed = count && saved !== projected && projected != null;
     const after = formatNumber(projected);
@@ -826,21 +851,22 @@ function renderActiveSketches(items) {
   renderSketchDelta(state.lastAnalysis);
 }
 
-function renderBoard(items, recommendation) {
-  state.boardItems = items;
-  const loaded = document.body.classList.contains("has-analysis");
+function renderBoard(items, recommendation, preview = false) {
+  if (!preview) state.boardItems = items;
+  const loaded = preview || document.body.classList.contains("has-analysis");
   els.boardCount.textContent = loaded ? `${items.length} available` : "";
   els.boardEmpty.hidden = items.length > 0;
   els.boardEmpty.textContent = loaded ? "No available opponents in this scenario." : "Load a save to see available opponents.";
   els.boardTable.hidden = !items.length;
   const preferred = ["fight_target", "finish_first", "farm_current_run", "farm_for_q"].includes(recommendation?.action) ? recommendation.targetId : null;
   els.boardRows.innerHTML = items.map((item) => `
-    <tr><th scope="row"><button type="button" data-opponent="${escapeHtml(item.id)}"
-      aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>
+    <tr><th scope="row">${preview ? escapeHtml(item.name) : `<button type="button" data-opponent="${escapeHtml(item.id)}"
+      aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`}
       ${item.id === preferred ? '<small class="board-pick">Recommended fight</small>' : ""}</th>
-    <td>${percent(item.winRate)}</td><td>${seconds(item.p90Seconds, item.p90Censored)}</td></tr>
+    <td>${item.winRate == null ? "—" : percent(item.winRate)}</td><td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td></tr>
   `).join("");
-  renderBoardInspector();
+  if (preview) els.boardInspector.hidden = true;
+  else renderBoardInspector();
 }
 
 function inspectSketch(id) {
@@ -936,10 +962,11 @@ function renderThresholds(items) {
   }
 }
 
-function renderDiagnostics(diagnostics) {
+function renderDiagnostics(diagnostics, queueWaitMs) {
   els.diagnosticSample.parentElement.hidden = !diagnostics;
   els.diagnosticSample.textContent = diagnostics
     ? `Win rate 95% CI ${confidenceRange(diagnostics.sample.ci95)} · ${diagnostics.sample.trials} attempts` : "";
+  if (Number.isFinite(queueWaitMs)) els.diagnosticSample.textContent += ` · Analysis queue wait ${queueWaitMs} ms`;
   els.modelBuildStatus.textContent = diagnostics?.modelBuild.label ?? "";
   if (!diagnostics) {
     els.confidenceBadge.textContent = "none";
