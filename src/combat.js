@@ -78,6 +78,22 @@ export function runMonteCarlo({ trials = 1000, ...options }) {
   return simulation.finish();
 }
 
+export function runMonteCarloWinRate({ player, enemy, seed = "default", trials = 1000, maxSeconds = 300, assumptions = {} }) {
+  const effectiveEnemy = buildSteamEnemy(enemy, assumptions.steam);
+  const fight = createSeededFight({ player, enemy: effectiveEnemy, seed, maxSeconds, assumptions }, true);
+  let completed = 0;
+  let wins = 0;
+  while (completed < trials) {
+    if (fight(completed) === "player") wins += 1;
+    completed += 1;
+  }
+  return wins / Math.max(1, completed);
+}
+
+function createSeededFight({ player, enemy, seed, maxSeconds, assumptions }, winRateOnly = false) {
+  return (trial) => simulateFightTrial({ player, enemy, rng: createRng(`${seed}:${trial}`), maxSeconds, assumptions }, winRateOnly);
+}
+
 export function createMonteCarloAccumulator({
   player,
   enemy,
@@ -101,16 +117,11 @@ export function createMonteCarloAccumulator({
   const victoryCreditRules = assumptions.steam && assumptions.victoryCredits;
   let winCreditCounts;
   const effectiveEnemy = buildSteamEnemy(enemy, assumptions.steam);
+  const fight = createSeededFight({ player, enemy: effectiveEnemy, seed, maxSeconds, assumptions });
 
   function advanceTo(trials) {
     while (summary.trials < trials) {
-      const result = simulateFight({
-        rng: createRng(`${seed}:${summary.trials}`),
-        player,
-        enemy: effectiveEnemy,
-        maxSeconds,
-        assumptions,
-      });
+      const result = fight(summary.trials);
       summary.trials += 1;
       if (result.winner === "player") summary.wins += 1;
       else if (result.winner === "enemy") summary.losses += 1;
@@ -172,7 +183,11 @@ export function createMonteCarloAccumulator({
   return { advanceTo, finish };
 }
 
-export function simulateFight({ rng = Math.random, player, enemy, maxSeconds = 300, assumptions = {}, trace = null }) {
+export function simulateFight(options) {
+  return simulateFightTrial(options, false);
+}
+
+function simulateFightTrial({ rng = Math.random, player, enemy, maxSeconds = 300, assumptions = {}, trace = null }, winRateOnly) {
   const traceRecorder = createTraceRecorder(trace);
   const fightRng = createTraceRng(rng, traceRecorder);
   const normalizedAssumptions = normalizeCombatAssumptions(assumptions);
@@ -197,23 +212,24 @@ export function simulateFight({ rng = Math.random, player, enemy, maxSeconds = 3
     enemy: normalizedEnemy,
     assumptions: normalizedAssumptions,
     trace: traceRecorder,
+    winRateOnly,
     playerHp: stat(player, "maxHp", 1),
     enemyHp: steam ? toFiniteNumber(effectiveEnemy?.maxHp, 1) : stat(enemy, "maxHp", 1),
     playerStatuses: {},
     enemyStatuses: {},
-    damageBreakdown: {
+    damageBreakdown: winRateOnly ? null : {
       player: createDamageBreakdown(),
       enemy: createDamageBreakdown(),
     },
-    healingBreakdown: {
+    healingBreakdown: winRateOnly ? null : {
       player: createHealingBreakdown(),
       enemy: createHealingBreakdown(),
     },
-    enemyStatusDamage: {},
+    enemyStatusDamage: winRateOnly ? null : {},
     enemyHealingPreventedByFreeze: 0,
     executeContributedDamage: false,
-    mechanicEvents: [],
-    damageEvents: [],
+    mechanicEvents: traceRecorder ? [] : null,
+    damageEvents: traceRecorder ? [] : null,
     pendingEffects: [],
     nextPlayerAttack: attackDelay(
       normalizedPlayer,
@@ -318,6 +334,7 @@ export function simulateFight({ rng = Math.random, player, enemy, maxSeconds = 3
 
   if (combat.enemyHp <= 0) return finish("player", "enemy_hp_zero", combat);
   if (combat.playerHp <= 0) return finish("enemy", "player_hp_zero", combat);
+  if (winRateOnly) return "timeout";
   const timeoutDiagnosis = diagnoseTimeout(combat);
   return finish("timeout", `timeout_${timeoutDiagnosis}`, combat, { timeoutDiagnosis });
 }
@@ -382,7 +399,7 @@ function normalizeCombatAssumptions(input = {}) {
 
 function finishSeppuku(combat) {
   const before = traceSnapshot(combat);
-  addBreakdown(combat.damageBreakdown.player, "self", combat.playerHp);
+  if (combat.damageBreakdown) addBreakdown(combat.damageBreakdown.player, "self", combat.playerHp);
   combat.playerHp = 0;
   recordTraceDelta(combat, "seppuku", before);
   return finish("enemy", "seppuku", combat);
@@ -415,6 +432,7 @@ function normalizeString(value) {
 }
 
 function finish(winner, reason, combat, extra = {}) {
+  if (combat.winRateOnly) return winner;
   const deathCause = winner === "player"
     ? inferDeathCause(combat.damageBreakdown.enemy)
     : winner === "enemy"
@@ -480,7 +498,7 @@ function applyRegenerationWithFreeze(combat, side, healing, deltaSeconds, rng) {
   const freeze = statuses.Freeze ?? 0;
 
   if (healing > 0) {
-    const healingWithoutFreeze = side === "enemy" && freeze > 0
+    const healingWithoutFreeze = !combat.winRateOnly && side === "enemy" && freeze > 0
       ? clamp(combatantMaxHp(combat.enemy) - combat.enemyHp, 0, healing)
       : 0;
     if (freeze > 100) {
@@ -506,7 +524,9 @@ function applyRegenerationWithFreeze(combat, side, healing, deltaSeconds, rng) {
       return;
     }
     const healingTrace = healSide(combat, side, healing * Math.max(0, 1 - freeze / 100), "regen");
-    combat.enemyHealingPreventedByFreeze += Math.max(0, healingWithoutFreeze - healingTrace.appliedHealing);
+    if (!combat.winRateOnly) {
+      combat.enemyHealingPreventedByFreeze += Math.max(0, healingWithoutFreeze - healingTrace.appliedHealing);
+    }
     if (healingTrace.appliedHealing > 0) {
       recordMechanic(combat, {
         type: "regen",
@@ -781,7 +801,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
     const isSurreal = (!steam || surrealChance > 0)
       && rollPercent(rng, surrealChance, `${attackerSide}.surrealism`) && !target.immunities.has("surrealism");
 
-    const offenseTrace = {
+    const offenseTrace = combat.winRateOnly ? null : {
       type: "offense",
       attackerSide,
       defenderSide: targetSide,
@@ -812,8 +832,8 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
     }
     damage = evasion.damage;
 
-    const mitigationCapture = {};
-    if (attackerSide === "player" && targetSide === "enemy" && offenseTrace.execute?.triggered) {
+    const mitigationCapture = combat.winRateOnly ? null : {};
+    if (attackerSide === "player" && targetSide === "enemy" && offenseTrace?.execute?.triggered) {
       mitigationCapture.damageWithoutExecute = damage / (stat(attacker, "execute") / 100);
     }
     damage = applyDefensiveMitigation(rng, damage, attacker, target, targetStatuses, isSurreal, {
@@ -846,7 +866,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       recordMechanic(combat, electrocuteTrace);
     }
 
-    const directModifierCapture = {};
+    const directModifierCapture = combat.trace ? {} : null;
     damage = applyDirectStatusDamageModifiers(damage, targetStatuses, {
       combat,
       attackerSide,
@@ -855,14 +875,14 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
     });
 
     const requestedDamage = damage + electrocuteDamage;
-    const tags = directDamageTags(offenseTrace, mitigationCapture.trace, directModifierCapture.trace, electrocuteTrace);
-    if (counterEffect) tags.push("counter");
+    const tags = combat.trace ? directDamageTags(offenseTrace, directModifierCapture.trace, electrocuteTrace) : null;
+    if (counterEffect) tags?.push("counter");
     const appliedDamage = applyDamageToSide(combat, targetSide, requestedDamage, rng, counterEffect ? "reflect" : "direct", {
       attackerSide,
       defenderSide: targetSide,
       tags,
     });
-    if (mitigationCapture.damageWithoutExecute != null && appliedDamage > 0) {
+    if (mitigationCapture?.damageWithoutExecute != null && appliedDamage > 0) {
       const baseline = mitigationCapture.damageWithoutExecute * paralysisMultiplier;
       const baselineElectrocute = electrocuteTrace ? baseline * (electrocute / 100) * electrocuteTrace.roll : 0;
       const baselineDirect = applyDirectStatusDamageModifiers(baseline, targetStatuses);
@@ -1746,6 +1766,7 @@ function applyDamageToSide(combat, side, damage, rng, source = "direct", detail 
   }
 
   const applied = Math.max(0, before - Math.max(0, combat[hpKey]));
+  if (combat.winRateOnly) return applied;
   addBreakdown(combat.damageBreakdown[side], source, applied);
   if (side === "enemy" && source === "status" && applied > 0) {
     const status = detail.tags?.find((tag) => HARMFUL_STATUSES.has(tag)) ?? "other";
@@ -1792,7 +1813,7 @@ function normalizeDamageTags(source, tags = [], overkillDamage = 0) {
   return result;
 }
 
-function directDamageTags(offenseTrace = {}, mitigationTrace = {}, directModifierTrace = {}, electrocuteTrace = null) {
+function directDamageTags(offenseTrace, directModifierTrace, electrocuteTrace) {
   const tags = ["direct"];
   if (offenseTrace.execute?.triggered) tags.push("execute");
   if (offenseTrace.berserk?.triggered) tags.push("berserk");
@@ -1816,7 +1837,7 @@ function healSide(combat, side, healing, source = "other") {
   }
   combat[hpKey] = Math.min(combatantMaxHp(combat[side]), combat[hpKey] + healing);
   const applied = Math.max(0, combat[hpKey] - before);
-  addBreakdown(combat.healingBreakdown[side], source, applied);
+  if (combat.healingBreakdown) addBreakdown(combat.healingBreakdown[side], source, applied);
   return {
     appliedHealing: applied,
     beforeHp: before,
@@ -1928,6 +1949,7 @@ function createTraceRng(rng, trace) {
 }
 
 function traceSnapshot(combat) {
+  if (!combat.trace) return null;
   return {
     time: combat.time,
     rngIndex: combat.trace?.rngCalls.length ?? 0,

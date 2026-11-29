@@ -440,7 +440,7 @@ select:focus-visible {
 }
 
 /* While the worker finishes, keep earlier recommendations out of the new fight's view. */
-body.primary-result-only :is(#farmPlanner .panel, #framedQPlan, .active-run-section, #routePlannerList, #routePreviewSummary, #diagnosticsDetails .panel, #compareDetails .panel:not(.history-panel)) {
+body:is(.primary-result-only, .board-preview) :is(#farmPlanner .panel, #framedQPlan, .active-run-section, #routePlannerList, #routePreviewSummary, #diagnosticsDetails .panel, #compareDetails .panel:not(.history-panel)) {
   display: none !important;
 }
 
@@ -1370,7 +1370,9 @@ body.has-analysis .start-import { padding: 4px 0 12px; display: flex; align-item
 body.has-analysis .start-import h2 { display: none; }
 body.has-analysis #startSteamButton { color: var(--ink); border-color: var(--line); font-size: 13px; min-height: 38px; }
 body.has-analysis #otherSave[open] { flex-basis: 100%; }
-body:not(.has-analysis) :is(#boardPanel, #forecastDetails, .run-summary) { display: none; }
+body:not(.has-analysis):not(.board-preview) #boardPanel,
+body:not(.has-analysis) :is(#forecastDetails, .run-summary),
+body.board-preview :is(#saveSourceLabel, #nextActionPanel, #forecastDetails, .run-summary, #plannerTarget) { display: none; }
 .action-label { color: var(--muted-dark); font-weight: 600; margin: 12px 0 2px; }
 #boardPanel { margin: 20px 0; }
 .board-inspector { margin: 10px 0 0; }
@@ -1388,7 +1390,7 @@ body:not(.has-analysis) :is(#boardPanel, #forecastDetails, .run-summary) { displ
 #farmOptions > label { display: grid; margin-top: 8px; }
 @media (max-width: 620px) {
   .brand h1 { font-size: 22px; }
-  .brand #saveSourceLabel:not(:empty) { display: block; }
+  body:not(.board-preview) .brand #saveSourceLabel:not(:empty) { display: block; }
   .next-action-body h2 { font-size: 32px; }
   .control-section.current-specs .stat-matrix { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

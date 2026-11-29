@@ -85,7 +85,7 @@ export function createWebAnalysis({
   expectedSaveHash,
   expectedCatalogHash,
   expectedModelVersion,
-} = {}, onPrimary) {
+} = {}, onPrimary, onBoard) {
   let replayIdentity;
   if (identifyInputs) {
     if ((expectedModelVersion || expectedSaveHash || expectedCatalogHash) && expectedModelVersion !== ANALYSIS_MODEL_VERSION) {
@@ -163,6 +163,7 @@ export function createWebAnalysis({
     maxSeconds: currentTargetVisible ? currentSimulation.effectiveMaxSeconds : normalizeMaxSeconds(maxSeconds),
     seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: currentSimulation.result,
   });
+  onBoard?.(activeSketches);
   const qPlan = nextMoveGoal === "pending_q" && compareBoardQ({
     state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: redrawInSeconds,
     trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
@@ -440,19 +441,29 @@ export function createTargetOptions({ sketches = {} } = {}) {
   return [...important, ...rest];
 }
 
-function createActiveSketchRows({ active, sketches, baseStats, trialsSetting, maxSeconds, seed, assumptions, targetId, currentTargetResult }) {
+export function createBoardRoster({ state, sketches, hiddenSketchIds }) {
+  const hidden = [...normalizeIds(state.hiddenSketches), ...normalizeIds(hiddenSketchIds)];
+  const active = analyzeActiveSketches({ state: { ...state, hiddenSketches: hidden }, sketches });
+  return availableBoardItems(active, sketches).map(({ id, name }) => ({ id, name }));
+}
+
+function availableBoardItems(active, sketches) {
   const remaining = [
     ...active.remaining,
     active.target,
   ].filter(Boolean);
   const seen = new Set();
-  const rows = [];
-
-  for (const item of remaining) {
-    if (seen.has(item.id) || item.hidden || item.defeatedThisRun) continue;
+  return remaining.filter(item => {
+    if (seen.has(item.id) || item.hidden || item.defeatedThisRun || !sketches[item.id]?.stats) return false;
     seen.add(item.id);
+    return true;
+  });
+}
+
+function createActiveSketchRows({ active, sketches, baseStats, trialsSetting, maxSeconds, seed, assumptions, targetId, currentTargetResult }) {
+  const rows = [];
+  for (const item of availableBoardItems(active, sketches)) {
     const sketch = sketches[item.id];
-    if (!sketch?.stats) continue;
     const options = { target: sketch, player: baseStats, trialsSetting, maxSeconds, seed: `${seed}:${item.id}`, assumptions };
     const result = (item.id === targetId && currentTargetResult) || simulateTarget(options);
     rows.push({

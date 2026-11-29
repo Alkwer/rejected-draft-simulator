@@ -540,14 +540,55 @@ async function checkDefaultSteamImport(browser, url) {
   }
 }
 
+async function checkOlderSteamServer(browser, url) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url);
+    const steam = page.locator("#startSteamButton");
+    let receiveRequest;
+    const pendingRoute = new Promise(resolve => { receiveRequest = resolve; });
+    await page.route("**/api/analyze", receiveRequest, { times: 1 });
+    await steam.click();
+    const route = await pendingRoute;
+    assert.equal(await steam.innerText(), "Loading Steam slot…");
+    assert.ok(await steam.isDisabled());
+
+    const response = await route.fetch();
+    const [{ primary }, complete] = (await response.text()).trim().split("\n").slice(-2).map(line => JSON.parse(line));
+    delete primary.baseStats;
+    delete primary.statSource;
+    delete complete.analysis.baseStats;
+    await route.fulfill({ response, body: [JSON.stringify({ primary }), JSON.stringify(complete), ""].join("\n") });
+
+    await page.getByRole("button", { name: "Reload Steam slot" }).waitFor();
+    assert.equal(await page.locator("#saveSourceLabel").textContent(), "Steam · slot-1.json");
+    assert.ok(await page.locator("#boardRows").getByRole("button", { name: /Little Stapler/ }).isVisible());
+    assert.equal(await page.locator('#currentSpecsGrid [data-stat-key="maxHp"] strong').textContent(), "45.00K");
+    assert.ok(await page.locator("#messageBar.error").isHidden());
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkRetargetDuringAnalysis(browser, server, url) {
   const page = await browser.newPage();
   let heldResponse;
+  let releaseOdds, releasePlan;
+  const oddsGate = new Promise(resolve => { releaseOdds = resolve; });
+  const planGate = new Promise(resolve => { releasePlan = resolve; });
   const holdFinal = (req, res) => {
     if (req.url !== "/api/analyze") return;
     server.off("request", holdFinal);
     heldResponse = res;
-    // Send the board normally, but keep this HTTP stream open until the browser cancels it.
+    // Hold each later phase so even a fast worker exercises the intermediate UI.
+    const write = res.write.bind(res);
+    res.write = chunk => {
+      const record = JSON.parse(chunk);
+      if (record.board) oddsGate.then(() => write(chunk));
+      else if (record.primary) planGate.then(() => write(chunk));
+      else write(chunk);
+      return true;
+    };
     res.end = () => res;
   };
   try {
@@ -559,6 +600,16 @@ async function checkRetargetDuringAnalysis(browser, server, url) {
     await page.locator("#maxSecondsInput").fill("5");
     server.prependListener("request", holdFinal);
     await page.locator("#startSteamButton").click();
+    await page.getByText("Steam · slot-1.json · Waiting for fight estimates…").waitFor();
+    const first = page.locator("#boardRows tr").first();
+    assert.ok(await first.isVisible());
+    assert.equal(await first.locator("td").first().innerText(), "—");
+    assert.ok(await page.locator("#nextActionPanel").isHidden());
+    releaseOdds();
+    await page.getByText(/Choosing the next move/).waitFor();
+    assert.match(await first.locator("td").first().innerText(), /%/);
+    assert.ok(await page.locator("#nextActionPanel").isHidden());
+    releasePlan();
     await page.getByText(/Calculating strategy and comparisons/).waitFor();
     assert.ok(await page.locator("#analyzeButton").isDisabled());
     await openDetails(page, "#farmPlanner");
@@ -575,6 +626,7 @@ async function checkRetargetDuringAnalysis(browser, server, url) {
     await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
     assert.ok(heldResponse.destroyed);
     assert.equal(await target.inputValue(), "rorschach_bat");
+    assert.match(await page.locator("#diagnosticSample").textContent(), /Analysis queue wait \d+ ms/);
     const history = await page.evaluate(() => JSON.parse(localStorage.getItem("rd-sim-history")));
     assert.deepEqual(history.map(entry => entry.replay.settings.targetId), ["rorschach_bat"]);
   } finally {
@@ -596,6 +648,7 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
     const marker = path.join(dir, "last-slot.txt");
     await writeFile(marker, "1");
     await checkDefaultSteamImport(browser, url);
+    await checkOlderSteamServer(browser, url);
     await checkRetargetDuringAnalysis(browser, server, url);
     await page.goto(url);
     await openDetails(page, "#farmPlanner");

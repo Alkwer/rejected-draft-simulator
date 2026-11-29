@@ -18,10 +18,15 @@ test("canceling one dashboard after the board arrives preserves another queued a
   const queued = new AbortController();
   const first = runner.run(dataPath, options, false, () => active.abort(), active.signal);
   const skipped = runner.run(dataPath, options, false, () => assert.fail("Canceled queued job ran"), queued.signal);
-  const next = runner.run(dataPath, { ...options, targetId: "rose" });
+  let queueWaitMs;
+  const next = runner.run(dataPath, { ...options, targetId: "rose" }, false, undefined, undefined, {
+    onStart: ms => { queueWaitMs = ms; },
+  });
+  assert.equal(queueWaitMs, undefined);
   queued.abort();
   await Promise.all([assert.rejects(first, { name: "AbortError" }), assert.rejects(skipped, { name: "AbortError" })]);
   assert.equal((await next).target.id, "rose_window");
+  assert.ok(Number.isInteger(queueWaitMs) && queueWaitMs > 0);
 });
 
 test("the analysis worker preserves seeded results and isolates concurrent request errors", async (t) => {
