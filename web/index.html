@@ -43,7 +43,24 @@
             </div>
           </details>
         </section>
-        <p id="watchStatus" role="status" hidden></p>
+        <section class="redraw-watch" aria-labelledby="watchTitle">
+          <div class="watch-heading">
+            <h2 id="watchTitle">Steam redraw watch</h2>
+            <p id="watchStatus" role="status" hidden></p>
+          </div>
+          <details id="redrawWatchSettings">
+            <summary>Edit targets</summary>
+            <div class="watch-controls">
+              <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
+              <label for="watchTarget">Keep a run with any of these targets</label>
+              <div class="watch-picker">
+                <select id="watchTarget" disabled><option value="">Loading sketches…</option></select>
+                <button id="watchAdd" class="mini-button" type="button" disabled>Add target</button>
+              </div>
+              <ul id="watchTargets" aria-label="Watched targets"></ul>
+            </div>
+          </details>
+        </section>
         <div id="messageBar" class="message-bar hidden" role="status"></div>
         <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
           <p class="action-label">Next move</p>
@@ -170,6 +187,12 @@
                   <input id="strategyCompareProfilesInput" type="text" placeholder="farm-q,3-masterpiece,transcendent-paragon">
                 </label>
               </details>
+              <section id="framedQPlan" aria-labelledby="framedQTitle" hidden>
+                <h3 id="framedQTitle">Framed farming and the next Q softcap</h3>
+                <p></p>
+                <dl></dl>
+                <details><summary>Fight route, earnings and assumptions</summary><ul></ul></details>
+              </section>
             </section>
             <section class="control-section active-run-section">
               <div class="section-head">
@@ -177,6 +200,10 @@
                 <span id="activeCount" class="counter">0</span>
               </div>
               <div id="activeSketches" class="sketch-list empty-state">No data</div>
+              <section id="sketchDeltaPanel" aria-labelledby="sketchDeltaName" hidden>
+                <h3 id="sketchDeltaName"></h3>
+                <div id="sketchDeltaBody" class="breakdown-list"></div>
+              </section>
               <button type="button" id="restoreSketchButton" class="mini-button" hidden>Restore hidden sketch</button>
             </section>
 
@@ -186,18 +213,13 @@
                 <button id="clearRouteButton" type="button" class="mini-button" data-tooltip="Clear planned route">Clear</button>
               </div>
               <div id="routePlannerList" class="breakdown-list empty-state">No route</div>
+              <p id="routePreviewSummary" class="route-summary" hidden></p>
             </section>
             <section class="panel strategy-panel">
               <div class="section-head">
                 <h2>Strategy planner</h2>
                 <span id="strategySummary" class="counter">none</span>
               </div>
-              <section id="framedQPlan" aria-labelledby="framedQTitle" hidden>
-                <h3 id="framedQTitle">Framed farming and the next Q softcap</h3>
-                <p></p>
-                <dl></dl>
-                <details><summary>Fight route, earnings and assumptions</summary><ul></ul></details>
-              </section>
               <div class="result-grid strategy-grid">
                 <div class="metric">
                   <span>For your planning target</span>
@@ -287,14 +309,6 @@
               </div>
             </section>
 
-            <section id="sketchDeltaPanel" class="panel">
-              <div class="section-head">
-                <h2>What the selected sketch changes</h2>
-                <span id="sketchDeltaName" class="counter">none</span>
-              </div>
-              <div id="sketchDeltaBody" class="breakdown-list empty-state">Select a sketch from the active run</div>
-            </section>
-
             <section id="rollWishlistPanel" class="panel">
               <div class="section-head">
                 <h2>Roll wishlist</h2>
@@ -303,13 +317,6 @@
               <div id="rollWishlistList" class="breakdown-list empty-state">No data</div>
             </section>
 
-            <section class="panel">
-              <div class="section-head">
-                <h2>Preview route</h2>
-                <span id="routePreviewSummary" class="counter">none</span>
-              </div>
-              <div id="routePreviewList" class="breakdown-list empty-state">No route</div>
-            </section>
           </div>
         </details>
 
@@ -332,19 +339,6 @@
                 <input id="maxSecondsInput" type="number" min="5" max="600" step="5" value="300">
               </label>
               <label>
-                Practice
-                <select id="observedOutcomeSelect">
-                  <option value="">none</option>
-                  <option value="win">I win</option>
-                  <option value="loss">I lose</option>
-                  <option value="timeout">timeout/stall</option>
-                </select>
-              </label>
-              <label>
-                Trace (s)
-                <input id="traceSecondsInput" type="number" min="5" max="120" step="5" value="60">
-              </label>
-              <label>
                 Density
                 <select id="densityModeSelect">
                   <option value="comfortable">comfortable</option>
@@ -359,18 +353,6 @@
               <a id="steamFightLogLink" href="/steam-fights.html">Steam fight log</a>
             </div>
             <p id="bundleStatus">Bundle: loading</p>
-            <details id="redrawWatchSettings">
-              <summary>Steam redraw watch</summary>
-              <div class="watch-controls">
-                <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
-                <label for="watchTarget">Keep a run with any of these targets</label>
-                <div class="watch-picker">
-                  <select id="watchTarget" disabled><option value="">Loading sketches…</option></select>
-                  <button id="watchAdd" class="mini-button" type="button" disabled>Add target</button>
-                </div>
-                <ul id="watchTargets" aria-label="Watched targets"></ul>
-              </div>
-            </details>
             <details id="diagnosticsDetails">
               <summary>Diagnostics</summary>
               <div class="tool-content">
@@ -420,6 +402,14 @@
                     </div>
                     <div>
                       <h3>Practice vs model</h3>
+                      <label class="diagnostic-control">Observed outcome
+                        <select id="observedOutcomeSelect">
+                          <option value="">none</option>
+                          <option value="win">I win</option>
+                          <option value="loss">I lose</option>
+                          <option value="timeout">timeout/stall</option>
+                        </select>
+                      </label>
                       <div id="observationMismatch" class="breakdown-list empty-state">No observation</div>
                     </div>
                   </div>
@@ -455,6 +445,9 @@
                     <h2>Fight trace</h2>
                     <span class="counter">one sample</span>
                   </div>
+                  <label class="diagnostic-control trace-window">Trace (s)
+                    <input id="traceSecondsInput" type="number" min="5" max="120" step="5" value="60">
+                  </label>
                   <div id="fightTraceList" class="breakdown-list empty-state">No trace</div>
                 </section>
 

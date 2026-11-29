@@ -151,7 +151,7 @@ test("web UI exposes priority 13 planner controls and panels", () => {
     "fightTraceList",
     "nextActionPanel",
     "routePlannerList",
-    "routePreviewList",
+    "routePreviewSummary",
     "rollWishlistList",
     "rollWishlistSummary",
     "sketchDeltaPanel",
@@ -161,7 +161,6 @@ test("web UI exposes priority 13 planner controls and panels", () => {
   }
 
   assert.match(html, /active-run-section/);
-  assert.match(html, /id="sketchDeltaPanel"/);
   assert.match(app, /scheduleAnalyze\(/);
   assert.match(app, /function hasSelectedTarget/);
   assert.match(app, /No targets match the filter/);
@@ -169,7 +168,7 @@ test("web UI exposes priority 13 planner controls and panels", () => {
   assert.match(app, /renderDiagnostics/);
   assert.match(app, /renderFightTrace/);
   assert.match(app, /observedOutcome/);
-  assert.match(app, /renderRoutePreview/);
+  assert.match(app, /renderRoutePlanner\(analysis\.routePreview\)/);
   assert.match(app, /renderRollWishlist/);
   assert.match(app, /renderSketchDelta/);
   assert.match(app, /applyStrategyPreset/);

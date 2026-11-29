@@ -26,7 +26,10 @@ async function checkRedrawWatch(browser, url) {
     });
     await page.clock.install();
     await page.goto(url);
-    await openDetails(page, "#advancedTools");
+    const settingsSummary = page.locator(".redraw-watch #redrawWatchSettings > summary");
+    const bounds = await settingsSummary.boundingBox();
+    assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 844);
+    assert.equal(await page.locator("#advancedTools #redrawWatchSettings, #advancedTools #watchStatus").count(), 0);
     await openDetails(page, "#redrawWatchSettings");
     const picker = page.locator("#watchTarget");
     for (const id of ["awakened_paragon", "art_istotle"]) {
@@ -35,9 +38,9 @@ async function checkRedrawWatch(browser, url) {
     }
     assert.equal(reads, 0);
     await page.locator("#watchEnabled").check();
-    const status = page.locator("#watchStatus");
+    const status = page.locator(".redraw-watch #watchStatus");
     await status.getByText(/#10 · Redraw .*Selected Framed 6\/7/).waitFor();
-    await page.locator("#redrawWatchSettings summary").click();
+    await settingsSummary.click();
     snapshot = { ...snapshot, redrawCount: 11, board: ["art_istotle"] };
     await page.clock.fastForward(5000);
     await status.getByText(/#11 · Keep · Artistotle/).waitFor();
@@ -48,7 +51,6 @@ async function checkRedrawWatch(browser, url) {
     await page.clock.fastForward(5000);
     await status.getByText(/slot-2.json · #3 · Keep · Awakened Paragon/).waitFor();
     await page.reload();
-    await openDetails(page, "#advancedTools");
     await status.getByText(/#3 · Keep · Awakened Paragon/).waitFor();
     await openDetails(page, "#redrawWatchSettings");
     await page.getByRole("button", { name: "Remove Awakened Paragon" }).click();
@@ -87,7 +89,7 @@ async function checkFramedQ(browser, url) {
     assert.ok(await softcap.isVisible());
     assert.equal(await softcap.inputValue(), "");
     await page.locator("#farmOptions > summary").press("Enter");
-    const panel = page.locator("#framedQPlan");
+    const panel = page.locator(".strategy-controls > #farmOptions + #framedQPlan");
     await panel.getByText("Start Q now", { exact: true }).waitFor();
     assert.match(await panel.innerText(), /Tier 1 at 1000 pending Q/);
     assert.match(await panel.innerText(), /1\/1 Framed maxed/);
@@ -319,6 +321,17 @@ async function checkMobileImport(browser, server, url) {
     await page.locator("#fightLogDialog").waitFor({ state: "hidden" });
     assert.equal(await page.locator("#winRateCi").innerText(), sample);
     assert.equal(recalculations, 0);
+
+    await openDetails(page, "#compareDetails");
+    await page.locator("#forecastHeading").press("Enter");
+    const compareForecast = page.locator("#fullCompareTable").getByRole("button", { name: "View target forecast for Rose Window" });
+    const forecasted = response();
+    await compareForecast.press("Enter");
+    assert.equal((await completedAnalysis(forecasted)).analysis.target.id, "rose_window");
+    await page.waitForFunction(() => document.activeElement?.id === "forecastHeading");
+    assert.ok(await page.locator("#targetLabel").isVisible());
+    assert.equal(await page.locator("#targetLabel").textContent(), "Rose Window");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   } finally {
     releaseCompletion?.();
     await page.close();
@@ -393,6 +406,17 @@ async function checkDefaultSteamImport(browser, url) {
       assert.deepEqual(await options.evaluateAll((elements) => elements.map((element) => element.open)), [false, false, false, false]);
       assert.ok(await steam.isVisible());
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+
+      // Compare an exposed strip of background while a disclosure makes the document taller.
+      await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+      const clip = { x: 0, y: 0, width: 4, height: 899 };
+      const closedHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+      const closedBackground = await page.screenshot({ clip });
+      await openDetails(page, "#farmPlanner");
+      await page.evaluate(() => window.scrollTo(0, 0));
+      assert.ok(await page.evaluate((height) => document.documentElement.scrollHeight > height, closedHeight));
+      const openBackground = await page.screenshot({ clip });
+      assert.ok(closedBackground.equals(openBackground), `Page background shifts at ${width}px when farm controls open`);
     } finally {
       await page.close();
     }
@@ -435,6 +459,18 @@ async function checkSteamSlotSwitch(browser, url, dir) {
     await inspect.press("Enter");
     assert.equal(await inspect.getAttribute("aria-pressed"), "true");
     assert.equal(await page.locator("#targetSelect").inputValue(), "little_stapler");
+    const batRewards = page.locator('.sketch-row[data-sketch-id="rorschach_bat"] + #sketchDeltaPanel');
+    await batRewards.getByRole("heading", { name: /Rorschach Bat/ }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await batRewards.isVisible());
+    const inspectStapler = page.getByRole("button", { name: "Inspect rewards for Little Stapler" });
+    await inspectStapler.press("Enter");
+    assert.equal(await inspectStapler.getAttribute("aria-pressed"), "true");
+    const staplerRewards = page.locator('.sketch-row[data-sketch-id="little_stapler"] + #sketchDeltaPanel');
+    await staplerRewards.getByRole("heading", { name: /Little Stapler/ }).waitFor();
+    assert.equal(await batRewards.count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    await page.setViewportSize({ width: 1280, height: 720 });
     assert.equal(await page.locator("#routePlannerList").textContent(), "No route");
     assert.equal((await analyze(stapler.getByText("Route", { exact: true }))).analysis.routePreview.steps.length, 1);
     const hidden = await analyze(stapler.getByText("Hide", { exact: true }));
@@ -479,7 +515,11 @@ async function checkSteamSlotSwitch(browser, url, dir) {
     const projected = await analyze(farm);
     assert.equal(projected.analysis.routePreview.targetAvailabilityReasonAfterRoute, "sketch_not_available");
     assert.match(await page.locator("#routePreviewSummary").textContent(), /route removes target from this run/);
-    assert.match(await page.locator("#routePreviewList").textContent(), /Removed from this run: Little Stapler/);
+    const step = page.locator("#routePlannerList .route-item").filter({ hasText: "Rorschach Bat" });
+    assert.match(await step.innerText(), /Removed from this run: Little Stapler/);
+    assert.match(await step.innerText(), /target win[\s\S]*p90/i);
+    assert.ok(await step.getByRole("button", { name: "Remove", exact: true }).isVisible());
+    assert.equal(await page.locator("#routePreviewList").count(), 0);
     const refreshed = await analyze(steam);
     assert.equal(refreshed.slotName, "slot-2.json");
     assert.deepEqual(refreshed.analysis.routePreview.steps, []);
@@ -615,6 +655,15 @@ try {
     Number.isSafeInteger(row.replay.settings.referenceTimeMs) && !("saveText" in row.replay.settings)));
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await historyRow.getByRole("button", { name: "Repeat analysis" }).isVisible());
+  await openDetails(page, "#forecastDetails");
+  await page.locator("#forecastHeading").press("Enter");
+  const historyForecast = historyRow.getByRole("button", { name: "View target forecast", exact: true });
+  const requestsBeforeForecast = requests.length;
+  await historyForecast.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.id === "forecastHeading");
+  assert.ok(await page.locator("#targetLabel").isVisible());
+  assert.equal(await page.locator("#targetLabel").textContent(), repeated.analysis.target.name);
+  assert.equal(requests.length, requestsBeforeForecast);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.setViewportSize({ width: 1440, height: 900 });
   const changedResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
@@ -646,17 +695,22 @@ try {
   await page.waitForFunction(() => document.querySelector("#fightTime").textContent.includes("p90 ≥15.0s"));
   assert.ok(await page.locator("#fightTime").isVisible());
   await openDetails(page, "#advancedTools");
+  const diagnostics = page.locator("#diagnosticsDetails");
+  const practice = diagnostics.locator("#observedOutcomeSelect");
+  const traceDuration = diagnostics.locator("#traceSecondsInput");
+  assert.ok(await practice.isHidden());
+  assert.ok(await traceDuration.isHidden());
   await openDetails(page, "#diagnosticsDetails");
   await page.locator("#modelBuildStatus").getByText(/qa-mismatch/).waitFor();
   assert.match(await page.locator("#diagnosticSample").textContent(), /95% CI.*100 attempts/);
   assert.match(await page.locator("#assumptionSample").textContent(), /100 paired trials/);
   const settingRequests = requests.length;
-  const traceRows = page.locator("#fightTraceList > *");
+  const traceRows = diagnostics.locator("#fightTraceList > *");
   const initialTraceCount = await traceRows.count();
   const winSample = await page.locator("#winRateCi").textContent();
-  await page.locator("#observedOutcomeSelect").selectOption("win");
-  await page.locator("#traceSecondsInput").fill("5");
-  await page.locator("#observationMismatch").getByText(/Observed win/).waitFor();
+  await practice.selectOption("win");
+  await traceDuration.fill("5");
+  await diagnostics.locator("#observationMismatch").getByText(/Observed win/).waitFor();
   assert.ok(await traceRows.count() < initialTraceCount);
   assert.equal(await page.locator("#winRateCi").textContent(), winSample);
   assert.equal(requests.length, settingRequests);

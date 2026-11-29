@@ -30,7 +30,7 @@ npm.cmd run dev:open
 
 Open the printed local URL, usually `http://127.0.0.1:5173`. Click **Use active Steam slot** to see the recommended next move and the odds for opponents on your current board. For a file or pasted export, expand **Other save**. Further simulations using Steam follow the active slot on disk. Changing slots in Steam clears the previous slot’s assumed victories, route and manually hidden sketches on the next analysis. The simulator reads saves locally. Each fight starts at full health.
 
-To check redraws while playing, open **Advanced settings and tools → Steam redraw watch**, add the sketches you want and turn on **Watch active Steam slot**. Leave the dashboard open. Every four seconds it checks the latest saved board and shows **Keep** if any selected target is present, or **Redraw** if all are absent. The result also counts the selected Framed guarantees present on the board. Watching is off by default. Your browser remembers the targets and switch. The watch reads the active Steam slot independently of battle simulations and uploaded exports.
+To check redraws while playing, open **Steam redraw watch → Edit targets** beside the save controls, add the sketches you want and turn on **Watch active Steam slot**. Leave the dashboard open. Every four seconds it checks the latest saved board and shows **Keep** if any selected target is present, or **Redraw** if all are absent. The result also counts the selected Framed guarantees present on the board. Watching is off by default. Your browser remembers the targets and switch. The watch reads the active Steam slot independently of battle simulations and uploaded exports.
 
 Select a name under **Current board** to inspect that opponent’s odds and fight duration in place. Expand **Target forecast** to see the planning target’s board status, win-rate interval and model confidence. The fight log’s return link brings you back to the same analysis.
 
@@ -40,7 +40,7 @@ The suggested batch ends at the reward cap, a board change, a better similarly s
 
 Loading a new export clears the previous save's assumed victories, route and hidden sketches. Use **Load export** after pasting. Board odds and actionable fight recommendations appear while strategy and comparisons are still being calculated. When the choice depends on a softcap, the recommendation appears after the planner evaluates it.
 
-A redraw within the same Steam slot also clears the previous run’s scenario, even when a sketch appears in both draws. Ordinary autosaves keep it. For older slots without a redraw counter or timestamp the dashboard detects a changed roster. Select a sketch name to inspect its rewards with the mouse or keyboard. **Restore** brings back the last hidden sketch, including its assumed victories and route positions.
+A redraw within the same Steam slot also clears the previous run’s scenario, even when a sketch appears in both draws. Ordinary autosaves keep it. For older slots without a redraw counter or timestamp the dashboard detects a changed roster. In **Plan a farm → Active run**, select a sketch name to expand its rewards and projected target odds directly below it. Choose **Route** to add a win. Each step in **Route planner** shows its projected outcome and any removals from the board. **Restore** brings back the last hidden sketch, including its assumed victories and route positions.
 
 Under **Plan a farm**, choose a target and optionally set **Custom farm settings → Target win chance**. Look under **Redraw farm plans** to see which sketches to draw together, the order to fight them, and the number of wins at each step. The final percentage on the fight step assumes those wins. The percentage beside the sketch names estimates how often the entire set appears on one ordinary redraw. Extra sketches can also appear. When the save has rarity minimums, the expanded plan also reports the share of sampled boards meeting those minimums that contained the set.
 
@@ -56,7 +56,7 @@ The redraw forecast is also available from the command line. Add `--json` for pe
 npm.cmd run simulate -- --save latest --target sharper --redraw-farm --target-win-rate 0.5
 ```
 
-**Practice** and **Trace (s)** update the displayed diagnostics from the current sample. The dashboard shows up to 24 trace events within the chosen window. Automatic scenario changes keep the seed so you can compare them. Click **Simulate** to draw a fresh sample.
+Under **Advanced settings and tools → Diagnostics**, use **Observed outcome** in **Practice vs model** or adjust **Trace (s)** in **Fight trace** to update the current sample’s display. The dashboard shows up to 24 trace events within the chosen window. Automatic scenario changes keep the seed so you can compare them. Click **Run simulation** to draw a fresh sample.
 
 On Windows, the game stores its six slots under `%APPDATA%\Rejected Draft\saves\steam`. The simulator follows `last-slot.txt` and uses the most recently modified slot if the selected file is missing. CLI users can run:
 
@@ -65,7 +65,7 @@ npm.cmd run simulate -- --save latest --inspect-save
 npm.cmd run simulate -- --save latest --target mega_pan --trials 500
 ```
 
-Under **Advanced settings and tools → Compare and view history**, **Repeat analysis** restores a history entry's target, seed, trial count, time limit and planner settings. Softcap deadlines use the original analysis time. Replay checks the saved model version and fingerprints of the save and catalog. JSON object keys in a save can appear in any order. Array order and the sketch order in the catalog affect the simulation and are checked. For an export, load the original file first. For a changed Steam slot, you can also use an exported copy of the original save. History keeps the last 12 entries locally. Entries from unknown or different model versions remain available for viewing.
+Under **Advanced settings and tools → Compare and view history**, **Repeat analysis** restores a history entry's target, seed, trial count, time limit and planner settings. After a successful repeat, **View target forecast** opens that result. Selecting a target name in **All targets** opens its forecast after calculation. Softcap deadlines use the original analysis time. Replay checks the saved model version and fingerprints of the save and catalog. JSON object keys in a save can appear in any order. Array order and the sketch order in the catalog affect the simulation and are checked. For an export, load the original file first. For a changed Steam slot, you can also use an exported copy of the original save. History keeps the last 12 entries locally. Entries from unknown or different model versions remain available for viewing.
 
 After a Steam patch, use **Refresh Steam data** or run `npm.cmd run update-data`. The import checks the sketch, store and skill-tree assets against the installed renderer manifest and refreshes the local catalog. It works offline. To select a custom installation:
 
@@ -238,7 +238,7 @@ The strategy output also includes an economy section: shop upgrade ROI, buy-now 
 
 ### Will farming Framed help reach the next Q softcap?
 
-Load a full Steam save, choose **Plan a farm → Q farm**, then set **Custom farm settings → Farm window (s)** to the time you can spend (for example, `600` for ten minutes). Open **Plan a farm → Framed farming and the next Q softcap**. Both routes start at the saved pending Q and target the same next tier. Each reports its estimated arrival time if it crosses in the window, and its pending Q at the end. The **Softcap (s)** field belongs to the separate wait-vs-redraw comparison.
+Load a full Steam save, choose **Plan a farm → Q farm**, then set **Custom farm settings → Farm window (s)** to the time you can spend (for example, `600` for ten minutes). The **Framed farming and the next Q softcap** comparison appears immediately below the settings. Both routes start at the saved pending Q and target the same next tier. Each reports its estimated arrival time if it crosses in the window, and its pending Q at the end. The **Softcap (s)** field belongs to the separate wait-vs-redraw comparison.
 
 The Framed route uses visible opponents on the current board, starting with the highest sampled win chance and breaking ties by fight time. It estimates retries, credits completed fights including Overkill and Victory Lap, and samples fights again as stats improve. Expand the route for credited victories and battle earnings. If the entire board cannot be finished within the window, the planner also models an instant payout of all remaining Framed rewards when that hypothetical clear is possible in the chosen order. That scenario skips fight time and grants each sketch's remaining victories in a single batch.
 

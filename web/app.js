@@ -126,6 +126,7 @@ const els = {
   economyForecastList: document.querySelector("#economyForecastList"),
   economyWasteList: document.querySelector("#economyWasteList"),
   sketchDeltaName: document.querySelector("#sketchDeltaName"),
+  sketchDeltaPanel: document.querySelector("#sketchDeltaPanel"),
   sketchDeltaBody: document.querySelector("#sketchDeltaBody"),
   rollWishlistSummary: document.querySelector("#rollWishlistSummary"),
   rollWishlistList: document.querySelector("#rollWishlistList"),
@@ -134,7 +135,6 @@ const els = {
   redrawFarmPlans: document.querySelector("#redrawFarmPlans"),
   redrawFarmNote: document.querySelector("#redrawFarmNote"),
   routePreviewSummary: document.querySelector("#routePreviewSummary"),
-  routePreviewList: document.querySelector("#routePreviewList"),
   buildComparison: document.querySelector("#buildComparison"),
   uiDiagnosticsBadge: document.querySelector("#uiDiagnosticsBadge"),
   uiDiagnosticsList: document.querySelector("#uiDiagnosticsList"),
@@ -202,10 +202,7 @@ function bindEvents() {
     }
     analyze({ importing: true });
   });
-  document.querySelector("#openTargetForecast").addEventListener("click", () => {
-    els.forecastDetails.open = true;
-    document.querySelector("#forecastHeading").focus();
-  });
+  document.querySelector("#openTargetForecast").addEventListener("click", openTargetForecast);
   els.boardRows.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-opponent]");
     if (!button) return;
@@ -323,12 +320,11 @@ function resetSaveAnalysis() {
   renderCurrentSpecs();
   renderActiveSketches([]);
   renderRoutePlanner();
-  renderRoutePreview(null);
+  renderHistory();
   renderDiagnostics(null);
   renderAssumptionComparisons([]);
   renderFightTrace(null);
   renderStrategyPlan(null);
-  renderSketchDelta(null);
   renderRollWishlist(null);
   renderRedrawFarmPlans(null);
   renderTargetComparisons([]);
@@ -347,6 +343,11 @@ function analyzeIfReady() {
   }
   if (!(els.saveInput.value.trim() || state.slotName) || !hasSelectedTarget()) return;
   analyze();
+}
+
+function openTargetForecast() {
+  els.forecastDetails.open = true;
+  document.querySelector("#forecastHeading").focus();
 }
 
 function scheduleAnalyze() {
@@ -465,6 +466,7 @@ async function importBundle() {
 
 async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false } = {}) {
   if (state.isBusy) return;
+  els.historyList.querySelectorAll(".history-forecast").forEach(button => button.remove());
   longFarm.setAnalysis(null);
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
@@ -572,7 +574,8 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     if (messages.length) showMessage(messages.join(" "), data.analysis.warnings.length ? "error" : "ok");
     if (!replay) pushHistory(data.analysis, { ...data.analysis.replayIdentity, settings, saveSource });
     else if (!data.analysis.warnings.length) showMessage("Repeated the saved analysis with its original settings.", "ok");
-    renderHistory();
+    renderHistory(replay);
+    return true;
   } catch (error) {
     if (generation === state.analysisGeneration && !state.pendingAnalysis) {
       if (document.body.classList.contains("primary-result-only")) {
@@ -598,14 +601,11 @@ function renderAnalysis(analysis) {
   renderFightTrace(analysis.fightTrace);
   renderNextAction(analysis);
   renderStrategyPlan(analysis.strategicPlan);
-  renderSketchDelta(analysis);
   renderRollWishlist(analysis.rollWishlist);
   renderRedrawFarmPlans(analysis.redrawFarmPlan, analysis.target);
-  renderRoutePlanner();
-  renderRoutePreview(analysis.routePreview);
+  renderRoutePlanner(analysis.routePreview);
   renderTargetComparisons(analysis.targetComparisons);
   renderBuildComparison(analysis.buildComparison);
-  renderHistory();
   renderUiDiagnostics();
 }
 
@@ -670,6 +670,7 @@ function renderActiveSketches(items) {
   if (visibleItems.length === 0) {
     els.activeSketches.className = "sketch-list empty-state";
     els.activeSketches.textContent = "No data";
+    renderSketchDelta(state.lastAnalysis);
     return;
   }
   els.activeSketches.className = "sketch-list";
@@ -681,7 +682,7 @@ function renderActiveSketches(items) {
     row.dataset.sketchId = item.id;
     row.innerHTML = `
       <input class="assumed-toggle" type="checkbox" title="Assume defeated before target" aria-label="Assume ${escapeHtml(item.name)} defeated before target" ${count > 0 ? "checked" : ""}>
-      <button type="button" class="sketch-main" aria-label="Inspect rewards for ${escapeHtml(item.name)}">
+      <button type="button" class="sketch-main" aria-controls="sketchDeltaPanel" aria-label="Inspect rewards for ${escapeHtml(item.name)}">
         <strong>${escapeHtml(item.name)}</strong>
         <span>${escapeHtml(item.id)} | ${escapeHtml(item.rarity)} | kills ${item.totalVictories}/${item.maxVictories} | left ${maxCount}</span>
       </button>
@@ -711,10 +712,11 @@ function renderActiveSketches(items) {
       row.classList.toggle("selected", nextCount > 0);
       row.classList.toggle("inspected", state.selectedSketchId === item.id);
       row.querySelector(".sketch-main").setAttribute("aria-pressed", String(state.selectedSketchId === item.id));
+      row.querySelector(".sketch-main").setAttribute("aria-expanded", String(state.selectedSketchId === item.id));
     };
     row.addEventListener("click", (event) => {
       if (event.target.closest("button,input") && !event.target.closest(".sketch-main")) return;
-      inspectSketch(item.id);
+      inspectSketch(item.id === state.selectedSketchId ? null : item.id);
     });
     toggle.addEventListener("change", () => {
       setAssumedCount(item.id, toggle.checked ? Math.max(1, getAssumedCount(item.id)) : 0, maxCount);
@@ -738,9 +740,8 @@ function renderActiveSketches(items) {
     });
     routeButton.addEventListener("click", () => {
       addRouteId(item.id);
-      state.selectedSketchId = item.id;
+      inspectSketch(item.id);
       renderRoutePlanner();
-      renderSketchDelta(state.lastAnalysis);
       scheduleAnalyze();
     });
     targetButton.addEventListener("click", () => {
@@ -758,6 +759,7 @@ function renderActiveSketches(items) {
     updateControls();
     els.activeSketches.append(row);
   }
+  renderSketchDelta(state.lastAnalysis);
 }
 
 function renderBoard(items, recommendation) {
@@ -783,6 +785,7 @@ function inspectSketch(id) {
     const selected = row.dataset.sketchId === id;
     row.classList.toggle("inspected", selected);
     row.querySelector(".sketch-main").setAttribute("aria-pressed", String(selected));
+    row.querySelector(".sketch-main").setAttribute("aria-expanded", String(selected));
   }
   renderBoardInspector();
   renderSketchDelta(state.lastAnalysis);
@@ -1005,14 +1008,20 @@ function renderNextAction(analysis) {
 }
 
 function renderSketchDelta(analysis) {
-  const delta = analysis?.activeDeltas?.[state.selectedSketchId];
-  if (!delta) {
-    els.sketchDeltaName.textContent = "none";
-    renderSimpleList(els.sketchDeltaBody, []);
-    els.sketchDeltaBody.textContent = "Select a sketch from the active run";
+  const selectedRow = els.activeSketches.querySelector(".sketch-row.inspected");
+  els.sketchDeltaPanel.hidden = !selectedRow;
+  if (!selectedRow) {
+    els.activeSketches.after(els.sketchDeltaPanel);
     return;
   }
-  els.sketchDeltaName.textContent = delta.name ?? delta.id;
+  selectedRow.after(els.sketchDeltaPanel);
+  const delta = analysis?.activeDeltas?.[state.selectedSketchId];
+  const name = selectedRow.querySelector(".sketch-main strong").textContent;
+  els.sketchDeltaName.textContent = `${name} · Rewards and target odds`;
+  if (!delta) {
+    els.sketchDeltaBody.textContent = "No reward forecast available for this sketch.";
+    return;
+  }
   renderSimpleList(els.sketchDeltaBody, [
     {
       title: "Target win rate",
@@ -1134,7 +1143,16 @@ function rewardSummary(item) {
   return [stats, currencies].filter(Boolean).join(" / ");
 }
 
-function renderRoutePlanner() {
+function renderRoutePlanner(preview) {
+  const steps = preview?.steps ?? [];
+  els.routePreviewSummary.hidden = !steps.length;
+  let targetStatus = "";
+  if (preview?.targetAvailableNow === false) targetStatus = " · target unavailable this run";
+  else if (preview?.targetAvailableAfterRoute === false) {
+    targetStatus = preview.targetAvailabilityReasonAfterRoute === "max_victories"
+      ? " · target capped after route" : " · route removes target from this run";
+  }
+  els.routePreviewSummary.textContent = steps.length ? `${steps.length} ${steps.length === 1 ? "step" : "steps"} · assuming victories${targetStatus}` : "";
   if (!state.routeIds.some((id) => !state.hiddenSketchIds.has(id))) {
     els.routePlannerList.className = "breakdown-list empty-state";
     els.routePlannerList.textContent = "No route";
@@ -1144,13 +1162,20 @@ function renderRoutePlanner() {
   els.routePlannerList.innerHTML = "";
   state.routeIds.forEach((id, index) => {
     if (state.hiddenSketchIds.has(id)) return;
+    const position = els.routePlannerList.childElementCount;
+    const step = steps[position];
     const active = state.activeSketches.find((item) => item.id === id);
     const row = document.createElement("div");
     row.className = "route-item";
     row.innerHTML = `
-      <span><strong>${els.routePlannerList.childElementCount + 1}. ${escapeHtml(active?.name ?? id)}</strong><small>${escapeHtml(id)}</small></span>
+      <span><strong>${position + 1}. ${escapeHtml(active?.name ?? id)}</strong><small>${escapeHtml(id)}</small></span>
       <button class="mini-button" type="button" title="Remove from route" data-tooltip="Remove from route">Remove</button>
     `;
+    if (step?.id === id) {
+      const outcome = document.createElement("p");
+      outcome.textContent = routeStepOutcome(step);
+      row.append(outcome);
+    }
     row.querySelector("button").addEventListener("click", () => {
       state.routeIds.splice(index, 1);
       renderRoutePlanner();
@@ -1160,30 +1185,15 @@ function renderRoutePlanner() {
   });
 }
 
-function renderRoutePreview(preview) {
-  const steps = preview?.steps ?? [];
-  let targetStatus = "";
-  if (preview?.targetAvailableNow === false) targetStatus = " · target unavailable this run";
-  else if (preview?.targetAvailableAfterRoute === false) {
-    targetStatus = preview.targetAvailabilityReasonAfterRoute === "max_victories"
-      ? " · target capped after route" : " · route removes target from this run";
-  }
-  els.routePreviewSummary.textContent = steps.length === 0 ? "none" : `${steps.length} steps · assuming victories${targetStatus}`;
-  if (steps.length === 0) {
-    renderSimpleList(els.routePreviewList, []);
-    els.routePreviewList.textContent = "No route";
-    return;
-  }
-  renderSimpleList(els.routePreviewList, steps.map((step) => {
-    const changes = (step.availabilityChanges ?? []).map(({ id, retired }) => {
-      const name = state.targetOptions.find((entry) => entry.id === id)?.name ?? id;
-      return `${retired ? "Retired" : "Removed from this run"}: ${name}`;
-    });
-    return {
-      title: `${step.index}. ${step.name}${step.status === "skipped_max_victories" ? " (victory limit reached)" : step.availabilityReason ? ` (${compactDecision(step.availabilityReason)})` : ""}`,
-      detail: [`target win ${percent(step.targetWinRate)} | p90 ${seconds(step.p90Seconds, step.p90Censored)} | atk ${formatNumber(step.finalStats?.attack)} | hp ${formatNumber(step.finalStats?.maxHp)}`, ...changes].join(" | "),
-    };
-  }));
+function routeStepOutcome(step) {
+  const reason = step.status === "skipped_max_victories" ? "Victory limit reached" : step.availabilityReason;
+  const changes = (step.availabilityChanges ?? []).map(({ id, retired }) => {
+    const name = state.targetOptions.find((entry) => entry.id === id)?.name ?? id;
+    return `${retired ? "Retired" : "Removed from this run"}: ${name}`;
+  });
+  return [reason && compactDecision(reason), `Target win ${percent(step.targetWinRate)}`,
+    `p90 ${seconds(step.p90Seconds, step.p90Censored)}`, `ATK ${formatNumber(step.finalStats?.attack)}`,
+    `HP ${formatNumber(step.finalStats?.maxHp)}`, ...changes].filter(Boolean).join(" · ");
 }
 
 function renderBuildComparison(items) {
@@ -1208,16 +1218,19 @@ function renderTargetComparisons(items = []) {
     const row = document.createElement("tr");
     row.innerHTML = `
       <td>${item.source === "key_target" ? "Key" : "Run"}</td>
-      <td>${escapeHtml(item.name)}</td>
+      <td><button type="button" class="forecast-link" aria-label="View target forecast for ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button></td>
       <td>${escapeHtml(item.rarity)}</td>
       <td>${percent(item.winRate)}</td>
       <td>${confidenceRange(item.winRateCi95)}</td>
       <td>${seconds(item.p90Seconds, item.p90Censored)}</td>
       <td>${escapeHtml(item.problem ?? "none")}</td>
     `;
-    row.addEventListener("click", () => {
+    row.addEventListener("click", async () => {
+      if (state.isBusy) return;
       selectTarget(item.id);
-      analyzeIfReady();
+      if (await analyze() && (document.activeElement === document.body || row.contains(document.activeElement))) {
+        openTargetForecast();
+      }
     });
     els.fullCompareTable.append(row);
   }
@@ -1409,7 +1422,7 @@ function pushHistory(analysis, replay) {
   storage.setItem("rd-sim-history", JSON.stringify(history.slice(0, 12)));
 }
 
-function renderHistory() {
+function renderHistory(currentReplay) {
   const history = readHistory();
   els.historyList.innerHTML = "";
   if (history.length === 0) {
@@ -1443,8 +1456,20 @@ function renderHistory() {
         repeat.className = "mini-button";
         repeat.textContent = "Repeat analysis";
         repeat.disabled = state.isBusy;
-        repeat.addEventListener("click", () => analyze({ replay: item.replay }));
+        repeat.addEventListener("click", async () => {
+          if (await analyze({ replay: item.replay }) && document.activeElement === document.body) {
+            els.historyList.querySelector(".history-forecast")?.focus({ preventScroll: true });
+          }
+        });
         row.append(repeat);
+        if (currentReplay && JSON.stringify(item.replay) === JSON.stringify(currentReplay)) {
+          const view = document.createElement("button");
+          view.type = "button";
+          view.className = "forecast-link history-forecast";
+          view.textContent = "View target forecast";
+          view.addEventListener("click", openTargetForecast);
+          row.append(view);
+        }
       }
     }
     els.historyList.append(row);
@@ -1656,6 +1681,7 @@ async function api(url, options = {}) {
 function setBusy(isBusy) {
   state.isBusy = isBusy;
   for (const button of els.historyList.querySelectorAll("button")) button.disabled = isBusy;
+  for (const button of els.fullCompareTable.querySelectorAll("button")) button.disabled = isBusy;
   const retryTrials = els.nextActionBody.querySelector("button");
   if (retryTrials) retryTrials.disabled = isBusy;
   els.analyzeButton.disabled = isBusy;
