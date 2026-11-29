@@ -53,6 +53,24 @@ function encodeSave(state) {
   return Buffer.from(JSON.stringify({ version: 52, state }), "utf8").toString("base64");
 }
 
+test("streamed and complete forecasts distinguish a planning target from the saved board", () => {
+  const targetId = "duct_taped_banana";
+  for (const [roster, expected] of [
+    [{}, "unknown"],
+    [{ availableSketches: ["farm_a"] }, "absent"],
+    [{ availableSketches: [targetId] }, "available"],
+    [{ availableSketches: [targetId], hiddenSketches: [targetId] }, "hidden"],
+    [{ availableSketches: [targetId], sketchVictories: { [targetId]: 250 } }, "completed"],
+  ]) {
+    const state = { playerStats: { maxHp: 100, attack: 100, attackSpeed: 1000 }, ...roster };
+    let primary;
+    const result = createWebAnalysis({ save: { state }, sketches, targetId, trials: 1, maxSeconds: 5 },
+      (sample) => { primary = sample; });
+    assert.equal(primary.targetBoardStatus, expected);
+    assert.equal(result.targetBoardStatus, expected);
+  }
+});
+
 test("replay fingerprints retain array order and the catalog order used for redraw odds", () => {
   const state = { playerStats: { maxHp: 100, attack: 100, attackSpeed: 1000 },
     availableSketches: ["farm_a", "duct_taped_banana"] };
