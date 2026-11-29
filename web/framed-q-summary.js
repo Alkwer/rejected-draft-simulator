@@ -16,7 +16,8 @@ function duration(seconds) {
 function amount(value) {
   const [mantissa, exponent = 0] = String(value).toLowerCase().split("e");
   const n = Number(value);
-  if (Number.isFinite(n) && (n === 0 || n >= 0.01 && n < 100000)) return Number(n.toPrecision(4)).toString();
+  if (Number(mantissa) === 0) return "0";
+  if (n >= 0.01 && n < 100000) return Number(n.toPrecision(4)).toString();
   if (Number.isFinite(n) && n > 0) return n.toExponential(3);
   return `${Number(mantissa).toPrecision(4)}e${exponent}`;
 }

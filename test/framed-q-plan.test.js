@@ -59,6 +59,21 @@ test("Victory Lap clips a batch at the remaining limit and the first-ten perk ap
   assert.ok(Math.abs(plan.resources.Graphite - 2e7 * (10 * (1 + 1 / 2 + 1 / 3 + 1 / 4) + 1 / 5)) < 1e-5);
 });
 
+test("timed-out attempts use the configured flee penalty and active speedup halves recovery", () => {
+  const elusive = { ...sketch, stats: { ...sketch.stats, dodge: 60 } };
+  const state = { ...save, activeBattleSpeedupRemainingSeconds: 10000,
+    fundamentals: { ...save.fundamentals, maxVictories: 1, battleSpeedupRate: 1, fleePenalty: 0 } };
+  const options = { sketches: { helper: elusive }, maxSeconds: 0.51, trials: 24, farmSeconds: 1000 };
+  const fast = compare(state, options);
+  const penalty = { ...state, fundamentals: { ...state.fundamentals, fleePenalty: 10 } };
+  const boosted = compare(penalty, options);
+  const normal = compare({ ...penalty, activeBattleSpeedupRemainingSeconds: 0 }, options);
+  assert.equal(fast.route[0].fights, 1);
+  assert.ok(boosted.preparationSeconds > fast.preparationSeconds);
+  assert.ok(Math.abs((normal.preparationSeconds - fast.preparationSeconds) / 2 -
+    (boosted.preparationSeconds - fast.preparationSeconds)) < 1e-8);
+});
+
 test("strategy profile excludes hidden, maxed and non-Framed sketches and handles unsupported saves", () => {
   const hidden = { ...sketch, id: "hidden" };
   const rough = { ...sketch, id: "rough", rarity: "rough" };

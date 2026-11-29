@@ -27,7 +27,9 @@ function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, se
       wins++;
       credits += Math.min(remaining, 1 + lap + Math.min(1000, Math.floor(fight.overkillRatio * overkill) || 0));
     } else {
-      seconds += fight.winner === "timeout" ? toNumber(state.cooldowns?.flee, 2) : toNumber(state.fundamentals?.deathRecovery, 10);
+      const recovery = fight.winner === "timeout" ? toNumber(state.fundamentals?.fleePenalty, 5)
+        : toNumber(state.fundamentals?.deathRecovery, 10);
+      seconds += fight.seconds < (assumptions.battleSpeedup?.remainingSeconds ?? 0) ? recovery / 2 : recovery;
     }
   }
   return wins ? { secondsPerWin: seconds / wins, creditsPerWin: credits / wins } : null;
