@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { describeDecisionReason } from "../web/decision-reasons.js";
+import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { describeFramedQ } from "../web/framed-q-summary.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -164,7 +165,9 @@ if (args["current-run"] || args.remaining || args.recommend && !args["build-advi
     includeHidden: Boolean(args["include-hidden"]),
     assumptions: combatAssumptions,
   });
-  const recommendation = createRunRecommendation({ currentRun, targetId, rewardContext: { state: save.state, baseStats: player, sketches } });
+  const recommendation = createRunRecommendation({ currentRun, targetId, rewardContext: { state: save.state, baseStats: player, sketches },
+    targetFarmOptions: args.remaining && !wantsJsonOutput(args) ? null : {
+      trials: trialsSetting.trials ?? trialsSetting.initialTrials, maxSeconds, seed: `${seed}:${targetId}`, assumptions: combatAssumptions } });
 
   if (wantsJsonOutput(args)) {
     console.log(JSON.stringify({
@@ -1196,6 +1199,11 @@ function printRunRecommendationBody(recommendation) {
   console.log(`Reason: ${recommendation.reason}`);
   console.log(`Confidence: ${recommendation.confidence}`);
   if (recommendation.targetId) console.log(`Sketch: ${recommendation.targetId}`);
+  if (recommendation.farm) {
+    const { detail, notes } = describeTargetFarm(recommendation);
+    console.log(detail);
+    for (const note of notes) console.log(`  ${note}`);
+  }
   if (recommendation.batch) {
     const { wins, counter, limit, reason } = recommendation.batch;
     const progress = counter == null ? "" : ` (estimated counter ${counter}/${limit})`;

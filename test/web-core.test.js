@@ -461,7 +461,7 @@ test("best next click follows the available alternative to an unbeatable target"
   assert.equal(analysis.recommendation.targetId, "farm_a");
   assert.equal(analysis.nextAction.title, "Farm Farm A");
   const hidden = createWebAnalysis({ ...input, hiddenSketchIds: ["farm_a"] });
-  assert.equal(hidden.recommendation.action, "redraw");
+  assert.equal(hidden.recommendation.action, "no_target_farm");
   const empty = createWebAnalysis({ ...input, hiddenSketchIds: ["farm_a", "rose_window"] });
   assert.deepEqual(empty.activeSketches, []);
   assert.equal(empty.buildComparison[0].targetId, null);

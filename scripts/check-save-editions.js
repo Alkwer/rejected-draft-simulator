@@ -219,7 +219,7 @@ async function checkFirstRunAndStorage(browser, url) {
         await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
         assert.ok(await steam.isVisible());
         assert.ok(await otherSave.locator("#saveInput").isHidden());
-        assert.match(await page.locator("#nextActionBody").innerText(), /Every visible opponent has a low estimated win chance\. Best chance: .+\([\d.]+%\)/);
+        assert.match(await page.locator("#nextActionBody").innerText(), /No tested farm batch raised the estimated win chance against Duct-Taped Banana/);
         assert.match(await page.locator("#strategySoftcapReason").textContent(), /Enter the time to the softcap/);
         await openDetails(page, "#advancedTools");
         await page.locator("#densityModeSelect").selectOption("compact");
@@ -244,9 +244,9 @@ async function checkMobileImport(browser, server, url) {
     await openDetails(page, "#advancedTools");
     await page.locator("#trialsSelect").selectOption("100");
     await page.locator("#maxSecondsInput").fill("5");
-    const stats = { maxHp: 45000, attack: 1000, attackSpeed: 800, berserk: 0 };
+    const stats = { maxHp: 45000, attack: 3000, attackSpeed: 800, berserk: 0 };
     const steamExport = (ids) => JSON.stringify({ version: 86, meta: { profile: "steam" },
-      state: { playerStats: stats, availableSketches: ids } });
+      state: { playerStats: stats, availableSketches: ids, currencies: {}, shopLevels: {} } });
     const response = () => page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
     const ready = () => page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
     const simulate = page.locator("#runAnalyzeButton");
@@ -295,6 +295,9 @@ async function checkMobileImport(browser, server, url) {
     const batch = page.locator("#nextActionBody .farm-batch strong");
     await batch.waitFor();
     const initialBatch = await batch.innerText();
+    assert.match(await page.locator("#nextActionBody").innerText(), /Little Stapler win chance: .*percentage points per minute/);
+    await page.locator("#nextActionBody summary").press("Enter");
+    await page.locator("#nextActionBody").getByText(/Buy after farming.*Wax/).waitFor();
     assert.ok(await page.locator("#winRateCi").isHidden());
     await openDetails(page, "#forecastDetails");
     assert.ok(await page.locator("#winRateCi").isVisible());
@@ -345,9 +348,9 @@ async function checkMoreTrials(browser, url) {
     await page.clock.setFixedTime(new Date(1760000000000));
     await page.goto(url);
     await openDetails(page, "#farmPlanner");
-    await page.locator("#targetSelect").selectOption("duct_taped_banana");
+    await page.locator("#targetSelect").selectOption("little_stapler");
     await openDetails(page, "#advancedTools");
-    await page.locator("#trialsSelect").selectOption("500");
+    await page.locator("#trialsSelect").selectOption("100");
     await page.locator("#maxSecondsInput").fill("5");
     const save = { version: 86, meta: { profile: "steam" }, state: { availableSketches: ["little_stapler"],
       playerStats: { maxHp: 1, attack: 15000, attackSpeed: 500, minDamage: 100, maxDamage: 100, critChance: 50, critDmg: 200 } } };
@@ -399,8 +402,8 @@ async function checkDefaultSteamImport(browser, url) {
       assert.equal(slotName, "slot-1.json");
       assert.equal(analysis.bundle.platform, "steam");
       await page.locator("#nextActionPanel").waitFor();
-      const { wins } = analysis.recommendation.batch;
-      await page.locator("#nextActionPanel").getByText(wins === 1 ? "Win 1 fight." : `Win about ${wins} fights.`, { exact: true }).waitFor();
+      assert.equal(analysis.recommendation.action, "no_target_farm");
+      await page.locator("#nextActionPanel").getByText("No measurable farm gain", { exact: true }).waitFor();
       assert.ok(await page.locator("#boardPanel").isVisible());
       await page.locator("#boardRows").getByRole("button", { name: /Little Stapler/ }).waitFor();
       assert.deepEqual(await options.evaluateAll((elements) => elements.map((element) => element.open)), [false, false, false, false]);
