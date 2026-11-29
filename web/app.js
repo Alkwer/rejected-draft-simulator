@@ -148,6 +148,7 @@ const state = {
   routeIds: [],
   hiddenSketchIds: new Set(),
   targetOptions: [],
+  chosenPlanningTarget: null,
   activeSketches: [],
   boardItems: [],
   selectedSketchId: null,
@@ -171,7 +172,8 @@ const emptyResultFields = [
   els.failureBreakdown, els.thresholds, els.confidenceBadge,
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
-const redrawWatch = initRedrawWatch({ storage, api });
+const redrawWatch = initRedrawWatch({ storage, api, planInSteamSlot: (id) =>
+  analyze({ loadSlot: !state.slotName, planningTarget: id }) });
 const longFarm = initLongFarm({ api, requestSettings: () => ({
   saveSource: state.slotName ? "steam" : "export",
   saveText: state.slotName ? undefined : els.saveInput.value,
@@ -216,11 +218,17 @@ function bindEvents() {
     els.saveInput.placeholder = "Paste your export here";
     syncExportTargets();
   });
-  els.targetSelect.addEventListener("change", analyzeIfReady);
+  els.targetSelect.addEventListener("change", () => {
+    state.chosenPlanningTarget = els.targetSelect.value;
+    analyzeIfReady();
+  });
   els.targetFilterInput.addEventListener("input", () => {
     const previous = els.targetSelect.value;
     renderTargetOptions();
-    if (els.targetSelect.value !== previous) scheduleAnalyze();
+    if (els.targetSelect.value !== previous) {
+      state.chosenPlanningTarget = els.targetSelect.value;
+      scheduleAnalyze();
+    }
   });
   els.trialsSelect.addEventListener("change", scheduleAnalyze);
   els.maxSecondsInput.addEventListener("input", scheduleAnalyze);
@@ -464,18 +472,19 @@ async function importBundle() {
   if (reanalyze && !state.isBusy) analyzeIfReady();
 }
 
-async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false } = {}) {
+async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null } = {}) {
   if (state.isBusy) return;
   els.historyList.querySelectorAll(".history-forecast").forEach(button => button.remove());
   longFarm.setAnalysis(null);
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
-  let showImportedBoard = loadSlot || importing;
+  let showImportedBoard = loadSlot || importing || Boolean(planningTarget);
   function finishImportView() {
     if (!showImportedBoard) return;
     showImportedBoard = false;
     const focus = document.activeElement;
-    if (focus !== document.body && focus !== els.startSteamButton && !els.otherSave.contains(focus)) return;
+    if (focus !== document.body && focus !== els.startSteamButton && !els.otherSave.contains(focus)
+      && !(planningTarget && focus.closest("#redrawWatchSettings"))) return;
     for (const panel of document.querySelectorAll(".decision-workspace details[open]")) panel.open = false;
     const heading = els.nextActionPanel.hidden ? document.querySelector("#boardTitle") : els.nextActionBody;
     heading.focus();
@@ -489,6 +498,13 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     const edition = fromSlot || isSteamSave(parseSaveEnvelope(exportText)) ? "steam" : "web";
     await loadTargets(edition);
     if (generation !== state.analysisGeneration || els.saveInput.value !== exportText) return;
+    if (planningTarget) {
+      if (!state.targetOptions.some(target => target.id === planningTarget)) throw new Error("This watched target is unavailable in the Steam catalog.");
+      selectTarget(planningTarget);
+    } else if (loadSlot && state.chosenPlanningTarget !== els.targetSelect.value) {
+      const watched = redrawWatch.soleWatchedTarget();
+      if (watched) selectTarget(watched, { explicit: false });
+    }
     if ((loadSlot || importing) && !hasSelectedTarget()) {
       els.targetFilterInput.value = "";
       renderTargetOptions();
@@ -971,6 +987,7 @@ function renderNextAction(analysis) {
     return;
   }
   els.nextActionBody.className = "next-action-body";
+  document.querySelector("#nextActionLabel").textContent = `Next move for ${analysis.target.name}`;
   els.nextActionBody.innerHTML = `
     <h2>${escapeHtml(action.title)}</h2>
     <span>${escapeHtml(action.detail)}</span>
@@ -1503,8 +1520,9 @@ function addRouteId(id) {
   state.routeIds.push(id);
 }
 
-function selectTarget(id) {
+function selectTarget(id, { explicit = true } = {}) {
   if (!state.targetOptions.some((target) => target.id === id)) return;
+  if (explicit) state.chosenPlanningTarget = id;
   els.targetFilterInput.value = "";
   renderTargetOptions();
   const option = [...els.targetSelect.options].find((item) => item.value === id);
@@ -1693,6 +1711,7 @@ async function api(url, options = {}) {
 
 function setBusy(isBusy) {
   state.isBusy = isBusy;
+  redrawWatch.setPlanningBusy(isBusy);
   for (const button of els.historyList.querySelectorAll("button")) button.disabled = isBusy;
   for (const button of els.fullCompareTable.querySelectorAll("button")) button.disabled = isBusy;
   const retryTrials = els.nextActionBody.querySelector("button");
@@ -1817,9 +1836,7 @@ function strategyOptionsPayload() {
 }
 
 function restoreAnalysisSettings(settings) {
-  els.targetFilterInput.value = "";
-  renderTargetOptions();
-  els.targetSelect.value = settings.targetId;
+  selectTarget(settings.targetId);
   els.trialsSelect.value = settings.trials;
   els.maxSecondsInput.value = settings.maxSeconds;
   els.traceSecondsInput.value = settings.traceSeconds;

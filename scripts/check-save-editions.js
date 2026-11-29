@@ -15,7 +15,7 @@ async function openDetails(page, selector) {
   }
 }
 
-async function checkRedrawWatch(browser, url) {
+async function checkRedrawWatch(browser, url, dir) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   try {
     let reads = 0;
@@ -61,6 +61,49 @@ async function checkRedrawWatch(browser, url) {
     const stoppedAt = reads;
     await page.clock.fastForward(10000);
     assert.equal(reads, stoppedAt);
+
+    await page.unroute("**/api/steam-board");
+    const file = path.join(dir, "slot-3.json");
+    const save = { version: 87, meta: { profile: "steam" }, state: { redrawCount: 1173, availableSketches: ["art_istotle"],
+      playerStats: { maxHp: 1e16, attack: 1e16, attackSpeed: 100, accuracy: 100, minDamage: 100, maxDamage: 100 } } };
+    await writeFile(file, JSON.stringify(save));
+    await writeFile(path.join(dir, "last-slot.txt"), "3");
+    await page.locator("#watchEnabled").check();
+    await status.getByText(/#1173 · Keep · Artistotle$/).waitFor();
+    await page.locator("#startSteamButton").click();
+    await page.getByRole("heading", { name: "Fight Artistotle", exact: true }).waitFor();
+    await openDetails(page, "#farmPlanner");
+    await page.locator("#targetSelect").selectOption("duct_taped_banana");
+    await page.getByRole("heading", { name: "Redraw for Duct-Taped Banana" }).waitFor();
+    const reload = page.waitForResponse(response => response.url().endsWith("/api/analyze"));
+    await page.locator("#startSteamButton").click();
+    assert.equal((await completedAnalysis(reload)).analysis.target.id, "duct_taped_banana");
+    await page.waitForFunction(() => !document.querySelector("#startSteamButton").disabled);
+    await page.getByRole("heading", { name: "Redraw for Duct-Taped Banana" }).waitFor();
+    await openDetails(page, "#redrawWatchSettings");
+    await page.getByRole("button", { name: "Plan in Steam slot for Artistotle" }).press("Enter");
+    await page.getByRole("heading", { name: "Fight Artistotle", exact: true }).waitFor();
+    assert.equal(await page.locator("#nextActionLabel").textContent(), "Next move for Artistotle");
+    assert.equal(await page.locator("#targetSelect").inputValue(), "art_istotle");
+    save.state.sketchRunVictories = { art_istotle: 1 };
+    save.state.sketchVictories = { art_istotle: 1 };
+    await writeFile(file, JSON.stringify(save));
+    await page.clock.fastForward(5000);
+    await status.getByText(/Keep · Artistotle \(beaten this run\)/).waitFor();
+    assert.ok(await page.getByRole("heading", { name: "Fight Artistotle", exact: true }).isVisible());
+    await page.locator("#startSteamButton").click();
+    await page.getByRole("heading", { name: "Rematch Artistotle" }).waitFor();
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await openDetails(page, "#redrawWatchSettings");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+    await picker.selectOption("awakened_paragon");
+    await page.locator("#watchAdd").click();
+    await page.reload();
+    await status.getByText(/Keep · Artistotle/).waitFor();
+    await page.locator("#startSteamButton").click();
+    await page.getByRole("heading", { name: "Redraw for Duct-Taped Banana" }).waitFor();
   } finally {
     await page.close();
   }
@@ -820,7 +863,7 @@ try {
   await checkRedrawFarmPlans(browser, testDir);
   await checkLongFarm(browser, testDir);
   await checkFramedQ(browser, `http://127.0.0.1:${server.address().port}/`);
-  await checkRedrawWatch(browser, `http://127.0.0.1:${server.address().port}/`);
+  await checkRedrawWatch(browser, `http://127.0.0.1:${server.address().port}/`, testDir);
   console.log("Passed save imports, responsive layout, queued changes, history replay, censored times, diagnostics, hidden targets and Steam archive checks.");
 } finally {
   await browser.close();

@@ -1,7 +1,7 @@
 const POLL_MS = 4000;
 const PREF = "rd-sim-redraw-watch";
 
-export function initRedrawWatch({ storage, api }) {
+export function initRedrawWatch({ storage, api, planInSteamSlot }) {
   const enabled = document.querySelector("#watchEnabled");
   const picker = document.querySelector("#watchTarget");
   const add = document.querySelector("#watchAdd");
@@ -18,6 +18,7 @@ export function initRedrawWatch({ storage, api }) {
   let catalog = new Map();
   let timer;
   let controller;
+  let planningBusy = false;
 
   function message(text, verdict = "") {
     status.hidden = !text;
@@ -27,9 +28,10 @@ export function initRedrawWatch({ storage, api }) {
 
   async function poll(signal) {
     try {
-      const { board, slotName, redrawCount, framed } = await api("/api/steam-board", { signal });
+      const { board, slotName, redrawCount, framed, beatenThisRun = [] } = await api("/api/steam-board", { signal });
       if (signal.aborted) return;
-      const hits = [...ids].filter(id => board.includes(id)).map(id => catalog.get(id));
+      const hits = [...ids].filter(id => board.includes(id)).map(id =>
+        beatenThisRun.includes(id) ? `${catalog.get(id)} (beaten this run)` : catalog.get(id));
       const run = redrawCount == null ? slotName : `${slotName} · #${redrawCount}`;
       const verdict = hits.length ? `Keep · ${hits.join(", ")}` : "Redraw · No selected targets on this board";
       const count = framed ? ` · Selected Framed ${framed.present}/${framed.selected}` : "";
@@ -67,7 +69,7 @@ export function initRedrawWatch({ storage, api }) {
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "mini-button";
-      remove.textContent = `${name} ×`;
+      remove.textContent = "Remove";
       remove.setAttribute("aria-label", `Remove ${name}`);
       remove.addEventListener("click", () => {
         ids.delete(id);
@@ -75,6 +77,19 @@ export function initRedrawWatch({ storage, api }) {
         picker.focus();
       });
       const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = name;
+      item.append(label);
+      if (catalog.has(id)) {
+        const plan = document.createElement("button");
+        plan.type = "button";
+        plan.className = "mini-button watch-plan";
+        plan.textContent = "Plan in Steam slot";
+        plan.setAttribute("aria-label", `Plan in Steam slot for ${name}`);
+        plan.disabled = planningBusy;
+        plan.addEventListener("click", () => planInSteamSlot(id));
+        item.append(plan);
+      }
       item.append(remove);
       list.append(item);
     }
@@ -98,6 +113,15 @@ export function initRedrawWatch({ storage, api }) {
   restart();
 
   return {
+    soleWatchedTarget() {
+      if (!enabled.checked || ids.size !== 1) return null;
+      const [id] = ids;
+      return catalog.has(id) ? id : null;
+    },
+    setPlanningBusy(busy) {
+      planningBusy = busy;
+      for (const button of list.querySelectorAll(".watch-plan")) button.disabled = busy;
+    },
     setCatalog(targets) {
       catalog = new Map(targets.filter(({ id, rarity }) => rarity !== "custom" && !id.startsWith("training_dummy_"))
         .sort((a, b) => a.name.localeCompare(b.name)).map(({ id, name }) => [id, name]));
