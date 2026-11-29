@@ -32,15 +32,18 @@ async function measure(page, url, scenario) {
   // UI-generated seeds and softcap reference times depend on Date.now().
   await page.addInitScript(() => { Date.now = () => Date.UTC(2026, 5, 1, 12); });
   await page.goto(url);
-  await page.getByRole("tab", { name: "Run", exact: true }).click();
+  await page.locator("#farmPlanner > summary").click();
   await page.locator("#targetSelect").selectOption(scenario.target);
+  await page.locator("#advancedTools > summary").click();
   await page.locator("#trialsSelect").selectOption("100");
   await page.locator("#maxSecondsInput").fill(String(scenario.maxSeconds));
+  await page.locator("#otherSave > summary").click();
   await page.locator("#saveInput").fill(JSON.stringify({
     version: 87, meta: { profile: "steam" },
     state: { playerStats: scenario.stats, availableSketches: scenario.active, ...scenario.redraw },
   }));
-  await page.getByRole("tab", { name: "Battle", exact: true }).click();
+  await page.locator("#otherSave > summary").click();
+  await page.locator("#farmPlanner > summary").click();
   const samples = [];
   const primarySamples = [];
   let baseline;
@@ -58,7 +61,7 @@ async function measure(page, url, scenario) {
           primaryObserver.disconnect();
           requestAnimationFrame(() => requestAnimationFrame(() => performance.measure("primary", { start })));
         });
-        primaryObserver.observe(document.querySelector("#winRateCi"), { childList: true });
+        primaryObserver.observe(document.querySelector("#boardRows"), { childList: true });
         const observer = new MutationObserver(() => {
           if (button.disabled) return;
           observer.disconnect();

@@ -36,7 +36,6 @@ const storage = {
 };
 
 const els = {
-  startFileButton: document.querySelector("#startFileButton"),
   startSteamButton: document.querySelector("#startSteamButton"),
   resultAssumptions: document.querySelector("#resultAssumptions"),
   bundleStatus: document.querySelector("#bundleStatus"),
@@ -53,9 +52,7 @@ const els = {
   importBundleButton: document.querySelector("#importBundleButton"),
   analyzeButton: document.querySelector("#analyzeButton"),
   runAnalyzeButton: document.querySelector("#runAnalyzeButton"),
-  compareTargetsButton: document.querySelector("#compareTargetsButton"),
   saveInput: document.querySelector("#saveInput"),
-  steamSlotButton: document.querySelector("#steamSlotButton"),
   saveFile: document.querySelector("#saveFile"),
   saveFileLabel: document.querySelector("#saveFileLabel"),
   clearButton: document.querySelector("#clearButton"),
@@ -83,6 +80,9 @@ const els = {
   restoreSketchButton: document.querySelector("#restoreSketchButton"),
   messageBar: document.querySelector("#messageBar"),
   nextActionBody: document.querySelector("#nextActionBody"),
+  nextActionPanel: document.querySelector("#nextActionPanel"),
+  forecastDetails: document.querySelector("#forecastDetails"),
+  otherSave: document.querySelector("#otherSave"),
   boardRows: document.querySelector("#boardRows"),
   boardInspector: document.querySelector("#boardInspector"),
   boardEmpty: document.querySelector("#boardEmpty"),
@@ -138,12 +138,9 @@ const els = {
   buildComparison: document.querySelector("#buildComparison"),
   uiDiagnosticsBadge: document.querySelector("#uiDiagnosticsBadge"),
   uiDiagnosticsList: document.querySelector("#uiDiagnosticsList"),
-  fullComparePanel: document.querySelector("#fullComparePanel"),
   fullCompareTable: document.querySelector("#fullCompareTable"),
   historyList: document.querySelector("#historyList"),
   clearHistoryButton: document.querySelector("#clearHistoryButton"),
-  functionTabBar: document.querySelector("#functionTabBar"),
-  mobileTabBar: document.querySelector("#mobileTabBar"),
 };
 
 const state = {
@@ -152,6 +149,7 @@ const state = {
   hiddenSketchIds: new Set(),
   targetOptions: [],
   activeSketches: [],
+  boardItems: [],
   selectedSketchId: null,
   autoAnalyzeTimer: null,
   pendingAnalysis: false,
@@ -185,10 +183,6 @@ init();
 async function init() {
   applyDensityMode(storage.getItem("rd-sim-density") ?? "comfortable");
   bindEvents();
-  const savedFunctionTab = storage.getItem("rd-sim-function-tab");
-  if (savedFunctionTab) setFunctionTab(savedFunctionTab);
-  else setFunctionTab("results");
-  setMobileTab("results");
   renderHistory();
   renderUiDiagnostics();
   await loadCatalogWithRetry("steam");
@@ -196,37 +190,36 @@ async function init() {
 }
 
 function bindEvents() {
-  els.startFileButton.addEventListener("click", () => els.saveFile.click());
-  els.startSteamButton.addEventListener("click", () => els.steamSlotButton.click());
+  els.startSteamButton.addEventListener("click", () => analyze({ loadSlot: true }));
   els.importBundleButton.addEventListener("click", importBundle);
   const rerun = () => analyze({ newSeed: true });
   els.analyzeButton.addEventListener("click", rerun);
-  els.runAnalyzeButton.addEventListener("click", rerun);
+  els.runAnalyzeButton.addEventListener("click", () => {
+    if (!els.saveInput.value.trim()) {
+      showMessage("Paste a save export or choose a save file.");
+      els.saveInput.focus();
+      return;
+    }
+    analyze({ importing: true });
+  });
   document.querySelector("#openTargetForecast").addEventListener("click", () => {
-    setFunctionTab("results");
-    setMobileTab("results");
+    els.forecastDetails.open = true;
     document.querySelector("#forecastHeading").focus();
   });
   els.boardRows.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-opponent]");
     if (!button) return;
-    setFunctionTab("strategy");
-    setMobileTab("planner");
-    inspectSketch(button.dataset.opponent);
-    button.focus({ preventScroll: true });
-    document.querySelector("#boardPanel").scrollIntoView({ block: "nearest" });
+    inspectSketch(button.dataset.opponent === state.selectedSketchId ? null : button.dataset.opponent);
   });
-  els.steamSlotButton.addEventListener("click", () => analyze({ loadSlot: true }));
   els.saveInput.addEventListener("input", () => {
     resetSaveAnalysis();
     state.slotName = null;
     els.saveFile.value = "";
     els.saveFileLabel.textContent = "Choose save file";
-    els.saveInput.placeholder = "Or paste a save export";
+    els.saveInput.placeholder = "Paste your export here";
     syncExportTargets();
   });
   els.targetSelect.addEventListener("change", analyzeIfReady);
-  els.compareTargetsButton.addEventListener("click", toggleFullCompare);
   els.targetFilterInput.addEventListener("input", () => {
     const previous = els.targetSelect.value;
     renderTargetOptions();
@@ -270,29 +263,10 @@ function bindEvents() {
     renderRoutePlanner();
     analyzeIfReady();
   });
-  els.functionTabBar.addEventListener("click", (event) => {
-    const tab = event.target.closest("[data-function-tab]")?.dataset.functionTab;
-    if (tab) setFunctionTab(tab);
-  });
-  els.functionTabBar.addEventListener("keydown", (event) => {
-    const tabs = [...els.functionTabBar.querySelectorAll('[role="tab"]')];
-    const index = tabs.indexOf(event.target);
-    if (index < 0) return;
-    const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
-      Home: 0, End: tabs.length - 1 }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    setFunctionTab(tabs[next].dataset.functionTab);
-    tabs[next].focus();
-  });
-  els.mobileTabBar.addEventListener("click", (event) => {
-    const tab = event.target.closest("[data-mobile-tab]")?.dataset.mobileTab;
-    if (tab) setMobileTab(tab);
-  });
   els.clearButton.addEventListener("click", () => {
     resetSaveAnalysis();
     state.slotName = null;
-    els.saveInput.placeholder = "Or paste a save export";
+    els.saveInput.placeholder = "Paste your export here";
     els.saveInput.value = "";
     els.saveFile.value = "";
     els.saveFileLabel.textContent = "Choose save file";
@@ -313,11 +287,11 @@ function bindEvents() {
     if (file !== els.saveFile.files[0]) return;
     resetSaveAnalysis();
     state.slotName = null;
-    els.saveInput.placeholder = "Or paste a save export";
+    els.saveInput.placeholder = "Paste your export here";
     els.saveFileLabel.textContent = file.name;
     els.saveInput.value = text;
     if (state.isBusy) state.pendingAnalysis = true;
-    else await analyze();
+    else await analyze({ importing: true });
   });
   els.clearHistoryButton.addEventListener("click", () => {
     storage.removeItem("rd-sim-history");
@@ -339,7 +313,9 @@ function resetSaveAnalysis() {
   state.selectedSketchId = null;
   state.lastAnalysis = null;
   els.plannerTarget.hidden = true;
-  els.saveSourceLabel.textContent = "Save not loaded";
+  els.saveSourceLabel.textContent = "";
+  els.startSteamButton.textContent = "Use active Steam slot";
+  els.nextActionPanel.hidden = true;
   document.body.classList.remove("has-analysis");
   els.resultAssumptions.hidden = true;
   document.body.classList.remove("primary-result-only");
@@ -487,25 +463,23 @@ async function importBundle() {
   if (reanalyze && !state.isBusy) analyzeIfReady();
 }
 
-async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}) {
+async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false } = {}) {
   if (state.isBusy) return;
   longFarm.setAnalysis(null);
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
-  let openBattle = !replay && (loadSlot || !state.lastAnalysis);
-  const { functionTab, mobileTab } = document.body.dataset;
-  function showImportedBattle() {
-    if (!openBattle) return;
-    openBattle = false;
-    if (document.body.dataset.functionTab !== functionTab || document.body.dataset.mobileTab !== mobileTab) return;
-    setFunctionTab("results");
-    setMobileTab("results");
-    const bar = window.matchMedia("(max-width: 620px)").matches ? els.mobileTabBar : els.functionTabBar;
-    bar.querySelector(".selected").focus({ preventScroll: true });
-    window.scrollTo(0, 0);
+  let showImportedBoard = loadSlot || importing;
+  function finishImportView() {
+    if (!showImportedBoard) return;
+    showImportedBoard = false;
+    const focus = document.activeElement;
+    if (focus !== document.body && focus !== els.startSteamButton && !els.otherSave.contains(focus)) return;
+    for (const panel of document.querySelectorAll(".decision-workspace details[open]")) panel.open = false;
+    const heading = els.nextActionPanel.hidden ? document.querySelector("#boardTitle") : els.nextActionBody;
+    heading.focus();
   }
   setBusy(true);
-  hideMessage();
+  showMessage("Reading the save and checking the current board…", "ok");
   try {
     const exportText = els.saveInput.value;
     const fromSlot = Boolean(loadSlot || state.slotName || (replay?.saveSource === "steam" && !exportText.trim()));
@@ -513,6 +487,10 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}
     const edition = fromSlot || isSteamSave(parseSaveEnvelope(exportText)) ? "steam" : "web";
     await loadTargets(edition);
     if (generation !== state.analysisGeneration || els.saveInput.value !== exportText) return;
+    if ((loadSlot || importing) && !hasSelectedTarget()) {
+      els.targetFilterInput.value = "";
+      renderTargetOptions();
+    }
     if (!replay && !hasSelectedTarget()) throw new Error("Choose a target before running the simulation.");
     const now = Date.now();
     const settings = replay?.settings ?? {
@@ -547,20 +525,23 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}
     const data = await readAnalysisResponse(response, (primary) => {
       if (generation !== state.analysisGeneration || state.pendingAnalysis || els.saveInput.value !== exportText) return;
       document.body.classList.add("primary-result-only", "has-analysis");
-      showImportedBattle();
+      if (loadSlot) state.selectedSketchId = null;
       renderBundle(primary.bundle);
       els.saveSourceLabel.textContent = fromSlot ? "Reading Steam slot" : (els.saveFile.files[0]?.name || "Pasted export");
       renderCurrentSpecs(primary.finalStats);
       renderResourceStrip(primary);
       renderResult(primary);
-      showMessage(["Fight result ready. Calculating strategy and comparisons.", ...primary.warnings.map((item) => item.message)].join(" "), "ok");
+      renderBoard(primary.activeSketches, primary.recommendation);
+      renderNextAction(primary);
+      finishImportView();
+      showMessage(["Calculating strategy and comparisons.", ...primary.warnings.map((item) => item.message)].join(" "), "ok");
     });
     if (generation !== state.analysisGeneration || els.saveInput.value !== exportText) return;
     if (loadSlot || data.slotChanged || data.runChanged) {
       state.assumed.clear();
       state.routeIds = [];
       state.hiddenSketchIds.clear();
-      state.selectedSketchId = null;
+      if (!loadSlot || !document.body.classList.contains("primary-result-only")) state.selectedSketchId = null;
       els.saveInput.value = "";
       els.saveFile.value = "";
       els.saveFileLabel.textContent = "Choose save file";
@@ -582,8 +563,9 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false } = {}
     hideMessage();
     state.lastAnalysis = data.analysis;
     document.body.classList.add("has-analysis");
-    showImportedBattle();
+    els.startSteamButton.textContent = data.slotName ? "Reload Steam slot" : "Use active Steam slot";
     renderAnalysis(data.analysis);
+    finishImportView();
     const messages = data.analysis.warnings.map((item) => item.message);
     if (data.slotChanged) messages.unshift(`Switched to Steam ${data.slotName}. Cleared the previous slot's assumed victories, route and hidden sketches.`);
     if (data.runChanged) messages.unshift(`New run in Steam ${data.slotName}. Cleared the previous run's assumed victories, route and hidden sketches.`);
@@ -680,9 +662,9 @@ function renderActiveSketches(items) {
   const visibleItems = items.filter((item) => !state.hiddenSketchIds.has(item.id));
   syncAssumptionsWithItems(visibleItems);
   if (!state.selectedSketchId || !visibleItems.some((item) => item.id === state.selectedSketchId)) {
-    state.selectedSketchId = visibleItems[0]?.id ?? null;
+    state.selectedSketchId = null;
   }
-  renderBoard(visibleItems);
+  renderBoard(visibleItems, state.lastAnalysis?.recommendation);
   els.activeCount.textContent = String(visibleItems.length);
   els.activeSketches.innerHTML = "";
   if (visibleItems.length === 0) {
@@ -778,17 +760,17 @@ function renderActiveSketches(items) {
   }
 }
 
-function renderBoard(items) {
-  const loaded = Boolean(state.lastAnalysis);
+function renderBoard(items, recommendation) {
+  state.boardItems = items;
+  const loaded = document.body.classList.contains("has-analysis");
   els.boardCount.textContent = loaded ? `${items.length} available` : "";
   els.boardEmpty.hidden = items.length > 0;
   els.boardEmpty.textContent = loaded ? "No available opponents in this scenario." : "Load a save to see available opponents.";
   els.boardTable.hidden = !items.length;
-  const recommendation = state.lastAnalysis?.recommendation;
   const preferred = ["fight_target", "finish_first"].includes(recommendation?.action) ? recommendation.targetId : null;
   els.boardRows.innerHTML = items.map((item) => `
     <tr><th scope="row"><button type="button" data-opponent="${escapeHtml(item.id)}"
-      aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)} in planner">${escapeHtml(item.name)}</button>
+      aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>
       ${item.id === preferred ? '<small class="board-pick">Recommended fight</small>' : ""}</th>
     <td>${percent(item.winRate)}</td><td>${seconds(item.p90Seconds, item.p90Censored)}</td></tr>
   `).join("");
@@ -807,7 +789,7 @@ function inspectSketch(id) {
 }
 
 function renderBoardInspector() {
-  const item = state.activeSketches.find((row) => row.id === state.selectedSketchId);
+  const item = state.boardItems.find((row) => row.id === state.selectedSketchId);
   for (const button of els.boardRows.querySelectorAll("button")) {
     button.setAttribute("aria-pressed", String(button.dataset.opponent === item?.id));
   }
@@ -980,6 +962,11 @@ function traceStatuses(statuses = {}) {
 
 function renderNextAction(analysis) {
   const action = analysis.nextAction;
+  els.nextActionPanel.hidden = !action;
+  if (!action) {
+    els.nextActionBody.replaceChildren();
+    return;
+  }
   els.nextActionBody.className = "next-action-body";
   els.nextActionBody.innerHTML = `
     <h2>${escapeHtml(action.title)}</h2>
@@ -997,6 +984,7 @@ function renderNextAction(analysis) {
   button.type = "button";
   button.className = "mini-button";
   button.textContent = `Run ${nextTrials} trials`;
+  button.disabled = state.isBusy;
   button.addEventListener("click", () => {
     selectTarget(action.targetId);
     els.trialsSelect.value = String(nextTrials);
@@ -1474,15 +1462,6 @@ function selectTarget(id) {
   if (option) option.selected = true;
 }
 
-function toggleFullCompare() {
-  if (document.body.dataset.functionTab !== "compare-history") {
-    setFunctionTab("compare-history");
-    els.fullComparePanel.classList.remove("hidden");
-    return;
-  }
-  els.fullComparePanel.classList.toggle("hidden");
-}
-
 function applyStrategyPreset(preset) {
   const setTargetIfExists = (id) => {
     if (state.targetOptions.some((target) => target.id === id)) selectTarget(id);
@@ -1529,28 +1508,6 @@ function applyStrategyPreset(preset) {
   scheduleAnalyze();
 }
 
-function setMobileTab(tab) {
-  document.body.dataset.mobileTab = tab;
-  for (const button of els.mobileTabBar.querySelectorAll("[data-mobile-tab]")) {
-    const selected = button.dataset.mobileTab === tab;
-    button.classList.toggle("selected", selected);
-    button.setAttribute("aria-pressed", String(selected));
-  }
-}
-
-function setFunctionTab(tab) {
-  const validTabs = ["results", "run", "strategy", "diagnostics", "compare-history"];
-  const normalized = validTabs.includes(tab) ? tab : "results";
-  document.body.dataset.functionTab = normalized;
-  storage.setItem("rd-sim-function-tab", normalized);
-  for (const button of els.functionTabBar.querySelectorAll("[data-function-tab]")) {
-    const selected = button.dataset.functionTab === normalized;
-    button.classList.toggle("selected", selected);
-    button.setAttribute("aria-selected", String(selected));
-    button.tabIndex = selected ? 0 : -1;
-  }
-}
-
 function applyDensityMode(mode) {
   const normalized = ["comfortable", "compact", "dense"].includes(mode) ? mode : "comfortable";
   document.body.dataset.density = normalized;
@@ -1583,7 +1540,7 @@ function collectUiDiagnostics() {
   const diagnostics = [];
   const requiredIds = [
     "resourceStrip",
-    "currentSpecsPanel",
+    "farmPlanner",
     "saveInput",
     "saveFile",
     "targetSelect",
@@ -1594,7 +1551,7 @@ function collectUiDiagnostics() {
     "uiDiagnosticsPanel",
     "uiDiagnosticsBadge",
     "uiDiagnosticsList",
-    "protocolRail",
+    "advancedTools",
   ];
   for (const id of requiredIds) {
     if (!document.getElementById(id)) {
@@ -1692,9 +1649,7 @@ function setBusy(isBusy) {
   if (retryTrials) retryTrials.disabled = isBusy;
   els.analyzeButton.disabled = isBusy;
   els.runAnalyzeButton.disabled = isBusy;
-  els.steamSlotButton.disabled = isBusy;
   els.startSteamButton.disabled = isBusy;
-  els.startFileButton.disabled = isBusy;
   els.importBundleButton.disabled = isBusy;
   els.targetSelect.disabled = isBusy;
   els.saveInput.disabled = isBusy;

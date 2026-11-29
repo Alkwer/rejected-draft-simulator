@@ -22,7 +22,7 @@ test("web UI visible copy is English", () => {
     "Bundle: loading",
     "Refresh Steam data",
     "Use active Steam slot",
-    "Simulate",
+    "Load export",
     "Compare",
     "Target filter",
     "Attempts",
@@ -139,7 +139,7 @@ test("web UI exposes priority 13 planner controls and panels", () => {
     "observedOutcomeSelect",
     "traceSecondsInput",
     "strategyPresetButtons",
-    "compareTargetsButton",
+    "compareDetails",
     "fullComparePanel",
     "diagnosticWhyPanel",
     "confidenceBadge",
@@ -155,13 +155,13 @@ test("web UI exposes priority 13 planner controls and panels", () => {
     "rollWishlistList",
     "rollWishlistSummary",
     "sketchDeltaPanel",
-    "mobileTabBar",
+    "advancedTools",
   ]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
 
   assert.match(html, /active-run-section/);
-  assert.match(html, /id="sketchDeltaPanel"[^>]+data-mobile-panel="planner"/);
+  assert.match(html, /id="sketchDeltaPanel"/);
   assert.match(app, /scheduleAnalyze\(/);
   assert.match(app, /function hasSelectedTarget/);
   assert.match(app, /No targets match the filter/);
@@ -173,34 +173,18 @@ test("web UI exposes priority 13 planner controls and panels", () => {
   assert.match(app, /renderRollWishlist/);
   assert.match(app, /renderSketchDelta/);
   assert.match(app, /applyStrategyPreset/);
-  assert.match(app, /setMobileTab\("results"\)/);
   assert.match(css, /@media \(max-width: 560px\)/);
-  assert.match(css, /\.mobile-tab-bar/);
-  assert.match(css, /body\[data-mobile-tab="results"\] \.active-run-section/);
 });
 
-test("web UI splits desktop functions into workspace tabs", () => {
+test("web UI starts with Steam import and keeps optional tasks in closed disclosures", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
-  const app = fs.readFileSync(path.join(projectRoot, "web", "app.js"), "utf8");
-  const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
-
-  assert.match(html, /id="functionTabBar"/);
-  for (const tab of ["results", "run", "strategy", "diagnostics", "compare-history"]) {
-    assert.match(html, new RegExp(`data-function-tab="${tab}"`));
-    assert.match(css, new RegExp(`body\\[data-function-tab="${tab}"\\]`));
+  for (const id of ["otherSave", "farmPlanner", "farmOptions", "forecastDetails", "advancedTools", "diagnosticsDetails", "compareDetails"]) {
+    assert.match(html, new RegExp(`<details id="${id}"[^>]*>\\s*<summary`));
+    assert.doesNotMatch(html, new RegExp(`<details[^>]*id="${id}"[^>]*\\bopen\\b`));
   }
-
-  for (const panel of ["results", "strategy", "diagnostics", "compare-history"]) {
-    assert.match(html, new RegExp(`data-function-panel="${panel}"`));
-  }
-
-  assert.match(html, /id="currentSpecsPanel"[^>]+data-function-panel="run"/);
-  assert.match(app, /functionTabBar:\s*document\.querySelector\("#functionTabBar"\)/);
-  assert.match(app, /setFunctionTab\("results"\)/);
-  assert.match(app, /function setFunctionTab\(tab\)/);
-  assert.match(app, /rd-sim-function-tab/);
-  assert.match(css, /\.function-tab-bar/);
-  assert.match(css, /body\[data-function-tab="run"\] \.main-stack/);
+  assert.match(html, /<button id="startSteamButton"/);
+  assert.doesNotMatch(html, /role="tablist"/);
+  assert.ok(html.indexOf('id="nextActionPanel"') < html.indexOf('id="farmPlanner"'));
 });
 
 test("web UI uses the Rejected Draft sketchbook design system", () => {
@@ -213,8 +197,8 @@ test("web UI uses the Rejected Draft sketchbook design system", () => {
     "stripQ",
     "stripWin",
     "stripTarget",
-    "currentSpecsPanel",
-    "protocolRail",
+    "farmPlanner",
+    "advancedTools",
   ]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
@@ -235,7 +219,7 @@ test("web UI uses the Rejected Draft sketchbook design system", () => {
 
   assert.match(css, /font-family:\s*Georgia/);
   assert.match(css, /\.resource-strip/);
-  assert.match(css, /\.protocol-rail/);
+  assert.match(css, /\.decision-workspace/);
   assert.match(css, /\.stat-matrix/);
   assert.match(css, /\.sketch-frame/);
   assert.match(css, /background-image:[\s\S]*linear-gradient/);
