@@ -1290,6 +1290,13 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 :is(.next-action-panel, .board-panel, .result-panel)::after,
 :is(.board-panel, .result-panel) .section-head::after { content: none; }
 .next-action-body { padding: 8px 0 18px; border-bottom: 1px solid var(--paper-line); }
+.next-move-settings { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin: 10px 0 4px; }
+.next-move-settings label { max-width: 100%; }
+.next-move-settings label[hidden] { display: none; }
+.next-move-settings input { max-width: 10rem; }
+.next-action-body .q-comparison { width: 100%; margin: 4px 0 8px; }
+.q-comparison th[scope=row] { color: var(--ink); font-size: 14px; font-weight: 600; }
+.q-comparison small { display: block; font-size: 12px; font-weight: normal; color: var(--muted-dark); }
 .next-action-body h2 { margin: 0; color: #a9edba; font: 700 40px/1.08 Georgia, serif; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .next-action-body span { display: block; margin-top: 10px; color: var(--muted-dark); font-size: 16px; }
 .next-action-body button { margin-top: 12px; }

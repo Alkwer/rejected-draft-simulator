@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { compareBoardQ } from "../src/framed-q-plan.js";
+import { comparePendingQuintessence, estimateSteamQuintessence } from "../src/steam-quintessence.js";
+
+const playerStats = { maxHp: 100, attack: 100, attackSpeed: 500, minDamage: 100, maxDamage: 100 };
+const steam = { saveProfile: "steam", lastOpenedGameVersion: "v0.9773", redrawCount: 0,
+  pendingQuintessence: "0", concepts: { Graphite: "1" }, conceptMilestones: { Graphite: 1 },
+  playerStats, fundamentals: { maxVictories: 1 } };
+
+function sketch(id, rarity = "scrap", maxHp = 1, currencyRewards = []) {
+  return { id, name: id, rarity, stats: { maxHp, attack: 0, attackSpeed: 3000 }, rewards: [], currencyRewards };
+}
+
+function compare(board, overrides = {}, options = {}) {
+  const sketches = Object.fromEntries(board.map(entry => [entry.id, entry]));
+  const state = { ...steam, availableSketches: Object.keys(sketches), ...overrides };
+  return compareBoardQ({ state, sketches, farmSeconds: 10, trials: 4, maxSeconds: 8, seed: "test", ...options });
+}
+
+test("the best deadline strategy can reach the next softcap later than another strategy", () => {
+  const early = sketch("early", "rough", 1, [{ name: "Graphite", amount: 3.2e9 }]);
+  const late = sketch("late", "masterpiece", 400, [{ name: "Wax", amount: 1e15 }]);
+  const result = compare([early, late]);
+  const [earlyResult, lateResult] = result.rows;
+  assert.equal(result.status, "ok");
+  assert.equal(result.complete, true);
+  assert.ok(earlyResult.secondsToSoftcap < lateResult.secondsToSoftcap);
+  assert.ok(comparePendingQuintessence(lateResult.pendingQ, earlyResult.pendingQ) > 0);
+  assert.equal(result.bestId, "late");
+  assert.equal(result.baseline, "1e1");
+});
+
+test("all rarities use the catalog rarity for their concept boosts and the real rewards", () => {
+  const board = [sketch("scrap"), sketch("rough", "rough"), sketch("framed", "framed"),
+    sketch("opus", "opus"), sketch("masterpiece", "masterpiece")];
+  const fundamentals = { maxVictories: 3, overkillMultiplier: 1, quintessencePinnacle: 1,
+    waxRarityVictoryConceptBoost: 1, charcoalRarityVictoryConceptBoost: 1,
+    coffeeRarityVictoryConceptBoost: 1, inkRarityVictoryConceptBoost: 1 };
+  const concepts = { Graphite: "1", Wax: "1", Charcoal: "1", Coffee: "1", Ink: "1" };
+  const conceptMilestones = { Graphite: 1, Wax: 1, Charcoal: 1, Coffee: 1, Ink: 1 };
+  const state = { ...steam, fundamentals, concepts, conceptMilestones };
+  const result = compare(board, state, { rows: board.map(({ id }) => ({ id, rarity: "framed" })) });
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.rows.map(row => row.rarity), board.map(row => row.rarity));
+  for (const row of result.rows) {
+    assert.equal(row.wins, 1);
+    assert.equal(row.credits, 3);
+    const expected = estimateSteamQuintessence(state, { horizonSeconds: 10, phases: [
+      { seconds: row.fightSeconds, victoryRarity: row.rarity, victories: 3, maxedSketches: 1 },
+    ] });
+    assert.equal(row.pendingQ, expected.projectedPendingQuintessence);
+    assert.ok(comparePendingQuintessence(row.pendingQ, result.baseline) > 0);
+  }
+});
+
+test("deadline ranking keeps exponents beyond Number range and prefers synthesis on rounding ties", () => {
+  const idleWin = sketch("idle");
+  const state = { redrawCount: 1, pendingQuintessence: "9.99999e399", totalQuintessenceGained: "1e401",
+    concepts: { Graphite: "1e395" } };
+  const tied = compare([idleWin], state);
+  assert.equal(tied.bestId, null);
+  assert.equal(Number(tied.baseline), Infinity);
+  assert.equal(comparePendingQuintessence(tied.rows[0].pendingQ, tied.baseline, 1e-11), 0);
+  assert.equal(comparePendingQuintessence("9.99999999999999e400", "1e401", 1e-11), 0);
+  assert.equal(comparePendingQuintessence("0", "1e-400", 1e-11), -1);
+
+  const boosted = compare([idleWin], { ...state, fundamentals: { maxVictories: 1, quintessencePinnacle: 1 } });
+  assert.equal(boosted.bestId, "idle");
+  assert.ok(comparePendingQuintessence(boosted.rows[0].pendingQ, boosted.baseline) > 0);
+});
+
+test("only eligible visible targets are compared, including rematches below the victory limit", () => {
+  const board = ["rematch", "hidden", "row-hidden", "retired", "maxed", "off-board"].map(id => sketch(id));
+  const result = compare(board, { availableSketches: ["rematch", "hidden", "row-hidden", "retired", "maxed"],
+    hiddenSketches: ["hidden"], multiverse: { retiredSketchIds: ["retired"] }, fundamentals: { maxVictories: 2 },
+    sketchVictories: { rematch: 1, maxed: 2 }, sketchRunVictories: { rematch: 1 } },
+  { rows: [{ id: "row-hidden", hidden: true }, { id: "off-board" }, { id: "rematch", runVictories: 1 }] });
+  assert.deepEqual(result.rows.map(row => row.id), ["rematch"]);
+  assert.equal(result.rows[0].wins, 1);
+  assert.equal(result.rows[0].credits, 1);
+});
+
+test("the first victory and the victory cap can clear the gallery for the synthesis bonus", () => {
+  const result = compare([sketch("higher", "framed"), sketch("lower", "rough")], {
+    glossaryUnlocks: ["higher", "lower"], availableSketchCountsByRarity: { framed: 1, rough: 1 },
+    multiverse: { currentUniverseId: "mv-medium-2", resolvedEffects: { emptyGalleryQuintessenceMultiplier: 1 } },
+  });
+  const [higher, lower] = result.rows;
+  assert.equal(result.bestId, "higher");
+  assert.ok(Math.abs(Number(higher.pendingQ) - (20 - higher.fightSeconds)) < 1e-8);
+  assert.equal(comparePendingQuintessence(lower.pendingQ, result.baseline, 1e-11), 0);
+});
+
+test("a battle finishing outside the deadline earns no payout and leaves the synthesis result", () => {
+  const result = compare([sketch("late", "opus", 1, [{ name: "Graphite", amount: 3.2e9 }])], {}, { farmSeconds: 0.1 });
+  assert.equal(result.complete, true);
+  assert.equal(result.bestId, null);
+  assert.equal(result.rows[0].status, "outside_window");
+  assert.equal(result.rows[0].pendingQ, result.baseline);
+  assert.equal(result.rows[0].wins, 0);
+  assert.deepEqual(result.rows[0].resources, {});
+});
+
+test("failed attempts and recovery delay a payout at the same deadline", () => {
+  const brief = sketch("brief", "rough", 1, [{ name: "Graphite", amount: 3.2e9 }]);
+  brief.stats.dodge = 60;
+  const options = { farmSeconds: 1000, trials: 24, maxSeconds: 0.51 };
+  const fast = compare([brief], { fundamentals: { maxVictories: 1, fleePenalty: 0 } }, options);
+  const slow = compare([brief], { fundamentals: { maxVictories: 1, fleePenalty: 10 } }, options);
+  assert.equal(fast.rows[0].wins, 1);
+  assert.equal(slow.rows[0].wins, 1);
+  assert.deepEqual(fast.rows[0].resources, slow.rows[0].resources);
+  assert.ok(slow.rows[0].fightSeconds > fast.rows[0].fightSeconds);
+  assert.ok(comparePendingQuintessence(fast.rows[0].pendingQ, slow.rows[0].pendingQ) > 0);
+});
+
+test("a zero-win sample and missing catalog entries leave a partial comparison with the best known estimate", () => {
+  const easy = sketch("easy", "opus", 1, [{ name: "Graphite", amount: 3.2e9 }]);
+  const impossible = sketch("hard", "masterpiece", 1e10);
+  const result = compare([easy, impossible], { availableSketches: ["easy", "hard", "missing"] }, { maxSeconds: 1 });
+  assert.equal(result.status, "ok");
+  assert.equal(result.complete, false);
+  assert.equal(result.bestId, "easy");
+  assert.deepEqual(result.rows.map(row => row.status), ["ok", "no_sampled_win", "unavailable"]);
+  assert.equal(result.rows[1].wins, 0);
+  assert.equal(result.rows[1].pendingQ, result.baseline);
+  assert.equal(result.rows[2].pendingQ, null);
+});
+
+test("a capped route can lead with the modeled fight prefix in a partial comparison", () => {
+  const easy = sketch("easy", "scrap", 1, [{ name: "Graphite", amount: 3.2e9 }]);
+  const result = compare([easy], { fundamentals: { maxVictories: 5000 } }, { farmSeconds: 1e5, trials: 1 });
+  assert.equal(result.complete, false);
+  assert.equal(result.bestId, "easy");
+  assert.equal(result.rows[0].status, "capped");
+  assert.equal(result.rows[0].reason, "fight_budget");
+  assert.equal(result.rows[0].wins, 4096);
+  assert.ok(comparePendingQuintessence(result.rows[0].pendingQ, result.baseline) > 0);
+});
+
+test("long streaks receive equal trial budgets regardless of target order", () => {
+  const first = sketch("aaa", "scrap", 1, [{ name: "Graphite", amount: 3.2e9 }]);
+  const second = sketch("bbb", "scrap", 1, [{ name: "Graphite", amount: 3.2e9 }]);
+  const state = { fundamentals: { maxVictories: 5000 } };
+  const options = { farmSeconds: 1e5, trials: 24 };
+  const forward = compare([first, second], state, options);
+  const reverse = compare([second, first], state, options);
+  assert.equal(forward.complete, false);
+  assert.equal(forward.bestId, "aaa");
+  assert.equal(reverse.bestId, "aaa");
+  assert.deepEqual(forward.rows, [...reverse.rows].reverse());
+  assert.equal(forward.rows[0].wins, forward.rows[1].wins);
+  assert.ok(forward.rows[0].wins > 0 && forward.rows[0].wins < 4096);
+  assert.ok(forward.rows.every(row => row.status === "capped" && row.reason === "trial_budget"));
+});
+
+test("an unknown board or unsupported synthesis state has no ranking while a known empty board recommends synthesis", () => {
+  assert.equal(compare([], { availableSketches: undefined }).reason, "missing_board");
+  assert.equal(compare([], { concepts: undefined }).reason, "missing_synthesis_state");
+  assert.equal(compare([]).complete, true);
+  assert.equal(compare([]).bestId, null);
+});

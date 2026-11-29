@@ -146,6 +146,66 @@ async function checkFramedQ(browser, url) {
   }
 }
 
+async function checkNextMoveQ(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const state = { redrawCount: 0, pendingQuintessence: "10", totalEarnedCurrencies: { Graphite: 1500 },
+    concepts: {}, conceptMilestones: {}, playerStats: { attack: 1e12, maxHp: 1e12, attackSpeed: 500 },
+    availableSketches: ["stick man", "pickle_oh"], glossaryUnlocks: ["stick man", "pickle_oh"],
+    fundamentals: { maxVictories: 2, overkillMultiplier: 1 } };
+  const body = page.locator("#nextActionBody");
+  const response = () => page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+  const finish = async pending => {
+    const result = await completedAnalysis(pending);
+    await page.waitForFunction(() => !document.querySelector("#startSteamButton").disabled && document.body.classList.contains("has-analysis"));
+    return result;
+  };
+  try {
+    await page.goto(url);
+    const loaded = response();
+    await page.locator("#saveFile").setInputFiles({ name: "q-board.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
+    await finish(loaded);
+    const [compared] = await Promise.all([response(), page.getByRole("combobox", { name: "Goal", exact: true }).selectOption("pending_q")]);
+    const { analysis } = await finish(compared);
+    assert.equal(analysis.recommendation.targetId, "pickle_oh");
+    await body.getByRole("heading", { name: "Farm Pickle-Oh" }).waitFor();
+    assert.match(await body.innerText(), /2152 pending Q at redraw in 1 h/);
+    await page.locator("#boardRows tr").filter({ hasText: "Pickle-Oh" }).getByText("Recommended fight").waitFor();
+    await body.getByText("Compare pending Q at redraw").press("Enter");
+    const rows = body.getByRole("table").locator("tbody tr");
+    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.filter({ hasText: "Synthesis alone" }).locator("td").innerText(), "10");
+    await rows.filter({ hasText: "Stick Man" }).waitFor();
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.ok(await rows.last().isVisible());
+    }
+    const shortened = response();
+    await page.getByLabel("Redraw in (minutes)").fill("0.001");
+    assert.equal((await finish(shortened)).analysis.recommendation.action, "synthesis_only");
+    await body.getByRole("heading", { name: "Synthesize until redraw" }).waitFor();
+    assert.equal(await page.locator("#boardRows .board-pick").count(), 0);
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("rd-sim-history"))[0].replay.settings);
+    assert.equal(saved.nextMoveGoal, "pending_q");
+    assert.equal(saved.redrawInSeconds, 0.06);
+    const restored = response();
+    await page.getByLabel("Goal", { exact: true }).selectOption("target");
+    await finish(restored);
+    assert.ok(await page.getByLabel("Redraw in (minutes)").isHidden());
+    await openDetails(page, "#advancedTools");
+    await openDetails(page, "#compareDetails");
+    const replay = response();
+    await page.locator(".history-item").filter({ hasText: "farm_for_q" }).getByRole("button", { name: "Repeat analysis" }).click();
+    await finish(replay);
+    await body.getByRole("heading", { name: "Farm Pickle-Oh" }).waitFor();
+    assert.equal(await page.getByLabel("Redraw in (minutes)").inputValue(), "60");
+    assert.equal(await page.getByLabel("Goal", { exact: true }).inputValue(), "pending_q");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkRedrawFarmPlans(browser, dir) {
   const { sketches, state } = redrawFarmFixture();
   const dataPath = path.join(dir, "redraw-catalog.json");
@@ -863,6 +923,7 @@ try {
   await checkRedrawFarmPlans(browser, testDir);
   await checkLongFarm(browser, testDir);
   await checkFramedQ(browser, `http://127.0.0.1:${server.address().port}/`);
+  await checkNextMoveQ(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkRedrawWatch(browser, `http://127.0.0.1:${server.address().port}/`, testDir);
   console.log("Passed save imports, responsive layout, queued changes, history replay, censored times, diagnostics, hidden targets and Steam archive checks.");
 } finally {

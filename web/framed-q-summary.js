@@ -8,18 +8,59 @@ const decisions = {
 };
 
 function duration(seconds) {
+  if (seconds > 0 && seconds < 0.1) return `${Number(seconds.toPrecision(2))} s`;
   if (seconds < 60) return `${Number(seconds.toFixed(1))} s`;
   if (seconds < 3600) return `${Number((seconds / 60).toFixed(1))} min`;
   return `${Number((seconds / 3600).toFixed(2))} h`;
 }
 
-function amount(value) {
+function amount(value, digits = 4) {
   const [mantissa, exponent = 0] = String(value).toLowerCase().split("e");
   const n = Number(value);
   if (Number(mantissa) === 0) return "0";
-  if (n >= 0.01 && n < 100000) return Number(n.toPrecision(4)).toString();
-  if (Number.isFinite(n) && n > 0) return n.toExponential(3);
-  return `${Number(mantissa).toPrecision(4)}e${exponent}`;
+  if (n >= 0.01 && n < 100000) return Number(n.toPrecision(digits)).toString();
+  if (Number.isFinite(n) && n > 0) return n.toExponential(digits - 1);
+  return `${Number(mantissa).toPrecision(digits)}e${exponent}`;
+}
+
+export function boardQReason(reason) {
+  const messages = {
+    steam_only: "Load a full Steam save to forecast pending Q.",
+    invalid_window: "Enter a positive number of minutes until redraw.",
+    missing_synthesis_state: "This save lacks the Concept Synthesis data required for a forecast.",
+    missing_board: "The save does not list the opponents on this board.",
+    missing_player_stats: "The save lacks the player stats required to estimate fights.",
+    missing_sketch_data: "Missing opponent data",
+    no_sampled_win: "No sampled win",
+    outside_window: "No further win before redraw",
+    fight_budget: "Fight projection limit reached",
+    trial_budget: "Combat sample limit reached",
+    reward_range: "Battle rewards exceed the supported numeric range",
+  };
+  return messages[reason] ?? String(reason ?? "Estimate unavailable").replaceAll("_", " ");
+}
+
+export function describeBoardQ(plan) {
+  if (plan.status !== "ok") return { type: "q_forecast_unavailable", title: "Q forecast unavailable",
+    detail: boardQReason(plan.reason ?? plan.status) };
+  const best = plan.rows.find(row => row.id === plan.bestId);
+  const digits = boardQDigits(plan);
+  const detail = `${amount(best ? best.pendingQ : plan.baseline, digits)} pending Q at redraw in ${duration(plan.horizonSeconds)}.`;
+  const comparison = best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. The farm projects ${best.wins} ${best.wins === 1 ? "win" : "wins"} before switching to synthesis alone.`
+    : "No evaluated farm gives more pending Q than synthesis alone.";
+  return { type: best ? "farm_for_q" : "synthesis_only", title: best ? `Farm ${best.name}` : "Synthesize until redraw",
+    detail: `${detail} ${comparison}${plan.complete ? "" : " Some opponents could not be fully evaluated."}` };
+}
+
+export function boardQDigits(plan) {
+  const best = plan.rows.find(row => row.id === plan.bestId);
+  let digits = 4;
+  while (best && digits < 13 && amount(best.pendingQ, digits) === amount(plan.baseline, digits)) digits++;
+  return digits;
+}
+
+export function formatPendingQ(value, digits) {
+  return value == null ? "Unavailable" : amount(value, digits);
 }
 
 function forecast(result, horizon) {
