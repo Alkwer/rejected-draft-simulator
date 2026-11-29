@@ -254,6 +254,7 @@ export function createWebAnalysis({
     baseStats: finalStats,
     targetSimulation: result,
     currentRun: { targets: projectedActive },
+    framedQBoard: { state, baseStats, rows: activeSketches },
     targetComparisons,
     ...normalizeStrategyOptions(strategyOptions),
     trials: auxiliaryTrials,

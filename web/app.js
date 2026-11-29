@@ -1,6 +1,7 @@
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecisionReason } from "./decision-reasons.js";
+import { describeFramedQ } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
 
 // Preserve changes for this page when browser storage is blocked or full.
@@ -1213,6 +1214,7 @@ function renderTargetComparisons(items = []) {
 }
 
 function renderStrategyPlan(plan) {
+  renderFramedQ(plan?.framedQ);
   if (!plan) {
     els.strategySummary.textContent = "none";
     els.strategyDecision.textContent = "--";
@@ -1290,6 +1292,29 @@ function renderStrategyPlan(plan) {
     })),
   );
   renderEconomyPlan(plan.economy, plan.runEV);
+}
+
+function renderFramedQ(plan) {
+  const panel = document.querySelector("#framedQPlan");
+  panel.hidden = !plan;
+  if (!plan) return;
+  const { verdict, target, coverage, rows, details } = describeFramedQ(plan);
+  panel.querySelector("p").textContent = [target, verdict, coverage].filter(Boolean).join(" ");
+  const comparison = panel.querySelector("dl");
+  comparison.replaceChildren();
+  for (const { title, detail } of rows) {
+    const term = document.createElement("dt");
+    const value = document.createElement("dd");
+    term.textContent = title;
+    value.textContent = detail;
+    comparison.append(term, value);
+  }
+  panel.querySelector("details").hidden = !details.length;
+  panel.querySelector("ul").replaceChildren(...details.map(text => {
+    const item = document.createElement("li");
+    item.textContent = text;
+    return item;
+  }));
 }
 
 function renderEconomyPlan(economy, runEV) {
@@ -1455,9 +1480,9 @@ function applyStrategyPreset(preset) {
   if (preset === "farm-q") {
     els.strategyProfileSelect.value = "farm-q";
     els.strategyModeSelect.value = "safe-farm";
-    els.strategyGoalQInput.value = "1e230";
+    els.strategyGoalQInput.value = "";
     els.strategyGoalCurrencyInput.value = "";
-    els.strategySoftcapSecondsInput.value = "600";
+    els.strategySoftcapSecondsInput.value = "";
     els.strategyFarmSecondsInput.value = "3600";
   } else if (preset === "farm-currency") {
     els.strategyProfileSelect.value = "farm-photon";

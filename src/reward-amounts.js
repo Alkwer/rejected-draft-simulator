@@ -19,6 +19,7 @@ export function steamSketchRewards({
   boosted = false,
   retroactive = false,
   newWins = 0,
+  victoryCount = 1,
 }) {
   if (!isFullSteamSave(state)) return null;
   const multiverse = state.multiverse ?? {};
@@ -36,10 +37,12 @@ export function steamSketchRewards({
     * modeCurrency * earlyCurrency * repeat * booster * card;
   const statFactor = (universe.statRewardMultiplier ?? 1) * (universe.allRewardMultiplier ?? 1);
   const decayFactor = (decay) => {
-    if (!retroactive) return 1 / (1 + victoriesBefore * decay);
+    if (!retroactive && victoryCount === 1) return 1 / (1 + victoriesBefore * decay);
+    const start = retroactive ? 0 : victoriesBefore;
+    const count = retroactive ? victoriesBefore : victoryCount;
     let cumulative = 0;
-    for (let previous = 0; previous < victoriesBefore; previous += 1) {
-      cumulative += 1 / (1 + previous * decay);
+    for (let offset = 0; offset < count; offset += 1) {
+      cumulative += 1 / (1 + (start + offset) * decay);
     }
     return cumulative;
   };

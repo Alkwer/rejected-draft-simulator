@@ -157,7 +157,7 @@
           <section class="control-section strategy-controls">
             <h2>Strategy planner</h2>
             <div id="strategyPresetButtons" class="preset-row">
-              <button type="button" class="mini-button" data-strategy-preset="farm-q" data-tooltip="Prioritize Quintessence farming">Q farm</button>
+              <button type="button" class="mini-button" data-strategy-preset="farm-q" data-tooltip="Compare Framed farming with starting Q production now">Q farm</button>
               <button type="button" class="mini-button" data-strategy-preset="farm-currency" data-tooltip="Prioritize selected currency income">Currency farm</button>
               <button type="button" class="mini-button" data-strategy-preset="masterpiece" data-tooltip="Prepare for a Masterpiece target">Masterpiece</button>
               <button type="button" class="mini-button" data-strategy-preset="paragon" data-tooltip="Prepare for Transcendent Paragon">Paragon</button>
@@ -325,6 +325,12 @@
               <h2>Strategy planner</h2>
               <span id="strategySummary" class="counter">none</span>
             </div>
+            <section id="framedQPlan" aria-labelledby="framedQTitle" hidden>
+              <h3 id="framedQTitle">Framed farming and the next Q softcap</h3>
+              <p></p>
+              <dl></dl>
+              <details><summary>Fight route, earnings and assumptions</summary><ul></ul></details>
+            </section>
             <div class="result-grid strategy-grid">
               <div class="metric">
                 <span>For your planning target</span>
@@ -332,7 +338,7 @@
                 <small id="strategyReadiness">--</small>
               </div>
               <div class="metric">
-                <span>Softcap</span>
+                <span>Wait vs redraw</span>
                 <strong id="strategySoftcap">--</strong>
                 <small id="strategySoftcapReason">--</small>
               </div>

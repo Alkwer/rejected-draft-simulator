@@ -228,6 +228,18 @@ Steam saves supply generator unlocks and accumulated battle income. The planner 
 
 The strategy output also includes an economy section: shop upgrade ROI, buy-now vs delay recommendations, softcap wait EV, generator income split by currency, Secret Stash EV, Photon/Gold Leaf forecasts, wasted rewards and current currency bottlenecks.
 
+### Will farming Framed help reach the next Q softcap?
+
+Load a full Steam save, choose **Run → Q farm**, then set **Farm window (s)** to the time you can spend (for example, `600` for ten minutes). Open **Planner → Framed farming and the next Q softcap**. Both routes start at the saved pending Q and target the same next tier. Each reports its estimated arrival time if it crosses in the window, and its pending Q at the end. The **Softcap (s)** field belongs to the separate wait-vs-redraw comparison.
+
+The Framed route uses visible opponents on the current board, starting with the highest sampled win chance and breaking ties by fight time. It estimates retries, credits completed fights including Overkill and Victory Lap, and samples fights again as stats improve. Expand the route for credited victories and battle earnings. If the entire board cannot be finished within the window, the planner also models an instant payout of all remaining Framed rewards when that hypothetical clear is possible in the chosen order. That scenario skips fight time and grants each sketch's remaining victories in a single batch.
+
+Both strategies run Concept Synthesis during the whole window, claim newly affordable milestones immediately, and use the current skills, shop upgrades and tools. The forecast targets **pending Q** on the current redraw. Fight times are estimates and exclude player input time. Use the CLI for the same comparison:
+
+```powershell
+npm.cmd run simulate -- --save latest --target sharper --strategy-plan --strategy-profile farm-q --farm-seconds 600
+```
+
 Explain target mechanics and thresholds without running Monte Carlo:
 
 ```powershell
