@@ -53,6 +53,7 @@ const els = {
   specsSource: document.querySelector("#specsSource"),
   importBundleButton: document.querySelector("#importBundleButton"),
   analyzeButton: document.querySelector("#analyzeButton"),
+  newSampleButton: document.querySelector("#newSampleButton"),
   runAnalyzeButton: document.querySelector("#runAnalyzeButton"),
   saveInput: document.querySelector("#saveInput"),
   saveFile: document.querySelector("#saveFile"),
@@ -203,8 +204,8 @@ async function init() {
 function bindEvents() {
   els.startSteamButton.addEventListener("click", () => analyze({ loadSlot: true }));
   els.importBundleButton.addEventListener("click", importBundle);
-  const rerun = () => analyze({ newSeed: true });
-  els.analyzeButton.addEventListener("click", rerun);
+  els.analyzeButton.addEventListener("click", () => analyze());
+  els.newSampleButton.addEventListener("click", () => analyze({ newSeed: true }));
   els.runAnalyzeButton.addEventListener("click", () => {
     if (!els.saveInput.value.trim()) {
       showMessage("Paste a save export or choose a save file.");
@@ -567,6 +568,8 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     const targetId = analysisTargetId();
     if (!replay && !targetId) throw new Error("Choose a target before running the simulation.");
     const now = Date.now();
+    // The simulator adds each opponent's ID and trial number to this base seed.
+    const currentSeed = loadSlot || importing ? null : state.seed;
     const settings = replay?.settings ?? {
       targetId,
       nextMoveGoal: els.nextMoveGoal.value,
@@ -580,7 +583,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       traceSeconds: Number(els.traceSecondsInput.value || 60),
       strategyOptions: strategyOptionsPayload(),
       referenceTimeMs: now,
-      seed: newSeed || loadSlot || !state.seed ? `web-${now}` : state.seed,
+      seed: newSeed ? `sample-${crypto.getRandomValues(new Uint32Array(2)).join("-")}` : currentSeed ?? "web-ui",
     };
     const saveSource = fromSlot ? "steam" : "export";
     const payload = {
@@ -1855,6 +1858,7 @@ function setBusy(isBusy) {
   const retryTrials = els.nextActionBody.querySelector("button");
   if (retryTrials) retryTrials.disabled = isBusy;
   els.analyzeButton.disabled = isBusy;
+  els.newSampleButton.disabled = isBusy;
   els.runAnalyzeButton.disabled = isBusy;
   els.startSteamButton.disabled = isBusy;
   els.importBundleButton.disabled = isBusy;
