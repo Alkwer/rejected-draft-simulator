@@ -8,10 +8,12 @@ import { estimateRedrawOdds, isRedrawRarityEnabled, parseMinimums } from "./redr
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { planRedrawFarm } from "./redraw-farm-plan.js";
 import { getLongFarmBoosterOptions, planLongFarm } from "./long-farm-plan.js";
+import { planMeditation } from "./meditation-plan.js";
+import { analyzeBuildAdvice } from "./build-advisor.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
 import { analyzeActiveSketches, analyzeSave, analyzeStats } from "./save-analysis.js";
-import { decodeSaveText, isFullSteamSave, toNumber } from "./save.js";
+import { decodeSaveText, isFullSteamSave, isSteamSave, toNumber } from "./save.js";
 import { enemyFromSketch, sketchForEncounter } from "./combat/steam-encounter.js";
 import { createStrategyPlan, parseStrategyCurrencyGoals, resolveTargetWinRate } from "./strategy-planner.js";
 import { remainingSketchVictories } from "./victory-limit.js";
@@ -43,6 +45,19 @@ const WEB_LONG_FIGHT_TIMEOUT_DELTA = 0.25;
 const ROLL_WISHLIST_SCAN_LIMIT = 60;
 const ROLL_WISHLIST_RESULT_LIMIT = 12;
 const ROLL_WISHLIST_RARITIES = new Set(["rough", "framed", "opus", "masterpiece"]);
+
+export function createWebMeditationPlan({ save, sketches, shopUpgrades, targetId, hiddenSketchIds, ...options }) {
+  if (!Object.hasOwn(sketches, targetId)) throw Object.assign(new Error("Choose a target from this save's catalog."), { status: 400 });
+  const state = { ...save.state, hiddenSketches: [...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)] };
+  if (isSteamSave(save)) {
+    state[STEAM_SHOP_CATALOG] = shopUpgrades;
+    return planMeditation({ ...options, save: { ...save, state }, sketches, targetId });
+  }
+  if (!state.availableSketches) return { status: "unavailable", reason: "board_missing" };
+  if (state.preBattleMeditationUnlocked === false) return { status: "unavailable", reason: "locked" };
+  const advice = analyzeBuildAdvice({ sketches, state, targetId });
+  return { status: "profile", candidates: advice.tools.meditation };
+}
 
 export function createWebLongFarmPlan({ save, sketches, shopUpgrades, targetId, hiddenSketchIds, ...options }) {
   if (!isFullSteamSave(save) || !Object.hasOwn(sketches, targetId)) {

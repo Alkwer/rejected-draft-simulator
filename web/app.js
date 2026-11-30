@@ -4,6 +4,7 @@ import { describeDecisionReason } from "./decision-reasons.js";
 import { boardQDigits, boardQReason, boardWins, describeFramedQ, formatPendingQ, formatReportedNumber } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
 import { initLongFarm } from "./long-farm.js";
+import { initMeditation } from "./meditation.js";
 
 // Preserve changes for this page when browser storage is blocked or full.
 const sessionStorageFallback = new Map();
@@ -180,12 +181,14 @@ const emptyResultFields = [
 
 const redrawWatch = initRedrawWatch({ storage, api, planInSteamSlot: (id) =>
   analyze({ loadSlot: !state.slotName, planningTarget: id }) });
-const longFarm = initLongFarm({ api, requestSettings: () => ({
+const boardPlanSettings = () => ({
   saveSource: state.slotName ? "steam" : "export",
   saveText: state.slotName ? undefined : els.saveInput.value,
-  scenarioSlot: state.slotName, scenarioRunKey: state.runKey, targetId: els.targetSelect.value,
+  scenarioSlot: state.slotName, scenarioRunKey: state.runKey, targetId: state.lastAnalysis?.target.id,
   hiddenSketchIds: [...state.hiddenSketchIds], maxSeconds: els.maxSecondsInput.valueAsNumber, seed: state.seed,
-}) });
+});
+const longFarm = initLongFarm({ api, requestSettings: boardPlanSettings });
+const meditation = initMeditation({ api, requestSettings: boardPlanSettings });
 init();
 
 async function init() {
@@ -319,6 +322,7 @@ function bindEvents() {
 
 function resetSaveAnalysis() {
   longFarm.setAnalysis(null);
+  meditation.setTarget(null);
   state.runKey = null;
   state.seed = null;
   state.analysisGeneration += 1;
@@ -380,6 +384,7 @@ function openTargetForecast() {
 
 function scheduleAnalyze() {
   longFarm.setAnalysis(null);
+  meditation.setTarget(null);
   if (state.isBusy) {
     if (!analysisTargetId()) return;
     state.pendingAnalysis = true;
@@ -511,6 +516,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
   }
   els.historyList.querySelectorAll(".history-forecast").forEach(button => button.remove());
   longFarm.setAnalysis(null);
+  meditation.setTarget(null);
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
   const controller = new AbortController();
@@ -695,6 +701,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
 
 function renderAnalysis(analysis, queueWaitMs) {
   longFarm.setAnalysis(analysis);
+  meditation.setTarget(analysis.target);
   renderBundle(analysis.bundle);
   renderResourceStrip(analysis);
   renderCurrentSpecs(analysis);

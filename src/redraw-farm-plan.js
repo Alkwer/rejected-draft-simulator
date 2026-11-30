@@ -1,5 +1,5 @@
 import { confidenceInterval95 } from "./combat/math.js";
-import { STEAM_DECAY_IMMUNE_STATS } from "./combat/steam-universes.js";
+import { goldMeditationMultiplier, hasPermanentMeditation, meditationStatPool } from "./steam-meditation.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { findRedrawFarmRoutes } from "./redraw-farm-routes.js";
 import { createRng } from "./rng.js";
@@ -11,21 +11,11 @@ import { invalidCombatStats } from "../web/save-format.js";
 const DISCOVERY_DRAWS = 2000;
 const RARE_TARGET_DRAW_LIMIT = 40000;
 const ODDS_DRAWS = 4000;
-const EXCLUDED_MEDITATION = new Set(["maxHp", "attack", "attackSpeed", "minDamage", "maxDamage"]);
-const DEFENSIVE_MEDITATION = new Set(["opacity", "absorb", "blockChance", "glancingBlow"]);
-const OFFENSIVE_MEDITATION = new Set(["accuracy", "critChance", "woundChance", "counter"]);
 
 function startingMeditation(state, stats) {
-  const mv = state.multiverse;
-  if (!mv?.currentUniverseArtistDefeated || mv.currentUniverseId === "mv-original" && state.gameMode !== "easy") return [];
-  const fundamentals = state.fundamentals ?? {};
-  const multiplier = 1 + (15 + toNumber(fundamentals.meditationGoldZoneBonus))
-    * (1 + toNumber(mv.resolvedEffects?.meditationEffectMultiplier)) / 100;
-  return stats.filter((stat) => {
-    if (DEFENSIVE_MEDITATION.has(stat)) return toNumber(fundamentals.meditationDefenseUnlocked) > 0;
-    if (OFFENSIVE_MEDITATION.has(stat)) return toNumber(fundamentals.meditationOffenseUnlocked) > 0;
-    return !EXCLUDED_MEDITATION.has(stat) && !STEAM_DECAY_IMMUNE_STATS.has(stat);
-  }).map((stat) => ({ stat, multiplier }));
+  if (!hasPermanentMeditation(state)) return [];
+  const multiplier = goldMeditationMultiplier(state);
+  return meditationStatPool(stats, state.fundamentals).map(stat => ({ stat, multiplier }));
 }
 
 export function nextRedrawStart(saved, fallbackStats) {

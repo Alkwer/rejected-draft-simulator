@@ -81,16 +81,20 @@ export function runMonteCarlo({ trials = 1000, ...options }) {
 }
 
 export function runMonteCarloWinRate({ player, enemy, seed = "default", trials = 1000, maxSeconds = 300, assumptions = {} }) {
-  const effectiveEnemy = buildSteamEnemy(enemy, assumptions.steam);
   if (!(0 < trials)) return 0;
-  const fight = createSeededFight({ player, enemy: effectiveEnemy, seed, maxSeconds, assumptions }, true);
+  const fight = createWinTrial({ player, enemy, seed, maxSeconds, assumptions });
   let completed = 0;
   let wins = 0;
   while (completed < trials) {
-    if (fight(completed) === "player") wins += 1;
+    if (fight(completed)) wins += 1;
     completed += 1;
   }
   return wins / Math.max(1, completed);
+}
+
+export function createWinTrial(options) {
+  const fight = createSeededFight(options, true);
+  return (trial) => fight(trial) === "player";
 }
 
 function createSeededFight({ player, enemy, seed, maxSeconds, assumptions }, winRateOnly = false) {

@@ -1345,6 +1345,13 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 .forecast-content .result-assumptions { margin: 10px 0; color: var(--orange); }
 .forecast-rate { margin: 12px 0 4px; }
 .forecast-rate strong { font: 650 28px/1.12 Consolas, monospace; }
+#meditationPanel { margin: 16px 0; border-top: 1px solid #475047; padding-top: 12px; overflow-wrap: anywhere; }
+.meditation-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.meditation-heading h3 { margin: 0; }
+#meditationStatus, #meditationResult p { margin: 8px 0; }
+#meditationResult ol { padding-inline-start: 1.5rem; }
+#meditationResult li { margin: 6px 0; }
+#meditationResult small { display: block; color: var(--muted-dark); }
 .forecast-content details { border-top: 1px solid #475047; margin-top: 12px; }
 .forecast-content details + details { margin-top: 0; }
 .forecast-content [data-level="low"], .forecast-content [data-level="medium"] { color: #f5ce88; }

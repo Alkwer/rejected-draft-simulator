@@ -8,6 +8,25 @@ import { createWebServer } from "../src/web-server.js";
 import { compareFightParityFixture } from "../src/fight-parity.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 
+test("meditation advice follows the selected edition, board and target", async t => {
+  const server = createWebServer();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/meditation`;
+  const state = { availableSketches: ["vinchy", "mariline"], playerStats: { attack: 20, maxHp: 100, attackSpeed: 1000 },
+    preBattleMeditationUnlocked: true };
+  const request = (fields, snapshot = state) => fetch(url, { method: "POST",
+    body: JSON.stringify({ saveText: JSON.stringify({ state: snapshot }), targetId: "mobius_strip", ...fields }) });
+  const { plan } = await (await request({})).json();
+  assert.equal(plan.status, "profile");
+  assert.ok(plan.candidates.length > 0);
+  const hidden = await (await request({ hiddenSketchIds: state.availableSketches })).json();
+  assert.deepEqual(hidden.plan.candidates, []);
+  assert.equal((await request({ targetId: "missing-target" })).status, 400);
+  const locked = await (await request({}, { ...state, preBattleMeditationUnlocked: false })).json();
+  assert.equal(locked.plan.reason, "locked");
+});
+
 test("long-farm requests follow the active Steam run and reject stale boards and invalid settings", async t => {
   const steamSaveDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-long-farm-"));
   t.after(() => fs.rmSync(steamSaveDir, { recursive: true, force: true }));
@@ -23,6 +42,9 @@ test("long-farm requests follow the active Steam run and reject stale boards and
     playerStats: { attack: 1e12, maxHp: 1e12, attackSpeed: 500 } };
   const encoded = Buffer.from(JSON.stringify({ meta: { profile: "steam" }, state })).toString("base64");
   fs.writeFileSync(path.join(steamSaveDir, "slot-1.json"), encoded);
+  const staleMeditation = await fetch(url.replace("/long-farm", "/meditation"), { method: "POST",
+    body: JSON.stringify({ saveSource: "steam", targetId: "stick man", scenarioRunKey: "earlier redraw" }) });
+  assert.equal(staleMeditation.status, 409);
   assert.equal((await request({ scenarioSlot: "slot-2.json" })).status, 409);
   assert.equal((await request({ scenarioRunKey: "earlier redraw" })).status, 409);
   assert.equal((await request({ waitSeconds: -1 })).status, 400);

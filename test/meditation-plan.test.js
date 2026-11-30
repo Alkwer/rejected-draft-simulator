@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { planMeditation } from "../src/meditation-plan.js";
+
+function example(state = {}) {
+  const sketches = {
+    boss: { id: "boss", name: "Boss", rarity: "opus", stats: { maxHp: 20, attack: 1000, attackSpeed: 1400 } },
+    study: { id: "study", name: "Study", rarity: "rough", stats: { critDmg: 150 } },
+    mixed: { id: "mixed", name: "Mixed", rarity: "framed", stats: { critDmg: 150, regen: 5 } },
+  };
+  return { sketches, targetId: "boss", maxSeconds: 5, trials: 128, save: { meta: { profile: "steam", savedAt: 100000 }, state: {
+    availableSketches: ["boss", "mixed", "study"], preBattleMeditationUnlocked: true, sketchVictories: {},
+    fundamentals: { maxVictories: 200 }, playerStats: { maxHp: 50, attack: 10, attackSpeed: 1000,
+      minDamage: 100, maxDamage: 100, critChance: 100, critDmg: 180 }, ...state,
+  } } };
+}
+
+test("ranks actual fight outcomes and includes zero-value draws in the expected win chance", () => {
+  const options = example();
+  const plan = planMeditation(options);
+  assert.deepEqual(plan, planMeditation(options));
+  assert.equal(plan.baselineWinRate, 0);
+  assert.deepEqual(plan.candidates.map(x => x.id), ["study", "mixed"]);
+  assert.equal(plan.candidates[0].winRate, 1);
+  assert.equal(plan.candidates[0].clearGain, true);
+  assert.ok(plan.candidates[1].winRate > 0.3 && plan.candidates[1].winRate < 0.7);
+  assert.equal(plan.candidates[1].drawCount, 1);
+  assert.equal(planMeditation(example({ fundamentals: { maxVictories: 200, meditationPrimeUnlocked: 1 } }))
+    .candidates.find(x => x.id === "mixed").winRate, 1);
+});
+
+test("compares keeping saved buffs with replacing them and leaves the snapshot intact", () => {
+  const options = example();
+  const state = options.save.state;
+  state.playerStats.critDmg = 216;
+  state.battleStats = { critDmg: 30 };
+  state.activeMeditationBuffs = [{ stat: "critDmg", multiplier: 1.2 }];
+  state.meditationCooldownStart = 95000;
+  state.fundamentals.meditationCooldownMax = 60;
+  options.sketches.study.stats = { regen: 5 };
+  const before = structuredClone(state);
+  const plan = planMeditation(options);
+  assert.equal(plan.baselineWinRate, 1);
+  assert.equal(plan.candidates.find(x => x.id === "study").winRate, 0);
+  assert.equal(plan.cooldownSeconds, 55);
+  assert.deepEqual(state, before);
+});
+
+test("respects board visibility, victory caps, retirements, live combat and stat unlocks", () => {
+  const options = example({ hiddenSketches: ["study"], sketchVictories: { mixed: 200 } });
+  options.sketches.boss.stats.blockChance = 30;
+  options.sketches.boss.stats.woundChance = 5;
+  assert.equal(planMeditation(options).reason, "no_candidates");
+  Object.assign(options.save.state.fundamentals, { meditationDefenseUnlocked: 1, beyondMaxVictories: 1 });
+  options.save.state.multiverse = { retiredSketchIds: ["mixed"] };
+  const plan = planMeditation(options);
+  assert.deepEqual(plan.candidates.map(x => [x.id, x.stats]), [["boss", ["blockChance"]]]);
+  options.save.state.combatState = { isFighting: true, enemyId: "boss" };
+  assert.equal(planMeditation(options).reason, "no_candidates");
+});
+
+test("identifies locked, incomplete, in-progress and permanent meditation", () => {
+  assert.equal(planMeditation(example({ preBattleMeditationUnlocked: false })).reason, "locked");
+  assert.equal(planMeditation(example({ fundamentals: {} })).reason, "incomplete");
+  assert.equal(planMeditation(example({ isMeditationModalOpen: true })).reason, "in_progress");
+  assert.equal(planMeditation(example({ multiverse: { currentUniverseId: "mv-easy-2", currentUniverseArtistDefeated: true } })).reason, "permanent");
+  const demo = example();
+  demo.save.meta.profile = "steam-demo";
+  assert.equal(planMeditation(demo).reason, "steam_demo");
+});
