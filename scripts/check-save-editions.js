@@ -642,7 +642,7 @@ async function checkDefaultSteamImport(browser, url) {
       const targeted = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
       await page.locator("#nextMoveGoal").selectOption("target");
       assert.equal((await completedAnalysis(targeted)).analysis.recommendation.action, "no_target_farm");
-      await page.getByRole("heading", { name: "No measurable farm gain" }).waitFor();
+      await page.getByRole("heading", { name: "No gain found in short farms" }).waitFor();
     } finally {
       await page.close();
     }
