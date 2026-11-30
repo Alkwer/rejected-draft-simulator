@@ -1,14 +1,14 @@
 import { Worker, parentPort, workerData } from "node:worker_threads";
 import { readGameBundle } from "./sketch-data.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
-import { createCompanionAnalysis, createWebAnalysis, createWebLongFarmPlan, createWebMeditationPlan } from "./web-core.js";
+import { createCompanionAnalysis, createWebAnalysis, createWebFarmProgress, createWebFirstWinPlan, createWebLongFarmPlan, createWebMeditationPlan } from "./web-core.js";
 
 const workerName = "simulator-analysis";
 
 if (workerData === workerName && parentPort) {
   const catalogAnalyses = {
     dashboard: createWebAnalysis, companion: createCompanionAnalysis,
-    longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan,
+    longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, farmProgress: createWebFarmProgress,
   };
   parentPort.on("message", ({ id, mode, dataPath, options, progressive, streamBoard }) => {
     try {
@@ -104,6 +104,12 @@ export function createAnalysisRunner() {
     },
     runLongFarm(dataPath, options, signal) {
       return runRequest({ dataPath, options, mode: "longFarm" }, undefined, signal);
+    },
+    runFirstWin(dataPath, options, signal) {
+      return runRequest({ dataPath, options, mode: "firstWin" }, undefined, signal);
+    },
+    runFarmProgress(dataPath, options, signal) {
+      return runRequest({ dataPath, options, mode: "farmProgress" }, undefined, signal);
     },
     runMeditation(dataPath, options, signal) {
       return runRequest({ dataPath, options, mode: "meditation" }, undefined, signal);

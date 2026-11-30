@@ -1,3 +1,6 @@
+import { initFirstWin } from "./first-win.js";
+import { initFarmProgress } from "./farm-progress.js";
+
 const reasons = {
   steam_only: "Load a full Steam save.",
   board_missing: "This save has no board to plan.",
@@ -42,8 +45,11 @@ export function initLongFarm({ api, requestSettings }) {
   let analysis;
   let controller;
   let savedChoice = "";
+  const showSession = initFirstWin({ api, requestSettings });
+  const track = initFarmProgress(api);
 
   function clear() {
+    track(null);
     controller?.abort();
     controller = null;
     output.replaceChildren();
@@ -56,6 +62,7 @@ export function initLongFarm({ api, requestSettings }) {
   }
 
   function setAnalysis(next) {
+    showSession(next);
     clear();
     analysis = next;
     target.textContent = next?.target?.name ?? "";
@@ -100,9 +107,10 @@ export function initLongFarm({ api, requestSettings }) {
     submit.disabled = true;
     status.textContent = "Checking helper fights, purchases and the target…";
     try {
-      const { plan, redrawCount } = await api("/api/long-farm", {
+      const settings = requestSettings();
+      const { plan, redrawCount, slotName, runKey, targetCredits } = await api("/api/long-farm", {
         method: "POST", signal, body: JSON.stringify({
-          ...requestSettings(), waitSeconds: minutes.valueAsNumber * 60,
+          ...settings, waitSeconds: minutes.valueAsNumber * 60,
           targetWinRate: analysis.farmWinGoal,
           boosterId: booster.value || undefined,
         }),
@@ -133,14 +141,16 @@ export function initLongFarm({ api, requestSettings }) {
         if (plan.upgradesPurchased) {
           const details = document.createElement("details");
           const list = document.createElement("ul");
-          for (const item of plan.purchases) {
-            const label = item.stat && item.currency ? `${item.stat} · ${item.currency}` : item.id;
-            list.append(element("li", `${label} · level ${count(item.from)} → ${count(item.to)}`));
+          for (const step of plan.purchaseSteps) {
+            const when = step.waited ? "After generator time" : step.afterStage ? "After stage " + step.afterStage : "Before farming";
+            const labels = step.purchases.map(item => item.id + " to level " + count(item.to));
+            list.append(element("li", when + " · " + labels.join(", ")));
           }
-          const timing = "Buy affordable levels in this order before farming and after each stage."
-            + (plan.waitSeconds ? " Check again after the generator wait." : "");
-          details.append(element("summary", `Shop purchases (${count(plan.upgradesPurchased)} levels)`), element("p", timing), list);
+          details.append(element("summary", `Shop purchases (${count(plan.upgradesPurchased)} levels)`), list);
           output.append(details);
+        }
+        if (slotName && runKey && (stages.length || plan.upgradesPurchased || plan.waitSeconds)) {
+          track({ plan, targetCredits, settings: { ...settings, scenarioSlot: slotName, scenarioRunKey: runKey } });
         }
       }
       if (plan.boosterId) output.append(element("p", "Reward Booster: " + (analysis.longFarmBoosters.find(x => x.id === plan.boosterId)?.name ?? plan.boosterId)));

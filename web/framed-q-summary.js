@@ -51,21 +51,32 @@ export function boardQReason(reason) {
 export function describeBoardQ(plan) {
   if (plan.status !== "ok") return { type: "q_forecast_unavailable", title: "Q forecast unavailable",
     detail: boardQReason(plan.reason ?? plan.status) };
-  const best = plan.rows.find(row => row.id === plan.bestId);
+  const best = bestBoardQRow(plan);
   const digits = boardQDigits(plan);
   const detail = `${amount(best ? best.pendingQ : plan.baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(plan.horizonSeconds)}.`;
-  const comparison = best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. The farm projects ${boardWins(best)} before switching to synthesis alone.`
+  const farm = best?.switchAfter ? `${describeBoardQSwitch(best)}. The route projects ${boardWins(best)} before synthesis alone.`
+    : best && `The farm projects ${boardWins(best)} before switching to synthesis alone.`;
+  const comparison = best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. ${farm}`
     : "No evaluated farm gives more pending Q than synthesis alone.";
   return { type: best ? "farm_for_q" : "synthesis_only", title: best ? `Farm ${best.name}` : "Synthesize until redraw",
-    detail: `${detail} ${comparison}${plan.complete ? "" : " Some opponents could not be fully evaluated."}` };
+    detail: `${detail} ${comparison}${plan.complete ? "" : " Some routes could not be fully evaluated."}` };
+}
+
+export function describeBoardQSwitch(row) {
+  return row.switchAfter === "first_win" ? `Switch after the first win against ${row.steps[0].name}`
+    : `Switch at ${row.steps[0].name}’s victory limit`;
 }
 
 export function boardWins(row) {
   return `${amount(row.wins)} ${row.wins === 1 ? "win" : "wins"}${row.sampledPaths ? " on average" : ""}`;
 }
 
+function bestBoardQRow(plan) {
+  return plan.rows.find(row => row.id === plan.bestId) ?? plan.routes?.find(row => row.id === plan.bestId);
+}
+
 export function boardQDigits(plan) {
-  const best = plan.rows.find(row => row.id === plan.bestId);
+  const best = bestBoardQRow(plan);
   let digits = 4;
   while (best && digits < 13 && amount(best.pendingQ, digits) === amount(plan.baseline, digits)) digits++;
   return digits;

@@ -276,6 +276,19 @@
               </div>
             </section>
 
+            <section id="firstWinPanel" class="panel" aria-labelledby="firstWinTitle">
+              <div class="section-head"><h2 id="firstWinTitle">First win this session</h2><span id="firstWinTarget" class="counter"></span></div>
+              <div class="long-farm-body">
+                <form id="firstWinForm" hidden>
+                  <label>Session length (min)<input id="firstWinMinutes" type="number" min="1" max="1440" step="1" value="20" required></label>
+                  <label>Farm for one win first<select id="firstWinHelper"></select></label>
+                  <button class="mini-button" type="submit">Compare chances</button>
+                </form>
+                <p id="firstWinStatus" role="status">Load a Steam save and choose a target on its board.</p>
+                <div id="firstWinResult"></div>
+              </div>
+            </section>
+
             <section id="longFarmPanel" class="panel" aria-labelledby="longFarmTitle">
               <div class="section-head">
                 <h2 id="longFarmTitle" tabindex="-1">Long farm on this board</h2>
@@ -293,6 +306,8 @@
                 </form>
                 <p id="longFarmStatus" role="status">Load a Steam save and choose a target on its board.</p>
                 <div id="longFarmResult"></div>
+                <button id="trackFarmRoute" class="mini-button" type="button" hidden>Track route in Steam</button>
+                <p id="farmProgress" role="status"></p>
               </div>
             </section>
 

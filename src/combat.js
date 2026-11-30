@@ -97,7 +97,7 @@ export function createWinTrial(options) {
   return (trial) => fight(trial) === "player";
 }
 
-function createSeededFight({ player, enemy, seed, maxSeconds, assumptions }, winRateOnly = false) {
+export function createSeededFight({ player, enemy, seed, maxSeconds, assumptions }, winRateOnly = false) {
   const prepared = prepareFight(player, enemy, assumptions);
   return (trial) => simulateFightTrial(prepared, createRng(`${seed}:${trial}`), maxSeconds, null, winRateOnly);
 }

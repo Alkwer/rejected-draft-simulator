@@ -13,6 +13,8 @@ import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from 
 const FIGHTS_PER_SAMPLE = 8;
 const MAX_PROJECTED_FIGHTS = 4096;
 const MAX_COMBAT_TRIALS_PER_COMPARISON = 24_000;
+const MAX_COMBAT_TRIALS_FOR_SWITCHES = 12_000;
+const MAX_SWITCH_ROUTES = 32;
 const Q_RELATIVE_TOLERANCE = 1e-11;
 
 function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, seed }) {
@@ -115,18 +117,20 @@ function splitFightOutcomes(path, outcomes, order, remaining, horizonSeconds) {
     if (!groups.has(key)) groups.set(key, { lanes: [], seconds, count, outsideWindow });
     groups.get(key).lanes.push(lane);
   }
-  return [...groups.values()].map(outcome => ({ outcome, path: groups.size === 1 ? path : {
-    ...path, lanes: outcome.lanes, phases: [...path.phases], resources: { ...path.resources },
-    route: path.route.map(step => ({ ...step })),
-  } }));
+  return [...groups.values()].map(outcome => ({ outcome, path: groups.size === 1 ? path : copyPath(path, outcome.lanes) }));
+}
+
+function copyPath(path, lanes = path.lanes) {
+  return { ...path, lanes, phases: [...path.phases], resources: { ...path.resources },
+    route: path.route.map(step => ({ ...step })) };
 }
 
 // A sample bank gives one path per trial. Paths with the same history share
 // combat samples and reward projection until their sampled outcomes diverge.
 function planFightPaths({ state, sketches, baseStats, route, assumptions, horizonSeconds, trials, maxSeconds, seed,
-  trialBudget, retryTargets }) {
+  trialBudget, retryTargets, starts, onFirstWin }) {
   const paths = [];
-  const queue = [{ state, stats: baseStats, route, phases: [], resources: {}, elapsed: 0, preparationSeconds: 0,
+  const queue = starts ?? [{ state, stats: baseStats, route, phases: [], resources: {}, elapsed: 0, preparationSeconds: 0,
     lastWonId: null, stepIndex: 0, lastPassWins: retryTargets ? 0 : null, attempts: 0, batch: null,
     lanes: Array.from({ length: Math.max(1, trials) }, (_, index) => index) }];
   const banks = new Map();
@@ -195,6 +199,7 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
         branch.phases.push(result.phase);
         if (branch.lastWonId !== id) branch.batch = null;
         branch.lastWonId = id;
+        if (branch.phases.length === 1) onFirstWin?.(branch);
       }
       queue.push(branch);
     }
@@ -283,41 +288,141 @@ function boardCandidates(state, sketches, rows) {
   });
 }
 
+function boardStep({ id, name, rarity }, state) {
+  return { id, name, rarity, goal: remainingSketchVictories(state, id), victories: 0, fights: 0 };
+}
+
+function boardRow(id, name, rarity) {
+  return { id, name, rarity, status: "ok", pendingQ: null, wins: 0, credits: 0, fightSeconds: 0, resources: {} };
+}
+
 function projectBoardCandidate({ candidate, state, sketches, baseStats, assumptions, horizonSeconds, trials, maxSeconds, seed,
-  trialBudget, baseline }) {
+  trialBudget, baseline, prefixes }) {
   const { id, name, rarity, sketch } = candidate;
-  const row = { id, name, rarity, status: "ok", pendingQ: null, wins: 0, credits: 0, fightSeconds: 0, resources: {} };
+  const row = boardRow(id, name, rarity);
   if (!sketch?.stats || !rarity) return { ...row, status: "unavailable", reason: "missing_sketch_data" };
-  const route = [{ id, goal: remainingSketchVictories(state, id), victories: 0, fights: 0 }];
+  const route = [boardStep(candidate, state)];
+  const firstWins = [];
   let paths;
   try {
     paths = planFightPaths({ state, sketches, baseStats, route, assumptions, horizonSeconds, trials, maxSeconds,
-      seed: `${seed}:board-q`, trialBudget });
+      seed, trialBudget, onFirstWin: prefixes && (path => firstWins.push(copyPath(path))) });
   } catch (error) {
     if (!(error instanceof RewardProjectionError)) throw error;
     return { ...row, status: "unavailable", reason: "reward_range" };
   }
+  if (firstWins.length) {
+    const cap = paths.filter(path => path.route[0].victories === path.route[0].goal);
+    prefixes.set(id, { paths, firstWins, cap });
+  }
+  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, stepIndex: 0 });
+}
+
+function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, stepIndex }) {
   const { average, resources, forecast: projection, sampledPaths } = summarizeFightPaths({ paths, state, baseline, horizonSeconds });
   if (projection.projectedPendingQuintessence == null) {
     return { ...row, status: "unavailable", reason: projection.reason };
   }
-  const wins = average(path => path.route[0].fights);
+  const steps = paths[0].route.map(({ id, name, rarity, goal }, index) => ({
+    id, name, rarity, goal,
+    wins: average(path => path.route[index].fights),
+    credits: average(path => path.route[index].victories),
+  }));
+  const wins = steps.reduce((sum, step) => sum + step.wins, 0);
   const limit = paths.find(path => path.limit)?.limit;
   if (limit) Object.assign(row, { status: "capped", reason: limit });
-  else if (paths.some(path => path.route[0].reason === "no_sampled_win")) {
+  else if (paths.some(path => path.route.some(step => step.reason === "no_sampled_win"))) {
     Object.assign(row, { status: "no_sampled_win", reason: "no_sampled_win" });
-  } else if (!wins) row.status = "outside_window";
+  } else if (!steps[stepIndex].wins) row.status = "outside_window";
   const { softcapProbability } = projection;
   return { ...row, pendingQ: projection.projectedPendingQuintessence, secondsToSoftcap: projection.secondsToSoftcap,
-    wins, credits: average(path => path.route[0].victories), fightSeconds: average(path => path.preparationSeconds), resources,
+    wins, credits: steps.reduce((sum, step) => sum + step.credits, 0),
+    fightSeconds: average(path => path.preparationSeconds), resources, ...(stepIndex > 0 && { steps }),
     ...(sampledPaths && { sampledPaths }), ...(softcapProbability != null && { softcapProbability }) };
+}
+
+function switchOptions({ candidates, prefixes, rows, horizonSeconds, trials }) {
+  const suggestions = [];
+  const ranked = rows.filter(row => row.pendingQ != null).sort(compareBoardRows);
+  const byId = new Map(candidates.map(candidate => [candidate.id, candidate]));
+  // Prioritize starters that earn an early reward, including those that give
+  // little Q on their own. A fight may become winnable after those rewards.
+  const starters = ranked.filter(row => prefixes.has(row.id)).map(row => {
+    const prefix = prefixes.get(row.id);
+    const timeAfterFirstWin = prefix.firstWins.reduce((sum, path) => sum +
+      (path.lanes.length / trials) * (horizonSeconds - path.elapsed), 0);
+    return { starter: byId.get(row.id), prefix, timeAfterFirstWin };
+  }).sort((a, b) => b.timeAfterFirstWin - a.timeAfterFirstWin || a.starter.id.localeCompare(b.starter.id));
+
+  const limit = Math.min(MAX_SWITCH_ROUTES, Math.floor(MAX_COMBAT_TRIALS_FOR_SWITCHES / Math.max(1, trials)));
+  // Give different starters a chance before spending the allowance on later
+  // opponents for the same starter. Check both timings where they differ.
+  for (const row of ranked) {
+    const next = byId.get(row.id);
+    for (const { starter, prefix } of starters) {
+      if (starter.id === next.id) continue;
+      const timings = [["first_win", prefix.firstWins]];
+      if (prefix.cap.length && prefix.firstWins.some(path => path.route[0].victories < path.route[0].goal)) {
+        timings.push(["victory_cap", prefix.cap]);
+      }
+      for (const [switchAfter, checkpoints] of timings) {
+        const active = checkpoints.filter(path => horizonSeconds - path.elapsed >= 0.033 &&
+          getSketchFightEligibility(next.sketch, path.state).eligible);
+        if (!active.length) continue;
+        if (suggestions.length === limit) return { suggestions, exhaustive: false };
+        suggestions.push({ starter, next, prefix, checkpoints, active, switchAfter });
+      }
+    }
+  }
+  return { suggestions, exhaustive: true };
+}
+
+function projectBoardSwitch({ suggestion, state, sketches, assumptions, horizonSeconds, trials, maxSeconds, seed,
+  trialBudget, baseline }) {
+  const { starter, next, prefix, checkpoints, active, switchAfter } = suggestion;
+  const row = { ...boardRow(JSON.stringify([switchAfter, starter.id, next.id]), `${starter.name} → ${next.name}`), switchAfter,
+    steps: [starter, next].map(({ id, name, rarity }) => ({ id, name, rarity, wins: 0, credits: 0 })) };
+  const secondStep = boardStep(next, state);
+  const activeCheckpoints = new Set(active);
+  const checkedLanes = new Set(checkpoints.flatMap(path => path.lanes));
+  const starts = [];
+  const paths = [];
+  for (const checkpoint of checkpoints) {
+    const path = copyPath(checkpoint);
+    path.route.push({ ...secondStep });
+    path.stepIndex = 1;
+    path.batch = null;
+    if (activeCheckpoints.has(checkpoint)) starts.push(path);
+    else paths.push(path);
+  }
+  // Trials missing the switch keep the rewards of their final first-stage
+  // prefix. They still count in the average, including all missed deadlines.
+  for (const end of prefix.paths) {
+    const lanes = end.lanes.filter(lane => !checkedLanes.has(lane));
+    if (lanes.length) paths.push({ ...end, lanes, route: [...end.route, { ...secondStep }] });
+  }
+  try {
+    paths.push(...planFightPaths({ sketches, assumptions, horizonSeconds, trials, maxSeconds, seed, trialBudget, starts }));
+  } catch (error) {
+    if (!(error instanceof RewardProjectionError)) throw error;
+    return { ...row, status: "unavailable", reason: "reward_range" };
+  }
+  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, stepIndex: 1 });
+}
+
+function compareBoardRows(a, b) {
+  return comparePendingQuintessence(b.pendingQ, a.pendingQ) || a.id.localeCompare(b.id);
+}
+
+function preferBoardRow(a, b) {
+  return Number(Boolean(a.switchAfter)) - Number(Boolean(b.switchAfter)) || a.id.localeCompare(b.id);
 }
 
 export function compareBoardQ({ state, sketches = {}, baseStats = state?.playerStats, rows = [],
   assumptions = combatAssumptionsFromSave(state), farmSeconds, trials = 12, maxSeconds = 300, seed = "board-q" }) {
   const horizonSeconds = Number(farmSeconds);
   const result = { status: "unavailable", horizonSeconds: Number.isFinite(horizonSeconds) ? horizonSeconds : null,
-    baseline: null, bestId: null, complete: false, rows: [] };
+    baseline: null, bestId: null, complete: false, rows: [], routes: [], routesComplete: false };
   if (!isFullSteamSave(state)) return { ...result, reason: "steam_only" };
   if (!Number.isFinite(horizonSeconds) || horizonSeconds <= 0) return { ...result, reason: "invalid_window" };
 
@@ -336,18 +441,26 @@ export function compareBoardQ({ state, sketches = {}, baseStats = state?.playerS
   const simulatedCount = candidates.filter(({ sketch, rarity }) => sketch?.stats && rarity).length;
   const trialBudget = Math.floor(MAX_COMBAT_TRIALS_PER_COMPARISON / Math.max(1, simulatedCount));
   const sampleTrials = Math.min(trialBudget, Math.max(1, Math.min(24, Math.floor(toNumber(trials, 12)))));
-  result.rows = candidates.map(candidate => projectBoardCandidate({ candidate, state, sketches, baseStats, assumptions,
-    horizonSeconds, trials: sampleTrials, maxSeconds, seed, trialBudget, baseline }));
+  const prefixes = simulatedCount > 1 ? new Map() : null;
+  const projectionOptions = { state, sketches, assumptions, horizonSeconds, trials: sampleTrials, maxSeconds,
+    seed: `${seed}:board-q`, baseline };
+  result.rows = candidates.map(candidate => projectBoardCandidate({ ...projectionOptions, candidate, baseStats, trialBudget, prefixes }));
+  if (prefixes?.size) {
+    const { suggestions, exhaustive } = switchOptions({ candidates, prefixes, rows: result.rows, horizonSeconds, trials: sampleTrials });
+    const switchBudget = Math.floor(MAX_COMBAT_TRIALS_FOR_SWITCHES / Math.max(1, suggestions.length));
+    result.routes = suggestions.map(suggestion => projectBoardSwitch({ ...projectionOptions, suggestion, trialBudget: switchBudget }));
+    result.routesComplete = exhaustive && result.routes.every(row => row.status === "ok" || row.status === "outside_window");
+  } else result.routesComplete = true;
   // A partial plan can still recommend the explicitly modeled prefix followed
   // by synthesis. It says nothing about how much a longer streak could yield.
-  const ranked = result.rows.filter(row => row.wins > 0 && row.pendingQ != null)
-    .sort((a, b) => comparePendingQuintessence(b.pendingQ, a.pendingQ) || a.id.localeCompare(b.id));
+  const ranked = [...result.rows, ...result.routes].filter(row => (row.steps?.[1].wins ?? row.wins) > 0 && row.pendingQ != null)
+    .sort(compareBoardRows);
   const maximum = ranked[0]?.pendingQ ?? result.baseline;
   const improvesBaseline = comparePendingQuintessence(maximum, result.baseline, Q_RELATIVE_TOLERANCE) > 0;
   const ties = improvesBaseline ? ranked.filter(row =>
     comparePendingQuintessence(maximum, row.pendingQ, Q_RELATIVE_TOLERANCE) === 0) : [];
-  result.bestId = ties.reduce((best, row) => best == null || row.id.localeCompare(best) < 0 ? row.id : best, null);
-  result.complete = result.rows.every(row => row.status === "ok" || row.status === "outside_window");
+  result.bestId = ties.sort(preferBoardRow)[0]?.id ?? null;
+  result.complete = result.routesComplete && result.rows.every(row => row.status === "ok" || row.status === "outside_window");
   result.status = "ok";
   return result;
 }

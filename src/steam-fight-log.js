@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { decodeSaveText, defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile } from "./save.js";
 import { readGameBundle } from "./sketch-data.js";
 import { createSteamFightForecast, compareSteamFightObservation, steamFightSetup, validateSteamFightForecastInput } from "./steam-fight-forecast.js";
-import { hyenaNotificationsEnabled, inspectHyenaHistory, notificationHistoryPolicy } from "./steam-fight-notifications.js";
+import { fightNotificationsEnabled, hasSteamFightNotifications, inspectSteamFightHistory, notificationHistoryPolicy } from "./steam-fight-notifications.js";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const NOTIFICATION_COVERAGE_VERSION = 1;
@@ -219,8 +219,10 @@ async function capture({ root, dataPath, steamSaveDir, calculateForecast, pendin
       throw problem(400, error.message);
     }
     const sketch = sketches[targetId];
+    const record = { id, capturedAt, source, gameSavedAt: save.meta?.savedAt ?? null, gameVersion: save.meta?.gameVersion ?? null };
+    if (/^slot-[1-6]\.json$/.test(source) && hasSteamFightNotifications(targetId)) record.automaticResult = true;
     const snapshot = {
-      record: { id, capturedAt, source, gameSavedAt: save.meta?.savedAt ?? null, gameVersion: save.meta?.gameVersion ?? null },
+      record,
       target: { id: targetId, name: sketch.name ?? targetId }, trials, maxSeconds, sketch, dataMetadata,
     };
     if (publish(root, id, { "save.json": raw, "capture.json": JSON.stringify(snapshot) })) onCapture();
@@ -274,8 +276,8 @@ function recordObservation(root, id, body, evidence = {}) {
   return { ...fight, revision: fight.revision + 1, observation };
 }
 
-function summarizeFight({ id, capturedAt, source, forecast, target }) {
-  return { id, capturedAt, source, target: forecast?.target ?? target };
+function summarizeFight({ id, capturedAt, source, forecast, target, automaticResult }) {
+  return { id, capturedAt, source, target: forecast?.target ?? target, automaticResult };
 }
 
 function archiveEntries(root, visit) {
@@ -309,7 +311,8 @@ function archiveEntries(root, visit) {
 }
 
 export function listSteamFights(root) {
-  return archiveEntries(root).map((fight) => fight.unreadable ? { id: fight.id, unreadable: true } : fight);
+  return archiveEntries(root).map(({ automaticResult, ...fight }) =>
+    fight.unreadable ? { id: fight.id, unreadable: true } : fight);
 }
 
 function compareSavedFights(root) {
@@ -352,7 +355,7 @@ function compareSavedFights(root) {
 }
 
 function inspectWatch(root, id, slot, watch) {
-  const match = inspectHyenaHistory(slot, watch);
+  const match = inspectSteamFightHistory(slot, watch);
   if (match.status !== "imported" && match.checkedThrough === undefined) return match;
 
   if (!watch.original) {
@@ -360,10 +363,10 @@ function inspectWatch(root, id, slot, watch) {
       const captured = readSaveFile(path.join(fightDir(root, id), "save.json"));
       if (!isFullSteamSave(captured)) return { status: "setup-unverified" };
       watch.original = {
-        setup: steamFightSetup(captured, "hyena_hulk"),
+        setup: steamFightSetup(captured, watch.targetId),
         gameVersion: captured.meta?.gameVersion ?? null,
         saveVersion: captured.version ?? null,
-        notificationsEnabled: hyenaNotificationsEnabled(captured),
+        notificationsEnabled: fightNotificationsEnabled(captured),
         historyPolicy: notificationHistoryPolicy(captured.state),
       };
     } catch (error) {
@@ -383,7 +386,7 @@ function inspectWatch(root, id, slot, watch) {
     // A victory can grant stats and other bonuses before the result is saved.
     return { ...match, evidence: { ...match.evidence, gameVersion, saveVersion } };
   }
-  if (!isDeepStrictEqual(watch.original.setup, steamFightSetup(slot, "hyena_hulk"))) {
+  if (!isDeepStrictEqual(watch.original.setup, steamFightSetup(slot, watch.targetId))) {
     return { status: "setup-changed" };
   }
   return match;
@@ -400,12 +403,16 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
     const nextCapture = new Map();
     const pending = new Set();
     for (const fight of archiveEntries(root)) {
-      if (fight.target?.id !== "hyena_hulk" || !/^slot-[1-6]\.json$/.test(fight.source)) continue;
+      const targetId = fight.target?.id;
+      if (!hasSteamFightNotifications(targetId) || !/^slot-[1-6]\.json$/.test(fight.source)) continue;
+      // Hyena Hulk was already monitored before captures recorded this setting.
+      if (targetId !== "hyena_hulk" && fight.automaticResult !== true) continue;
       const since = Date.parse(fight.capturedAt);
-      const until = nextCapture.get(fight.source) ?? Infinity;
-      nextCapture.set(fight.source, since);
+      const key = `${fight.source}:${targetId}`;
+      const until = nextCapture.get(key) ?? Infinity;
+      nextCapture.set(key, since);
       if (fight.outcome || fight.unreadable) continue;
-      const watch = watches.get(fight.id) ?? { source: fight.source, since };
+      const watch = watches.get(fight.id) ?? { source: fight.source, targetId, since };
       watch.until = until;
       watches.set(fight.id, watch);
       pending.add(fight.id);

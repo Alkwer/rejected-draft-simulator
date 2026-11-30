@@ -7,7 +7,9 @@ import { createCombatReport } from "./report.js";
 import { estimateRedrawOdds, isRedrawRarityEnabled, parseMinimums } from "./redraw-planner.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { planRedrawFarm } from "./redraw-farm-plan.js";
-import { getLongFarmBoosterOptions, planLongFarm } from "./long-farm-plan.js";
+import { freshFarmAssumptions, getLongFarmBoosterOptions, planLongFarm, sketchAvailabilityReason } from "./long-farm-plan.js";
+import { planFirstWin } from "./first-win-plan.js";
+import { runMonteCarlo } from "./combat.js";
 import { planMeditation } from "./meditation-plan.js";
 import { analyzeBuildAdvice } from "./build-advisor.js";
 import { projectVictories, simulateRoute } from "./route.js";
@@ -59,16 +61,41 @@ export function createWebMeditationPlan({ save, sketches, shopUpgrades, targetId
   return { status: "profile", candidates: advice.tools.meditation };
 }
 
-export function createWebLongFarmPlan({ save, sketches, shopUpgrades, targetId, hiddenSketchIds, ...options }) {
+function savedFarmBuild({ save, sketches, shopUpgrades, targetId, hiddenSketchIds }) {
   if (!isFullSteamSave(save) || !Object.hasOwn(sketches, targetId)) {
     throw Object.assign(new Error("Choose a Steam save and a target from its catalog."), { status: 400 });
   }
   const hidden = new Set([...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)]);
   const state = { ...save.state, saveProfile: "steam", hiddenSketches: [...hidden], [STEAM_SHOP_CATALOG]: shopUpgrades };
   const stats = analyzeStats(state, { steamSave: true });
-  const plan = planLongFarm({ ...options, state, sketches, baseStats: stats.sources[stats.recommendedSource], targetId });
+  return { state, baseStats: stats.sources[stats.recommendedSource], sketches, targetId };
+}
+
+export function createWebFirstWinPlan(options) {
+  return planFirstWin({ ...options, ...savedFarmBuild(options) });
+}
+
+export function createWebFarmProgress(options) {
+  const { state, baseStats, sketches, targetId } = savedFarmBuild(options);
+  const counters = state.sketchVictories;
+  if (!counters || Array.isArray(counters) || typeof counters !== "object") return { reason: "victory_counts_missing" };
+  if (state.availableSketches == null) return { counters, reason: "board_missing" };
+  const availableIds = normalizeIds(state.availableSketches).filter(id => !sketchAvailabilityReason(sketches[id], state));
+  const progress = { counters, availableIds, reason: sketchAvailabilityReason(sketches[targetId], state) };
+  if (progress.reason) return progress;
+  const assumptions = freshFarmAssumptions(state);
+  const { seed, maxSeconds, trials } = options;
+  const enemy = enemyFromSketch(sketches[targetId]);
+  const forecastKey = createHash("sha256").update(JSON.stringify([baseStats, enemy, assumptions, seed, maxSeconds, trials])).digest("hex");
+  if (forecastKey === options.forecastKey) return { ...progress, forecastKey };
+  const sample = runMonteCarlo({ player: baseStats, enemy, assumptions, seed: seed + ":long-farm:" + targetId, maxSeconds, trials });
+  return { ...progress, forecastKey, forecast: { winRate: sample.winRate, lower: sample.winRateCi95.lower } };
+}
+
+export function createWebLongFarmPlan(options) {
+  const plan = planLongFarm({ ...options, ...savedFarmBuild(options) });
   for (const purchase of plan.purchases) {
-    const upgrade = shopUpgrades?.[purchase.id];
+    const upgrade = options.shopUpgrades?.[purchase.id];
     if (upgrade) Object.assign(purchase, { stat: upgrade.statName, currency: upgrade.currency });
   }
   return plan;
@@ -185,7 +212,7 @@ export function createWebAnalysis({
   });
   const recommendation = qPlan ? {
     action: qPlan.status !== "ok" ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
-    targetId: qPlan.bestId, qPlan,
+    targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
   } : createRunRecommendation({
     targetId: nextMoveGoal === "board" ? null : resolvedTargetId,
     currentRun: { targets: activeSketches },
