@@ -55,6 +55,21 @@ test("CLI rejects invalid strategy trial counts", () => {
   }
 });
 
+test("strategy and redraw farm accept the same target probability range", () => {
+  const base = ["src/cli.js", "--save", fixtureSave, "--target", "duct", "--max-seconds", "1", "--trials", "2", "--json"];
+  for (const mode of ["--strategy-plan", "--redraw-farm"]) {
+    for (const value of [[], ["0"], ["1"], ["50"], ["invalid"]]) {
+      const result = spawnSync(process.execPath, [...base, mode, "--target-win-rate", ...value], { encoding: "utf8" });
+      assert.equal(result.status, 1, `${mode} ${value}`);
+      assert.match(result.stderr, /--target-win-rate must be a probability/);
+    }
+    const valid = spawnSync(process.execPath, [...base, mode, "--target-win-rate", "0.5"], { encoding: "utf8" });
+    assert.equal(valid.status, 0, valid.stderr);
+    const { strategicPlan, redrawFarmPlan } = JSON.parse(valid.stdout);
+    assert.equal(strategicPlan?.assumptions.targetWinRate ?? redrawFarmPlan.goal, 0.5);
+  }
+});
+
 test("CLI accepts strategy profile and profile comparison options", () => {
   const result = spawnSync(process.execPath, [
     "src/cli.js",

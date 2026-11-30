@@ -59,14 +59,18 @@ export function describeBoardQ(plan) {
   const comparison = best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. ${farm}`
     : "No evaluated farm gives more pending Q than synthesis alone.";
   const sample = plan.combatSample;
-  const percent = rate => `${Number((rate * 100).toPrecision(2))}%`;
-  const interval = sample?.interval && ` · 95% CI ${percent(sample.interval.lower)}–${percent(sample.interval.upper)} per fight`;
   const evidence = sample
-    ? ` Against ${sample.name}, the simulation found ${sample.wins} ${sample.wins === 1 ? "win" : "wins"} in ${sample.trials} fights${interval || ""}. ${best
+    ? ` ${describeCombatSample(sample)} ${best
       ? "Rare wins make the projected advantage uncertain." : "Rare wins could change which option leads."}`
     : "";
   return { type: best ? "farm_for_q" : "synthesis_only", title: best ? `Farm ${best.name}` : "Synthesize until redraw",
     detail: `${detail} ${comparison}${evidence}${plan.complete ? "" : " Some routes could not be fully evaluated."}` };
+}
+
+function describeCombatSample({ name, wins, trials, interval }) {
+  const percent = rate => `${Number((rate * 100).toPrecision(2))}%`;
+  const range = interval ? ` · 95% CI ${percent(interval.lower)}–${percent(interval.upper)} per fight` : "";
+  return `Against ${name}, the simulation found ${wins} ${wins === 1 ? "win" : "wins"} in ${trials} fights${range}.`;
 }
 
 export function describeBoardQSwitch(row) {
@@ -93,9 +97,9 @@ export function formatPendingQ(value, digits) {
   return value == null ? "Unavailable" : amount(value, digits);
 }
 
-function forecast(result, horizon, sampledPaths) {
+function forecast(result, horizon, sampledPaths, combatSample) {
   if (result.status === "unsupported") return "Projection unavailable.";
-  let eta = "Softcap outside the window";
+  let eta = combatSample ? "No sampled path reached the softcap" : "Softcap outside the window";
   if (result.secondsToSoftcap != null) {
     eta = result.softcapProbability != null
       ? `Softcap reached in ${amount(100 * result.softcapProbability, 3)}% of paths · average ${duration(result.secondsToSoftcap)} when reached`
@@ -119,6 +123,10 @@ export function describeFramedQ(plan) {
       : "Starting Q farming now gives a better chance of reaching the softcap in time.";
   }
   const complete = route.filter(step => step.victories === step.goal).length;
+  if (plan.combatSample) {
+    if (plan.decision === "outside_window") verdict = "No sampled route reached the next softcap in this window.";
+    verdict += " Rare fight wins make this estimate uncertain.";
+  }
   const details = [
     `${complete} of ${route.length} eligible Framed maxed${plan.sampledPaths ? " on every sampled path" : ""}. Estimated combat and retries: ${duration(preparationSeconds)}${plan.sampledPaths ? " on average" : ""}.`,
     ...route.map(step => {
@@ -127,13 +135,14 @@ export function describeFramedQ(plan) {
     }),
   ];
   const currency = Object.entries(plan.resources).filter(([, gain]) => gain > 0);
+  if (plan.combatSample) details.push(describeCombatSample(plan.combatSample));
   if (currency.length) details.push(`Battle earnings · ${currency.map(([name, gain]) => `${amount(gain)} ${name}`).join(", ")}`);
   details.push("Both routes synthesize affordable milestones immediately and keep current upgrades. Fight times include estimated retries and exclude player input delays.");
   if (framed.reachedDuringPreparation) details.push("The farming route reaches the softcap during preparation.");
   if (framed.reason === "quintessence_time_cap") details.push("This universe limits Q production to the first hour of the redraw.");
   const rows = [
     { title: "Start Q now", detail: forecast(direct, horizonSeconds) },
-    { title: "Farm Framed first", detail: forecast(framed, horizonSeconds, plan.sampledPaths) },
+    { title: "Farm Framed first", detail: forecast(framed, horizonSeconds, plan.sampledPaths, plan.combatSample) },
   ];
   if (plan.allFramedNow?.status && plan.allFramedNow.status !== "unsupported") {
     rows.push({ title: "If all Framed paid out now", detail: `${forecast(plan.allFramedNow, horizonSeconds)} · hypothetical instant clear` });

@@ -223,7 +223,8 @@ export function createWebAnalysis({
     ...runOptions, targetId: resolvedTargetId,
     targetFarmOptions: { trials: trialsSetting.trials ?? trialsSetting.initialTrials,
       currentTargetResult: currentSimulation.result,
-      maxSeconds: currentSimulation.effectiveMaxSeconds, seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions },
+      maxSeconds: currentSimulation.effectiveMaxSeconds, helperMaxSeconds: boardLimit,
+      seed: `${seed}:${resolvedTargetId}`, boardSeed: seed, assumptions: combatAssumptions },
   });
   const targetSimulation = earlyForecast ?? simulateTargetWithAdaptiveLimit(forecastOptions, sharedBaseline);
   const result = targetSimulation.result;

@@ -44,8 +44,8 @@ test("extra independent fights recover rare wins across fixed seeds and retain u
   const rareWinOptions = { ...options, helperId: null, sessionSeconds: 600,
     state: { ...state, playerStats: { ...stats, critChance: 1 }, fundamentals: { ...state.fundamentals, deathRecovery: 5 } },
     sketches: { ...sketches, boss: enemy("boss", 12) } };
-  // Seeds 0 and 1 had no wins in the initial 128 fights.
-  for (const seed of ["0", "1", "2", "3"]) {
+  // The last fixed sample still has fewer than 12 wins at the cap.
+  for (const seed of ["0", "1", "2", "46"]) {
     const input = { ...rareWinOptions, seed };
     const result = planFirstWin(input);
     const direct = result.rows[0];
@@ -54,7 +54,7 @@ test("extra independent fights recover rare wins across fixed seeds and retain u
     assert.ok(sample.wins > 0, seed);
     assert.ok(direct.chance > 0.3 && direct.chance < 0.95, seed);
     assert.equal(result.bestId, "direct", seed);
-    assert.equal(direct.uncertain, seed === "3", seed);
+    assert.equal(direct.uncertain, seed === "46", seed);
     assert.equal(result.recommendationUncertain, direct.uncertain, seed);
     if (direct.uncertain) assert.equal(sample.trials, 2048, seed);
     assert.deepEqual(planFirstWin(input), result, seed);

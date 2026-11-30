@@ -160,7 +160,7 @@ export function planLongFarm({
     return projected;
   }
 
-  function farmStage(node, sketch, fights, opening, stageBudget) {
+  function farmStage(node, sketch, fights, opening, stageBudget, { afterStage, previousHelperFights }) {
     const from = toNumber(node.state.sketchVictories[sketch.id]);
     const creditsLeft = (projected) => stageBudget - (toNumber(projected.state.sketchVictories[sketch.id]) - from);
     if (targetCanBeCulledAtCap && creditRules?.overkillMultiplier > 0) {
@@ -168,7 +168,7 @@ export function planLongFarm({
       const earliestCap = Math.ceil(initialRemaining / maxPayout);
       const latestCap = Math.ceil(initialRemaining / creditRules.baseCredits);
       // A payout outside the combat sample can hit the cap and cull the target sooner.
-      if (earliestCap < latestCap && (farmedFights.get(sketch.id) ?? 0) + fights >= earliestCap) return null;
+      if (earliestCap < latestCap && previousHelperFights + fights >= earliestCap) return null;
     }
     const middle = Math.floor(fights / 2);
     const midState = credit(node, sketch, middle, opening.creditsPerWin, stageBudget);
@@ -183,7 +183,7 @@ export function planLongFarm({
     if (!after) return null;
     const to = toNumber(after.state.sketchVictories[sketch.id]);
     return {
-      ...economy({ ...after, purchaseSteps: node.purchaseSteps }, 0, result.stages.length + 1),
+      ...economy({ ...after, purchaseSteps: node.purchaseSteps }, 0, afterStage),
       fights,
       stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
         winRate: Math.min(opening.winRate, mid.winRate, end.winRate),
@@ -191,21 +191,72 @@ export function planLongFarm({
     };
   }
 
-  function checkpoint(node, { force = false, minimumRate = goal } = {}) {
+  function checkpoint(node, { force = false, confirm = force, minimumRate = goal, afterStage = result.stages.length } = {}) {
     const outcomes = [{ node, waited: 0 }];
     for (const item of outcomes) {
-      const probe = sample(item.node.stats, target, force ? targetTrials : PROBE_TRIALS, { final: force });
-      if (probe && (force || probe.wins > 0 && probe.winRate >= minimumRate - 0.25)) {
+      const probe = sample(item.node.stats, target, confirm ? targetTrials : PROBE_TRIALS, { final: force });
+      if (confirm) item.forecast = probe;
+      else if (probe?.wins > 0 && probe.winRate >= minimumRate - 0.25) {
         item.forecast = sample(item.node.stats, target, targetTrials, { final: force });
       }
       if (meetsGoal(item.forecast, goal)) return item;
       if (item.waited === 0 && generatorWait > 0) {
-        const afterWait = economy(node, generatorWait);
+        const afterWait = economy(node, generatorWait, afterStage);
         if (afterWait.stats !== node.stats) outcomes.push({ node: afterWait, waited: generatorWait });
       }
     }
     return outcomes.filter((item) => item.forecast)
       .reduce((best, item) => !best || item.forecast.winRate > best.forecast.winRate ? item : best, null);
+  }
+
+  function tryFarmStage(node, sketch, fights, opening, stageBudget, stagePosition) {
+    try {
+      return farmStage(node, sketch, fights, opening, stageBudget, stagePosition);
+    } catch (error) {
+      if (!(error instanceof RewardProjectionError)) throw error;
+      rewardRangeHit = true;
+      return null;
+    }
+  }
+
+  function shortenLastStage(best, { beforeStage, sketch, opening, stageBudget, stagePosition, projected }) {
+    const winsBeforeStage = best.totalWins - projected.stage.wins;
+    function check(fights) {
+      const shorter = tryFarmStage(beforeStage, sketch, fights, opening, stageBudget, stagePosition);
+      if (!shorter || shorter.stage.wins > projected.stage.wins) return false;
+      let candidate;
+      try {
+        candidate = checkpoint(shorter, { confirm: true, afterStage: stagePosition.afterStage });
+      } catch (error) {
+        if (!(error instanceof RewardProjectionError)) throw error;
+        rewardRangeHit = true;
+        return false;
+      }
+      if (!meetsGoal(candidate?.forecast, goal)) return false;
+      projected = shorter;
+      best = { ...candidate, beforeWait: shorter, stageCount: stagePosition.afterStage,
+        totalWins: winsBeforeStage + shorter.stage.wins };
+      return true;
+    }
+
+    if (projected.fights > 1 && !budgetHit && !check(1)) {
+      const signedRewards = [...(sketch.rewards ?? []), ...(sketch.currencyRewards ?? [])];
+      if (signedRewards.some(({ amount }) => toNumber(amount) < 0)) {
+        // A shorter prefix can pass even when a longer one fails. Test in order
+        // and keep the already confirmed endpoint if the budget runs out.
+        for (let fights = 2; fights < projected.fights && !budgetHit; fights++) check(fights);
+      } else {
+        let low = 2;
+        let high = projected.fights - 1;
+        while (low <= high && !budgetHit) {
+          const middle = Math.floor((low + high) / 2);
+          if (check(middle)) high = middle - 1;
+          else low = middle + 1;
+        }
+      }
+    }
+    result.stages[stagePosition.afterStage - 1] = projected.stage;
+    return best;
   }
 
   function finish(best, status, reason) {
@@ -233,6 +284,7 @@ export function planLongFarm({
 
   let node = start;
   let totalWins = 0;
+  let lastStage;
   try {
     if (boosterId && !result.boosterReason) {
       const boosted = projectVictories({ state, baseStats: stats, sketches, ids: [], boostedIds: [boosterId], requireAvailability: true });
@@ -264,30 +316,27 @@ export function planLongFarm({
         const stageBudget = Math.min(available, Math.max(MAX_STAGE_CREDITS, opening.creditsPerWin));
         const stageLimit = Math.min(Math.ceil(remainingSketchVictories(node.state, sketch.id) / opening.creditsPerWin),
           Math.max(1, Math.floor(stageBudget / opening.creditsPerWin)));
+        const stagePosition = { afterStage: result.stages.length + 1, previousHelperFights: farmedFights.get(sketch.id) ?? 0 };
         let projected;
         for (let fights = stageLimit; fights >= 1 && !budgetHit; fights = Math.floor(fights / 2)) {
-          try {
-            projected = farmStage(node, sketch, fights, opening, stageBudget);
-          } catch (error) {
-            if (!(error instanceof RewardProjectionError)) throw error;
-            rewardRangeHit = true;
-          }
+          projected = tryFarmStage(node, sketch, fights, opening, stageBudget, stagePosition);
           if (projected) break;
         }
         if (!projected) continue;
-        farmedFights.set(sketch.id, (farmedFights.get(sketch.id) ?? 0) + projected.fights);
+        lastStage = { beforeStage: node, sketch, opening, stageBudget, stagePosition, projected };
+        farmedFights.set(sketch.id, stagePosition.previousHelperFights + projected.fights);
         node = projected;
         totalWins += projected.stage.wins;
         result.stages.push(projected.stage);
         progress = true;
         const current = checkpoint(node, { minimumRate: Math.min(goal, Math.max(0.25, best.forecast.winRate)) });
         best = betterCheckpoint(best, current, node, totalWins, result.stages.length);
-        if (meetsGoal(best.forecast, goal)) return finish(best, "found");
+        if (meetsGoal(best.forecast, goal)) return finish(shortenLastStage(best, lastStage), "found");
       }
     } while (progress && !budgetHit);
     const final = checkpoint(node, { force: true });
     best = betterCheckpoint(best, final, node, totalWins, result.stages.length);
-    if (meetsGoal(best.forecast, goal)) return finish(best, "found");
+    if (meetsGoal(best.forecast, goal)) return finish(lastStage ? shortenLastStage(best, lastStage) : best, "found");
   } catch (error) {
     if (!(error instanceof RewardProjectionError)) throw error;
     rewardRangeHit = true;

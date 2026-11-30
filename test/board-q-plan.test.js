@@ -23,7 +23,7 @@ const overkillStats = { maxHp: 100, attack: 10, attackSpeed: 5000, minDamage: 10
   accuracy: 100, critDmg: 300, critChance: 50 };
 const overkillSave = { concepts: {}, conceptMilestones: {}, playerStats: overkillStats,
   fundamentals: { maxVictories: 3, overkillMultiplier: 1 } };
-const overkillOptions = { farmSeconds: 9, trials: 24, maxSeconds: 10, seed: "foo" };
+const overkillOptions = { farmSeconds: 9, trials: 24, maxSeconds: 10, seed: "mixed-payout-10" };
 
 function overkillTarget(amount) {
   const target = sketch("test", "rough", 10, [{ name: "Graphite", amount }]);
@@ -257,7 +257,7 @@ test("when recovery exceeds the deadline, early wins keep their payout and retri
   target.stats.maxHp = 1;
   const state = { ...overkillSave, playerStats: { ...overkillStats, attackSpeed: 500, accuracy: 0 },
     fundamentals: { maxVictories: 1, fleePenalty: 10 } };
-  const options = { ...overkillOptions, farmSeconds: 2, maxSeconds: 0.51 };
+  const options = { ...overkillOptions, farmSeconds: 2, maxSeconds: 0.51, seed: "early-payout-2" };
   const slow = compare([target], state, options);
   const fast = compare([target], { ...state, fundamentals: { ...state.fundamentals, fleePenalty: 0 } }, options);
   const [row] = slow.rows;
@@ -307,8 +307,9 @@ test("rare wins get an independent fight sample and realistic retries across see
 });
 
 test("a rare combat win only pays out if it fits before redraw", () => {
-  const before = compare([rareWinBoss()], rareWinState, { ...rareWinOptions, farmSeconds: 0.5 });
-  const after = compare([rareWinBoss()], rareWinState, { ...rareWinOptions, farmSeconds: 2 });
+  const options = { ...rareWinOptions, seed: "rare-deadline-0" };
+  const before = compare([rareWinBoss()], rareWinState, { ...options, farmSeconds: 0.5 });
+  const after = compare([rareWinBoss()], rareWinState, { ...options, farmSeconds: 2 });
   assert.deepEqual(before.combatSample, after.combatSample);
   assert.ok(before.combatSample.wins > 0);
   assert.equal(before.rows[0].status, "outside_window");

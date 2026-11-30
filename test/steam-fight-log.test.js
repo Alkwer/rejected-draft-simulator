@@ -42,20 +42,26 @@ test("archive comparisons use one forecast per observed fight at the same horizo
       id, gameVersion: "patch", source: "export", capturedAt: "2026-11-24T00:00:00Z", forecast,
     }));
     fs.writeFileSync(path.join(dir, "result-1", "observation.json"), JSON.stringify({ outcome, elapsedSeconds, source }));
+    return id;
   }
   write("win", 1, {}, "steam-notification");
-  write("loss", 3, { trials: 20, player: { attack: 20, maxHp: 100 } });
+  const victoryCredits = { baseCredits: 3, overkillMultiplier: 0.1 };
+  const credited = write("loss", 3, { trials: 20, player: { attack: 20, maxHp: 100 },
+    assumptions: { ...archivedForecast.assumptions, victoryCredits } });
   write("timeout", 1);
   write("loss", 1, { player: { attack: 21, maxHp: 100 } });
+  write("loss", 1, { assumptions: { ...archivedForecast.assumptions, combatSpeedMultiplier: 2, victoryCredits } });
   write("win", 1, { modelVersion: null });
   const { groups, excluded } = handleSteamFightRequest({ root, pathname: "/api/steam-fights/comparisons", method: "GET" });
   assert.equal(excluded, 2);
-  assert.equal(groups.length, 2);
+  assert.equal(groups.length, 3);
   assert.equal(groups[0].fights, 2);
   assert.deepEqual(groups[0].timingSources, { steamNotification: 1, manual: 1 });
   assert.deepEqual(groups[0].observed, { win: 1, loss: 0, timeout: 1 });
   assert.deepEqual(groups[0].expected, { win: 0.5, loss: 1.5, timeout: 0 });
   assert.deepEqual(groups[0].durationRange, { below: 0, within: 1, above: 1, indeterminate: 0 });
+  const { fight } = handleSteamFightRequest({ root, pathname: `/api/steam-fights/${credited}`, method: "GET" });
+  assert.deepEqual(fight.forecast.assumptions.victoryCredits, victoryCredits);
 });
 
 async function startServer(options) {
@@ -293,13 +299,18 @@ test("the Steam monitor separates Marie Blurry from Hyena Hulk and leaves older 
 });
 
 test("Steam monitor keeps an unverified match manual across restarts", async (t) => {
-  for (const [name, { state = {}, meta = {}, withResult = false, missingCapture = false, status,
+  for (const [name, { state = {}, meta = {}, withResult = false, missingCapture = false, failCheckpoint = false, status,
     targetId = "hyena_hulk", message = "Hyena Hulk defeated!" }] of Object.entries({
     "changed combat stats": { state: { playerStats: { ...slot.state.playerStats, attack: 100 } }, status: "setup-changed" },
     "changed eraser": { state: { erasedSketchIds: [] }, status: "setup-changed" },
     "changed eraser for Marie Blurry": { targetId: "marie_blur_ie", message: "Marie Blurry defeated!",
       state: { erasedSketchIds: [...slot.state.erasedSketchIds, "marie_blur_ie"] }, status: "setup-changed" },
     "disabled notifications": { state: { notificationSettings: { VICTORY: { inGame: false } } }, status: "settings" },
+    "disabled defeats with a matching victory": { state: { notificationSettings: { DEFEAT: { inGame: false } } },
+      withResult: true, status: "settings" },
+    "locked combat log with a matching result": { state: { combatLogUnlocked: false }, withResult: true, status: "settings" },
+    "disabled notifications during a checkpoint write failure": { state: { notificationSettings: { DEFEAT: { inGame: false } } },
+      withResult: true, failCheckpoint: true, status: "settings" },
     "changed notification retention": { state: { notificationStyle: "basic" }, withResult: true, status: "history-gap" },
     "changed game version": { meta: { gameVersion: "v0.9772" }, withResult: true, status: "setup-changed" },
     "missing original save": { missingCapture: true, withResult: true, status: "setup-unverified" },
@@ -326,11 +337,22 @@ test("Steam monitor keeps an unverified match manual across restarts", async (t)
       store(since + (withResult ? 500 : 100), state, withResult ? [result] : [], meta);
       const monitor = createSteamFightMonitor(options);
       t.after(() => monitor.stop());
+      const checkpoint = path.join(root, captured.id, "monitor-checkpoint.json");
+      const renameSync = fs.renameSync;
+      const blocked = failCheckpoint && t.mock.method(fs, "renameSync", (from, to) => {
+        if (to === checkpoint) throw Object.assign(new Error("checkpoint file is busy"), { code: "EBUSY" });
+        return renameSync(from, to);
+      });
       monitor.start();
       assert.equal(monitor.status(captured.id), status);
-      monitor.stop();
-
       store(since + 600, {}, [result]);
+      if (blocked) {
+        assert.equal(fs.existsSync(checkpoint), false);
+        blocked.mock.restore();
+        monitor.captured();
+        assert.equal(JSON.parse(fs.readFileSync(checkpoint, "utf8")).status, "settings");
+      }
+      monitor.stop();
       const restarted = createSteamFightMonitor(options);
       t.after(() => restarted.stop());
       restarted.start();
@@ -408,6 +430,63 @@ test("Steam monitor restores inspected coverage after a restart with a full, ove
   assert.equal(fight.observation.elapsedSeconds, 5.42);
   restarted.captured();
   assert.equal(handleSteamFightRequest(request).fight.revision, 1);
+});
+
+test("Steam monitor follows the battle speedup countdown across a restart", async (t) => {
+  for (const [name, { seconds, after, multiplier = 2, status, savedClock = true, reactivate = false }] of Object.entries({
+    "natural expiry": { seconds: 0, after: 30, status: "waiting" },
+    "reactivation after natural expiry": { seconds: 0, after: 30, status: "waiting", reactivate: true },
+    "normal countdown in an older save": { seconds: 28, after: 2, status: "waiting", savedClock: false },
+    "early disappearance": { seconds: 0, after: 2, status: "setup-changed" },
+    "increased multiplier": { seconds: 28, after: 2, multiplier: 3, status: "setup-changed" },
+    "increased remaining time below the original value": { seconds: 29.5, after: 2, status: "setup-changed" },
+    "extension masked by a countdown": { seconds: 28.5, after: 2, status: "setup-changed" },
+  })) {
+    await t.test(name, async (t) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-speedup-watch-"));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      const options = { root: path.join(dir, "log"), dataPath: DEFAULT_DATA_PATH, steamSaveDir: dir };
+      const file = path.join(dir, "slot-1.json");
+      const originalTime = Date.now();
+      const store = (time, remaining, rate = 2, notificationHistory = []) => fs.writeFileSync(file, JSON.stringify({
+        ...slot, meta: { ...slot.meta, slot: 1, savedAt: time },
+        state: { ...slot.state, ...(savedClock && { lastSaveTime: time }), notificationHistory,
+          activeBattleSpeedupRemainingSeconds: remaining, fundamentals: { battleSpeedupRate: rate } },
+      }));
+      const base = "/api/steam-fights";
+      store(originalTime, 30);
+      const { fight } = await handleSteamFightRequest({
+        ...options, pathname: base, method: "POST", body: { trials: 1, maxSeconds: 100 },
+      });
+      assert.equal(fight.forecast.assumptions.battleSpeedup.remainingSeconds, 30);
+      const monitor = createSteamFightMonitor(options);
+      t.after(() => monitor.stop());
+      store(originalTime + 1000, 29);
+      monitor.start();
+      assert.equal(monitor.status(fight.id), "waiting");
+      monitor.stop();
+
+      const next = originalTime + after * 1000;
+      store(next, seconds, multiplier);
+      const restarted = createSteamFightMonitor(options);
+      t.after(() => restarted.stop());
+      restarted.start();
+      assert.equal(restarted.status(fight.id), status);
+      if (reactivate) {
+        store(next + 1000, 60);
+        restarted.captured();
+        assert.equal(restarted.status(fight.id), "setup-changed");
+      }
+
+      const result = { type: "DEFEAT", message: "Defeated by Hyena Hulk!", timestamp: next + 2000,
+        action: { kind: "combat-log", encounterId: "same-fight", startTime: Date.parse(fight.capturedAt) + 10 } };
+      store(result.timestamp, 0, multiplier, [result]);
+      restarted.captured();
+      const retrieved = handleSteamFightRequest({ ...options, pathname: `${base}/${fight.id}`, method: "GET" }).fight;
+      assert.deepEqual(retrieved.forecast, fight.forecast);
+      assert.equal(retrieved.observation?.encounterId, status === "waiting" && !reactivate ? "same-fight" : undefined);
+    });
+  }
 });
 
 test("an unreadable archive entry is reported by ID without blocking other fights", async (t) => {

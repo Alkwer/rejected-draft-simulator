@@ -38,13 +38,35 @@ test("farms thousands of credits from the saved limits and skips unavailable hel
   assert.equal(plan.baseline.winRate, 0);
   assert.equal(plan.forecast.winRate, 1);
   assert.ok(plan.forecast.winRateLower95 >= 0.5);
-  assert.equal(plan.totalWins, 2300);
+  assert.equal(plan.totalWins, 2250);
   assert.equal(plan.stages.length, 12);
   assert.deepEqual(plan.stages[0], { id: "helper_00", name: "helper_00", from: 100, to: 200, wins: 100,
     winRate: 1, openingWinRate: 1, midWinRate: 1, endWinRate: 1 });
-  assert.ok(plan.stages.every(({ id, to }) => Object.hasOwn(helpers, id) && to === 200));
+  assert.ok(plan.stages.slice(0, -1).every(({ id, to }) => Object.hasOwn(helpers, id) && to === 200));
+  assert.equal(plan.stages.at(-1).to, 150);
   assert.deepEqual(planLongFarm(options), plan);
   assert.deepEqual(options.state, original);
+});
+
+test("shortens a capped final stage to the first win that meets the goal", () => {
+  const options = settings({ target: sketch("target", 30, { attackSpeed: 10000 }),
+    helper: sketch("helper", 1, { attack: 80, attackSpeed: 700, rewards: [{ statName: "attack", amount: 100 }] }),
+  }, { fundamentals: { maxVictories: 250, rewardDecay: 0 }, playerStats: { ...playerStats, attack: 1, accuracy: 100 } });
+  const plan = planLongFarm({ ...options, maxSeconds: 5 });
+  assert.equal(plan.status, "found");
+  assert.equal(plan.totalWins, 1);
+  assert.equal(plan.stages.at(-1).wins, 1);
+  assert.equal(plan.forecast.wins, 96);
+});
+
+test("checks short prefixes even when a helper has rewards with mixed signs", () => {
+  const options = settings({ target: sketch("target", 26, { attackSpeed: 10000 }),
+    helper: sketch("helper", 1, { rewards: [{ statName: "attack", amount: 4 }, { statName: "maxHp", amount: -0.1 }] }),
+  }, { fundamentals: { maxVictories: 250, rewardDecay: 0 }, playerStats: { ...playerStats, attack: 1, accuracy: 100 } });
+  const plan = planLongFarm({ ...options, maxSeconds: 5 });
+  assert.equal(plan.status, "found");
+  assert.equal(plan.totalWins, 2);
+  assert.equal(plan.forecast.wins, 96);
 });
 
 test("rechecks a helper that becomes reachable after a later stage", () => {

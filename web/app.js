@@ -330,6 +330,11 @@ function bindEvents() {
 }
 
 function resetSaveAnalysis() {
+  // The goal controls are hidden until the new save's first recommendation.
+  if (!els.redrawMinutes.validity.valid || !(els.redrawMinutes.valueAsNumber > 0)) {
+    els.redrawMinutes.value = els.redrawMinutes.defaultValue;
+    validRedrawWindow();
+  }
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
   state.runKey = null;

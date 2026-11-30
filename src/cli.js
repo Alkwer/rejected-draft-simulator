@@ -172,7 +172,8 @@ if (args["current-run"] || args.remaining || args.recommend && !args["build-advi
   const recommendation = createRunRecommendation({ currentRun, targetId, rewardContext: { state: save.state, baseStats: player, sketches },
     targetFarmOptions: args.remaining && !wantsJsonOutput(args) ? null : {
       currentTargetResult: currentRun.targets.find(row => row.id === targetId),
-      trials: trialsSetting.trials ?? trialsSetting.initialTrials, maxSeconds, seed: `${seed}:${targetId}`, assumptions: combatAssumptions } });
+      trials: trialsSetting.trials ?? trialsSetting.initialTrials, maxSeconds,
+      seed: `${seed}:${targetId}`, boardSeed: seed, assumptions: combatAssumptions } });
 
   if (wantsJsonOutput(args)) {
     console.log(JSON.stringify({
@@ -222,6 +223,14 @@ if (args["build-advice"]) {
   process.exit(0);
 }
 
+const goalArgument = args["target-win-rate"];
+const targetWinRate = goalArgument == null ? null : Number(goalArgument);
+if (targetWinRate !== null && (args["strategy-plan"] || args.strategy || args["redraw-farm"])
+    && !(targetWinRate > 0 && targetWinRate < 1)) {
+  console.error("--target-win-rate must be a probability greater than 0 and less than 1.");
+  process.exit(1);
+}
+
 if (args["strategy-plan"] || args.strategy) {
   const strategyTrialsArgument = args["strategy-trials"];
   if (strategyTrialsArgument !== undefined && !isPositiveIntegerArgument(strategyTrialsArgument)) {
@@ -258,7 +267,7 @@ if (args["strategy-plan"] || args.strategy) {
     currentRun: strategyCurrentRun,
     goalQuintessence: args["goal-q"] ?? args["goal-quintessence"] ?? null,
     goalCurrencies: parseStrategyCurrencyGoals(args["goal-currency"]),
-    targetWinRate: args["target-win-rate"] == null ? null : Number(args["target-win-rate"]),
+    targetWinRate,
     softcapSeconds: args["softcap-seconds"] == null ? null : Number(args["softcap-seconds"]),
     maxSoftcapWaitSeconds: Number(args["max-softcap-wait"] ?? 1800),
     farmSeconds: Number(args["farm-seconds"] ?? 3600),
@@ -278,11 +287,7 @@ if (args["strategy-plan"] || args.strategy) {
 }
 
 if (args["redraw-farm"]) {
-  const goal = Number(args["target-win-rate"] ?? 0.5);
-  if (args["target-win-rate"] === true || !Number.isFinite(goal) || goal <= 0 || goal >= 1) {
-    console.error("--target-win-rate must be a probability greater than 0 and less than 1.");
-    process.exit(1);
-  }
+  const goal = targetWinRate ?? 0.5;
   const redrawFarmPlan = planRedrawFarm({ sketches, state: save.state, baseStats: player, targetId,
     targetWinRate: goal, trials, maxSeconds, seed });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ redrawFarmPlan }, null, 2));

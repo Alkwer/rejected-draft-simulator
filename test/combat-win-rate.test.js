@@ -6,6 +6,22 @@ import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 const player = { maxHp: 90, attack: 25, attackSpeed: 1000, critChance: 25, poisonChance: 100, accuracy: 10 };
 const enemy = { id: "mixed", source: "catalog", maxHp: 100, attack: 23, attackSpeed: 1000, critChance: 25, dodge: 15 };
 
+test("rare critical wins have the expected frequency of empty 100-fight samples", () => {
+  const options = {
+    player: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, accuracy: 100, critChance: 1 },
+    enemy: { maxHp: 12, attack: 1e6, attackSpeed: 1400, minDamage: 100, maxDamage: 100, accuracy: 100 },
+    assumptions: combatAssumptionsFromSave({ saveProfile: "steam" }), maxSeconds: 5, trials: 100,
+  };
+  const groups = 600;
+  let empty = 0;
+  for (let group = 0; group < groups; group++) {
+    if (runMonteCarloWinRate({ ...options, seed: `critical-sample-${group}` }) === 0) empty++;
+  }
+  // There is exactly one opportunity to crit before the lethal enemy attack.
+  const expected = 0.99 ** options.trials;
+  assert.ok(Math.abs(empty / groups - expected) < 0.07, `${empty}/${groups} empty samples`);
+});
+
 test("win-rate-only simulation matches each seeded prefix containing wins, losses and timeouts", () => {
   const options = { player, enemy, seed: "parity", maxSeconds: 4.5 };
   const full = runMonteCarlo({ ...options, trials: 64 });

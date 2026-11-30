@@ -12,5 +12,9 @@ function hashSeed(seed) {
     hash ^= seed.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return hash >>> 0 || 1;
+  // MurmurHash3's 32-bit finalizer disperses adjacent trial suffixes before
+  // the first draw. FNV alone leaves neighboring streams strongly correlated.
+  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
+  return (hash ^ (hash >>> 16)) >>> 0;
 }

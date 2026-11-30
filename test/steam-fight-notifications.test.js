@@ -64,6 +64,16 @@ test("missing timing, disabled notifications and rotated histories never invent 
   assert.equal(inspect(full, { checkedThrough: since + 100 }).outcome, "loss");
 });
 
+test("a matching notice cannot establish the first result when either outcome may be missing", () => {
+  for (const [notice, state] of [
+    [loss, { notificationSettings: { VICTORY: { inGame: false } } }],
+    [win, { notificationSettings: { DEFEAT: { inGame: false } } }],
+    [win, { combatLogUnlocked: false }],
+  ]) {
+    assert.deepEqual(inspect([notice], {}, state), { status: "settings" });
+  }
+});
+
 test("a full history can retain older priority notices after evicting a Hyena result", () => {
   const older = Array.from({ length: 9 }, (_, index) => ({ type: "SKILL", timestamp: since - 100 + index }));
   assert.equal(inspect([win, ...older]).status, "history-gap");

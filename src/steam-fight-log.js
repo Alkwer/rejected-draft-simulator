@@ -74,7 +74,13 @@ function readWatchCheckpoint(root, id, since) {
   if (checkpoint.status === "waiting" && checkpoint.coverageVersion !== NOTIFICATION_COVERAGE_VERSION) {
     return { checkedThrough: since, status: "waiting" };
   }
-  return { checkedThrough: checkpoint.checkedThrough, status: checkpoint.status };
+  const { checkedThrough, status, speedup } = checkpoint;
+  if (speedup != null && (!Number.isFinite(speedup.multiplier) || speedup.multiplier <= 0 ||
+      !Number.isFinite(speedup.remainingSeconds) || speedup.remainingSeconds <= 0 ||
+      (speedup.tickAt !== null && !Number.isSafeInteger(speedup.tickAt)))) {
+    throw new Error(`Invalid Steam fight speedup checkpoint for ${id}.`);
+  }
+  return { checkedThrough, status, speedup };
 }
 
 function writeWatchCheckpoint(root, id, checkpoint) {
@@ -328,7 +334,9 @@ function compareSavedFights(root) {
       excluded++;
       return;
     }
-    const setup = createHash("sha256").update(JSON.stringify({ player, enemy, assumptions }, (key, value) => {
+    const combatAssumptions = { ...assumptions };
+    delete combatAssumptions.victoryCredits;
+    const setup = createHash("sha256").update(JSON.stringify({ player, enemy, assumptions: combatAssumptions }, (key, value) => {
       if (key === "immunities" && Array.isArray(value)) return [...value].sort();
       if (!value || typeof value !== "object" || Array.isArray(value)) return value;
       return Object.fromEntries(Object.keys(value).sort().map((field) => [field, value[field]]));
@@ -354,6 +362,28 @@ function compareSavedFights(root) {
   return { groups: [...groups.values()].sort((a, b) => b.fights - a.fights || a.target.name.localeCompare(b.target.name)), excluded };
 }
 
+function watchedSetup(save, targetId) {
+  const setup = steamFightSetup(save, targetId);
+  const { battleSpeedup, ...assumptions } = setup.assumptions;
+  const tickAt = Number.isSafeInteger(save.state.lastSaveTime) ? save.state.lastSaveTime : null;
+  const speedup = battleSpeedup ? { ...battleSpeedup, tickAt } : null;
+  return { setup: { player: setup.player, assumptions }, speedup, tickAt };
+}
+
+function speedupMatches(previous, { speedup, tickAt }, previousSavedAt, savedAt) {
+  if (!previous) return speedup === null;
+  if (speedup && (speedup.multiplier !== previous.multiplier || speedup.remainingSeconds > previous.remainingSeconds)) {
+    return false;
+  }
+  // With both game clocks, an extension can be detected even if the remaining time still fell.
+  if (previous.tickAt !== null && tickAt !== null) {
+    const expected = Math.max(0, previous.remainingSeconds - (tickAt - previous.tickAt) / 1000);
+    return Math.abs((speedup?.remainingSeconds ?? 0) - expected) <= 0.001;
+  }
+  // Old saves may only have a wall-clock timestamp. Use it to rule out early disappearance.
+  return speedup !== null || previous.remainingSeconds <= (savedAt - (previous.tickAt ?? previousSavedAt)) / 1000 + 0.001;
+}
+
 function inspectWatch(root, id, slot, watch) {
   const match = inspectSteamFightHistory(slot, watch);
   if (match.status !== "imported" && match.checkedThrough === undefined) return match;
@@ -363,7 +393,8 @@ function inspectWatch(root, id, slot, watch) {
       const captured = readSaveFile(path.join(fightDir(root, id), "save.json"));
       if (!isFullSteamSave(captured)) return { status: "setup-unverified" };
       watch.original = {
-        setup: steamFightSetup(captured, watch.targetId),
+        ...watchedSetup(captured, watch.targetId),
+        savedAt: captured.meta?.savedAt,
         gameVersion: captured.meta?.gameVersion ?? null,
         saveVersion: captured.version ?? null,
         notificationsEnabled: fightNotificationsEnabled(captured),
@@ -386,10 +417,15 @@ function inspectWatch(root, id, slot, watch) {
     // A victory can grant stats and other bonuses before the result is saved.
     return { ...match, evidence: { ...match.evidence, gameVersion, saveVersion } };
   }
-  if (!isDeepStrictEqual(watch.original.setup, steamFightSetup(slot, watch.targetId))) {
+  const current = watchedSetup(slot, watch.targetId);
+  const hasSpeedupCheckpoint = watch.speedup !== undefined;
+  const previous = hasSpeedupCheckpoint ? watch.speedup : watch.original.speedup;
+  const previousSavedAt = hasSpeedupCheckpoint ? watch.checkedThrough : watch.original.savedAt;
+  if (!isDeepStrictEqual(watch.original.setup, current.setup) ||
+      !speedupMatches(previous, current, previousSavedAt, match.checkedThrough)) {
     return { status: "setup-changed" };
   }
-  return match;
+  return { ...match, speedup: current.speedup };
 }
 
 export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveDir() }) {
@@ -433,6 +469,14 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
           continue;
         }
       }
+      if (watch.pendingTerminalCheckpoint) {
+        try {
+          writeWatchCheckpoint(root, id, watch.pendingTerminalCheckpoint);
+          delete watch.pendingTerminalCheckpoint;
+        } catch {
+          continue;
+        }
+      }
       if (TERMINAL_WATCH_STATUSES.has(watch.status)) continue;
       if (!slots.has(watch.source)) {
         try {
@@ -453,14 +497,18 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
       const match = inspectWatch(root, id, slot, watch);
       if (match.status !== "imported") {
         const checkedThrough = match.checkedThrough ?? watch.checkedThrough;
-        if (checkedThrough > watch.checkedThrough || TERMINAL_WATCH_STATUSES.has(match.status)) {
+        const terminal = TERMINAL_WATCH_STATUSES.has(match.status);
+        if (checkedThrough > watch.checkedThrough || terminal) {
+          const checkpoint = { checkedThrough, status: match.status, speedup: match.speedup };
           try {
-            writeWatchCheckpoint(root, id, { checkedThrough, status: match.status });
+            writeWatchCheckpoint(root, id, checkpoint);
           } catch {
-            watch.status = "unavailable";
+            if (terminal) watch.pendingTerminalCheckpoint = checkpoint;
+            watch.status = terminal ? match.status : "unavailable";
             continue;
           }
           watch.checkedThrough = checkedThrough;
+          watch.speedup = match.speedup;
         }
         watch.status = match.status;
         continue;
