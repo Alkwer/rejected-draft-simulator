@@ -6,12 +6,13 @@ import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { generatorRates } from "./currency-generators.js";
 import { createEconomyPlan, resolveSoftcapSeconds } from "./economy.js";
 import { compareFramedQ } from "./framed-q-plan.js";
-import { amountLogValue, amountRatio, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
-  scaleAmount } from "./quintessence-amount.js";
+import { amountLogValue, amountRatio, currencyGap, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
+  scaleAmount, subtractAmounts } from "./quintessence-amount.js";
 import { RewardProjectionError, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./rewards.js";
 import { createRng } from "./rng.js";
 import { currencyRewardAmount, projectVictories, simulateRoute } from "./route.js";
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
+import { isDecimalAmountText } from "./steam-quintessence.js";
 import { applySteamVictoryAvailability } from "./steam-route-availability.js";
 import { applySteamVictoryStatChanges, createSteamStatProjection } from "./steam-stat-projection.js";
 import { boosterRestriction, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
@@ -166,7 +167,7 @@ export function createStrategyPlan({
   const effectiveGoalQuintessence = goalQuintessence ?? profileDefaults.goalQuintessence;
   const normalizedGoalCurrencies = {
     ...profileDefaults.goalCurrencies,
-    ...numericObject(goalCurrencies),
+    ...parseStrategyCurrencyGoals(goalCurrencies),
   };
   const effectiveTargetWinRate = resolveTargetWinRate(profileConfig, targetWinRate);
   const defeatedMasterpieces = defeatedMasterpieceIds({ state, sketches, currentRows });
@@ -436,18 +437,17 @@ export function rankOpusStrategicValue({
 
 export function parseStrategyCurrencyGoals(value) {
   if (!value || value === true) return {};
-  if (typeof value === "object" && !Array.isArray(value)) return numericObject(value);
-  const goals = {};
-  for (const chunk of String(value).split(",")) {
-    const trimmed = chunk.trim();
-    if (!trimmed) continue;
-    const match = trimmed.match(/^(.+?)(?:=|:)(.+)$/);
-    if (!match) continue;
-    const currency = match[1].trim();
-    const amount = Number(match[2].trim());
-    if (currency && Number.isFinite(amount)) goals[currency] = amount;
-  }
-  return goals;
+  const entries = typeof value === "object" && !Array.isArray(value) ? Object.entries(value)
+    : String(value).split(",").flatMap(chunk => {
+      const match = chunk.trim().match(/^(.+?)(?:=|:)(.+)$/);
+      return match ? [[match[1].trim(), match[2].trim()]] : [];
+    });
+  return Object.fromEntries(entries.flatMap(([currency, value]) => {
+    const amount = readAmount(value);
+    if (!currency) return [];
+    if (amount != null) return [[currency, reportAmount(amount)]];
+    return isDecimalAmountText(value) ? [[currency, value.trim()]] : [];
+  }));
 }
 
 function resolveStrategyProfile(value, { targetId } = {}) {
@@ -510,7 +510,7 @@ function createProfileGoalDefaults({ profile, state }) {
   const goal = profile.goal ?? {};
   if (goal.type === "quintessence") {
     return {
-      goalQuintessence: quintessenceGrowthGoal(state.quintessence, goal),
+      goalQuintessence: resourceGrowthGoal(state.quintessence, goal),
       goalCurrencies: {},
     };
   }
@@ -518,7 +518,7 @@ function createProfileGoalDefaults({ profile, state }) {
     return {
       goalQuintessence: null,
       goalCurrencies: {
-        [goal.currency]: growthGoal(toNumber(state.currencies?.[goal.currency]), goal),
+        [goal.currency]: resourceGrowthGoal(state.currencies?.[goal.currency] ?? 0, goal),
       },
     };
   }
@@ -528,17 +528,10 @@ function createProfileGoalDefaults({ profile, state }) {
   };
 }
 
-function growthGoal(current, goal) {
-  const minimum = toNumber(goal.minimum, 1);
-  const multiplier = Math.max(1, toNumber(goal.multiplier, 10));
-  if (current > 0) return roundNumber(Math.max(minimum, current * multiplier));
-  return minimum;
-}
-
-function quintessenceGrowthGoal(balance, { minimum, multiplier }) {
+function resourceGrowthGoal(balance, { minimum, multiplier }) {
   const growth = scaleAmount(readAmount(balance), multiplier);
   if (growth == null) return null;
-  return growth.compare(readAmount(minimum)) >= 0 ? reportAmount(growth, roundNumber) : minimum;
+  return growth.compare(readAmount(minimum)) >= 0 ? reportAmount(growth) : minimum;
 }
 
 function scaleTargetStatWeights(targetStatWeights, rewardWeights) {
@@ -560,14 +553,10 @@ function createProfileGoal({
   }
   if (goal.type === "currency") {
     const currency = goal.currency;
-    const current = toNumber(state.currencies?.[currency]);
-    const target = toNumber(goalCurrencies?.[currency]);
     return {
       type: "currency",
       currency,
-      current: roundNumber(current),
-      goal: roundNumber(target),
-      missing: roundNumber(Math.max(0, target - current)),
+      ...currencyGap(state.currencies?.[currency], goalCurrencies?.[currency], roundNumber, true),
     };
   }
   if (goal.type === "masterpiece_count") {
@@ -621,7 +610,9 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
     expectedPerRun = runEV.quintessence.expectedPerRun;
     unit = "Q";
   } else if (type === "currency") {
-    expectedPerRun = toNumber(runEV.currencies?.[profileGoal.currency]?.expectedPerRun);
+    const income = runEV.currencies?.[profileGoal.currency];
+    missing = profileGoal.missing;
+    expectedPerRun = income?.passiveExpectedPerRun === null ? null : income?.expectedPerRun ?? 0;
     unit = profileGoal.currency;
   } else if (type === "masterpiece_count") {
     if (missing > 0 && profileGoal.current > defeatedMasterpieces.size) {
@@ -649,12 +640,16 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
   }
 
   const qGoal = unit === "Q";
+  const currencyGoal = type === "currency" || type === "custom" && Object.hasOwn(approach.resources.currencies, unit);
+  if (currencyGoal && missing == null) {
+    return { decision: "currency_unknown", unit, missing, expectedPerRun, averageRuns: null, averageRedraws: null };
+  }
   if (qGoal && missing !== 0 && runEV.quintessence.perSecond == null) {
     return { decision: "quintessence_income_unknown", unit, missing,
       expectedPerRun: null, averageRuns: null, averageRedraws: null };
   }
-  const reportedMissing = qGoal ? missing : roundNumber(missing);
-  const reportedIncome = qGoal ? expectedPerRun : roundNumber(expectedPerRun);
+  const reportedMissing = qGoal || currencyGoal ? missing : roundNumber(missing);
+  const reportedIncome = qGoal || currencyGoal ? expectedPerRun : roundNumber(expectedPerRun);
 
   if (profileGoal.needsMoreTrials || type === "custom" && approach.winRate.decision === "increase_trials") {
     return {
@@ -667,7 +662,7 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
     };
   }
 
-  if (qGoal ? missing === 0 : missing <= 0) {
+  if (missing === 0) {
     return {
       decision: "goal_reached",
       unit,
@@ -678,7 +673,7 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
     };
   }
 
-  const runs = qGoal ? amountRatio(missing, expectedPerRun) : missing / expectedPerRun;
+  const runs = qGoal || currencyGoal ? amountRatio(missing, expectedPerRun) : missing / expectedPerRun;
   const averageRuns = Number.isFinite(runs) ? runs : null;
   const usefulRunRate = estimateUsefulRunRate(currentRows);
   return {
@@ -702,11 +697,7 @@ function limitingCustomGoal({ winRate, resources }, runEV, currentRows) {
     goals.push({ unit, missing: gap.missing,
       expectedPerRun: income?.passiveExpectedPerRun === null ? null : income?.expectedPerRun ?? 0 });
   }
-  const runsNeeded = ({ unit, missing, expectedPerRun }) => {
-    if (unit === "Q") return amountRatio(missing, expectedPerRun) ?? Infinity;
-    if (missing <= 0) return 0;
-    return expectedPerRun > 0 ? missing / expectedPerRun : Infinity;
-  };
+  const runsNeeded = ({ missing, expectedPerRun }) => amountRatio(missing, expectedPerRun) ?? Infinity;
   return goals.reduce((slowest, goal) => runsNeeded(goal) > runsNeeded(slowest) ? goal : slowest);
 }
 
@@ -974,10 +965,7 @@ function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, re
     currencies: {},
   };
   for (const [currency, goal] of Object.entries(goalCurrencies)) {
-    resources.currencies[currency] = createResourceGap({
-      current: toNumber(state.currencies?.[currency]),
-      goal,
-    });
+    resources.currencies[currency] = currencyGap(state.currencies?.[currency], goal, roundNumber, true);
   }
 
   const resourceReady = resources.quintessence.ready === true
@@ -985,31 +973,13 @@ function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, re
   const ready = targetAvailable && targetEstimate.decision === "ready" && resourceReady;
   return {
     decision: ready ? "ready_to_attempt" : resources.quintessence.ready == null ? "quintessence_unknown"
+      : Object.values(resources.currencies).some(gap => gap.ready == null) ? "currency_unknown"
       : !targetAvailable && targetEstimate.decision !== "below_target" ? "target_unavailable"
       : targetEstimate.decision === "increase_trials" ? "increase_trials" : "farm_more",
     conditional: !targetAvailable,
     winRate: { ...targetEstimate, current: roundNumber(targetEstimate.current) },
     resources,
     ready,
-  };
-}
-
-function createResourceGap({ current, goal }) {
-  if (goal == null || goal <= 0) {
-    return {
-      current: roundNumber(current),
-      goal: null,
-      missing: 0,
-      ready: true,
-      progress: null,
-    };
-  }
-  return {
-    current: roundNumber(current),
-    goal: roundNumber(goal),
-    missing: roundNumber(Math.max(0, goal - current)),
-    ready: current >= goal,
-    progress: roundNumber(Math.min(1, current / goal)),
   };
 }
 
@@ -1248,7 +1218,7 @@ function assessOpusFarm({ opusValues, currentRows, rewardWeights }) {
 function createFarmPlan({ approach, runEV, opusFarm, state }) {
   const qGap = approach.resources.quintessence;
   const missingCurrency = Object.entries(approach.resources.currencies)
-    .find(([, gap]) => !gap.ready && gap.missing > 0);
+    .find(([, gap]) => gap.ready !== true);
   const goal = qGap.ready !== true
     ? {
       type: "quintessence",
@@ -1266,7 +1236,7 @@ function createFarmPlan({ approach, runEV, opusFarm, state }) {
         goal: missingCurrency[1].goal,
         missing: missingCurrency[1].missing,
         perSecond: runEV.currencies[missingCurrency[0]]?.perSecond ?? 0,
-        estimatedSeconds: secondsToGoal(missingCurrency[1].missing, runEV.currencies[missingCurrency[0]]?.perSecond ?? 0),
+        estimatedSeconds: finiteRounded(amountRatio(missingCurrency[1].missing, runEV.currencies[missingCurrency[0]]?.perSecond)),
       }
       : {
         type: "win_rate",
@@ -1279,6 +1249,7 @@ function createFarmPlan({ approach, runEV, opusFarm, state }) {
 
   return {
     decision: qGap.ready == null ? "quintessence_unknown"
+      : goal.type === "currency" && goal.missing == null ? "currency_unknown"
       : goal.type === "quintessence" && goal.perSecond == null ? "quintessence_income_unknown"
       : approach.conditional && goal.type === "win_rate" && goal.missing <= 0 ? "target_unavailable"
       : goal.type === "win_rate" && approach.decision === "increase_trials" ? "increase_trials"
@@ -1346,7 +1317,7 @@ function compareBoosterChoices({
     }));
     const retroactiveValue = estimateStatRewardValue({ rewards: retroactiveStats, targetStatWeights, steam: isFullSteamSave(state) })
       + Object.entries(route.opening.battleCurrencies).reduce((sum, [name, amount]) =>
-        sum + signedLogAmount(amount - toNumber(baseline.opening.battleCurrencies[name])), 0);
+        sum + signedCurrencyLogDifference(amount, baseline.opening.battleCurrencies[name] ?? 0), 0);
     const score = (boosted.jointWinRate - unboosted.jointWinRate) * 1000
       + boosted.rewardValue - unboosted.rewardValue + retroactiveValue;
     return {
@@ -1696,14 +1667,12 @@ function estimateStatRewardValue({ rewards = [], targetStatWeights = {}, steam =
 
 function estimateCurrencyRewardValue({ rewards = [], state = {}, goalCurrencies = {} }) {
   let score = 0;
-  const currencies = numericObject(state.currencies ?? {});
   for (const reward of rewards ?? []) {
-    const amount = toNumber(reward.amount);
-    if (amount <= 0) continue;
-    const goal = toNumber(goalCurrencies[reward.name]);
-    const missing = goal > 0 ? Math.max(0, goal - toNumber(currencies[reward.name])) : 0;
-    if (missing > 0) score += Math.min(amount, missing) / missing * 100;
-    score += Math.log10(1 + amount) * (missing > 0 ? 2 : 0.5);
+    const amount = readAmount(reward.amount);
+    if (!amount?.m) continue;
+    const { missing, ready } = currencyGap(state.currencies?.[reward.name], goalCurrencies[reward.name]);
+    if (ready === false) score += (amount.compare(readAmount(missing)) >= 0 ? 1 : amountRatio(amount, missing) ?? 0) * 100;
+    score += amountLogValue(amount) * (ready === false ? 2 : 0.5);
   }
   return score;
 }
@@ -1846,21 +1815,19 @@ function normalizeCandidates(candidates) {
   })).filter((candidate) => candidate.ids.length > 0);
 }
 
-function secondsToGoal(missing, perSecond) {
-  if (missing <= 0) return 0;
-  if (perSecond <= 0) return null;
-  return roundNumber(missing / perSecond);
+function signedCurrencyLogDifference(amount, baseline) {
+  if (typeof amount === "number" && typeof baseline === "number") return signedLogAmount(amount - baseline);
+  const left = readAmount(amount);
+  const right = readAmount(baseline);
+  if (left == null || right == null) return 0;
+  return left.compare(right) >= 0
+    ? amountLogValue(subtractAmounts(left, right)) ?? 0
+    : (amountLogValue(subtractAmounts(right, left)) ?? 0) * -1.5;
 }
 
 function signedLogAmount(amount) {
   const magnitude = Math.log10(1 + Math.abs(amount));
   return amount >= 0 ? magnitude : -magnitude * 1.5;
-}
-
-function numericObject(raw = {}) {
-  const result = {};
-  for (const [key, value] of Object.entries(raw ?? {})) result[key] = toNumber(value);
-  return result;
 }
 
 function normalizeList(value) {

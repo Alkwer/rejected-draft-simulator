@@ -51,12 +51,19 @@ export function boardQReason(reason) {
 export function describeBoardQ(plan) {
   if (plan.status !== "ok") return { type: "q_forecast_unavailable", title: "Q forecast unavailable",
     detail: boardQReason(plan.reason ?? plan.status) };
+  if (plan.goalDecisionAvailable === false) return {
+    type: "q_forecast_unavailable", title: "Q goal comparison incomplete",
+    detail: "Some routes could not be estimated for the selected goal. Compare the available chances below.",
+  };
   const best = bestBoardQRow(plan);
   const digits = boardQDigits(plan);
   const detail = `${amount(best ? best.pendingQ : plan.baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(plan.horizonSeconds)}.`;
   const farm = best?.switchAfter ? `${describeBoardQSwitch(best)}. The route projects ${boardWins(best)} before synthesis alone.`
     : best && `The farm projects ${boardWins(best)} before switching to synthesis alone.`;
-  const comparison = best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. ${farm}`
+  const goalChance = best?.goalChance ?? plan.baselineGoalChance;
+  const comparison = plan.goalAmount != null
+    ? `Estimated ${Number((100 * goalChance).toFixed(1))}% chance to reach ${plan.goalAmount} pending Q. Equal chances favor higher average Q.${best ? " " + farm : ""}`
+    : best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. ${farm}`
     : "No evaluated farm gives more pending Q than synthesis alone.";
   const sample = plan.combatSample;
   const evidence = sample

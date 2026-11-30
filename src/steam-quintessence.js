@@ -17,8 +17,13 @@ const RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
 const SOFTCAP_FACTORS = { "mv-easy-1": 2, "mv-medium-1": 3, "mv-hard-1": 4, "mv-brutal-3": 5 };
 const KNOWN_UNIVERSE = /^mv-(?:original|(?:easy|medium|hard)-[1-5]|brutal-[1-3])$/;
 const LOG10_2 = Math.log10(2);
+const DECIMAL_AMOUNT = /^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i;
 
 export class InvalidProjection extends Error {}
+
+export function isDecimalAmountText(value) {
+  return typeof value === "string" && DECIMAL_AMOUNT.test(value.trim());
+}
 
 // Keep the same significant-digit representation as the Steam save. A Number
 // alone would lose both higher synthesis milestones and late-game Q amounts.
@@ -57,7 +62,7 @@ export class Amount {
       return Amount.from(mantissa).times(new Amount(1, Number(exponent)));
     }
     if (typeof value !== "number" && typeof value !== "string") throw new InvalidProjection("invalid_decimal");
-    const match = String(value).trim().match(/^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i);
+    const match = String(value).trim().match(DECIMAL_AMOUNT);
     if (!match) throw new InvalidProjection("invalid_decimal");
     const [whole, fraction = ""] = match[1].split(".");
     const digits = whole + fraction;

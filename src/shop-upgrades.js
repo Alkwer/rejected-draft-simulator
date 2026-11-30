@@ -1,4 +1,5 @@
 import { currencyFundamentalKey } from "./currency-generators.js";
+import { readAmount, reportAmount, subtractAmounts } from "./quintessence-amount.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { steamShopUpgrades } from "./steam-economy-data.js";
 
@@ -58,11 +59,20 @@ export function upgradeSpend(state, cost) {
   return isFullSteamSave(state) && toNumber(state.skillLevels?.["shop-free-purchases"]) > 0 ? 0 : cost;
 }
 
+export function canAffordUpgrade(balance, cost) {
+  if (!Number.isFinite(cost)) return false;
+  if (typeof balance === "number") return Number.isFinite(balance) && balance >= cost;
+  return readAmount(balance)?.compare(readAmount(cost)) >= 0;
+}
+
 export function spendUpgradeCurrency(state, currencies, currency, cost) {
   const amount = upgradeSpend(state, cost);
   const multiverseId = state.multiverse?.currentUniverseId;
   const spendAll = isFullSteamSave(state) && (multiverseId === "mv-medium-3" || state.gameMode === "madman");
   for (const name of spendAll ? Object.keys(currencies) : [currency]) {
-    currencies[name] = Math.max(0, toNumber(currencies[name]) - amount);
+    const balance = Object.hasOwn(currencies, name) ? currencies[name] : 0;
+    currencies[name] = typeof balance === "number" && Number.isFinite(balance)
+      ? Math.max(0, balance - amount)
+      : reportAmount(subtractAmounts(readAmount(balance), readAmount(amount)));
   }
 }

@@ -7,7 +7,7 @@ import { RewardProjectionError } from "./steam-stat-projection.js";
 import { createTargetFarmShop } from "./target-farm-shop.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 
-const CHECKPOINTS = [1, 2, 3, 4, 5, 25];
+const MAX_BATCH_WINS = 25;
 const CREDIT_PATHS = 12;
 const FINALIST_COUNT = 2;
 const MAX_HELPER_TRIALS = 32;
@@ -61,7 +61,8 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
       }
       return plans.sort((a, b) => b.pointsPerMinute - a.pointsPerMinute || a.seconds - b.seconds || a.id.localeCompare(b.id));
     }
-    return { currentWinRate: forecast(baseStats), baseline: shop.baseline, rank };
+    return { currentWinRate: forecast(baseStats), baseline: shop.baseline, rank,
+      get costRangeLimited() { return shop.costRangeLimited; } };
   }
 
   const finalTrials = currentTargetResult?.trials ?? trials;
@@ -72,13 +73,14 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
     const ids = new Set(screen.slice(0, FINALIST_COUNT).map(plan => plan.id));
     if (ids.size) finalists = candidates.filter(row => ids.has(row.id));
   }
-  let [best] = final.rank(finalists);
+  let ranked = final.rank(finalists);
   // A screening gain can disappear on the full sample. Check the rest before reporting no gain.
-  if (!best && finalists.length < candidates.length) {
-    [best] = final.rank(candidates.filter(row => !finalists.includes(row)));
+  if (!ranked.length && finalists.length < candidates.length) {
+    ranked = final.rank(candidates.filter(row => !finalists.includes(row)));
   }
-  return { targetId, targetName: target.name ?? targetId, trials: finalTrials, maxBatchWins: CHECKPOINTS.at(-1), currentWinRate: final.currentWinRate,
-    baseline: final.baseline, best: best ?? null, skipped: [...skipped] };
+  return { targetId, targetName: target.name ?? targetId, trials: finalTrials, maxBatchWins: MAX_BATCH_WINS, currentWinRate: final.currentWinRate,
+    baseline: final.baseline, best: ranked[0] ?? null, rankedHelperIds: ranked.map(plan => plan.id), skipped: [...skipped],
+    ...(final.costRangeLimited && final.baseline.winRate < 1 && { shopCoverage: "cost_range" }) };
 }
 
 function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, helperFight, variableCredits }) {
@@ -155,8 +157,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
   const pathCount = credits.size > 1 || variableCredits ? CREDIT_PATHS : 1;
   const rng = createRng(`target-farm:credits:${id}`);
   const paths = Array.from({ length: pathCount }, () => ({ result: opening, fights: 0, seconds: 0, winRate: 1, weight: 1 / pathCount }));
-  let lastCarts;
-  for (let wins = 1; wins <= CHECKPOINTS.at(-1); wins++) {
+  for (let wins = 1; wins <= MAX_BATCH_WINS; wins++) {
     const order = [...paths];
     for (let i = order.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
@@ -185,10 +186,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
     const done = paths.every(path => !remainingSketchVictories(path.result.state, id));
     const elapsed = paths.reduce((sum, path) => sum + path.weight * path.seconds, 0);
     if (alreadyOptimal(elapsed)) break;
-    const carts = paths[0].result.lastReward.currencyRewards.length
-      ? JSON.stringify(paths.map(path => shop.purchaseSignature(path.result.state)).sort()) : "";
-    if (wins > 1 && (CHECKPOINTS.includes(wins) || done || carts !== lastCarts)) assess(paths, wins);
-    lastCarts = carts;
+    if (wins > 1) assess(paths, wins);
     if (done) break;
   }
   return best;

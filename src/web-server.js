@@ -3,12 +3,14 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
+import { checkpointInfo, readFarmCheckpoint, writeFarmCheckpoint } from "./farm-checkpoint.js";
+import { serializeSave, createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
 import { createAnalysisRunner } from "./analysis-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
 import { readGameBundle } from "./sketch-data.js";
-import { decodeSaveText, findActiveSteamSave, isSteamSave, readSaveFile, sketchIds, toNumber } from "./save.js";
+import { decodeSaveText, findActiveSteamSave, isFullSteamSave, isSteamSave, readSaveFile, sketchIds, toNumber } from "./save.js";
+import { validateSteamFightForecastInput } from "./steam-fight-forecast.js";
 import { createSteamFightMonitor, handleSteamFightRequest } from "./steam-fight-log.js";
 import {
   DEFAULT_REQUEST_LIMITS, requestError, validateAnalysisSettings, validateFightSettings, validateIdList,
@@ -26,6 +28,7 @@ export function createWebServer({
   steamSaveDir,
   steamDir,
   fightLogDir = path.join(PROJECT_ROOT, ".local", "steam-fights"),
+  checkpointPath = path.join(PROJECT_ROOT, ".local", "farm-checkpoint.json"),
   watchSteamFightsOnStart = false,
   updateDataOnImport = true,
   updateGameDataImpl = updateGameData,
@@ -94,6 +97,50 @@ export function createWebServer({
         }
         return sendJson(res, { ok: true, ...result });
       }
+      if (url.pathname === "/api/farm-checkpoint" || url.pathname === "/api/farm-checkpoint/compare") {
+        res.setHeader("cache-control", "no-store");
+        if (!isLocalRequest(req)) throw requestError("Open the simulator on localhost to use a Steam checkpoint.", 403);
+        if (req.method === "GET" && url.pathname === "/api/farm-checkpoint") {
+          return sendJson(res, { ok: true, checkpoint: checkpointInfo(readFarmCheckpoint(checkpointPath)) });
+        }
+        if (req.method !== "POST") throw requestError("Method not supported.", 405);
+        const body = await readJsonBody(req, limits.jsonBytes);
+        const pinned = readFarmCheckpoint(checkpointPath);
+        if ((body.checkpointId ?? null) !== (pinned?.id ?? null)) throw requestError("The pinned save changed. Reopen the checkpoint to refresh.", 409);
+        const compare = url.pathname.endsWith("/compare");
+        if (compare && !pinned) throw requestError("Pin a save before comparing.", 404);
+        const file = findActiveSteamSave(steamSaveDir);
+        if (!file) throw requestError("No active Steam slot found.", 404);
+        const slotName = path.basename(file);
+        if (slotName !== (compare ? pinned.slotName : body.scenarioSlot)) throw requestError("Switch back to the original Steam slot.", 409);
+        const save = readSaveFile(file);
+        if (!isFullSteamSave(save)) throw requestError("Choose a full Steam slot.");
+        if (compare) {
+          const comparison = await analysisRunner.compareCheckpoint(dataPath, { checkpoint: pinned, currentSave: save }, analysisSignal(res));
+          return sendJson(res, { ok: true, comparison });
+        }
+        validateTrials(body.trials, 4000);
+        validateRequestIdentity(body);
+        if (!Number.isInteger(body.maxSeconds) || body.maxSeconds < 1 || body.maxSeconds > 1800 || !body.seed?.trim()) {
+          throw requestError("Invalid checkpoint forecast settings.");
+        }
+        if (body.scenarioRunKey !== steamRunKey(save.state)) throw requestError("The board changed. Reload the Steam slot before pinning.", 409);
+        const { sketches, dataMetadata } = readGameBundle(dataPath);
+        if (!Object.hasOwn(sketches, body.targetId)) throw requestError("Choose a target in the current Steam catalog.");
+        try {
+          validateSteamFightForecastInput({ save, sketches, dataMetadata, targetId: body.targetId, seed: body.seed,
+            maxSeconds: body.maxSeconds, trials: body.trials });
+        } catch (error) {
+          throw requestError(error.message, 422);
+        }
+        const sameSnapshot = body.saveHash === serializeSave(save).saveHash;
+        const projection = sameSnapshot && Number.isFinite(body.projectedWinRate) &&
+          body.projectedWinRate >= 0 && body.projectedWinRate <= 1 ? body.projectedWinRate : null;
+        const settings = { seed: body.seed, targetId: body.targetId, maxSeconds: body.maxSeconds, trials: body.trials, freshManual: body.freshManual === true };
+        const checkpoint = writeFarmCheckpoint(checkpointPath, { slotName, save, settings, projection,
+          modelVersion: ANALYSIS_MODEL_VERSION, targetName: sketches[body.targetId].name ?? body.targetId });
+        return sendJson(res, { ok: true, checkpoint });
+      }
       if (url.pathname === "/api/import-bundle" && req.method === "POST") {
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to refresh the catalog." }, 403);
         const update = updateDataOnImport
@@ -152,7 +199,11 @@ export function createWebServer({
           if (!Number.isInteger(body.sessionSeconds) || body.sessionSeconds < 60 || body.sessionSeconds > 86400) {
             return sendJson(res, { ok: false, error: "Choose a session between 1 and 1,440 minutes." }, 400);
           }
-          const plan = await analysisRunner.runFirstWin(catalogPath, { save, targetId: body.targetId, helperId: body.helperId,
+          if (body.helperIds !== undefined && (!Array.isArray(body.helperIds) || body.helperId != null)) {
+            throw requestError("Choose one helper or a shortlist of up to three.");
+          }
+          validateIdList(body.helperIds, "helperIds", 3);
+          const plan = await analysisRunner.runFirstWin(catalogPath, { save, targetId: body.targetId, helperId: body.helperId, helperIds: body.helperIds,
             hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "session", sessionSeconds: body.sessionSeconds, maxSeconds }, signal);
           return sendJson(res, { ok: true, plan });
         }
@@ -176,6 +227,7 @@ export function createWebServer({
             seed: body.seed ?? "long-farm", targetWinRate, waitSeconds, maxSeconds,
           }, signal);
           return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName, runKey,
+            ...(slotName && { saveHash: serializeSave(save).saveHash }),
             targetCredits: toNumber(save.state.sketchVictories?.[body.targetId]) });
         }
         const streaming = req.headers.accept === "application/x-ndjson";
@@ -204,7 +256,7 @@ export function createWebServer({
           strategyOptions: body.strategyOptions,
           nextMoveGoal: body.nextMoveGoal,
           refineBoard: body.refineBoard === true,
-          redrawInSeconds: body.redrawInSeconds,
+          redrawInSeconds: body.redrawInSeconds, pendingQGoal: body.pendingQGoal || null,
           routeIds: resetScenario ? [] : body.routeIds,
           hiddenSketchIds,
           observedOutcome: body.observedOutcome,

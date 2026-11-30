@@ -47,7 +47,7 @@ function better(a, b) {
   return a.wins > b.wins || (a.wins === b.wins && (a.medianSeconds ?? Infinity) < (b.medianSeconds ?? Infinity));
 }
 
-export function planFirstWin({ state, baseStats = state.playerStats, sketches, targetId, helperId, sessionSeconds, maxSeconds, seed }) {
+export function planFirstWin({ state, baseStats = state.playerStats, sketches, targetId, helperId, helperIds, sessionSeconds, maxSeconds, seed }) {
   const target = Object.hasOwn(sketches, targetId) && sketches[targetId];
   const reason = unavailableReason(state, baseStats, sketchIds(state.availableSketches)) ?? sketchAvailabilityReason(target, state);
   if (reason) return { status: "unavailable", reason };
@@ -116,7 +116,7 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
     if (!shop || better(option, shop)) shop = option;
   }
   rows.push(shop ?? { id: "shop", reason: shopReason });
-  function farmRow() {
+  function farmRow(helperId) {
     if (!helperId) return { id: "farm", reason: "no_helper" };
     const helper = Object.hasOwn(sketches, helperId) && sketches[helperId];
     if (helperId === targetId || sketchAvailabilityReason(helper, state)) return { id: "farm", reason: "helper_unavailable" };
@@ -146,14 +146,20 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
       for (const [credits, variant] of variants) {
         if (variant) fightSamples.push({ kind: "target", credits, wins: variant.wins, trials: variant.trials });
       }
-      return { id: "farm", helperId, helperName: helper.name ?? helperId, ...summarizeRoute(times, fightSamples) };
+      return { id: "farm", ...summarizeRoute(times, fightSamples) };
     } catch (error) {
       if (!(error instanceof RewardProjectionError)) throw error;
       return { id: "farm", reason: "reward_range" };
     }
   }
-  rows.push(farmRow());
+  // Share the direct fight, shopping comparisons and cached builds across all helpers.
+  const helpers = helperIds ? [...new Set(helperIds)].slice(0, 3) : [];
+  for (const id of helpers.length ? helpers : [helperId]) {
+    const row = farmRow(id);
+    rows.push({ ...row, ...(id && { helperId: id, helperName: Object.hasOwn(sketches, id) ? sketches[id].name ?? id : id }) });
+  }
   const best = rows.reduce((best, row) => row.wins != null && better(row, best) ? row : best, direct);
   const recommendationUncertain = shopUncertain || rows.some(row => row.uncertain);
-  return { status: "ok", rows, bestId: best.wins ? best.id : null, recommendationUncertain, sessions: SESSIONS, sessionSeconds };
+  return { status: "ok", rows, bestId: best.wins ? best.id : null,
+    ...(best.wins && best.helperId ? { bestHelperId: best.helperId } : {}), recommendationUncertain, sessions: SESSIONS, sessionSeconds };
 }

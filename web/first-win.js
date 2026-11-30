@@ -18,6 +18,7 @@ export function initFirstWin({ api, requestSettings }) {
   const output = document.querySelector("#firstWinResult");
   const submit = form.querySelector("button");
   let controller;
+  let shortlist = [];
   function clear() {
     controller?.abort();
     submit.disabled = false;
@@ -35,14 +36,16 @@ export function initFirstWin({ api, requestSettings }) {
     status.textContent = "Sampling fights and retries…";
     try {
       const { plan } = await api("/api/first-win", { method: "POST", signal, body: JSON.stringify({
-        ...requestSettings(), sessionSeconds: minutes.valueAsNumber * 60, helperId: helper.value || undefined,
+        ...requestSettings(), sessionSeconds: minutes.valueAsNumber * 60, ...(helper.value === "" ? { helperIds: shortlist } : { helperId: helper.value }),
       }) });
       if (signal.aborted) return;
       if (plan.status !== "ok") {
         status.textContent = "This board lacks the target or the saved stats and victory counts needed to compare routes.";
         return;
       }
-      status.textContent = plan.bestId ? names[plan.bestId] + " for the best sampled result." : "No sampled session beat the target before the deadline.";
+      const bestHelper = plan.rows.find(row => row.helperId && row.helperId === plan.bestHelperId);
+      const choice = bestHelper ? "Farm " + bestHelper.helperName + " once, then fight" : names[plan.bestId];
+      status.textContent = plan.bestId ? choice + " for the best sampled result." : "No sampled session beat the target before the deadline.";
       if (plan.recommendationUncertain) {
         status.textContent += plan.bestId ? " Treat this choice as tentative because some fight samples had too few wins." :
           " The chance is uncertain because some fight samples had too few wins.";
@@ -96,10 +99,11 @@ export function initFirstWin({ api, requestSettings }) {
       return;
     }
     const helpers = next.activeSketches.filter(row => row.id !== next.target.id && !row.hidden && row.remainingToMax > 0);
-    const suggested = next.recommendation?.farm?.best?.id;
-    helper.replaceChildren(...helpers.map(row => new Option(row.name, row.id)));
-    if (helpers.some(row => row.id === suggested)) helper.value = suggested;
-    if (!helpers.length) helper.add(new Option("No available helpers", ""));
+    const quickWins = helpers.filter(row => row.winRate > 0).sort((a, b) => a.avgSeconds / a.winRate - b.avgSeconds / b.winRate);
+    const ranked = next.recommendation?.farm?.rankedHelperIds ?? [];
+    shortlist = [...new Set([...ranked, ...quickWins.map(row => row.id), ...helpers.map(row => row.id)])].slice(0, 3);
+    const autoLabel = shortlist.length ? "Compare top helpers (" + shortlist.length + " of " + helpers.length + ")" : "No available helpers";
+    helper.replaceChildren(new Option(autoLabel, ""), ...helpers.map(row => new Option(row.name, row.id)));
     helper.disabled = !helpers.length;
   };
 }

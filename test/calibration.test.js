@@ -374,7 +374,7 @@ test("calibration verifies partial Steam snapshots after applying encounter modi
 test("an invalid Steam attack interval does not interrupt calibration of other fights", () => {
   const stats = { maxHp: 100, attack: 5, attackSpeed: 1000 };
   const log = { targetId: "wall", gameVersion: checkPatchSanity().version, targetStats: stats, outcome: "loss",
-    combatAssumptions: steamCombatAssumptions };
+    immunities: [], vulnerability: null, combatAssumptions: steamCombatAssumptions };
   const options = {
     save: { meta: { profile: "steam" }, state: {} },
     externalLogs: [{ ...log, playerStats: { ...stats, attackSpeed: 0 } }, { ...log, playerStats: stats }],
@@ -544,7 +544,85 @@ test("calibration needs catalog patch metadata even when a log matches the refer
   assert.ok(report.warnings.some(({ code, count }) => code === "calibration_catalog_patch_missing" && count === 1));
 });
 
-test("suggestCalibrationTuning derives status, reflect and duration multipliers", () => {
+test("calibration derives damage ratios from a distribution over the observed window", () => {
+  const stats = { maxHp: 1e6, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 };
+  const log = {
+    targetId: "dummy", patchVersion: "v0.874", outcome: "timeout", seconds: 3.5,
+    playerStats: { ...stats, burnChance: 50, burnDamage: 10 },
+    targetStats: { ...stats, thornsChance: 50 },
+    combatAssumptions: legacyCombatAssumptions,
+    damageBreakdown: { player: { reflect: 20 }, enemy: { status: 30 } },
+  };
+  const options = { dataMetadata: { platform: "web", gameVersion: log.patchVersion }, trials: 40, maxSeconds: 8 };
+  const report = createCalibrationReport({ ...options, externalLogs: [log] });
+  const { damageWindow, fight } = report.comparisons[0].simulated;
+  assert.deepEqual(damageWindow, {
+    seconds: 3.5, trials: 40, comparableTrials: 40,
+    status: { observed: 30, p10: 10, median: 30, p90: 60 },
+    reflect: { observed: 20, p10: 0, median: 1, p90: 3 },
+  });
+  assert.equal(fight.seconds, 8);
+  assert.notEqual(fight.damageBreakdown.enemy.status, damageWindow.status.median);
+  assert.equal(report.tuning.statusTickMultiplier.value, 1);
+  assert.equal(report.tuning.thornsCounterMultiplier.value, 20);
+  assert.equal(report.tuning.durationMultiplier.value, null);
+
+  const excluded = createCalibrationReport({ ...options, externalLogs: [
+    { ...log, seconds: undefined },
+    { ...log, seconds: 0 },
+    { ...log, seconds: 9 },
+    { ...log, targetStats: { ...log.targetStats, maxHp: 1 } },
+  ] });
+  assert.equal(excluded.comparisons[3].simulated.damageWindow.comparableTrials, 0);
+  assert.equal(excluded.tuning.statusTickMultiplier.sampleCount, 0);
+  assert.equal(excluded.tuning.thornsCounterMultiplier.sampleCount, 0);
+  const single = createCalibrationReport({ ...options, externalLogs: [log], trials: 1 });
+  assert.equal(single.tuning.statusTickMultiplier.sampleCount, 0);
+});
+
+test("complete Steam target stats use effective catalog vulnerability and retain explicit null", () => {
+  const targetId = "wall";
+  const gameVersion = checkPatchSanity().version;
+  const stats = { maxHp: 10000, attack: 0, attackSpeed: 1000 };
+  const catalog = { name: "Wall", stats, immunities: ["poisonChance", "bleedChance"], vulnerability: ["burnChance", 3] };
+  const assumptions = { ...steamCombatAssumptions, steam: { ...steamCombatAssumptions.steam, universeId: "mv-easy-2" } };
+  const log = {
+    encounterId: "steam-wall", targetId, gameVersion, outcome: "timeout", seconds: 3,
+    playerStats: { maxHp: 1000, attack: 1, attackSpeed: 1000, accuracy: 100, burnDamage: 10, burnChance: 100 },
+    combatAssumptions: assumptions,
+  };
+  const options = { sketches: { [targetId]: catalog }, dataMetadata: { gameVersion, platform: "steam" }, trials: 3, maxSeconds: 5 };
+  const withCatalog = createCalibrationReport({ ...options, externalLogs: [log] });
+  const snapshot = { ...log, targetStats: { ...stats, maxHp: stats.maxHp * 100 } };
+  const implicit = createCalibrationReport({ ...options, externalLogs: [snapshot] });
+  const explicit = createCalibrationReport({ ...options, externalLogs: [{ ...snapshot, vulnerability: null }] });
+  const damage = (report) => report.comparisons[0].simulated.fight.damageBreakdown.enemy.status;
+  assert.ok(damage(explicit) > 0);
+  assert.equal(damage(implicit), 30 * damage(explicit));
+  assert.equal(damage(withCatalog), damage(implicit));
+
+  const duplicate = createCalibrationReport({ ...options, externalLogs: [log, {
+    ...snapshot,
+    playerImmunities: [],
+    playerVulnerability: null,
+    immunities: ["bleedChance", "poisonChance"],
+    vulnerability: ["burnChance", "30"],
+    combatAssumptions: { ...assumptions, battleSpeedup: null },
+  }] });
+  assert.equal(duplicate.logs.duplicates, 1);
+  assert.equal(duplicate.logs.tuningEligible, 1);
+  const conflict = createCalibrationReport({ ...options, externalLogs: [log, { ...snapshot, vulnerability: null }] });
+  assert.equal(conflict.comparisons[0].tuningExclusion, "calibration_encounter_conflict");
+  const uncatalogued = createCalibrationReport({ ...options, sketches: {}, externalLogs: [snapshot] });
+  assert.equal(uncatalogued.comparisons[0].tuningExclusion, "calibration_target_stats_incomplete");
+  const recorded = createCalibrationReport({ ...options, sketches: {}, externalLogs: [{ ...snapshot, immunities: [], vulnerability: null }] });
+  assert.equal(recorded.logs.tuningEligible, 1);
+  const wrongPatch = createCalibrationReport({ ...options, externalLogs: [{ ...snapshot, gameVersion: "v0.9772" }] });
+  assert.equal(damage(wrongPatch), damage(explicit));
+  assert.equal(wrongPatch.logs.tuningEligible, 0);
+});
+
+test("suggestCalibrationTuning ignores unpaired damage and retains duration tuning", () => {
   const tuning = suggestCalibrationTuning([
     {
       actual: {
@@ -569,10 +647,10 @@ test("suggestCalibrationTuning derives status, reflect and duration multipliers"
     },
   ]);
 
-  assert.equal(tuning.statusTickMultiplier.value, 3);
-  assert.equal(tuning.thornsCounterMultiplier.value, 2);
+  assert.equal(tuning.statusTickMultiplier.value, null);
+  assert.equal(tuning.thornsCounterMultiplier.value, null);
   assert.equal(tuning.durationMultiplier.value, 1.2);
-  assert.equal(tuning.statusTickMultiplier.sampleCount, 1);
+  assert.equal(tuning.statusTickMultiplier.sampleCount, 0);
 });
 
 test("checkPatchSanity validates versioned Duct, Rose and Mobius snapshots", () => {

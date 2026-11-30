@@ -10,7 +10,7 @@ const watchMessages = {
   unavailable: "Waiting for the original Steam slot and its notification history to become available.",
   "missing-timing": "Steam saved the result without a combat start time. Enter this result manually.",
   "history-gap": "Steam’s saved notifications may be missing an earlier fight. Enter this result manually or capture a new pre-fight state.",
-  "setup-changed": "The combat setup or game version changed. Save a new pre-fight state or enter this result manually.",
+  "setup-changed": "The combat setup, Battle Speedup or game version changed before the fight. Save a new pre-fight state or enter this result manually.",
   "setup-unverified": "The original Steam save could not be checked. Enter this result manually.",
   superseded: "A newer forecast for this opponent and slot was saved before a result was found.",
 };

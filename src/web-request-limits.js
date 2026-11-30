@@ -1,3 +1,4 @@
+import { readAmount } from "./quintessence-amount.js";
 import { parseRouteSpecs } from "./route-options.js";
 
 const MIB = 1024 * 1024;
@@ -51,6 +52,10 @@ export function validateAnalysisSettings(body, { assumedWins, routeSteps }) {
   }
   if (body.nextMoveGoal === "pending_q" && body.redrawInSeconds !== undefined && !(body.redrawInSeconds > 0)) {
     throw requestError("Choose a positive redraw time to compare pending Q.");
+  }
+  if (body.pendingQGoal != null && body.pendingQGoal !== "" &&
+      (!isShortText(body.pendingQGoal) || !readAmount(body.pendingQGoal)?.m)) {
+    throw requestError("Enter a positive pending Q goal, such as 1e400.");
   }
   validateStrategyOptions(body.strategyOptions, routeSteps);
 }

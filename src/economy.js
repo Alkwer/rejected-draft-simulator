@@ -5,8 +5,8 @@ import {
   upgradeCost,
 } from "./route.js";
 import { currencyGeneratorIncome } from "./currency-generators.js";
-import { amountLogValue, amountRatio, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
-  scaleAmount } from "./quintessence-amount.js";
+import { addAmounts, amountLogValue, amountRatio, currencyGap, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
+  scaleAmount, subtractAmounts } from "./quintessence-amount.js";
 import { RewardProjectionError } from "./rewards.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import {
@@ -55,7 +55,7 @@ export function createEconomyPlan({
 } = {}) {
   const windowSeconds = Math.max(1, toNumber(farmSeconds, DEFAULT_FARM_SECONDS));
   const stats = numericObject(baseStats);
-  const currencies = numericObject(state.currencies ?? {});
+  const currencies = state.currencies ?? {};
   const shopUpgrades = analyzeShopUpgrades({
     state,
     stats,
@@ -135,13 +135,13 @@ function analyzeShopUpgrades({ state, stats, currencies, targetStatWeights, rewa
       const hiddenLocked = Boolean(requiredSkillId);
       const nextCost = capped ? null : upgradeCost({ upgrade, level, fundamentals, state });
       const cost = Number.isFinite(nextCost) ? nextCost : null;
-      const currentCurrency = toNumber(currencies[upgrade.currency]);
+      const { current: currentCurrency, ready: canAfford } = currencyGap(currencies[upgrade.currency], cost, roundNumber);
       const statWeight = statUpgradeWeight({ statName: upgrade.statName, targetStatWeights, rewardWeights });
       const effect = capped ? { multiplier: 1, percent: 0 } : steam
         ? steamUpgradeEffect({ state, stats, upgrade, level }) : marginalUpgradeEffect({ upgrade, level });
       const statGain = effect?.statGain;
       const marginalEffect = { multiplier: effect?.multiplier ?? null, percent: effect?.percent ?? null };
-      const affordable = shopAvailable && cost != null && currentCurrency >= cost && !hiddenLocked && !capped;
+      const affordable = shopAvailable && cost != null && canAfford === true && !hiddenLocked && !capped;
       const marginalStatGain = steam ? statGain ?? null : marginalUpgradeStatGain({ stats, upgrade, marginalEffect });
       const score = statWeight * Math.max(0, marginalEffect.percent ?? Math.log1p(statGain ?? 0) * 100);
       const roi = cost > 0 ? score / Math.log10(10 + cost) : 0;
@@ -155,7 +155,7 @@ function analyzeShopUpgrades({ state, stats, currencies, targetStatWeights, rewa
             ? "outside_numeric_range"
           : affordable && roi >= 0.15
             ? "buy_now"
-            : currentCurrency < toNumber(cost) && (!steam || score > 0)
+            : canAfford === false && (!steam || score > 0)
               ? "delay_until_currency"
               : "low_roi";
       return {
@@ -167,7 +167,7 @@ function analyzeShopUpgrades({ state, stats, currencies, targetStatWeights, rewa
         maxLevel: upgrade.maxLevel ?? null,
         cost,
         ...(cost != null && upgradeSpend(state, cost) !== cost && { spend: upgradeSpend(state, cost) }),
-        currentCurrency: roundNumber(currentCurrency),
+        currentCurrency,
         affordable,
         hidden: Boolean(upgrade.hidden),
         hiddenLocked,
@@ -194,10 +194,10 @@ function createPurchasePlan(shopUpgrades, currencies, state) {
   const delay = [];
   for (const item of shopUpgrades) {
     if (item.recommendation !== "buy_now" && item.recommendation !== "delay_until_currency") continue;
-    const currentCurrency = remaining[item.currency] ?? 0;
-    if (currentCurrency < item.cost) {
+    const { current: currentCurrency, ready } = currencyGap(remaining[item.currency], item.cost);
+    if (ready === false) {
       delay.push(item);
-    } else if (item.recommendation === "buy_now") {
+    } else if (ready === true && item.recommendation === "buy_now") {
       buyNow.push({ ...item, currentCurrency });
       spendUpgradeCurrency(state, remaining, item.currency, item.cost);
     }
@@ -208,7 +208,8 @@ function createPurchasePlan(shopUpgrades, currencies, state) {
     decision: buyNow.length > 0 ? "buy_now" : delay.length > 0 ? "delay_until_currency" : locked.length > 0 ? "unlock_secret_stash" : "no_purchase",
     buyNow,
     delay: delay.slice(0, 8).map((item) => ({
-      ...item, currentCurrency: remaining[item.currency] ?? 0, affordable: false, recommendation: "delay_until_currency",
+      ...item, currentCurrency: reportAmount(readAmount(remaining[item.currency] ?? 0)),
+      affordable: false, recommendation: "delay_until_currency",
     })),
     locked: locked.slice(0, 8),
     capped: capped.slice(0, 8),
@@ -295,22 +296,11 @@ function createSecretStashEV({ state, shopUpgrades, generatorEV, profile }) {
 function createSpecialCurrencyModels({ state, goalCurrencies, runEV, generatorEV }) {
   const result = {};
   for (const currency of SPECIAL_CURRENCIES) {
-    const current = toNumber(state.currencies?.[currency]);
-    const goal = toNumber(goalCurrencies?.[currency]);
-    const perSecond = combinedCurrencyPerSecond({ currency, runEV, generatorEV });
-    const item = runEV?.currencies?.[currency];
-    const expectedPerRun = toNumber(item?.expectedPerRun ?? item?.expected);
-    const missing = goal > 0 ? Math.max(0, goal - current) : 0;
     result[currency] = {
-      current: roundNumber(current),
-      goal: goal > 0 ? roundNumber(goal) : null,
-      missing: roundNumber(missing),
-      generatorPerSecond: roundNumber(toNumber(generatorEV.currencies?.[currency]?.perSecond)),
-      runPerSecond: roundNumber(battleCurrencyPerSecond({ currency, runEV })),
-      perSecond: roundNumber(perSecond),
-      expectedPerRun: roundNumber(expectedPerRun),
-      secondsToGoal: missing > 0 ? secondsToGoal(missing, perSecond) : 0,
-      runsToGoal: missing > 0 && expectedPerRun > 0 ? roundNumber(missing / expectedPerRun) : missing > 0 ? null : 0,
+      ...createCurrencyForecast({ state, goal: goalCurrencies?.[currency],
+        required: Object.hasOwn(goalCurrencies ?? {}, currency), currency, runEV, generatorEV }),
+      generatorPerSecond: generatorEV.currencies?.[currency]?.perSecond ?? 0,
+      runPerSecond: reportAmount(battleCurrencyPerSecond({ currency, runEV }), roundNumber),
       model: currency === "Photon" ? "late_game_milestone_currency" : "rare_milestone_currency",
     };
   }
@@ -325,30 +315,34 @@ function createCurrencyForecasts({ state, goalCurrencies, runEV, generatorEV }) 
   ]);
   return [...currencies]
     .map((currency) => {
-      const current = toNumber(state.currencies?.[currency]);
-      const explicitGoal = toNumber(goalCurrencies?.[currency]);
-      const goal = explicitGoal > 0 ? explicitGoal : current > 0 ? current * 10 : 0;
-      const missing = Math.max(0, goal - current);
-      const perSecond = combinedCurrencyPerSecond({ currency, runEV, generatorEV });
-      const item = runEV?.currencies?.[currency];
-      const expectedPerRun = toNumber(item?.expectedPerRun ?? item?.expected);
-      return {
-        currency,
-        current: roundNumber(current),
-        goal: goal > 0 ? roundNumber(goal) : null,
-        missing: roundNumber(missing),
-        perSecond: roundNumber(perSecond),
-        expectedPerRun: roundNumber(expectedPerRun),
-        secondsToGoal: missing > 0 ? secondsToGoal(missing, perSecond) : 0,
-        runsToGoal: missing > 0 && expectedPerRun > 0 ? roundNumber(missing / expectedPerRun) : missing > 0 ? null : 0,
-      };
+      const explicitGoal = goalCurrencies?.[currency];
+      const hasGoal = Object.hasOwn(goalCurrencies ?? {}, currency);
+      const deriveGoal = !hasGoal || readAmount(explicitGoal)?.m === 0;
+      const goal = deriveGoal ? scaleAmount(readAmount(state.currencies?.[currency] ?? 0), 10) : explicitGoal;
+      return { currency, ...createCurrencyForecast({ state, goal, required: true, currency, runEV, generatorEV }) };
     })
-    .filter((item) => item.goal != null || item.perSecond > 0 || item.expectedPerRun > 0)
+    .filter((item) => item.ready == null || item.goal != null || readAmount(item.perSecond)?.m > 0 ||
+      readAmount(item.expectedPerRun)?.m > 0)
     .sort((a, b) => {
       if (a.secondsToGoal == null && b.secondsToGoal != null) return 1;
       if (a.secondsToGoal != null && b.secondsToGoal == null) return -1;
-      return toNumber(b.missing) - toNumber(a.missing) || String(a.currency).localeCompare(String(b.currency));
+      return readAmount(b.missing ?? 0).compare(readAmount(a.missing ?? 0)) || String(a.currency).localeCompare(String(b.currency));
     });
+}
+
+function createCurrencyForecast({ state, goal, required, currency, runEV, generatorEV }) {
+  const gap = currencyGap(state.currencies?.[currency], goal, roundNumber, required);
+  const perSecond = combinedCurrencyPerSecond({ currency, runEV, generatorEV });
+  const item = runEV?.currencies?.[currency];
+  const rawExpected = item?.expectedPerRun ?? item?.expected ?? 0;
+  const expected = item?.passiveExpectedPerRun === null ? null : readAmount(rawExpected);
+  return {
+    ...gap,
+    perSecond: reportAmount(perSecond, roundNumber),
+    expectedPerRun: reportAmount(readAmount(rawExpected), roundNumber),
+    secondsToGoal: roundNumber(amountRatio(gap.missing, perSecond)),
+    runsToGoal: roundNumber(amountRatio(gap.missing, expected)),
+  };
 }
 
 function detectWastedRewards({ sketches, currentRows, state, stats, targetStatWeights, goalCurrencies }) {
@@ -378,11 +372,11 @@ function detectWastedRewards({ sketches, currentRows, state, stats, targetStatWe
       }
     }
     for (const reward of sketch.currencyRewards ?? []) {
-      const amount = toNumber(reward.amount);
-      const goal = toNumber(goalCurrencies?.[reward.name]);
-      if (amount <= 0) {
-        wasted.push(wastedReward(row, "zero_or_negative_reward", `${reward.name} ${roundNumber(amount)}`));
-      } else if (goal <= 0 && amount < 1) {
+      const amount = readAmount(reward.amount);
+      const goal = readAmount(goalCurrencies?.[reward.name]);
+      if (!amount?.m) {
+        wasted.push(wastedReward(row, "zero_or_negative_reward", `${reward.name} ${roundNumber(toNumber(reward.amount))}`));
+      } else if (!goal?.m && amount.e < 0) {
         wasted.push(wastedReward(row, "tiny_non_goal_currency", reward.name));
       }
     }
@@ -392,37 +386,37 @@ function detectWastedRewards({ sketches, currentRows, state, stats, targetStatWe
 
 function detectCurrencyBottlenecks({ state, goalCurrencies, shopUpgrades, generatorEV, runEV, specialCurrencies, goalQuintessence }) {
   const bottlenecks = [];
-  const currencies = numericObject(state.currencies ?? {});
+  const currencies = state.currencies ?? {};
   for (const [currency, goal] of Object.entries(goalCurrencies ?? {})) {
-    const current = toNumber(currencies[currency]);
-    const missing = Math.max(0, toNumber(goal) - current);
-    if (missing <= 0) continue;
+    const { current, missing, ready } = currencyGap(currencies[currency], goal, roundNumber, true);
+    if (ready !== false) continue;
     const perSecond = combinedCurrencyPerSecond({ currency, runEV, generatorEV });
     bottlenecks.push({
       type: "currency_goal",
       currency,
       reason: "goal_currency_missing",
-      current: roundNumber(current),
-      missing: roundNumber(missing),
-      perSecond: roundNumber(perSecond),
-      secondsToClear: secondsToGoal(missing, perSecond),
-      severity: bottleneckSeverity(missing, perSecond),
+      current,
+      missing,
+      perSecond: reportAmount(perSecond, roundNumber),
+      secondsToClear: roundNumber(amountRatio(missing, perSecond)),
+      severity: amountBottleneckSeverity(missing, perSecond),
     });
   }
 
   for (const item of shopUpgrades) {
     if (item.recommendation !== "delay_until_currency" || item.cost == null) continue;
-    const missing = Math.max(0, toNumber(item.cost) - toNumber(currencies[item.currency]));
+    const { current, missing } = currencyGap(currencies[item.currency], item.cost, roundNumber);
+    const perSecond = combinedCurrencyPerSecond({ currency: item.currency, runEV, generatorEV });
     bottlenecks.push({
       type: "shop_upgrade",
       currency: item.currency,
       reason: "upgrade_currency_shortfall",
       upgradeId: item.id,
-      current: roundNumber(toNumber(currencies[item.currency])),
-      missing: roundNumber(missing),
-      perSecond: roundNumber(combinedCurrencyPerSecond({ currency: item.currency, runEV, generatorEV })),
-      secondsToClear: secondsToGoal(missing, combinedCurrencyPerSecond({ currency: item.currency, runEV, generatorEV })),
-      severity: bottleneckSeverity(missing, combinedCurrencyPerSecond({ currency: item.currency, runEV, generatorEV })) * 0.6,
+      current,
+      missing,
+      perSecond: reportAmount(perSecond, roundNumber),
+      secondsToClear: roundNumber(amountRatio(missing, perSecond)),
+      severity: amountBottleneckSeverity(missing, perSecond) * 0.6,
     });
   }
 
@@ -437,12 +431,12 @@ function detectCurrencyBottlenecks({ state, goalCurrencies, shopUpgrades, genera
       missing: qGap.missing,
       perSecond: reportAmount(qps, roundNumber),
       secondsToClear: roundNumber(amountRatio(qGap.missing, qps)),
-      severity: quintessenceBottleneckSeverity(qGap.missing, qps) * 0.8,
+      severity: amountBottleneckSeverity(qGap.missing, qps) * 0.8,
     });
   }
 
   for (const [currency, model] of Object.entries(specialCurrencies ?? {})) {
-    if (model.goal == null || model.missing <= 0) continue;
+    if (model.ready !== false) continue;
     const exists = bottlenecks.some((item) => item.currency === currency && item.reason === "goal_currency_missing");
     if (!exists) {
       bottlenecks.push({
@@ -453,7 +447,7 @@ function detectCurrencyBottlenecks({ state, goalCurrencies, shopUpgrades, genera
         missing: model.missing,
         perSecond: model.perSecond,
         secondsToClear: model.secondsToGoal,
-        severity: bottleneckSeverity(model.missing, model.perSecond) * 0.9,
+        severity: amountBottleneckSeverity(model.missing, readAmount(model.perSecond)) * 0.9,
       });
     }
   }
@@ -520,14 +514,16 @@ function secretUpgradeMateriality({ item, profile, generatorEV }) {
 }
 
 function combinedCurrencyPerSecond({ currency, runEV, generatorEV }) {
-  return (battleCurrencyPerSecond({ currency, runEV }) ?? 0) + toNumber(generatorEV.currencies?.[currency]?.perSecond);
+  return addAmounts(battleCurrencyPerSecond({ currency, runEV }) ?? readAmount(0),
+    readAmount(generatorEV.currencies?.[currency]?.perSecond ?? 0));
 }
 
 function battleCurrencyPerSecond({ currency, runEV }) {
   const item = runEV?.currencies?.[currency];
   if (item?.battlePerSecond === null) return null;
-  if (item?.battlePerSecond != null) return toNumber(item.battlePerSecond);
-  return Math.max(0, toNumber(item?.perSecond) - toNumber(item?.passiveExpected) / Math.max(1, toNumber(runEV?.windowSeconds)));
+  if (item?.battlePerSecond != null) return readAmount(item.battlePerSecond);
+  return subtractAmounts(readAmount(item?.perSecond ?? 0),
+    scaleAmount(readAmount(item?.passiveExpected ?? 0), 1 / Math.max(1, toNumber(runEV?.windowSeconds))));
 }
 
 function isSecretStashUnlocked(state) {
@@ -557,13 +553,7 @@ function wastedReward(row, reason, detail) {
   };
 }
 
-function bottleneckSeverity(missing, perSecond) {
-  if (missing <= 0) return 0;
-  if (perSecond <= 0) return logValue(missing) * 1000;
-  return Math.log10(1 + missing / Math.max(1e-9, perSecond));
-}
-
-function quintessenceBottleneckSeverity(missing, rate) {
+function amountBottleneckSeverity(missing, rate) {
   if (rate == null) return 0;
   if (rate.m === 0) return amountLogValue(missing) * 1000;
   const minimumRate = readAmount(1e-9);
@@ -575,12 +565,6 @@ function quintessenceBottleneckSeverity(missing, rate) {
 
 function materialityRank(value) {
   return { high: 3, medium: 2, low: 1 }[value] ?? 0;
-}
-
-function secondsToGoal(missing, perSecond) {
-  if (missing <= 0) return 0;
-  if (perSecond <= 0) return null;
-  return roundNumber(missing / perSecond);
 }
 
 function logValue(value) {

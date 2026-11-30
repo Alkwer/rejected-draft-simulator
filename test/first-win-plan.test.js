@@ -30,6 +30,17 @@ test("one helper win can unlock the target only if both fights finish before the
     victoryLapActive: true } }).rows[2].chance, 0);
 });
 
+test("compares shortlisted helpers with the same direct and shopping routes", () => {
+  const filler = enemy("filler", 2);
+  const plan = planFirstWin({ ...options, state: { ...state, availableSketches: [...state.availableSketches, "filler"] },
+    sketches: { ...sketches, filler }, helperIds: ["filler", "helper", "filler"] });
+  assert.deepEqual(plan.rows.map(row => row.helperId ?? row.id), ["direct", "shop", "filler", "helper"]);
+  assert.equal(plan.rows[2].chance, 0);
+  assert.equal(plan.rows[3].chance, 1);
+  assert.equal(plan.bestHelperId, "helper");
+  assert.deepEqual(plan.rows[0], planFirstWin(options).rows[0]);
+});
+
 test("a session without sampled wins reports an uncertain estimate and no recommendation", () => {
   const result = planFirstWin({ ...options, helperId: null });
   const direct = result.rows[0];

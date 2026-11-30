@@ -10,6 +10,7 @@ import { fightNotificationsEnabled, hasSteamFightNotifications, inspectSteamFigh
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const NOTIFICATION_COVERAGE_VERSION = 1;
+const SPEEDUP_TOLERANCE_SECONDS = 0.001;
 const TERMINAL_WATCH_STATUSES = new Set([
   "history-gap", "missing-timing", "settings", "setup-changed", "setup-unverified", "superseded",
 ]);
@@ -324,12 +325,26 @@ export function listSteamFights(root) {
 function compareSavedFights(root) {
   const groups = new Map();
   let excluded = 0;
-  archiveEntries(root, ({ id, gameVersion, forecast, observation }) => {
+  archiveEntries(root, ({ id, capturedAt, gameSavedAt, gameVersion, forecast, observation }) => {
     if (!forecast || !observation) return;
     const { target, player, enemy, assumptions, maxSeconds, dataMetadata, modelVersion } = forecast;
     const build = dataMetadata?.buildId;
+    let speedupChanged = false;
+    if (observation.source === "steam-notification" && assumptions.battleSpeedup && assumptions.battleSpeedup.multiplier !== 1) {
+      // Older records keep the timer's own clock only in the captured slot.
+      try {
+        const { state } = readSaveFile(path.join(fightDir(root, id), "save.json"));
+        const savedAt = Number.isSafeInteger(state.lastSaveTime) ? state.lastSaveTime
+          : Number.isSafeInteger(gameSavedAt) ? gameSavedAt : Date.parse(capturedAt);
+        speedupChanged = speedupChangedAtStart(assumptions.battleSpeedup, savedAt, observation.startedAt, maxSeconds);
+      } catch {
+        excluded++;
+        return;
+      }
+    }
     // An observation stopped before the horizon cannot establish its outcome there.
     if (!gameVersion || !build || !modelVersion ||
+        speedupChanged ||
         (observation.outcome === "timeout" && observation.elapsedSeconds < maxSeconds)) {
       excluded++;
       return;
@@ -378,10 +393,18 @@ function speedupMatches(previous, { speedup, tickAt }, previousSavedAt, savedAt)
   // With both game clocks, an extension can be detected even if the remaining time still fell.
   if (previous.tickAt !== null && tickAt !== null) {
     const expected = Math.max(0, previous.remainingSeconds - (tickAt - previous.tickAt) / 1000);
-    return Math.abs((speedup?.remainingSeconds ?? 0) - expected) <= 0.001;
+    return Math.abs((speedup?.remainingSeconds ?? 0) - expected) <= SPEEDUP_TOLERANCE_SECONDS;
   }
   // Old saves may only have a wall-clock timestamp. Use it to rule out early disappearance.
-  return speedup !== null || previous.remainingSeconds <= (savedAt - (previous.tickAt ?? previousSavedAt)) / 1000 + 0.001;
+  return speedup !== null || previous.remainingSeconds <= (savedAt - (previous.tickAt ?? previousSavedAt)) / 1000 + SPEEDUP_TOLERANCE_SECONDS;
+}
+
+function speedupChangedAtStart(speedup, savedAt, startedAt, maxSeconds) {
+  if (!speedup || speedup.multiplier === 1 || !Number.isSafeInteger(savedAt) || !Number.isSafeInteger(startedAt)) return false;
+  const elapsed = (startedAt - savedAt) / 1000;
+  // A shorter boost still gives the same forecast if it covers the entire simulation horizon.
+  const remaining = speedup.remainingSeconds - elapsed;
+  return remaining <= 0 || (elapsed > SPEEDUP_TOLERANCE_SECONDS && remaining < maxSeconds);
 }
 
 function inspectWatch(root, id, slot, watch) {
@@ -390,10 +413,14 @@ function inspectWatch(root, id, slot, watch) {
 
   if (!watch.original) {
     try {
-      const captured = readSaveFile(path.join(fightDir(root, id), "save.json"));
+      const dir = fightDir(root, id);
+      const captured = readSaveFile(path.join(dir, "save.json"));
       if (!isFullSteamSave(captured)) return { status: "setup-unverified" };
+      const maxSeconds = readFightMetadata(root, id)?.forecast?.maxSeconds
+        ?? readJson(path.join(dir, "capture.json")).maxSeconds;
       watch.original = {
         ...watchedSetup(captured, watch.targetId),
+        maxSeconds,
         savedAt: captured.meta?.savedAt,
         gameVersion: captured.meta?.gameVersion ?? null,
         saveVersion: captured.version ?? null,
@@ -413,14 +440,20 @@ function inspectWatch(root, id, slot, watch) {
   if (watch.original.gameVersion !== gameVersion || watch.original.saveVersion !== saveVersion) {
     return { status: "setup-changed" };
   }
-  if (match.status === "imported") {
-    // A victory can grant stats and other bonuses before the result is saved.
-    return { ...match, evidence: { ...match.evidence, gameVersion, saveVersion } };
-  }
   const current = watchedSetup(slot, watch.targetId);
   const hasSpeedupCheckpoint = watch.speedup !== undefined;
   const previous = hasSpeedupCheckpoint ? watch.speedup : watch.original.speedup;
   const previousSavedAt = hasSpeedupCheckpoint ? watch.checkedThrough : watch.original.savedAt;
+  if (match.status === "imported") {
+    const { speedup, savedAt, tickAt, maxSeconds } = watch.original;
+    const speedupSavedAt = tickAt ?? (Number.isSafeInteger(savedAt) ? savedAt : watch.since);
+    if (speedupChangedAtStart(speedup, speedupSavedAt, match.evidence.startedAt, maxSeconds) ||
+        !speedupMatches(previous, current, previousSavedAt, slot.meta.savedAt)) {
+      return { status: "setup-changed" };
+    }
+    // A victory can grant stats and other bonuses before the result is saved.
+    return { ...match, evidence: { ...match.evidence, gameVersion, saveVersion } };
+  }
   if (!isDeepStrictEqual(watch.original.setup, current.setup) ||
       !speedupMatches(previous, current, previousSavedAt, match.checkedThrough)) {
     return { status: "setup-changed" };

@@ -66,6 +66,32 @@ test("averaging pending Q after different Pinnacle outcomes preserves large expo
   assert.equal(result.baseline, "9e400");
   assert.equal(result.bestId, "test");
   assert.equal(comparePendingQuintessence(result.rows[0].pendingQ, "9.018883333333333e400", 1e-13), 0);
+
+  const withGoal = compare([overkillTarget(0)], state, { ...overkillOptions, pendingQGoal: "90.2e399" });
+  assert.equal(withGoal.goalAmount, "9.02e400");
+  assert.equal(withGoal.baselineGoalChance, 0);
+  assert.equal(withGoal.rows[0].goalChance, 11 / 24);
+  assert.equal(withGoal.bestId, "test");
+});
+
+test("the pending Q goal ranks chances before mean Q and uses mean Q to break equal chances", () => {
+  const safe = sketch("safe", "rough", 11, [{ name: "Graphite", amount: 1700 }]);
+  safe.stats.attackSpeed = 30000;
+  const board = [overkillTarget(900), safe];
+  const options = { ...overkillOptions, farmSeconds: 11, maxSeconds: 15 };
+  const average = compare(board, overkillSave, options);
+  const goal = compare(board, overkillSave, { ...options, pendingQGoal: "1" });
+  const [risk, certain] = goal.rows;
+  assert.equal(goal.goalDecisionAvailable, true);
+  assert.equal(goal.baselineGoalChance, 0);
+  assert.equal(risk.goalChance, 16 / 24);
+  assert.equal(certain.goalChance, 1);
+  assert.equal(goal.routes.find(row => row.id === average.bestId).goalChance, 17 / 24);
+  assert.equal(goal.bestId, "safe");
+  assert.ok(comparePendingQuintessence(risk.pendingQ, certain.pendingQ) > 0);
+  const tied = compare(board, overkillSave, { ...options, pendingQGoal: "10" });
+  assert.equal(tied.baselineGoalChance, 0);
+  assert.equal(tied.bestId, average.bestId);
 });
 
 test("the best deadline strategy can reach the next softcap later than another strategy", () => {
@@ -153,6 +179,11 @@ test("paths that miss the first win are included in the switched route's average
   const expected = route.steps[0].wins * Number(win.projectedPendingQuintessence) +
     (1 - route.steps[0].wins) * Number(result.baseline);
   assert.ok(Math.abs(Number(route.pendingQ) - expected) < 1e-9);
+
+  const withGoal = compare([helper, boss], { fundamentals: { maxVictories: 1, fleePenalty: 10 } },
+    { farmSeconds: 2, maxSeconds: 0.51, trials: 24, pendingQGoal: win.projectedPendingQuintessence });
+  assert.equal(withGoal.baselineGoalChance, 0);
+  assert.equal(withGoal.routes[0].goalChance, route.steps[0].wins);
 });
 
 test("switch projections have a fixed route budget and report the limited coverage", () => {
@@ -356,6 +387,13 @@ test("a capped route can lead with the modeled fight prefix in a partial compari
   assert.equal(result.rows[0].reason, "fight_budget");
   assert.equal(result.rows[0].wins, 4096);
   assert.ok(comparePendingQuintessence(result.rows[0].pendingQ, result.baseline) > 0);
+
+  const withGoal = compare([easy], { fundamentals: { maxVictories: 5000 } },
+    { farmSeconds: 1e5, trials: 1, pendingQGoal: "1" });
+  assert.equal(withGoal.goalDecisionAvailable, false);
+  assert.equal(withGoal.baselineGoalChance, 1);
+  assert.equal(withGoal.bestId, null);
+  assert.equal(withGoal.rows[0].goalChance, null);
 });
 
 test("long streaks receive equal trial budgets regardless of target order", () => {
