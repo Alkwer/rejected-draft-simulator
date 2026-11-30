@@ -102,7 +102,7 @@ export function createWebServer({
           modelVersion: ANALYSIS_MODEL_VERSION,
         });
       }
-      if (["/api/analyze", "/api/long-farm"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/analyze", "/api/long-farm", "/api/meditation"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req);
         const { maxSeconds = 300 } = body;
         if (!Number.isInteger(maxSeconds) || maxSeconds < 5 || maxSeconds > 600 || maxSeconds % 5 !== 0) {
@@ -134,8 +134,17 @@ export function createWebServer({
         const source = { slotName, runKey, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) };
         const controller = new AbortController();
         res.once("close", () => { if (!res.writableFinished) controller.abort(); });
+        const catalogPath = isSteamSave(save) ? dataPath : legacyDataPath;
+        if (url.pathname !== "/api/analyze" && resetScenario) {
+          return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
+        }
+        if (url.pathname === "/api/meditation") {
+          const plan = await analysisRunner.runMeditation(catalogPath, {
+            save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "meditation", maxSeconds,
+          }, controller.signal);
+          return sendJson(res, { ok: true, plan });
+        }
         if (url.pathname === "/api/long-farm") {
-          if (resetScenario) return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
           const { targetWinRate = 0.5, waitSeconds = 3600 } = body;
           if (!Number.isFinite(targetWinRate) || targetWinRate <= 0 || targetWinRate > 1
               || !Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 86400) {
@@ -155,7 +164,6 @@ export function createWebServer({
           if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
           res.write(JSON.stringify({ ...record, ...source, queueWaitMs }) + "\n");
         }
-        const catalogPath = isSteamSave(save) ? dataPath : legacyDataPath;
         const hiddenSketchIds = resetScenario ? [] : body.hiddenSketchIds;
         // A replay must verify its saved identity before showing any part of a different board.
         if (streamBoard && !body.expectedSaveHash && !body.expectedCatalogHash && !body.expectedModelVersion) {

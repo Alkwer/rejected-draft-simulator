@@ -78,7 +78,7 @@ export function createSteamStatProjection(state, stats, { raw = false, trackGlos
   const partial = { ...state[PARTIAL_REWARDS] };
   for (const [stat, value] of Object.entries(partial)) battleStats[stat] = value.reward;
   const levels = { ...state.shopLevels };
-  const buffs = Array.isArray(state.activeMeditationBuffs) ? [...state.activeMeditationBuffs] : [];
+  let buffs = Array.isArray(state.activeMeditationBuffs) ? [...state.activeMeditationBuffs] : [];
   const known = trackGlossary && Array.isArray(state.glossaryUnlocks) ? new Set(state.glossaryUnlocks) : null;
   let glossary = toNumber(state.glossaryMultiplier, 1);
   const factorsFor = (stat) => statFactors(state, stat, levels, glossary, buffs);
@@ -153,6 +153,11 @@ export function createSteamStatProjection(state, stats, { raw = false, trackGlos
     },
     addMeditation(stat, multiplier) {
       change(stat, () => { buffs.push({ stat, multiplier }); });
+    },
+    clearMeditation() {
+      for (const stat of new Set(buffs.map(buff => buff.stat))) {
+        change(stat, () => { buffs = buffs.filter(buff => buff.stat !== stat); });
+      }
     },
     statePatch() {
       return {

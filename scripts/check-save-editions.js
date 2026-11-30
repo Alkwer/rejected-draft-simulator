@@ -254,6 +254,64 @@ async function checkRedrawFarmPlans(browser, dir) {
   }
 }
 
+async function checkMeditation(browser, url) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(url);
+    const save = { state: { playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000 },
+      availableSketches: ["mariline", "vinchy"], preBattleMeditationUnlocked: true } };
+    const imported = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#saveFile").setInputFiles({ name: "meditation.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(save)) });
+    await completedAnalysis(imported);
+    await openDetails(page, "#farmPlanner");
+    const changed = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#targetSelect").selectOption("mobius_strip");
+    await completedAnalysis(changed);
+    await openDetails(page, "#forecastDetails");
+    const panel = page.locator("#meditationPanel");
+    const button = panel.getByRole("button", { name: "Compare meditations" });
+    await page.route("**/api/meditation", route => route.fulfill({ status: 503, json: { ok: false, error: "Please retry." } }), { times: 1 });
+    await button.press("Enter");
+    await panel.getByText("Please retry.").waitFor();
+    await button.press("Enter");
+    await panel.getByText(/Meditate on Mariline for/).waitFor();
+    assert.match(await panel.innerText(), /Priority stats: remedy, armor/);
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+    const next = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#targetSelect").selectOption("rose_window");
+    await completedAnalysis(next);
+    await panel.getByText(/before fighting Rose Window/).waitFor();
+    assert.equal(await panel.locator("#meditationResult").innerText(), "");
+
+    const steamSave = { meta: { profile: "steam" }, state: { preBattleMeditationUnlocked: true,
+      fundamentals: { maxVictories: 200 }, sketchVictories: {}, activeMeditationBuffs: [],
+      availableSketches: ["marie_blur_ie", "plumber"], playerStats: { ...save.state.playerStats, hasteChance: 10, armor: 10 },
+      battleStats: { armor: 10, hasteChance: 10 }, shopLevels: {} } };
+    const steamImport = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#saveFile").setInputFiles({ name: "meditation-steam.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(steamSave)) });
+    await completedAnalysis(steamImport);
+    await openDetails(page, "#farmPlanner");
+    const marie = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#targetSelect").selectOption("marie_blur_ie");
+    await completedAnalysis(marie);
+    await openDetails(page, "#forecastDetails");
+    const simulation = page.waitForResponse(r => r.url().endsWith("/api/meditation"));
+    await button.click();
+    const { plan } = await (await simulation).json();
+    assert.ok(plan.candidates.some(item => item.id === "plumber"));
+    await panel.getByText(/Current setup:.*win chance/).waitFor();
+    await panel.locator("summary").press("Enter");
+    assert.match(await panel.locator("ol").innerText(), /Plumber/);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkLongFarm(browser, dir) {
   const { sketches, state, targetId } = redrawFarmFixture();
   const dataPath = path.join(dir, "long-farm-catalog.json");
@@ -1125,6 +1183,7 @@ try {
   await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir, server);
   await checkRedrawFarmPlans(browser, testDir);
   await checkLongFarm(browser, testDir);
+  await checkMeditation(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkFramedQ(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkNextMoveQ(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkRedrawWatch(browser, `http://127.0.0.1:${server.address().port}/`, testDir);
