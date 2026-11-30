@@ -456,7 +456,7 @@ test("Steam monitor follows the battle speedup countdown across a restart", asyn
       const base = "/api/steam-fights";
       store(originalTime, 30);
       const { fight } = await handleSteamFightRequest({
-        ...options, pathname: base, method: "POST", body: { trials: 1, maxSeconds: 100 },
+        ...options, pathname: base, method: "POST", body: { trials: 1, maxSeconds: 20 },
       });
       assert.equal(fight.forecast.assumptions.battleSpeedup.remainingSeconds, 30);
       const monitor = createSteamFightMonitor(options);
@@ -480,11 +480,73 @@ test("Steam monitor follows the battle speedup countdown across a restart", asyn
 
       const result = { type: "DEFEAT", message: "Defeated by Hyena Hulk!", timestamp: next + 2000,
         action: { kind: "combat-log", encounterId: "same-fight", startTime: Date.parse(fight.capturedAt) + 10 } };
-      store(result.timestamp, 0, multiplier, [result]);
+      store(result.timestamp, Math.max(0, seconds - 2), multiplier, [result]);
       restarted.captured();
       const retrieved = handleSteamFightRequest({ ...options, pathname: `${base}/${fight.id}`, method: "GET" }).fight;
       assert.deepEqual(retrieved.forecast, fight.forecast);
       assert.equal(retrieved.observation?.encounterId, status === "waiting" && !reactivate ? "same-fight" : undefined);
+    });
+  }
+});
+
+test("Steam monitor excludes a forecast whose battle speedup changed before the recorded start", async (t) => {
+  for (const [label, { beforeStart, remainingAtResult, checkpoint, clockLag = 0 }] of Object.entries({
+    "expired in the first save with a result": { beforeStart: 11000, remainingAtResult: 0 },
+    "expired on the game clock before the capture timestamp": { beforeStart: 50, remainingAtResult: 0, clockLag: 11000 },
+    "expired across a monitor restart": { beforeStart: 11000, remainingAtResult: 0, checkpoint: true },
+    "shortened within the forecast horizon": { beforeStart: 2000, remainingAtResult: 7 },
+    "extended in the first save with a result": { beforeStart: 2000, remainingAtResult: 50 },
+  })) {
+    await t.test(label, async (t) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-speedup-start-"));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      const options = { root: path.join(dir, "log"), dataPath: DEFAULT_DATA_PATH, steamSaveDir: dir };
+      const file = path.join(dir, "slot-1.json");
+      const originalTime = Date.now();
+      const store = (time, remaining, notificationHistory = [], lastSaveTime = time) => fs.writeFileSync(file, JSON.stringify({
+        ...slot, meta: { ...slot.meta, slot: 1, savedAt: time },
+        state: { ...slot.state, lastSaveTime, notificationHistory,
+          activeBattleSpeedupRemainingSeconds: remaining, fundamentals: { battleSpeedupRate: 2 } },
+      }));
+      const base = "/api/steam-fights";
+      store(originalTime, 10, [], originalTime - clockLag);
+      const { fight } = await handleSteamFightRequest({
+        ...options, pathname: base, method: "POST", body: { trials: 1, maxSeconds: 20 },
+      });
+      if (checkpoint) {
+        store(originalTime + 10000, 0);
+        const monitor = createSteamFightMonitor(options);
+        try {
+          monitor.start();
+          assert.equal(monitor.status(fight.id), "waiting");
+        } finally {
+          monitor.stop();
+        }
+      }
+
+      const startedAt = Date.parse(fight.capturedAt) + beforeStart;
+      const notifiedAt = startedAt + 1000;
+      const encounterId = "battle-speedup-changed";
+      store(notifiedAt, remainingAtResult, [{ type: "DEFEAT", message: "Defeated by Hyena Hulk!", timestamp: notifiedAt,
+        action: { kind: "combat-log", encounterId, startTime: startedAt } }]);
+      const monitor = createSteamFightMonitor(options);
+      t.after(() => monitor.stop());
+      monitor.start();
+      assert.equal(monitor.status(fight.id), "setup-changed");
+      const get = (suffix) => handleSteamFightRequest({ ...options, pathname: `${base}/${suffix}`, method: "GET" });
+      assert.deepEqual(get(fight.id).fight, fight);
+      assert.deepEqual(get("comparisons"), { groups: [], excluded: 0 });
+
+      if (beforeStart === 11000 || clockLag) {
+        // Keep historical auto-imports readable while excluding their stale forecast from comparisons.
+        const resultDir = path.join(options.root, fight.id, "result-1");
+        fs.mkdirSync(resultDir);
+        fs.writeFileSync(path.join(resultDir, "steam-observation.json"), JSON.stringify({
+          source: "steam-notification", outcome: "loss", startedAt, notifiedAt, encounterId,
+        }));
+        assert.equal(get(fight.id).fight.observation.encounterId, encounterId);
+        assert.deepEqual(get("comparisons"), { groups: [], excluded: 1 });
+      }
     });
   }
 });

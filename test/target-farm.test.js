@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createRunRecommendation } from "../src/cli-convenience.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
+import { projectVictories } from "../src/route.js";
 import { runMonteCarlo } from "../src/combat.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
@@ -36,6 +37,37 @@ test("recommends stopping as soon as a short farm reaches the best target odds",
   assert.equal(result.farm.best.seconds, 15);
   assert.equal(result.farm.best.afterWinRate, 1);
   assert.equal(result.farm.best.pointsPerMinute, 400);
+});
+
+test("reports the shop cost limit alongside short farm estimates for a large wallet", () => {
+  const upgrade = { ...walletUpgrade, currency: "Photon", baseCost: 1e300, maxLevel: 3,
+    costMultiplier: 1e10, perLevel: 1 };
+  const { farm } = analyze([{ id: "helper", rewards: damage }], {
+    state: { currencies: { Photon: "1e400" } }, shop: { training: upgrade },
+  });
+  assert.equal(farm.shopCoverage, "cost_range");
+  assert.deepEqual(farm.rankedHelperIds, ["helper"]);
+  assert.equal(farm.best.afterWinRate, 1);
+});
+
+test("compares short farm lengths against an exhaustive target-odds oracle", () => {
+  const helper = { id: "helper", rarity: "rough", stats: { ...player, attack: 0, maxHp: 1 },
+    rewards: [{ statName: "attack", amount: 1 }] };
+  const target = { ...boss, stats: { ...boss.stats, maxHp: 32 } };
+  const state = { saveProfile: "steam", playerStats: player, availableSketches: ["helper", "boss"],
+    sketchVictories: {}, fundamentals: { maxVictories: 250, rewardDecay: 0 } };
+  const assumptions = combatAssumptionsFromSave(state);
+  const all = Array.from({ length: 25 }, (_, i) => {
+    const wins = i + 1;
+    const projected = projectVictories({ state, baseStats: player, sketches: { helper, boss: target }, ids: Array(wins).fill("helper") });
+    const sample = runMonteCarlo({ player: projected.stats, enemy: { ...target.stats, id: "boss" }, assumptions,
+      trials: 32, seed: "paired:boss", maxSeconds: 5 });
+    return { wins, gainPerSecond: sample.winRate / wins };
+  });
+  const expected = all.sort((a, b) => b.gainPerSecond - a.gainPerSecond)[0];
+  const { farm } = analyze([helper], { state, target, useSteamCombat: true });
+  assert.equal(expected.wins, 7);
+  assert.equal(farm.best.wins, expected.wins);
 });
 
 test("does not extend a farm after its own reward makes the helper unwinnable", () => {

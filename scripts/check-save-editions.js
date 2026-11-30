@@ -80,6 +80,19 @@ async function checkRedrawWatch(browser, url, dir) {
     await page.locator("#startSteamButton").click();
     assert.equal((await completedAnalysis(boardReload)).analysis.nextMoveGoal, "board");
     await openDetails(page, "#farmPlanner");
+    const queries = [];
+    const onSearch = request => { if (request.url().endsWith("/api/analyze")) queries.push(request.postDataJSON()); };
+    page.on("request", onSearch);
+    await page.locator("#targetFilterInput").fill("Hyena");
+    await page.clock.fastForward(1000);
+    assert.equal(queries.length, 0);
+    assert.equal(await page.locator("#nextMoveGoal").inputValue(), "board");
+    const committed = page.waitForResponse(response => response.url().endsWith("/api/analyze"));
+    await page.locator("#targetFilterInput").press("Enter");
+    assert.equal((await completedAnalysis(committed)).analysis.target.id, "hyena_hulk");
+    assert.equal(await page.locator("#nextMoveGoal").inputValue(), "target");
+    page.off("request", onSearch);
+    await page.locator("#targetFilterInput").fill("");
     await page.locator("#targetSelect").selectOption("duct_taped_banana");
     await page.getByRole("heading", { name: "Redraw for Duct-Taped Banana" }).waitFor();
     const reload = page.waitForResponse(response => response.url().endsWith("/api/analyze"));
@@ -230,6 +243,16 @@ async function checkNextMoveQ(browser, url) {
     await finish(reimport);
     assert.equal(await page.getByLabel("Redraw in (minutes)").inputValue(), "60");
     assert.equal(await page.locator("#redrawMinutes").getAttribute("aria-invalid"), "false");
+    const goal = page.locator("#pendingQGoal");
+    await goal.fill("oops");
+    await page.locator("#pendingQError").getByText(/positive pending Q goal/).waitFor();
+    const threshold = response();
+    await goal.fill("1e400");
+    const { analysis: goalAnalysis } = await finish(threshold);
+    assert.equal(goalAnalysis.recommendation.qPlan.baselineGoalChance, 0);
+    await body.getByText("Compare pending Q at redraw").press("Enter");
+    await body.getByRole("columnheader", { name: "Chance to reach goal" }).waitFor();
+    assert.equal(await body.getByRole("row").filter({ hasText: "Synthesis alone" }).locator("td").last().innerText(), "0.0%");
   } finally {
     await page.close();
   }
@@ -337,7 +360,7 @@ async function checkLongFarm(browser, dir) {
   const dataPath = path.join(dir, "long-farm-catalog.json");
   await writeFile(dataPath, JSON.stringify({ metadata: { platform: "steam" }, sketches, shopUpgrades: {} }));
   const steamSaveDir = await mkdtemp(path.join(dir, "live-farm-"));
-  const server = createWebServer({ dataPath, steamSaveDir, updateDataOnImport: false });
+  const server = createWebServer({ dataPath, steamSaveDir, checkpointPath: path.join(steamSaveDir, "checkpoint.json"), updateDataOnImport: false });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -380,6 +403,10 @@ async function checkLongFarm(browser, dir) {
     await panel.getByLabel(/Generator time/).fill("15");
     assert.equal(await panel.locator("ol").count(), 0);
     const session = page.locator("#firstWinPanel");
+    await session.getByRole("button", { name: "Compare chances" }).click();
+    await session.getByText(/Win once against First Draft.*by the deadline/).waitFor();
+    await session.getByText(/Win once against Second Draft.*by the deadline/).waitFor();
+    assert.equal(await session.locator("li").count(), 4);
     await session.getByLabel("Farm for one win first").selectOption("first");
     await session.getByRole("button", { name: "Compare chances" }).click();
     await session.getByText(/Win once against First Draft.*by the deadline/).waitFor();
@@ -393,6 +420,13 @@ async function checkLongFarm(browser, dir) {
     await completedAnalysis(active);
     await openDetails(page, "#farmPlanner");
     await button.click();
+    await panel.getByRole("button", { name: "Track route in Steam" }).waitFor();
+    await openDetails(page, "#farmCheckpoint");
+    await page.getByRole("button", { name: "Pin active Steam save" }).click();
+    await page.getByText("Saved a local copy of the active slot.").waitFor();
+    await page.locator("#compareCheckpoint").click();
+    await page.locator("#checkpointResult strong").getByText(/0.0% → 0.0%/).waitFor();
+    await page.locator("#checkpointResult").getByText(/Original farm projection: 100.0%/).waitFor();
     await panel.getByRole("button", { name: "Track route in Steam" }).click();
     await panel.getByText(/0 of .*Farm First Draft for 2 more credits/).waitFor();
     save.state.sketchVictories.first = 2;
@@ -402,6 +436,10 @@ async function checkLongFarm(browser, dir) {
     save.state.playerStats.attack = 25;
     await writeFile(slot, JSON.stringify(save));
     await panel.getByText(/Try the target now/).waitFor();
+    await page.locator("#compareCheckpoint").click();
+    await page.locator("#checkpointResult strong").getByText(/0.0% → 100.0%/).waitFor();
+    await page.locator("#checkpointResult summary").click();
+    assert.match(await page.locator("#checkpointResult").innerText(), /attack: .* → 25/);
     save.state.redrawCount++;
     await writeFile(slot, JSON.stringify(save));
     await panel.getByText(/Tracking stopped.*board changed/).waitFor();
@@ -530,6 +568,8 @@ async function checkMobileImport(browser, server, url) {
     assert.equal(await planner.evaluate((element) => element.open), false);
     assert.ok(await page.locator("#boardPanel #boardInspector").isVisible());
     assert.equal(await page.locator("#boardInspector h3").innerText(), "Rorschach Bat");
+    assert.equal(await page.locator("#boardInspector").evaluate(el =>
+      el.closest("tr").previousElementSibling.querySelector("button").dataset.opponent), "rorschach_bat");
     assert.equal(await page.locator("#targetSelect").inputValue(), "little_stapler");
     await openDetails(page, "#farmPlanner");
     await page.locator("#openTargetForecast").click();

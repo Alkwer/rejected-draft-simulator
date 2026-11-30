@@ -2,13 +2,13 @@ import { runMonteCarlo } from "./combat.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy } from "./combat/steam-encounter.js";
 import { currencyFundamentalKey, generatorRates } from "./currency-generators.js";
-import { readAmount, reportAmount } from "./quintessence-amount.js";
+import { addAmounts, readAmount, reportAmount, subtractAmounts } from "./quintessence-amount.js";
 import { applyStatReward, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./reward-amounts.js";
 import { createRng } from "./rng.js";
 import { normalizeStats, toNumber } from "./save.js";
 import { applySteamVictoryAvailability } from "./steam-route-availability.js";
 import {
-  areStatUpgradesAvailable, missingUpgradeSkill, SECRET_STASH_COST, SECRET_STASH_ID, shopUpgradesForState,
+  areStatUpgradesAvailable, canAffordUpgrade, missingUpgradeSkill, SECRET_STASH_COST, SECRET_STASH_ID, shopUpgradesForState,
   spendUpgradeCurrency, upgradeCost,
 } from "./shop-upgrades.js";
 import { applySteamVictoryStatChanges, createSteamStatProjection, isSteamRawStats } from "./steam-stat-projection.js";
@@ -142,9 +142,9 @@ function createRewardLedger(state, baseStats) {
   return {
     stats,
     projection: createSteamStatProjection(state, stats, { raw: isSteamRawStats(state, stats) }),
-    currencies: numericObject(state.currencies ?? {}),
-    totalEarnedCurrencies: numericObject(state.totalEarnedCurrencies ?? {}),
-    totalBattleEarnedCurrencies: numericObject(state.totalBattleEarnedCurrencies ?? {}),
+    currencies: currencyBag(state.currencies),
+    totalEarnedCurrencies: currencyBag(state.totalEarnedCurrencies),
+    totalBattleEarnedCurrencies: currencyBag(state.totalBattleEarnedCurrencies),
     victories,
     runVictories,
     fightState: { ...state, sketchVictories: victories, sketchRunVictories: runVictories },
@@ -729,8 +729,8 @@ function buyAffordableUpgrades({ enabled, upgradeIds, stats, projection, currenc
     let level = Math.max(0, Math.floor(toNumber(shop.levels[id])));
     while (upgrade.maxLevel == null || level < upgrade.maxLevel) {
       const cost = upgradeCost({ upgrade, level, fundamentals, state });
-      const currency = toNumber(currencies[upgrade.currency]);
-      if (!Number.isFinite(cost) || level >= Number.MAX_SAFE_INTEGER || currency < cost) break;
+      const current = Object.hasOwn(currencies, upgrade.currency) ? currencies[upgrade.currency] : 0;
+      if (level >= Number.MAX_SAFE_INTEGER || !canAffordUpgrade(current, cost)) break;
 
       if (projection) projection.buyUpgrade(upgrade, level + 1);
       else applyUpgradeStat({ stats, upgrade, oldLevel: level, newLevel: level + 1 });
@@ -874,7 +874,19 @@ export function currencyRewardAmount({ name, amount, fundamentals }) {
 }
 
 function addCurrency({ bag, name, amount }) {
-  bag[name] = toNumber(bag[name]) + amount;
+  const balance = Object.hasOwn(bag, name) ? bag[name] : 0;
+  if (typeof balance === "number" && Number.isFinite(balance + amount)) {
+    bag[name] = balance + amount;
+  } else {
+    const previous = readAmount(balance);
+    const change = readAmount(Math.abs(amount));
+    bag[name] = reportAmount(amount < 0 ? subtractAmounts(previous, change) : addAmounts(previous, change));
+  }
+}
+
+function currencyBag(raw = {}) {
+  return Object.fromEntries(Object.entries(raw ?? {}).map(([name, value]) =>
+    [name, reportAmount(readAmount(value)) ?? toNumber(value, null)]));
 }
 
 function numericObject(raw = {}) {

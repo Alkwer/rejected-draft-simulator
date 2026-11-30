@@ -32,6 +32,11 @@ function sortedJsonKeys(_key, value) {
   return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
 }
 
+export function serializeSave(save) {
+  const json = JSON.stringify(save, sortedJsonKeys);
+  return { json, saveHash: createHash("sha256").update(json).digest("hex") };
+}
+
 const IMPORTANT_TARGET_IDS = [
   "duct_taped_banana",
   "rose_window",
@@ -118,6 +123,7 @@ export function createWebAnalysis({
   nextMoveGoal = "target",
   refineBoard = false,
   redrawInSeconds = 3600,
+  pendingQGoal,
   routeIds = [],
   hiddenSketchIds = [],
   observedOutcome = null,
@@ -136,8 +142,7 @@ export function createWebAnalysis({
       throw Object.assign(new Error("This analysis used a different or unknown model version. Run a new analysis with the current model."), { status: 409 });
     }
     const hash = (json) => createHash("sha256").update(json).digest("hex");
-    const canonicalSave = JSON.stringify(save, sortedJsonKeys);
-    const saveHash = hash(canonicalSave);
+    const { json: canonicalSave, saveHash } = serializeSave(save);
     if (expectedSaveHash && saveHash !== expectedSaveHash) {
       throw Object.assign(new Error("The save has changed. Load the original save to repeat this analysis."), { status: 409 });
     }
@@ -213,11 +218,11 @@ export function createWebAnalysis({
   } : undefined;
   onBoard?.(activeSketches, boardDecision);
   const qPlan = nextMoveGoal === "pending_q" && compareBoardQ({
-    state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: redrawInSeconds,
+    state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: redrawInSeconds, pendingQGoal,
     trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
   });
   const recommendation = qPlan ? {
-    action: qPlan.status !== "ok" ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
+    action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
     targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
   } : boardRecommendation ?? createRunRecommendation({
     ...runOptions, targetId: resolvedTargetId,

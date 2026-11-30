@@ -1,10 +1,11 @@
-import { runMonteCarlo, simulateFight } from "./combat.js";
+import { createSeededFight, runMonteCarlo, simulateFight } from "./combat.js";
 import { createRng } from "./rng.js";
 import { toNumber } from "./save.js";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
+import { percentile } from "./combat/math.js";
 import { STEAM_UNIVERSES } from "./combat/steam-universes.js";
 import { normalizeFightOutcome } from "./fight-outcome.js";
 import { combatStatNumber, invalidCombatStats, isRecord } from "../web/save-format.js";
@@ -369,6 +370,7 @@ export function createCalibrationReport({
       trials,
       maxSeconds,
       seed: `${seed}:${simulationIndex}:${log.targetId ?? "unknown"}`,
+      collectDamageWindow: tuningExclusion === null,
     });
     return {
       ...comparison,
@@ -444,14 +446,53 @@ function selectEncounterCopy(copies, targetId) {
     const known = copies.map(({ log }) => log[key]).filter((value) =>
       value != null && value !== "unknown" && !Number.isNaN(value));
     return new Set(known).size > 1;
-  }) || eligible.some((entry) => !isDeepStrictEqual(entry.historicalAssumptions, selected.historicalAssumptions)
-    || !isDeepStrictEqual(entry.target.enemy, selected.target.enemy)
+  }) || eligible.some((entry) => !isDeepStrictEqual(combatAssumptionEvidence(entry), combatAssumptionEvidence(selected))
+    || !isDeepStrictEqual(combatEnemyEvidence(entry), combatEnemyEvidence(selected))
     || !isDeepStrictEqual(entry.log.playerStats, selected.log.playerStats)
-    || !isDeepStrictEqual(entry.log.playerImmunities, selected.log.playerImmunities)
-    || !isDeepStrictEqual(entry.log.playerVulnerability, selected.log.playerVulnerability));
+    || !isDeepStrictEqual(canonicalStringSet(entry.log.playerImmunities), canonicalStringSet(selected.log.playerImmunities))
+    || !isDeepStrictEqual(canonicalVulnerability(entry.log.playerVulnerability), canonicalVulnerability(selected.log.playerVulnerability)));
   if (conflicts || damageConflict) return { ...selected, tuningExclusion: "calibration_encounter_conflict" };
   return eligible.some(({ log }) => log.damageBreakdown)
     ? { ...selected, log: { ...selected.log, damageBreakdown: breakdown } } : selected;
+}
+
+function combatAssumptionEvidence({ historicalAssumptions }) {
+  const { flowStateKnownTargetIds, steam, battleSpeedup, ...assumptions } = historicalAssumptions;
+  const { universeId, erasedSketchIds, eraserDivisor, buffStackCapBonuses, seppukuRules } = steam ?? {};
+  return {
+    ...assumptions,
+    flowStateKnownTargetIds: canonicalStringSet(flowStateKnownTargetIds),
+    ...(steam && {
+      steam: {
+        universeId, erasedSketchIds: canonicalStringSet(erasedSketchIds), eraserDivisor,
+        buffStackCapBonuses: { Haste: buffStackCapBonuses.Haste, Inspiration: buffStackCapBonuses.Inspiration },
+        seppukuRules: seppukuRules.map(({ mode, conditions }) => ({
+          mode, conditions: conditions.map(({ stat, threshold }) => ({ stat, threshold })),
+        })),
+      },
+      battleSpeedup: battleSpeedup ? { multiplier: battleSpeedup.multiplier, remainingSeconds: battleSpeedup.remainingSeconds } : null,
+    }),
+  };
+}
+
+function combatEnemyEvidence({ historicalAssumptions, target }) {
+  const { id, immunities, vulnerability, isPreciseErased, ...stats } =
+    buildSteamEnemy(target.enemy, historicalAssumptions?.steam);
+  return {
+    id,
+    ...numericObject(stats),
+    isPreciseErased: Boolean(isPreciseErased),
+    immunities: canonicalStringSet(immunities),
+    vulnerability: canonicalVulnerability(vulnerability),
+  };
+}
+
+function canonicalStringSet(values) {
+  return [...new Set(values ?? [])].sort();
+}
+
+function canonicalVulnerability(value) {
+  return value?.length ? [value[0], Number(value[1]) || 1] : null;
 }
 
 export function suggestCalibrationTuning(comparisons = []) {
@@ -461,18 +502,9 @@ export function suggestCalibrationTuning(comparisons = []) {
 
   for (const comparison of comparisons) {
     if (comparison.tuningExclusion) continue;
-    const actualBreakdown = comparison.actual?.damageBreakdown;
-    const simulatedBreakdown = comparison.simulated?.fight?.damageBreakdown;
-
-    const actualStatus = breakdownValue(actualBreakdown, "enemy", "status");
-    const simulatedStatus = breakdownValue(simulatedBreakdown, "enemy", "status");
-    pushRatio(statusRatios, actualStatus, simulatedStatus);
-
-    const actualReflect = breakdownValue(actualBreakdown, "player", "reflect")
-      + breakdownValue(actualBreakdown, "player", "parry");
-    const simulatedReflect = breakdownValue(simulatedBreakdown, "player", "reflect")
-      + breakdownValue(simulatedBreakdown, "player", "parry");
-    pushRatio(reflectRatios, actualReflect, simulatedReflect);
+    const damageWindow = comparison.simulated?.damageWindow;
+    pushRatio(statusRatios, damageWindow?.status?.observed, damageWindow?.status?.median);
+    pushRatio(reflectRatios, damageWindow?.reflect?.observed, damageWindow?.reflect?.median);
 
     if (comparison.actual?.outcome === "timeout" || comparison.predicted?.medianCensored) continue;
     const actualSeconds = toNumber(comparison.actual?.seconds, NaN);
@@ -670,6 +702,7 @@ function compareLogToSimulation({
   trials,
   maxSeconds,
   seed,
+  collectDamageWindow,
 }) {
   const playerStats = hasLoggedPlayerStats(log.playerStats) ? log.playerStats : fallbackPlayer;
   const { enemy, exclusion } = target;
@@ -715,6 +748,9 @@ function compareLogToSimulation({
     enemy,
     maxSeconds,
   });
+  const damageWindow = collectDamageWindow
+    ? simulateDamageWindow(log, { player, enemy, assumptions, trials, maxSeconds, seed })
+    : null;
   const predicted = {
     outcome: predictedOutcome(summary),
     winRate: summary.winRate,
@@ -767,6 +803,7 @@ function compareLogToSimulation({
     predicted,
     simulated: {
       summary,
+      ...(damageWindow && { damageWindow }),
       fight: {
         winner: fight.winner,
         reason: fight.reason,
@@ -780,6 +817,41 @@ function compareLogToSimulation({
   };
 }
 
+function simulateDamageWindow(log, { player, enemy, assumptions, trials, maxSeconds, seed }) {
+  const { damageBreakdown, seconds, outcome } = log;
+  if (!damageBreakdown || !Number.isFinite(seconds) || seconds <= 0 || seconds > maxSeconds || trials < 2) return null;
+  const status = damageBreakdown.enemy.status;
+  const reflectKeys = ["reflect", "parry"].filter((key) => Object.hasOwn(damageBreakdown.player, key));
+  const reflect = reflectKeys.reduce((total, key) => total + damageBreakdown.player[key], 0);
+  if (!(status > 0) && !(reflect > 0)) return null;
+
+  // The simulator stops before an event at its cutoff. A completed log includes any final hit at that time.
+  const completesAtBoundary = outcome === "win" || outcome === "loss";
+  const horizon = completesAtBoundary ? seconds + 1e-9 : seconds;
+  const fight = createSeededFight({ player, enemy, assumptions, maxSeconds: horizon, seed });
+  const statusSamples = [];
+  const reflectSamples = [];
+  let comparableTrials = 0;
+  for (let trial = 0; trial < trials; trial += 1) {
+    const result = fight(trial);
+    if (result.seconds < seconds - 1e-9) continue;
+    comparableTrials += 1;
+    if (status > 0) statusSamples.push(result.damageBreakdown.enemy.status);
+    if (reflect > 0) reflectSamples.push(reflectKeys.reduce((total, key) => total + result.damageBreakdown.player[key], 0));
+  }
+  return {
+    seconds, trials, comparableTrials,
+    status: describeDamageSamples(statusSamples, status),
+    reflect: describeDamageSamples(reflectSamples, reflect),
+  };
+}
+
+function describeDamageSamples(samples, observed) {
+  if (samples.length < 2) return null;
+  samples.sort((a, b) => a - b);
+  return { observed, p10: percentile(samples, 0.1), median: median(samples), p90: percentile(samples, 0.9) };
+}
+
 function resolveCalibrationEnemy(log, sketch, { catalogMatches, historicalAssumptions }) {
   const catalogEnemy = invalidCombatStats(sketch?.stats).length === 0 ? enemyFromSketch(sketch, log.targetId) : null;
   const hasRecordedStats = Object.keys(log.targetStats).length > 0;
@@ -787,16 +859,21 @@ function resolveCalibrationEnemy(log, sketch, { catalogMatches, historicalAssump
     ...(log.immunities !== undefined && { immunities: log.immunities }),
     ...(log.vulnerability !== undefined && { vulnerability: log.vulnerability }),
   };
+  const effective = catalogEnemy && catalogMatches && historicalAssumptions
+    ? buildSteamEnemy(catalogEnemy, historicalAssumptions.steam)
+    : null;
   if (!log.targetStatsInvalid && invalidCombatStats(log.targetStats).length === 0) {
     return {
       enemy: {
+        ...(effective?.isPreciseErased && { isPreciseErased: true }),
         ...log.targetStats,
         id: log.targetId,
-        immunities: sketch?.immunities ?? [],
-        vulnerability: sketch?.vulnerability ?? null,
+        immunities: effective?.immunities ?? [],
+        vulnerability: effective?.vulnerability ?? null,
         ...recordedModifiers,
       },
-      exclusion: null,
+      exclusion: historicalAssumptions?.steam && !effective && (log.immunities === undefined || log.vulnerability === undefined)
+        ? "calibration_target_stats_incomplete" : null,
     };
   }
   if (!log.targetStatsInvalid && !hasRecordedStats && Object.keys(recordedModifiers).length === 0) {
@@ -807,8 +884,7 @@ function resolveCalibrationEnemy(log, sketch, { catalogMatches, historicalAssump
 
   // Recorded stats are effective encounter values. Verify the partial snapshot
   // after applying historical Steam modifiers, then simulate the same values.
-  if (!log.targetStatsInvalid && catalogEnemy && catalogMatches && historicalAssumptions) {
-    const effective = buildSteamEnemy(catalogEnemy, historicalAssumptions.steam);
+  if (!log.targetStatsInvalid && effective) {
     const statsMatch = Object.entries(log.targetStats).every(([key, value]) =>
       key === "isPreciseErased" ? value === Boolean(effective[key]) : value === combatStatNumber(effective[key]));
     const immunitiesMatch = log.immunities === undefined
@@ -909,9 +985,13 @@ function normalizeSeconds(raw) {
 function normalizeDamageBreakdown(raw) {
   if (!raw || typeof raw !== "object") return null;
   return {
-    player: numericObject(raw.player ?? raw.takenByPlayer ?? raw.playerTaken ?? {}),
-    enemy: numericObject(raw.enemy ?? raw.target ?? raw.takenByEnemy ?? raw.enemyTaken ?? {}),
+    player: damageNumbers(raw.player ?? raw.takenByPlayer ?? raw.playerTaken),
+    enemy: damageNumbers(raw.enemy ?? raw.target ?? raw.takenByEnemy ?? raw.enemyTaken),
   };
+}
+
+function damageNumbers(raw) {
+  return Object.fromEntries(Object.entries(numericObject(raw)).filter(([, amount]) => amount >= 0));
 }
 
 function actualSummary(log) {
@@ -1058,10 +1138,6 @@ function hasLoggedPlayerStats(stats) {
   return Number.isFinite(stats?.maxHp) && stats.maxHp > 0
     && Number.isFinite(stats.attack) && stats.attack >= 0
     && Number.isFinite(stats.attackSpeed) && stats.attackSpeed > 0;
-}
-
-function breakdownValue(breakdown, side, key) {
-  return toNumber(breakdown?.[side]?.[key], 0);
 }
 
 function pushRatio(target, observed, simulated) {

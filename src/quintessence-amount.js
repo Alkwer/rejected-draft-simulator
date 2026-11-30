@@ -19,7 +19,7 @@ export function reportAmount(amount, round = (value) => value) {
   return Number.isFinite(rounded) && (rounded !== 0 || number === 0) ? rounded : number;
 }
 
-export function quintessenceGap(balance, target, round, required = false) {
+export function quintessenceGap(balance, target, round = value => value, required = false) {
   const current = readAmount(balance);
   const goal = readAmount(target);
   const noGoal = (target == null && !required) || goal?.m === 0;
@@ -33,10 +33,24 @@ export function quintessenceGap(balance, target, round, required = false) {
   };
 }
 
-function subtractAmounts(left, right) {
+export function currencyGap(balance, target, round, required = false) {
+  return quintessenceGap(balance ?? 0, target, round, required);
+}
+
+export function subtractAmounts(left, right) {
   if (left == null || right == null) return null;
   try {
     return left.minus(right);
+  } catch (error) {
+    if (error instanceof InvalidProjection) return null;
+    throw error;
+  }
+}
+
+export function addAmounts(left, right) {
+  if (left == null || right == null) return null;
+  try {
+    return left.plus(right);
   } catch (error) {
     if (error instanceof InvalidProjection) return null;
     throw error;

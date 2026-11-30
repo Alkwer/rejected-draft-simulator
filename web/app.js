@@ -3,6 +3,7 @@ import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecisionReason } from "./decision-reasons.js";
 import { boardQDigits, boardQReason, boardWins, describeBoardQSwitch, describeFramedQ, formatPendingQ, formatReportedNumber } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
+import { initFarmCheckpoint } from "./farm-checkpoint.js";
 import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
 
@@ -86,6 +87,7 @@ const els = {
   nextActionPanel: document.querySelector("#nextActionPanel"),
   nextMoveGoal: document.querySelector("#nextMoveGoal"),
   redrawWindow: document.querySelector("#redrawWindow"),
+  pendingQGoal: document.querySelector("#pendingQGoal"),
   redrawMinutes: document.querySelector("#redrawMinutes"),
   forecastDetails: document.querySelector("#forecastDetails"),
   otherSave: document.querySelector("#otherSave"),
@@ -155,6 +157,7 @@ const state = {
   hiddenSketchIds: new Set(),
   targetOptions: [],
   chosenPlanningTarget: null,
+  forecastTargetId: null,
   manuallySelectedGoal: false,
   refineBoard: false,
   assumedWinLimit: null,
@@ -190,6 +193,16 @@ const boardPlanSettings = () => ({
   scenarioSlot: state.slotName, scenarioRunKey: state.runKey, targetId: state.lastAnalysis?.target.id,
   hiddenSketchIds: [...state.hiddenSketchIds], maxSeconds: els.maxSecondsInput.valueAsNumber, seed: state.seed,
 });
+const checkpoint = initFarmCheckpoint({ api, getPinSettings: () => {
+  const analysis = state.lastAnalysis;
+  if (state.isBusy || !state.slotName || !analysis?.longFarmBoosters) return null;
+  const farm = analysis.recommendation?.farm;
+  const projectedWinRate = analysis.assumedVictoryIds.length ? analysis.result.winRate : farm?.best?.afterWinRate;
+  return { scenarioSlot: state.slotName, scenarioRunKey: state.runKey, targetId: analysis.target.id,
+    trials: analysis.result.trials, maxSeconds: analysis.result.timeLimit.effectiveMaxSeconds,
+    seed: state.seed + ":" + analysis.target.id, saveHash: analysis.replayIdentity?.saveHash, projectedWinRate,
+    ...longFarm.checkpointForecast() };
+} });
 const longFarm = initLongFarm({ api, requestSettings: boardPlanSettings });
 const meditation = initMeditation({ api, requestSettings: boardPlanSettings });
 init();
@@ -234,13 +247,15 @@ function bindEvents() {
     choosePlanningTarget(els.targetSelect.value);
     analyzeIfReady();
   });
-  els.targetFilterInput.addEventListener("input", () => {
-    const previous = els.targetSelect.value;
-    renderTargetOptions();
-    if (els.targetSelect.value !== previous) {
-      if (hasSelectedTarget()) choosePlanningTarget(els.targetSelect.value);
-      scheduleAnalyze();
-    }
+  els.targetFilterInput.addEventListener("input", renderTargetOptions);
+  els.targetFilterInput.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing || els.targetSelect.disabled) return;
+    const match = els.targetSelect.querySelector("option:not(:disabled)");
+    if (!match) return;
+    event.preventDefault();
+    els.targetSelect.value = match.value;
+    choosePlanningTarget(match.value);
+    analyzeIfReady();
   });
   els.trialsSelect.addEventListener("change", () => {
     state.refineBoard = els.nextMoveGoal.value === "board";
@@ -253,6 +268,7 @@ function bindEvents() {
     analyzeIfReady();
   });
   els.redrawMinutes.addEventListener("input", scheduleAnalyze);
+  els.pendingQGoal.addEventListener("input", scheduleAnalyze);
   els.maxSecondsInput.addEventListener("input", scheduleAnalyze);
   els.observedOutcomeSelect.addEventListener("change", () => renderObservation(state.lastAnalysis?.diagnostics));
   els.traceSecondsInput.addEventListener("input", () => renderFightTrace(state.lastAnalysis?.fightTrace));
@@ -331,6 +347,10 @@ function bindEvents() {
 
 function resetSaveAnalysis() {
   // The goal controls are hidden until the new save's first recommendation.
+  if (!els.pendingQGoal.validity.valid) {
+    els.pendingQGoal.value = "";
+    validRedrawWindow();
+  }
   if (!els.redrawMinutes.validity.valid || !(els.redrawMinutes.valueAsNumber > 0)) {
     els.redrawMinutes.value = els.redrawMinutes.defaultValue;
     validRedrawWindow();
@@ -354,6 +374,7 @@ function resetSaveAnalysis() {
   state.hiddenSketchIds.clear();
   state.selectedSketchId = null;
   state.lastAnalysis = null;
+  checkpoint.update();
   els.plannerTarget.hidden = true;
   els.saveSourceLabel.textContent = "";
   els.startSteamButton.textContent = "Use active Steam slot";
@@ -416,16 +437,24 @@ function scheduleAnalyze() {
 function validRedrawWindow() {
   const minutes = els.redrawMinutes.valueAsNumber;
   const invalid = els.nextMoveGoal.value === "pending_q" && !(minutes > 0 && minutes <= 1440);
+  const goal = els.pendingQGoal.value.trim();
+  const match = goal.match(/^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i);
+  const invalidGoal = els.nextMoveGoal.value === "pending_q" && goal !== "" &&
+    (!match || !/[1-9]/.test(match[1]) || !Number.isSafeInteger(Number(match[2] ?? 0)));
+  const goalError = invalidGoal ? "Enter a positive pending Q goal, such as 1e400." : "";
+  els.pendingQGoal.setCustomValidity(goalError);
+  els.pendingQGoal.setAttribute("aria-invalid", String(invalidGoal));
+  document.querySelector("#pendingQError").textContent = goalError;
   const error = invalid ? "Enter a redraw time greater than zero and up to 1,440 minutes to update the forecast." : "";
   els.redrawMinutes.setCustomValidity(error);
   els.redrawMinutes.setAttribute("aria-invalid", String(invalid));
   document.querySelector("#redrawError").textContent = error;
-  if (invalid) {
+  if (invalid || invalidGoal) {
     window.clearTimeout(state.autoAnalyzeTimer);
     state.pendingAnalysis = false;
     state.analysisController?.abort();
   }
-  return !invalid;
+  return !invalid && !invalidGoal;
 }
 
 function syncExportTargets() {
@@ -473,6 +502,9 @@ async function loadTargets(platform = "steam", refresh = false) {
   state.platform = data.bundle.platform;
   renderBundle(data.bundle);
   state.targetOptions = data.targets;
+  if (!data.targets.some(target => target.id === state.forecastTargetId)) {
+    state.forecastTargetId = data.targets.find(target => target.id === "duct_taped_banana")?.id ?? data.targets[0]?.id ?? null;
+  }
   state.assumedWinLimit = data.assumedWinLimit ?? null;
   renderTargetOptions();
   state.modelVersion = data.modelVersion;
@@ -480,7 +512,7 @@ async function loadTargets(platform = "steam", refresh = false) {
 }
 
 function renderTargetOptions() {
-  const current = els.targetSelect.value;
+  const current = state.forecastTargetId;
   const queryTokens = els.targetFilterInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const targets = state.targetOptions.filter((target) => (
     queryTokens.length === 0 || queryTokens.every((token) => target.searchText?.includes(token))
@@ -502,10 +534,12 @@ function renderTargetOptions() {
     els.targetSelect.append(option);
   }
   const currentOption = [...els.targetSelect.options].find((option) => option.value === current);
-  const duct = [...els.targetSelect.options].find((option) => option.value === "duct_taped_banana");
   if (currentOption) currentOption.selected = true;
-  else if (duct) duct.selected = true;
-  else if (els.targetSelect.options[0]) els.targetSelect.options[0].selected = true;
+  else {
+    const prompt = new Option("Choose a matching target", "", true, true);
+    prompt.disabled = true;
+    els.targetSelect.prepend(prompt);
+  }
 }
 
 function hasSelectedTarget() {
@@ -513,10 +547,7 @@ function hasSelectedTarget() {
 }
 
 function analysisTargetId() {
-  if (hasSelectedTarget()) return els.targetSelect.value;
-  // Board goals still include a separate fight forecast.
-  if (els.nextMoveGoal.value !== "target") return state.lastAnalysis?.target.id ?? state.targetOptions[0]?.id;
-  return null;
+  return state.forecastTargetId;
 }
 
 async function importBundle() {
@@ -589,7 +620,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       selectTarget(planningTarget);
       els.nextMoveGoal.value = "target";
       els.redrawWindow.hidden = true;
-    } else if (loadSlot && !state.manuallySelectedGoal && state.chosenPlanningTarget !== els.targetSelect.value) {
+    } else if (loadSlot && !state.manuallySelectedGoal && state.chosenPlanningTarget !== state.forecastTargetId) {
       const watched = redrawWatch.soleWatchedTarget();
       if (watched) selectTarget(watched, { explicit: false });
       els.nextMoveGoal.value = watched ? "target" : "board";
@@ -607,6 +638,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       targetId,
       nextMoveGoal: els.nextMoveGoal.value,
       redrawInSeconds: els.nextMoveGoal.value === "pending_q" ? els.redrawMinutes.valueAsNumber * 60 : 3600,
+      ...(els.nextMoveGoal.value === "pending_q" && els.pendingQGoal.value.trim() && { pendingQGoal: els.pendingQGoal.value.trim() }),
       assumedVictories: loadSlot ? [] : assumedVictoriesPayload(),
       routeIds: loadSlot ? [] : state.routeIds.filter((id) => !state.hiddenSketchIds.has(id)),
       hiddenSketchIds: loadSlot ? [] : [...state.hiddenSketchIds],
@@ -929,6 +961,7 @@ function renderBoard(items, recommendation, preview = false) {
   els.boardEmpty.textContent = loaded ? "No available opponents in this scenario." : "Load a save to see available opponents.";
   els.boardTable.hidden = !items.length;
   const preferred = ["fight_target", "finish_first", "farm_current_run", "farm_for_q"].includes(recommendation?.action) ? recommendation.targetId : null;
+  els.boardInspector.closest("tr")?.remove();
   els.boardRows.innerHTML = items.map((item) => `
     <tr><th scope="row">${preview ? escapeHtml(item.name) : `<button type="button" data-opponent="${escapeHtml(item.id)}"
       aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`}
@@ -953,9 +986,22 @@ function inspectSketch(id) {
 
 function renderBoardInspector() {
   const item = state.boardItems.find((row) => row.id === state.selectedSketchId);
+  let selected;
   for (const button of els.boardRows.querySelectorAll("button")) {
-    button.setAttribute("aria-pressed", String(button.dataset.opponent === item?.id));
+    const active = button.dataset.opponent === item?.id;
+    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("aria-expanded", String(active));
+    if (active) selected = button;
   }
+  els.boardInspector.closest("tr")?.remove();
+  if (selected) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    row.append(cell);
+    cell.colSpan = 3;
+    cell.append(els.boardInspector);
+    selected.closest("tr").after(row);
+  } else els.boardTable.after(els.boardInspector);
   els.boardInspector.hidden = !item;
   els.boardInspector.innerHTML = item ? `
     <h3>${escapeHtml(item.name)}</h3>
@@ -1186,18 +1232,19 @@ function renderNextAction(analysis) {
 
 function renderBoardQComparison(plan) {
   const details = document.createElement("details");
-  const routes = [{ name: "Synthesis alone", pendingQ: plan.baseline }, ...plan.rows, ...(plan.routes ?? [])];
+  const hasGoal = plan.goalAmount != null;
+  const routes = [{ name: "Synthesis alone", pendingQ: plan.baseline, goalChance: plan.baselineGoalChance }, ...plan.rows, ...(plan.routes ?? [])];
   const digits = boardQDigits(plan);
   details.innerHTML = `<summary>Compare pending Q at redraw</summary>
     <table class="board-table q-comparison" aria-label="Projected pending Q by route">
-      <thead><tr><th scope="col">Route</th><th scope="col">Pending Q</th></tr></thead>
+      <thead><tr><th scope="col">Route</th><th scope="col">Pending Q</th>${hasGoal ? '<th scope="col">Chance to reach goal</th>' : ""}</tr></thead>
       <tbody>${routes.map(row => {
         const info = [];
         if (row.switchAfter) info.push(describeBoardQSwitch(row));
         if (row.wins > 0) info.push(boardWins(row));
         if (row.status && row.status !== "ok") info.push(boardQReason(row.reason ?? row.status));
         return `<tr><th scope="row">${escapeHtml(row.name)}${info.length ? `<small>${escapeHtml(info.join(" · "))}</small>` : ""}</th>
-          <td title="${escapeHtml(row.pendingQ ?? "")}">${escapeHtml(formatPendingQ(row.pendingQ, digits))}</td></tr>`;
+          <td title="${escapeHtml(row.pendingQ ?? "")}">${escapeHtml(formatPendingQ(row.pendingQ, digits))}</td>${hasGoal ? `<td>${row.goalChance == null ? "Unavailable" : percent(row.goalChance)}</td>` : ""}</tr>`;
       }).join("")}</tbody>
     </table>
     <p>Synthesis runs throughout each route and claims affordable milestones. Farms keep current upgrades. Pending Q averages the sampled routes, including losses and recovery.</p>
@@ -1692,12 +1739,14 @@ function addRouteId(id) {
 }
 
 function choosePlanningTarget(id) {
+  state.forecastTargetId = id;
   state.chosenPlanningTarget = id;
   if (els.nextMoveGoal.value === "board") els.nextMoveGoal.value = "target";
 }
 
 function selectTarget(id, { explicit = true } = {}) {
   if (!state.targetOptions.some((target) => target.id === id)) return;
+  state.forecastTargetId = id;
   if (explicit) choosePlanningTarget(id);
   els.targetFilterInput.value = "";
   renderTargetOptions();
@@ -1887,6 +1936,7 @@ async function api(url, options = {}) {
 
 function setBusy(isBusy) {
   state.isBusy = isBusy;
+  checkpoint.update();
   redrawWatch.setPlanningBusy(isBusy);
   for (const button of els.historyList.querySelectorAll("button")) button.disabled = isBusy;
   for (const button of els.fullCompareTable.querySelectorAll("button")) button.disabled = isBusy;
@@ -2036,6 +2086,7 @@ function restoreAnalysisSettings(settings) {
   state.manuallySelectedGoal = true;
   els.nextMoveGoal.value = settings.nextMoveGoal ?? "target";
   els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q";
+  els.pendingQGoal.value = settings.pendingQGoal ?? "";
   els.redrawMinutes.value = settings.redrawInSeconds === null ? "" : (settings.redrawInSeconds ?? 3600) / 60;
   validRedrawWindow();
   els.trialsSelect.value = settings.trials;

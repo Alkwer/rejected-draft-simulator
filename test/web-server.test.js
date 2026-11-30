@@ -69,6 +69,8 @@ test("HTTP rejects simulation settings beyond the configured work limits before 
     assert.match((await response.json()).error, message);
   };
   await expectError("/api/analyze", { nextMoveGoal: "pending_q", redrawInSeconds: 0 }, /positive redraw time/);
+  await expectError("/api/analyze", { nextMoveGoal: "pending_q", pendingQGoal: "0" }, /positive pending Q goal/);
+  await expectError("/api/analyze", { nextMoveGoal: "pending_q", pendingQGoal: "invalid" }, /positive pending Q goal/);
   for (const trials of [0, 1.5, 4001, "4001", "bad", [100]]) {
     await expectError("/api/analyze", { trials }, /trials/i);
   }
@@ -162,6 +164,54 @@ test("long-farm requests follow the active Steam run and reject stale boards and
   assert.equal(plan.status, "ready");
   const hidden = await (await request({ hiddenSketchIds: ["stick man"] })).json();
   assert.equal(hidden.plan.status, "unavailable");
+});
+
+test("farm checkpoints survive restarting the server and reject stale updates and a switched slot", async t => {
+  const steamSaveDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-checkpoint-"));
+  const checkpointPath = path.join(steamSaveDir, "local", "checkpoint.json");
+  const save = { meta: { profile: "steam" }, state: { redrawCount: 7, availableSketches: ["stick man"],
+    playerStats: { maxHp: 10, attack: 1, attackSpeed: 1000 } } };
+  fs.writeFileSync(path.join(steamSaveDir, "slot-1.json"), JSON.stringify(save));
+  fs.writeFileSync(path.join(steamSaveDir, "slot-2.json"), JSON.stringify(save));
+  const selectSlot = n => fs.writeFileSync(path.join(steamSaveDir, "last-slot.txt"), String(n));
+  selectSlot(1);
+  let server;
+  async function start() {
+    server = createWebServer({ steamSaveDir, checkpointPath });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    return `http://127.0.0.1:${server.address().port}/api/farm-checkpoint`;
+  }
+  t.after(async () => {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    fs.rmSync(steamSaveDir, { recursive: true, force: true });
+  });
+  let url = await start();
+  const post = (body, route = "") => fetch(url + route, { method: "POST", body: JSON.stringify(body) });
+  const settings = { scenarioSlot: "slot-1.json", scenarioRunKey: "[null,7,null,null]", targetId: "stick man",
+    seed: "before", maxSeconds: 30, trials: 10, saveHash: "older-save", projectedWinRate: 1 };
+  assert.equal((await fetch(url, { headers: { origin: "https://example.com" } })).status, 403);
+  assert.equal((await post({ ...settings, scenarioRunKey: "earlier" })).status, 409);
+  assert.equal((await post({ ...settings, targetId: "missing" })).status, 400);
+  const pinned = await post(settings);
+  assert.equal(pinned.status, 200);
+  const { checkpoint } = await pinned.json();
+  assert.equal(checkpoint.projection, null);
+  assert.equal(Object.hasOwn(checkpoint, "save"), false);
+  assert.equal((await post(settings)).status, 409);
+  await new Promise(resolve => server.close(resolve));
+  url = await start();
+  assert.deepEqual((await (await fetch(url)).json()).checkpoint, checkpoint);
+  selectSlot(2);
+  assert.equal((await post({ checkpointId: checkpoint.id }, "/compare")).status, 409);
+  selectSlot(1);
+  const compared = await post({ checkpointId: checkpoint.id }, "/compare");
+  assert.equal(compared.status, 200);
+  const { comparison } = await compared.json();
+  assert.equal(comparison.before, comparison.after);
+  assert.deepEqual(comparison.changes, []);
+  const replaced = await (await post({ ...settings, checkpointId: checkpoint.id })).json();
+  assert.notEqual(replaced.checkpoint.id, checkpoint.id);
+  assert.equal((await post({ checkpointId: checkpoint.id }, "/compare")).status, 409);
 });
 
 test("Steam board watch follows redraws and slot changes without treating unreadable saves as misses", async (t) => {

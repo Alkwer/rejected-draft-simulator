@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
+import { projectRouteEconomy } from "../src/route.js";
 import { createTargetFarmShop } from "../src/target-farm-shop.js";
 
 const player = Object.freeze({ maxHp: 100, attack: 10, attackSpeed: 1000 });
@@ -55,6 +56,20 @@ test("charges the baseline for purchases already attainable from the saved walle
   assert.deepEqual(shop.evaluate(projected(state, { Graphite: 5.5 }, { ...player, attack: 20 })), {
     winRate: 0.21, purchases: shop.baseline.purchases,
   });
+});
+
+test("keeps a large Photon wallet through checkout and detects the first unsupported price", () => {
+  const state = steamState({ Photon: { m: 1, e: 400 } }, {
+    attack: upgrade("attack", "attack", "Photon", 1e300, { maxLevel: 3, costMultiplier: 1e10 }),
+  });
+  const shop = createTargetFarmShop({ state, baseStats: player, forecast: attackForecast });
+  assert.deepEqual(shop.baseline.purchases, [{ id: "attack", stat: "attack", currency: "Photon", from: 0, to: 1 }]);
+  assert.equal(shop.costRangeLimited, true);
+  assert.deepEqual(shop.evaluate(projected(state, { Photon: "1e400" })), shop.baseline);
+  const route = projectRouteEconomy({ state, baseStats: player, buyUpgradeIds: ["attack"] });
+  assert.equal(route.state.shopLevels.attack, 1);
+  assert.equal(route.state.currencies.Photon, "1e400");
+  assert.equal(shop.baseline.winRate, attackForecast(route.stats));
 });
 
 test("keeps direct stats when either original shop map is missing and accepts explicit empty maps", () => {

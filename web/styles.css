@@ -1389,7 +1389,8 @@ body:not(.has-analysis) :is(#forecastDetails, .run-summary),
 body.board-preview :is(#saveSourceLabel, #forecastDetails, .run-summary, #plannerTarget) { display: none; }
 .action-label { color: var(--muted-dark); font-weight: 600; margin: 12px 0 2px; }
 #boardPanel { margin: 20px 0; }
-.board-inspector { margin: 10px 0 0; }
+.board-table .board-inspector { font: 400 15px/1.45 "Segoe UI", sans-serif; }
+#checkpointResult { overflow-wrap: anywhere; }
 .board-inspector[hidden], .board-table[hidden] { display: none; }
 .board-table button[aria-pressed="true"] { text-decoration: underline; }
 .disclosure { border-top: 1px solid var(--line); }

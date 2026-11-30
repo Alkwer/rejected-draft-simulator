@@ -1,7 +1,8 @@
+import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { projectRouteEconomy, SHOP_UPGRADES, upgradeCost } from "./route.js";
 import { toNumber } from "./save.js";
 import {
-  areStatUpgradesAvailable, missingUpgradeSkill, SECRET_STASH_ID, shopUpgradesForState, spendUpgradeCurrency,
+  areStatUpgradesAvailable, canAffordUpgrade, missingUpgradeSkill, SECRET_STASH_ID, shopUpgradesForState, spendUpgradeCurrency,
 } from "./shop-upgrades.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 
@@ -25,14 +26,21 @@ export function createTargetFarmShop({ state, baseStats, forecast, targetStat })
 
   // Victories change the wallet and combat stats. The catalog, purchase rules
   // and starting shop levels stay fixed for this farm comparison.
-  const orders = areStatUpgradesAvailable(state) ? purchaseOrders(state, targetStat) : [];
+  const unsupportedPrices = new Set();
+  const orders = areStatUpgradesAvailable(state) ? purchaseOrders(state, targetStat, unsupportedPrices) : [];
   const currencies = [...new Set((orders[0] ?? []).map(({ upgrade }) => upgrade.currency))];
   const cachedPlans = new Map();
   let originalCart;
+  let costRangeLimited = false;
 
   function planForWallet(projectedState) {
+    const balances = projectedState.currencies ?? {};
+    for (const currency of unsupportedPrices) {
+      if (readAmount(balances[currency])?.asNumber() === Infinity) costRangeLimited = true;
+    }
     if (!currencies.length) return EMPTY_CART_PLAN;
-    const amounts = currencies.map(currency => toNumber(projectedState.currencies?.[currency]));
+    const amounts = currencies.map(currency => Object.hasOwn(balances, currency)
+      ? reportAmount(readAmount(balances[currency])) : 0);
     const walletKey = JSON.stringify(amounts);
     const cached = cachedPlans.get(walletKey);
     if (cached) return cached;
@@ -41,11 +49,16 @@ export function createTargetFarmShop({ state, baseStats, forecast, targetStat })
     const unique = new Map();
     // Keep the original winning basket available when a larger wallet would
     // otherwise make a greedy policy spend more on its first product.
-    if (originalCart && currencies.every(currency => wallet[currency] >= originalCart.wallet[currency])) {
+    if (originalCart && currencies.every(currency => {
+      if (wallet[currency] === originalCart.wallet[currency]) return true;
+      const previous = readAmount(originalCart.wallet[currency]);
+      return previous != null && readAmount(wallet[currency])?.compare(previous) >= 0;
+    })) {
       unique.set(originalCart.key, originalCart);
     }
     for (const order of orders) {
-      const purchases = affordableCart(state, wallet, order);
+      const { purchases, costRange } = affordableCart(state, wallet, order);
+      costRangeLimited ||= costRange;
       if (!purchases.length) continue;
       const key = cartKey(purchases);
       if (!unique.has(key)) unique.set(key, { wallet, purchases, key });
@@ -63,6 +76,7 @@ export function createTargetFarmShop({ state, baseStats, forecast, targetStat })
   }
   return {
     baseline,
+    get costRangeLimited() { return costRangeLimited; },
     evaluate(projected) {
       return bestCart(projected, forecast, () => planForWallet(projected.state));
     },
@@ -72,7 +86,7 @@ export function createTargetFarmShop({ state, baseStats, forecast, targetStat })
   };
 }
 
-function purchaseOrders(state, targetStat) {
+function purchaseOrders(state, targetStat, unsupportedPrices) {
   const catalog = shopUpgradesForState(state, SHOP_UPGRADES);
   const fundamentals = state.fundamentals ?? {};
   const stashUnlocked = toNumber(state.skillLevels?.[SECRET_STASH_ID]) > 0 || Boolean(state.secretStashUnlocked);
@@ -82,7 +96,10 @@ function purchaseOrders(state, targetStat) {
     if (from >= (upgrade.maxLevel ?? Number.MAX_SAFE_INTEGER)) return [];
     const costAt = level => upgradeCost({ upgrade, level, fundamentals, state });
     const costs = [costAt(from)];
-    if (!Number.isFinite(costs[0])) return [];
+    if (!Number.isFinite(costs[0])) {
+      if (costs[0] === Infinity) unsupportedPrices?.add(upgrade.currency);
+      return [];
+    }
     return [{ upgrade, from, costs, costAt }];
   });
 
@@ -148,19 +165,21 @@ function bestCart({ state, stats }, forecast, planForWallet) {
 function affordableCart(state, wallet, order) {
   const remaining = { ...wallet };
   const purchases = [];
+  let costRange = false;
   for (const { upgrade, from, costs, costAt } of order) {
     const { id, statName, currency } = upgrade;
     let to = from;
     while (to < (upgrade.maxLevel ?? Number.MAX_SAFE_INTEGER)) {
       const index = to - from;
       const cost = costs[index] ?? (costs[index] = costAt(to));
-      if (!Number.isFinite(cost) || (remaining[currency] ?? 0) < cost) break;
+      if (cost === Infinity && Number(remaining[currency]) === Infinity) costRange = true;
+      if (!canAffordUpgrade(remaining[currency], cost)) break;
       spendUpgradeCurrency(state, remaining, currency, cost);
       to++;
     }
     if (to > from) purchases.push({ id, stat: statName, currency, from, to });
   }
-  return purchases;
+  return { purchases, costRange };
 }
 
 function cartKey(purchases) {

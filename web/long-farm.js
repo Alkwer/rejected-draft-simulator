@@ -43,12 +43,14 @@ export function initLongFarm({ api, requestSettings }) {
   const output = document.querySelector("#longFarmResult");
   const submit = form.querySelector("button");
   let analysis;
+  let checkpointForecast;
   let controller;
   let savedChoice = "";
   const showSession = initFirstWin({ api, requestSettings });
   const track = initFarmProgress(api);
 
   function clear() {
+    checkpointForecast = null;
     track(null);
     controller?.abort();
     controller = null;
@@ -108,7 +110,7 @@ export function initLongFarm({ api, requestSettings }) {
     status.textContent = "Checking helper fights, purchases and the target…";
     try {
       const settings = requestSettings();
-      const { plan, redrawCount, slotName, runKey, targetCredits } = await api("/api/long-farm", {
+      const { plan, redrawCount, slotName, runKey, targetCredits, saveHash } = await api("/api/long-farm", {
         method: "POST", signal, body: JSON.stringify({
           ...settings, waitSeconds: minutes.valueAsNumber * 60,
           targetWinRate: analysis.farmWinGoal,
@@ -121,6 +123,8 @@ export function initLongFarm({ api, requestSettings }) {
         + (message[plan.status] ?? reasons[plan.reason] ?? "No confirmed route to the win goal.");
       if (plan.baseline && plan.forecast) {
         const win = plan.forecast;
+        if (slotName && saveHash) checkpointForecast = { saveHash, freshManual: true, trials: win.trials,
+          maxSeconds: settings.maxSeconds, seed: settings.seed + ":long-farm:" + plan.targetId, projectedWinRate: win.winRate };
         const stages = plan.stages;
         const odds = [`Now ${rate(plan.baseline.winRate)}`];
         if (stages.length) odds.push(`after ${count(plan.totalWins)} credited victories ${rate(plan.beforeWait.winRate)}`);
@@ -161,5 +165,5 @@ export function initLongFarm({ api, requestSettings }) {
       if (!signal.aborted) submit.disabled = false;
     }
   });
-  return { setAnalysis };
+  return { setAnalysis, checkpointForecast: () => checkpointForecast };
 }

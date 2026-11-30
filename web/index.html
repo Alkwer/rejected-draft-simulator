@@ -76,6 +76,9 @@
               <label for="redrawMinutes">Redraw in (minutes)</label>
               <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
               <small id="redrawError" role="status"></small>
+              <label for="pendingQGoal">Pending Q goal (optional)</label>
+              <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
+              <small id="pendingQError" role="status"></small>
             </div>
           </div>
           <div class="next-action-body">
@@ -314,6 +317,18 @@
               </div>
             </section>
 
+            <details id="farmCheckpoint" class="disclosure">
+              <summary>Before and after farming</summary>
+              <div class="tool-content">
+                <p id="checkpointSummary"></p>
+                <div class="preset-row">
+                  <button type="button" class="mini-button" id="pinCheckpoint" disabled>Pin active Steam save</button>
+                  <button type="button" class="mini-button" id="compareCheckpoint" disabled>Compare with active slot</button>
+                </div>
+                <p id="checkpointStatus" role="status"></p>
+                <div id="checkpointResult"></div>
+              </div>
+            </details>
             <section id="redrawFarmPanel" class="panel" aria-labelledby="redrawFarmTitle">
               <div class="section-head">
                 <h2 id="redrawFarmTitle">Redraw farm plans</h2>

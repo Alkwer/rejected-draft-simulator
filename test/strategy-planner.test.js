@@ -165,6 +165,52 @@ test("strategy compares and forecasts Q outside Number range", () => {
   assert.equal(growth.farmPlan.goal.estimatedSeconds, 45);
 });
 
+test("strategy carries large currency balances and goals through readiness, farming and economy", () => {
+  const options = {
+    sketches,
+    targetId: "target",
+    currentRun: { targets: [{ id: "target", winRate: 1, p90Seconds: 5 }] },
+    strategyProfile: "farm-photon",
+    state: state({ currencies: { Photon: { mantissa: 1, exponent: 400 } }, currencyGeneratorRates: { Photon: 2 } }),
+    trials: 1,
+  };
+  const reached = createStrategyPlan({ ...options, goalCurrencies: parseStrategyCurrencyGoals("Photon=1e300") });
+  assert.deepEqual(reached.approach.resources.currencies.Photon, {
+    current: "1e400", goal: 1e300, missing: 0, progress: 1, ready: true,
+  });
+  assert.equal(reached.profileProgress.decision, "goal_reached");
+  assert.equal(reached.economy.specialCurrencies.Photon.secondsToGoal, 0);
+
+  const growth = createStrategyPlan(options);
+  assert.equal(growth.profile.goal.goal, "1e401");
+  assert.equal(growth.farmPlan.goal.missing, "9e400");
+  assert.equal(growth.farmPlan.goal.estimatedSeconds, null);
+
+  const goalCurrencies = parseStrategyCurrencyGoals("Photon=2e400, Gold Leaf:42");
+  assert.deepEqual(goalCurrencies, { Photon: "2e400", "Gold Leaf": 42 });
+  const pending = JSON.parse(JSON.stringify(createStrategyPlan({ ...options, goalCurrencies })));
+  assert.equal(pending.approach.resources.currencies.Photon.ready, false);
+  assert.equal(pending.profileProgress.missing, "1e400");
+  assert.equal(pending.profileProgress.averageRuns, null);
+  assert.equal(pending.farmPlan.goal.estimatedSeconds, null);
+  assert.equal(pending.economy.specialCurrencies.Photon.missing, "1e400");
+  assert.equal(pending.economy.specialCurrencies.Photon.runsToGoal, null);
+  const bottleneck = pending.economy.bottlenecks.find(({ currency }) => currency === "Photon");
+  assert.equal(bottleneck.missing, "1e400");
+  assert.equal(bottleneck.secondsToClear, null);
+
+  const unknown = createStrategyPlan({ ...options, goalCurrencies, state: state({ currencies: { Photon: "unknown" } }) });
+  assert.equal(unknown.approach.resources.currencies.Photon.ready, null);
+  assert.equal(unknown.profileProgress.decision, "currency_unknown");
+  assert.equal(unknown.farmPlan.decision, "currency_unknown");
+
+  const outOfRange = parseStrategyCurrencyGoals("Photon=1e9007199254740992, junk, Graphite=not a number");
+  assert.deepEqual(outOfRange, { Photon: "1e9007199254740992" });
+  const unsupported = createStrategyPlan({ ...options, goalCurrencies: outOfRange });
+  assert.equal(unsupported.approach.resources.currencies.Photon.ready, null);
+  assert.equal(unsupported.profileProgress.decision, "currency_unknown");
+});
+
 test("strategy leaves unknown Q balances and invalid goals undecided", () => {
   const options = {
     sketches,
