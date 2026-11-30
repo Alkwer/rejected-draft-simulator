@@ -323,17 +323,24 @@ async function checkLongFarm(browser, dir) {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     const loaded = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
     const save = { meta: { profile: "steam" }, state: { ...state, redrawCount: 7, sketchVictories: {},
-      availableSketches: [targetId, "first", "second"], fundamentals: { ...state.fundamentals, maxVictories: 5 } } };
+      availableSketches: [targetId, "first", "second"], fundamentals: { ...state.fundamentals, maxVictories: 2 } } };
     await page.locator("#saveFile").setInputFiles({ name: "long-farm.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(save)) });
     await completedAnalysis(loaded);
-    await openDetails(page, "#farmPlanner");
+    const shortcut = page.getByRole("button", { name: "Find a multi-step farm route" });
+    assert.ok(await shortcut.isHidden());
+    const retargeted = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#nextMoveGoal").selectOption("target");
+    await completedAnalysis(retargeted);
+    await page.getByRole("heading", { name: "No gain found in short farms" }).waitFor();
+    await page.getByText(/up to 25 winning fights against one helper at a time/).waitFor();
     const panel = page.locator("#longFarmPanel");
     const button = panel.getByRole("button", { name: "Find farm route" });
-    await panel.getByLabel(/Generator time/).fill("0");
     await page.route("**/api/long-farm", route => route.fulfill({ status: 503, json: { ok: false, error: "Please retry." } }), { times: 1 });
-    await button.click();
+    await shortcut.press("Enter");
     await panel.getByText("Please retry.").waitFor();
+    assert.ok(await page.locator("#longFarmTitle").evaluate(el => el === document.activeElement));
+    await panel.getByLabel(/Generator time/).fill("0");
     const planned = page.waitForResponse(r => r.url().endsWith("/api/long-farm"));
     await button.click();
     const { plan } = await (await planned).json();
@@ -343,6 +350,7 @@ async function checkLongFarm(browser, dir) {
     await panel.getByText(/Lower 95% bound .*win goal 50.0%/).waitFor();
     await panel.locator("summary").first().press("Enter");
     assert.match(await panel.locator("ol li").first().innerText(), /First Draft.*0 →/);
+    assert.match(await panel.locator("ol li").nth(1).innerText(), /Second Draft.*0 →/);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await panel.locator("ol").isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
@@ -634,7 +642,7 @@ async function checkDefaultSteamImport(browser, url) {
       const targeted = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
       await page.locator("#nextMoveGoal").selectOption("target");
       assert.equal((await completedAnalysis(targeted)).analysis.recommendation.action, "no_target_farm");
-      await page.getByRole("heading", { name: "No measurable farm gain" }).waitFor();
+      await page.getByRole("heading", { name: "No gain found in short farms" }).waitFor();
     } finally {
       await page.close();
     }

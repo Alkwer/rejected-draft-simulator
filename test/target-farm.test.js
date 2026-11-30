@@ -105,4 +105,6 @@ test("a reward that removes the selected target or leaves its odds unchanged can
   assert.equal(removed.farm.best, null);
   const same = analyze([{ id: "helper", rewards: damage }], { target: { ...boss, stats: { ...boss.stats, maxHp: 1e15 } } });
   assert.equal(same.action, "no_target_farm");
+  assert.equal(same.farm.maxBatchWins, 25);
+  assert.match(describeTargetFarm(same).detail, /up to 25 winning fights against one helper at a time/);
 });

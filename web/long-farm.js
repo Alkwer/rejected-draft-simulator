@@ -31,6 +31,7 @@ function element(tag, text) {
 }
 
 export function initLongFarm({ api, requestSettings }) {
+  const shortcut = document.querySelector("#findMultiStepFarm");
   const form = document.querySelector("#longFarmForm");
   const minutes = document.querySelector("#longFarmMinutes");
   const booster = document.querySelector("#longFarmBooster");
@@ -59,6 +60,7 @@ export function initLongFarm({ api, requestSettings }) {
     analysis = next;
     target.textContent = next?.target?.name ?? "";
     form.hidden = true;
+    shortcut.hidden = true;
     if (!next || !Array.isArray(next.longFarmBoosters)) {
       status.textContent = "Load a Steam save and choose a target on its board.";
       return;
@@ -73,8 +75,15 @@ export function initLongFarm({ api, requestSettings }) {
     booster.disabled = options.length === 0;
     booster.value = options.some(item => item.id === savedChoice) ? savedChoice : "";
     form.hidden = false;
+    shortcut.hidden = next.nextAction?.type !== "no_target_farm";
     prompt();
   }
+
+  shortcut.addEventListener("click", () => {
+    document.querySelector("#farmPlanner").open = true;
+    document.querySelector("#longFarmTitle").focus();
+    if (!submit.disabled) form.requestSubmit();
+  });
 
   for (const input of [minutes, booster]) input.addEventListener("input", () => {
     savedChoice = booster.value;

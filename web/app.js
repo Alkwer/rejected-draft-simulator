@@ -1101,7 +1101,6 @@ function renderNextAction(analysis) {
     els.nextActionBody.replaceChildren();
     return;
   }
-  els.nextActionBody.className = "next-action-body";
   const qPlan = analysis.recommendation?.qPlan;
   document.querySelector("#nextActionLabel").textContent = analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move";
   els.nextActionBody.innerHTML = `
