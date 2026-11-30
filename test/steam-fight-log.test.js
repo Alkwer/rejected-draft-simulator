@@ -33,7 +33,7 @@ const archivedForecast = {
 test("archive comparisons use one forecast per observed fight at the same horizon and setup", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rd-group-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  function write(outcome, elapsedSeconds, overrides = {}) {
+  function write(outcome, elapsedSeconds, overrides = {}, source) {
     const id = randomUUID();
     const dir = path.join(root, id);
     fs.mkdirSync(path.join(dir, "result-1"), { recursive: true });
@@ -41,9 +41,9 @@ test("archive comparisons use one forecast per observed fight at the same horizo
     fs.writeFileSync(path.join(dir, "forecast.json"), JSON.stringify({
       id, gameVersion: "patch", source: "export", capturedAt: "2026-11-24T00:00:00Z", forecast,
     }));
-    fs.writeFileSync(path.join(dir, "result-1", "observation.json"), JSON.stringify({ outcome, elapsedSeconds }));
+    fs.writeFileSync(path.join(dir, "result-1", "observation.json"), JSON.stringify({ outcome, elapsedSeconds, source }));
   }
-  write("win", 1);
+  write("win", 1, {}, "steam-notification");
   write("loss", 3, { trials: 20, player: { attack: 20, maxHp: 100 } });
   write("timeout", 1);
   write("loss", 1, { player: { attack: 21, maxHp: 100 } });
@@ -52,6 +52,7 @@ test("archive comparisons use one forecast per observed fight at the same horizo
   assert.equal(excluded, 2);
   assert.equal(groups.length, 2);
   assert.equal(groups[0].fights, 2);
+  assert.deepEqual(groups[0].timingSources, { steamNotification: 1, manual: 1 });
   assert.deepEqual(groups[0].observed, { win: 1, loss: 0, timeout: 1 });
   assert.deepEqual(groups[0].expected, { win: 0.5, loss: 1.5, timeout: 0 });
   assert.deepEqual(groups[0].durationRange, { below: 0, within: 1, above: 1, indeterminate: 0 });

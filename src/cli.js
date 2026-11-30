@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
-import { describeFramedQ } from "../web/framed-q-summary.js";
+import { describeFramedQ, formatReportedNumber } from "../web/framed-q-summary.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -155,6 +155,10 @@ if (args.calibrate || args["import-combat-logs"]) {
 }
 
 if (args["current-run"] || args.remaining || args.recommend && !args["build-advice"]) {
+  if (args.target !== undefined && !Object.hasOwn(sketches, targetId)) {
+    console.error(`Unknown target sketch: ${targetId ?? "(missing)"}. Use --list-targets to see ids.`);
+    process.exit(1);
+  }
   const currentRun = createCurrentRunReport({
     sketches,
     state: save.state,
@@ -812,6 +816,7 @@ function printStrategyPlan({ target, statSource, strategicPlan }) {
   console.log(`  Win rate: ${(strategicPlan.approach.winRate.current * 100).toFixed(2)}% / target ${(strategicPlan.approach.winRate.target * 100).toFixed(2)}%`);
   const q = strategicPlan.approach.resources.quintessence;
   if (q.goal != null) console.log(`  Quintessence: ${formatNumber(q.current)} / ${formatNumber(q.goal)} missing ${formatNumber(q.missing)}`);
+  else if (q.ready == null) console.log("  Quintessence goal unknown");
   for (const [currency, gap] of Object.entries(strategicPlan.approach.resources.currencies)) {
     console.log(`  ${currency}: ${formatNumber(gap.current)} / ${formatNumber(gap.goal)} missing ${formatNumber(gap.missing)}`);
   }
@@ -944,7 +949,7 @@ function printEconomyPlan(economy) {
 
   if (economy.secretStash) {
     const stash = economy.secretStash;
-    console.log(`  Secret Stash: ${stash.unlocked ? "unlocked" : stash.canUnlock ? "can unlock" : "locked"}; missing Q ${formatNumber(stash.missingQuintessence)}`);
+    console.log(`  Secret Stash: ${stash.unlocked ? "unlocked" : stash.canUnlock == null ? "affordability unknown" : stash.canUnlock ? "can unlock" : "locked"}; missing Q ${formatNumber(stash.missingQuintessence)}`);
   }
 }
 
@@ -1022,7 +1027,8 @@ function printRouteResult({
   if (routeResult.shop.purchased.length > 0) {
     console.log(`Upgrades bought: ${routeResult.shop.purchased.map((item) => `${item.id} Lv.${item.level}`).join(", ")}`);
   }
-  console.log(`Secret Stash: ${routeResult.secretStash.unlocked ? "unlocked" : "locked"} (${routeResult.secretStash.canAfford ? "affordable" : "not affordable"})`);
+  const { unlocked, canAfford } = routeResult.secretStash;
+  console.log(`Secret Stash: ${unlocked ? "unlocked" : "locked"} (${canAfford == null ? "affordability unknown" : canAfford ? "affordable" : "not affordable"})`);
   console.log("");
 
   const simulation = routeResult.target?.simulation;
@@ -1402,7 +1408,7 @@ function largestDiffs(comparison, limit) {
 }
 
 function formatNumber(value) {
-  return formatNiceNumber(value);
+  return formatReportedNumber(value, formatNiceNumber);
 }
 
 function formatNullableNumber(value) {

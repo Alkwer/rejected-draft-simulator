@@ -1,6 +1,7 @@
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { runMonteCarlo } from "./combat.js";
+import { normalizeList } from "./redraw-chances.js";
 import { projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
@@ -40,8 +41,8 @@ export function findRedrawFarmRoutes({
     candidateCount: 0, exploredRoutes: 0, combatTrials: 0, skippedCulling: false,
     skippedRewardProjection: false, truncated: false,
   };
-  if (!target?.stats || remainingSketchVictories(state, targetId) <= 0
-      || new Set(state.multiverse?.retiredSketchIds).has(targetId)) {
+  const retired = new Set(normalizeList(state.multiverse?.retiredSketchIds));
+  if (!target?.stats || remainingSketchVictories(state, targetId) <= 0 || retired.has(targetId)) {
     result.status = "target_unavailable";
     return result;
   }
@@ -137,7 +138,6 @@ export function findRedrawFarmRoutes({
     result.plans = [...plans.values()];
     return result;
   }
-  const retired = new Set(state.multiverse?.retiredSketchIds);
   const byHelper = new Map();
   for (const board of boardSamples) {
     for (const id of new Set(board)) {

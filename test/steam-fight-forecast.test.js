@@ -96,6 +96,11 @@ test("Steam forecasts retain the standard analysis compatibility warnings", () =
     "unknown_universe", "unverified_build", "economy_numeric_range", "game_version_mismatch", "stale_sketch_data",
   ]);
   assert.deepEqual(createSteamFightForecast(forecastInput()).warnings, []);
+  const largeQ = forecastInput();
+  largeQ.save.state.quintessence = { mantissa: 1, exponent: 400 };
+  assert.deepEqual(createSteamFightForecast(largeQ).warnings, []);
+  largeQ.save.state.quintessence = "invalid";
+  assert.deepEqual(createSteamFightForecast(largeQ).warnings.map(item => item.code), ["invalid_quintessence"]);
 });
 
 test("Steam forecast compares observations in elapsed real seconds and handles the forecast horizon", () => {

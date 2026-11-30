@@ -2,7 +2,7 @@ import { runMonteCarloWinRate } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { projectVictories } from "./route.js";
 import { createRng } from "./rng.js";
-import { toNumber } from "./save.js";
+import { expectedSecondsPerWin } from "./farm-timing.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { createTargetFarmShop } from "./target-farm-shop.js";
 import { remainingSketchVictories } from "./victory-limit.js";
@@ -53,10 +53,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }
   }
   const samples = [...credits.values()].reduce((sum, count) => sum + count, 0);
   if (!samples) return null;
-  const timeout = row.timeoutRate ?? 0;
-  const secondsPerWin = (Math.max(0.033, row.avgSeconds)
-    + Math.max(0, 1 - winRate - timeout) * toNumber(state.fundamentals?.deathRecovery, 10)
-    + timeout * toNumber(state.fundamentals?.fleePenalty, 5)) / winRate;
+  const secondsPerWin = expectedSecondsPerWin(row, state);
   let best = null;
   const builds = new WeakMap();
   function project(previous, count) {

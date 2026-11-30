@@ -5,6 +5,8 @@ import {
   upgradeCost,
 } from "./route.js";
 import { currencyGeneratorIncome } from "./currency-generators.js";
+import { amountLogValue, amountRatio, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
+  scaleAmount } from "./quintessence-amount.js";
 import { RewardProjectionError } from "./rewards.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import {
@@ -248,17 +250,19 @@ function createSoftcapEV({ state, seconds, runEV, softcap }) {
     expected: roundNumber(item.windowExpected),
     perSecond: item.perSecond,
   }]));
-  const qRate = quintessencePerSecond(state);
-  const waitQuintessence = qRate * waitSeconds;
-  const waitValue = logValue(waitQuintessence)
+  const waitQuintessence = scaleAmount(quintessencePerSecond(state), waitSeconds);
+  const waitQValue = amountLogValue(waitQuintessence);
+  const waitValue = waitQValue == null ? null : waitQValue
     + Object.values(waitCurrencies).reduce((sum, item) => sum + logValue(item.expected), 0);
   const runValue = runEV?.totalValuePerRun ?? runEV?.totalValue ?? softcap?.runValue ?? 0;
   const reached = waitSeconds === 0;
   return {
-    decision: softcap?.decision ?? (reached ? "softcap_reached" : waitValue >= runValue ? "wait_softcap" : "finish_current_run"),
-    reason: softcap?.reason ?? (reached ? "softcap_time_elapsed" : waitValue >= runValue ? "wait_value_beats_run" : "run_value_beats_wait"),
+    decision: softcap?.decision ?? (reached ? "softcap_reached" : waitValue == null ? "unknown"
+      : waitValue >= runValue ? "wait_softcap" : "finish_current_run"),
+    reason: softcap?.reason ?? (reached ? "softcap_time_elapsed" : waitValue == null ? "quintessence_income_unknown"
+      : waitValue >= runValue ? "wait_value_beats_run" : "run_value_beats_wait"),
     secondsToSoftcap: roundNumber(waitSeconds),
-    waitQuintessence: roundNumber(waitQuintessence),
+    waitQuintessence: reportAmount(waitQuintessence, roundNumber),
     waitCurrencies,
     waitValue: roundNumber(waitValue),
     runValue: roundNumber(runValue),
@@ -267,8 +271,7 @@ function createSoftcapEV({ state, seconds, runEV, softcap }) {
 
 function createSecretStashEV({ state, shopUpgrades, generatorEV, profile }) {
   const unlocked = isSecretStashUnlocked(state);
-  const quintessence = toNumber(state.quintessence);
-  const missing = Math.max(0, SECRET_STASH_COST - quintessence);
+  const gap = quintessenceGap(state.quintessence, SECRET_STASH_COST, roundNumber);
   const hiddenUpgrades = shopUpgrades
     .filter((item) => item.hidden && !item.requiredSkillId)
     .map((item) => ({
@@ -279,11 +282,11 @@ function createSecretStashEV({ state, shopUpgrades, generatorEV, profile }) {
   const qps = quintessencePerSecond(state);
   return {
     cost: SECRET_STASH_COST,
-    currentQuintessence: roundNumber(quintessence),
-    missingQuintessence: roundNumber(missing),
+    currentQuintessence: gap.current,
+    missingQuintessence: gap.missing,
     unlocked,
-    canUnlock: unlocked || quintessence >= SECRET_STASH_COST,
-    paybackSeconds: missing <= 0 ? 0 : secondsToGoal(missing, qps),
+    canUnlock: unlocked || gap.ready,
+    paybackSeconds: roundNumber(amountRatio(gap.missing, qps)),
     hiddenUpgrades,
     materialUpgrades: hiddenUpgrades.filter((item) => item.materiality !== "low").slice(0, 5),
   };
@@ -423,19 +426,18 @@ function detectCurrencyBottlenecks({ state, goalCurrencies, shopUpgrades, genera
     });
   }
 
-  const qGoal = toNumber(goalQuintessence);
-  if (qGoal > 0 && toNumber(state.quintessence) < qGoal) {
-    const missing = qGoal - toNumber(state.quintessence);
+  const qGap = quintessenceGap(state.quintessence, goalQuintessence, roundNumber);
+  if (qGap.ready === false) {
     const qps = quintessencePerSecond(state);
     bottlenecks.push({
       type: "quintessence_goal",
       currency: "Quintessence",
       reason: "quintessence_missing",
-      current: roundNumber(toNumber(state.quintessence)),
-      missing: roundNumber(missing),
-      perSecond: roundNumber(qps),
-      secondsToClear: secondsToGoal(missing, qps),
-      severity: bottleneckSeverity(missing, qps) * 0.8,
+      current: qGap.current,
+      missing: qGap.missing,
+      perSecond: reportAmount(qps, roundNumber),
+      secondsToClear: roundNumber(amountRatio(qGap.missing, qps)),
+      severity: quintessenceBottleneckSeverity(qGap.missing, qps) * 0.8,
     });
   }
 
@@ -545,15 +547,6 @@ export function resolveSoftcapSeconds(state, override, referenceTimeMs) {
   return Math.max(0, (deadlineMs - referenceTimeMs) / 1000);
 }
 
-function quintessencePerSecond(state) {
-  return toNumber(
-    state.quintessencePerSecond
-    ?? state.quintessenceGeneratorRate
-    ?? state.pendingQuintessencePerSecond
-    ?? state.conceptualSynthesis?.quintessencePerSecond,
-  );
-}
-
 function wastedReward(row, reason, detail) {
   return {
     id: row.id,
@@ -568,6 +561,16 @@ function bottleneckSeverity(missing, perSecond) {
   if (missing <= 0) return 0;
   if (perSecond <= 0) return logValue(missing) * 1000;
   return Math.log10(1 + missing / Math.max(1e-9, perSecond));
+}
+
+function quintessenceBottleneckSeverity(missing, rate) {
+  if (rate == null) return 0;
+  if (rate.m === 0) return amountLogValue(missing) * 1000;
+  const minimumRate = readAmount(1e-9);
+  const effectiveRate = rate.compare(minimumRate) < 0 ? minimumRate : rate;
+  const ratio = amountRatio(missing, effectiveRate);
+  if (ratio != null) return Math.log10(1 + ratio);
+  return Math.max(0, amountLogValue(missing) - effectiveRate.e - Math.log10(effectiveRate.m));
 }
 
 function materialityRank(value) {
@@ -606,6 +609,9 @@ function roundNumber(value) {
   if (!Number.isFinite(value)) return value;
   if (value === 0) return 0;
   const abs = Math.abs(value);
-  if (abs >= 1e12 || abs < 1e-6) return Number(value.toPrecision(12));
+  if (abs >= 1e12 || abs < 1e-6) {
+    const rounded = Number(value.toPrecision(12));
+    return Number.isFinite(rounded) ? rounded : value;
+  }
   return Math.round(value * 1e9) / 1e9;
 }

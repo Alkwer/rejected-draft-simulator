@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -583,6 +584,84 @@ async function checkOlderSteamServer(browser, url) {
   }
 }
 
+async function checkAnalysisInputs(browser, server, url) {
+  const page = await browser.newPage();
+  const file = { name: "large-q.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({
+    version: 87, meta: { profile: "steam" }, state: { quintessence: { mantissa: 1, exponent: 400 },
+      availableSketches: ["pickle_oh"], fundamentals: { maxVictories: 5 },
+      playerStats: { maxHp: 1e12, attack: 1e12, attackSpeed: 500 } },
+  })) };
+  let heldResponse;
+  let hold;
+  let requests = 0;
+  const intercept = (req, res) => {
+    if (req.url !== "/api/analyze") return;
+    requests++;
+    if (!hold) return;
+    heldResponse = res;
+    if (hold === "before") res.write = () => true;
+    res.end = () => res;
+  };
+  server.prependListener("request", intercept);
+  try {
+    await page.goto(url);
+    await openDetails(page, "#advancedTools");
+    await page.locator("#trialsSelect").selectOption("100");
+    const limit = page.locator("#maxSecondsInput");
+    await limit.fill("605");
+    const input = page.locator("#saveFile");
+    await input.setInputFiles(file);
+    await page.waitForFunction(() => document.activeElement.id === "maxSecondsInput" && document.querySelector("#saveInput").value);
+    assert.equal(requests, 0);
+    assert.ok(await limit.evaluate(el => el.validity.rangeOverflow));
+    await openDetails(page, "#otherSave");
+    await page.locator("#clearButton").click();
+    await limit.fill("5");
+    await openDetails(page, "#farmPlanner");
+    await openDetails(page, "#farmOptions");
+    await page.locator("#strategyGoalQInput").fill("1000");
+
+    for (const phase of ["before", "after"]) {
+      hold = phase;
+      const started = page.waitForRequest(r => r.url().endsWith("/api/analyze"));
+      await input.setInputFiles(file);
+      await started;
+      if (phase === "after") await page.getByText(/Calculating strategy and comparisons/).waitFor();
+      await openDetails(page, "#otherSave");
+      await page.locator("#clearButton").click();
+      assert.ok(await input.isEnabled());
+      assert.ok(await page.locator("#startSteamButton").isEnabled());
+      assert.ok(await page.locator("#nextActionPanel").isHidden());
+      if (!heldResponse.destroyed) await once(heldResponse, "close", { signal: AbortSignal.timeout(10000) });
+    }
+    hold = null;
+    const complete = () => page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    const ready = () => page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+    const uploaded = complete();
+    await input.setInputFiles(file);
+    await completedAnalysis(uploaded);
+    await ready();
+    assert.equal(await page.locator("#stripQ").textContent(), "1e400");
+    assert.equal(await page.locator("#stripQDelta").textContent(), "ready");
+    await openDetails(page, "#farmPlanner");
+    const row = page.locator('#activeSketches [data-sketch-id="pickle_oh"]');
+    const kills = row.locator(".kill-count");
+    const edited = complete();
+    await kills.fill("2");
+    await completedAnalysis(edited);
+    await ready();
+    assert.equal(await kills.inputValue(), "2");
+    assert.ok(await kills.evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Tab");
+    assert.ok(await row.locator(".kill-controls button").evaluate(el => el === document.activeElement && el.textContent === "Max"));
+    assert.equal(requests, 4);
+  } finally {
+    server.off("request", intercept);
+    heldResponse?.destroy();
+    await page.close();
+  }
+}
+
 async function checkRetargetDuringAnalysis(browser, server, url) {
   const page = await browser.newPage();
   let heldResponse;
@@ -761,6 +840,7 @@ const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
 const server = createWebServer({ updateDataOnImport: false, fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir });
 try {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  await checkAnalysisInputs(browser, server, `http://127.0.0.1:${server.address().port}/`);
   await checkFirstRunAndStorage(browser, `http://127.0.0.1:${server.address().port}/`);
   const page = await browser.newPage();
   const errors = [];
@@ -1019,7 +1099,8 @@ try {
   await page.waitForFunction(() => document.querySelector("#actualOutcome").textContent.startsWith("Victory"));
   await page.getByText("Compare recorded fights by setup").click();
   await page.locator("#comparisonGroups").getByRole("heading", { name: "Hyena Hulk · 1 fight" }).waitFor();
-  assert.equal(await page.locator("#comparisonGroups tbody tr").first().locator("td").first().textContent(), "1");
+  assert.equal(await page.locator("#comparisonGroups tbody tr").first().locator("td").first().textContent(), "1 (100%)");
+  assert.match(await page.locator("#comparisonGroups").textContent(), /Timing sources: 0 Steam, 1 manual/);
 
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });

@@ -73,12 +73,17 @@ test("active Steam slot and uploaded web save select their own catalogs", async 
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const url = `http://127.0.0.1:${server.address().port}/api/analyze`;
   const request = (source, headers = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ targetId: "stick man", trials: 1, maxSeconds: 2, ...source }) });
+    body: JSON.stringify({ targetId: "stick man", trials: 1, maxSeconds: 5, ...source }) });
   assert.equal((await request({ saveSource: "steam" })).status, 404);
   assert.equal((await request({ saveText: "incomplete export" })).status, 400);
   const state = { playerStats: { maxHp: 100, attack: 100, attackSpeed: 1000 }, availableSketches: ["stick man"] };
   const save = { version: 86, meta: { profile: "steam" }, state: { ...state, saveProfile: "steam" } };
   fs.writeFileSync(path.join(steamSaveDir, "slot-4.json"), Buffer.from(JSON.stringify(save)).toString("base64"));
+  for (const maxSeconds of [0, 2, 7, 605, "300", null]) {
+    const invalid = await request({ saveSource: "steam", maxSeconds }, { accept: "application/x-ndjson" });
+    assert.equal(invalid.status, 400);
+    assert.match((await invalid.json()).error, /fight limit/i);
+  }
   assert.equal((await request({ saveSource: "steam" }, { origin: "https://kuzzigames.com" })).status, 403);
   const native = await (await request({ saveSource: "steam" })).json();
   assert.equal(native.ok, true, native.error);

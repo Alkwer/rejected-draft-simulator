@@ -1,4 +1,5 @@
 import { projectVictories } from "./route.js";
+import { expectedSecondsPerWin } from "./farm-timing.js";
 import { RewardProjectionError } from "./rewards.js";
 import { toNumber } from "./save.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
@@ -6,10 +7,6 @@ import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js
 const SIMILAR_WIN_RATE = 0.05;
 // Fight odds and durations are sampled at the current build. Recheck long runs.
 const RECHECK_AFTER_WINS = 25;
-
-function secondsPerAttempt(row) {
-  return Math.max(0.033, row.avgSeconds ?? row.p90Seconds ?? Infinity);
-}
 
 function relativeGain(amount, before) {
   return Math.sign(amount) * Math.log1p(Math.abs(amount) / Math.max(1, Math.abs(before)));
@@ -37,8 +34,9 @@ function payoutValue(context, projected) {
 }
 
 function estimate(row, context) {
-  const result = { row, rate: null, meanCredits: 1 };
-  if (!context?.sketches?.[row.id] || !Number.isFinite(secondsPerAttempt(row))) return result;
+  const secondsPerWin = expectedSecondsPerWin(row, context?.state);
+  const result = { row, rate: null, meanCredits: 1, secondsPerWin };
+  if (!context?.sketches?.[row.id] || !Number.isFinite(secondsPerWin)) return result;
   const remaining = remainingSketchVictories(context.state, row.id);
   if (remaining <= 0) return result;
   const distribution = new Map();
@@ -62,7 +60,7 @@ function estimate(row, context) {
     return result;
   }
   if (samples > 0) {
-    result.rate = totalValue / samples * row.winRate / secondsPerAttempt(row);
+    result.rate = totalValue / samples / secondsPerWin;
     result.meanCredits = totalCredits / samples;
   }
   return result;
@@ -70,7 +68,7 @@ function estimate(row, context) {
 
 function compareOptions(a, b) {
   return (b.rate ?? -Infinity) - (a.rate ?? -Infinity)
-    || secondsPerAttempt(a.row) - secondsPerAttempt(b.row)
+    || a.secondsPerWin - b.secondsPerWin
     || b.row.winRate - a.row.winRate;
 }
 

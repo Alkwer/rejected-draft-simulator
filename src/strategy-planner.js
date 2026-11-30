@@ -6,6 +6,8 @@ import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { generatorRates } from "./currency-generators.js";
 import { createEconomyPlan, resolveSoftcapSeconds } from "./economy.js";
 import { compareFramedQ } from "./framed-q-plan.js";
+import { amountLogValue, amountRatio, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
+  scaleAmount } from "./quintessence-amount.js";
 import { RewardProjectionError, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./rewards.js";
 import { createRng } from "./rng.js";
 import { currencyRewardAmount, projectVictories, simulateRoute } from "./route.js";
@@ -202,6 +204,7 @@ export function createStrategyPlan({
     state,
     targetEstimate,
     goalQuintessence: effectiveGoalQuintessence,
+    requireQuintessenceGoal: profileConfig.goal?.type === "quintessence",
     goalCurrencies: normalizedGoalCurrencies,
     targetAvailable,
   });
@@ -507,7 +510,7 @@ function createProfileGoalDefaults({ profile, state }) {
   const goal = profile.goal ?? {};
   if (goal.type === "quintessence") {
     return {
-      goalQuintessence: growthGoal(toNumber(state.quintessence), goal),
+      goalQuintessence: quintessenceGrowthGoal(state.quintessence, goal),
       goalCurrencies: {},
     };
   }
@@ -532,6 +535,12 @@ function growthGoal(current, goal) {
   return minimum;
 }
 
+function quintessenceGrowthGoal(balance, { minimum, multiplier }) {
+  const growth = scaleAmount(readAmount(balance), multiplier);
+  if (growth == null) return null;
+  return growth.compare(readAmount(minimum)) >= 0 ? reportAmount(growth, roundNumber) : minimum;
+}
+
 function scaleTargetStatWeights(targetStatWeights, rewardWeights) {
   const combatWeight = toNumber(rewardWeights.combat, 1);
   return Object.fromEntries(
@@ -546,9 +555,7 @@ function createProfileGoal({
   if (goal.type === "quintessence") {
     return {
       type: "quintessence",
-      current: roundNumber(toNumber(state.quintessence)),
-      goal: goalQuintessence == null ? null : roundNumber(toNumber(goalQuintessence)),
-      missing: roundNumber(Math.max(0, toNumber(goalQuintessence) - toNumber(state.quintessence))),
+      ...quintessenceGap(state.quintessence, goalQuintessence, roundNumber, true),
     };
   }
   if (goal.type === "currency") {
@@ -603,8 +610,15 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
   let expectedPerRun = 0;
   let unit = type;
 
+  if ((type === "quintessence" && profileGoal.ready == null) ||
+      (type === "custom" && approach.resources.quintessence.ready == null)) {
+    return { decision: "quintessence_unknown", unit: "Q", missing: null,
+      expectedPerRun: runEV.quintessence.expectedPerRun, averageRuns: null, averageRedraws: null };
+  }
+
   if (type === "quintessence") {
-    expectedPerRun = toNumber(runEV.quintessence?.expectedPerRun);
+    missing = profileGoal.missing;
+    expectedPerRun = runEV.quintessence.expectedPerRun;
     unit = "Q";
   } else if (type === "currency") {
     expectedPerRun = toNumber(runEV.currencies?.[profileGoal.currency]?.expectedPerRun);
@@ -634,39 +648,47 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
     ({ missing, expectedPerRun, unit } = limiting);
   }
 
+  const qGoal = unit === "Q";
+  if (qGoal && missing !== 0 && runEV.quintessence.perSecond == null) {
+    return { decision: "quintessence_income_unknown", unit, missing,
+      expectedPerRun: null, averageRuns: null, averageRedraws: null };
+  }
+  const reportedMissing = qGoal ? missing : roundNumber(missing);
+  const reportedIncome = qGoal ? expectedPerRun : roundNumber(expectedPerRun);
+
   if (profileGoal.needsMoreTrials || type === "custom" && approach.winRate.decision === "increase_trials") {
     return {
       decision: "increase_trials",
       unit,
-      missing: roundNumber(missing),
-      expectedPerRun: roundNumber(expectedPerRun),
+      missing: reportedMissing,
+      expectedPerRun: reportedIncome,
       averageRuns: null,
       averageRedraws: null,
     };
   }
 
-  if (missing <= 0) {
+  if (qGoal ? missing === 0 : missing <= 0) {
     return {
       decision: "goal_reached",
       unit,
-      missing: roundNumber(missing),
-      expectedPerRun: roundNumber(expectedPerRun),
+      missing: reportedMissing,
+      expectedPerRun: reportedIncome,
       averageRuns: 0,
       averageRedraws: 0,
     };
   }
 
-  const runs = missing / expectedPerRun;
-  const averageRuns = expectedPerRun > 0 && Number.isFinite(runs) ? runs : null;
+  const runs = qGoal ? amountRatio(missing, expectedPerRun) : missing / expectedPerRun;
+  const averageRuns = Number.isFinite(runs) ? runs : null;
   const usefulRunRate = estimateUsefulRunRate(currentRows);
   return {
     decision: averageRuns == null ? "need_better_income_source" : usefulRunRate < 0.2 ? "redraw_for_profile" : "farm_current_run",
     unit,
-    missing: roundNumber(missing),
-    expectedPerRun: roundNumber(expectedPerRun),
+    missing: reportedMissing,
+    expectedPerRun: reportedIncome,
     usefulRunRate: roundNumber(usefulRunRate),
     averageRuns: averageRuns == null ? null : roundNumber(averageRuns),
-    averageRedraws: averageRuns == null ? null : roundNumber(averageRuns / Math.max(0.05, usefulRunRate)),
+    averageRedraws: finiteRounded(averageRuns == null ? null : averageRuns / Math.max(0.05, usefulRunRate)),
   };
 }
 
@@ -680,7 +702,8 @@ function limitingCustomGoal({ winRate, resources }, runEV, currentRows) {
     goals.push({ unit, missing: gap.missing,
       expectedPerRun: income?.passiveExpectedPerRun === null ? null : income?.expectedPerRun ?? 0 });
   }
-  const runsNeeded = ({ missing, expectedPerRun }) => {
+  const runsNeeded = ({ unit, missing, expectedPerRun }) => {
+    if (unit === "Q") return amountRatio(missing, expectedPerRun) ?? Infinity;
     if (missing <= 0) return 0;
     return expectedPerRun > 0 ? missing / expectedPerRun : Infinity;
   };
@@ -944,12 +967,10 @@ function assessWinRate(result, target) {
   };
 }
 
-function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, goalCurrencies, targetAvailable }) {
+function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, requireQuintessenceGoal,
+  goalCurrencies, targetAvailable }) {
   const resources = {
-    quintessence: createResourceGap({
-      current: toNumber(state.quintessence),
-      goal: goalQuintessence == null ? null : toNumber(goalQuintessence),
-    }),
+    quintessence: quintessenceGap(state.quintessence, goalQuintessence, roundNumber, requireQuintessenceGoal),
     currencies: {},
   };
   for (const [currency, goal] of Object.entries(goalCurrencies)) {
@@ -959,11 +980,12 @@ function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, go
     });
   }
 
-  const resourceReady = resources.quintessence.ready
+  const resourceReady = resources.quintessence.ready === true
     && Object.values(resources.currencies).every((item) => item.ready);
   const ready = targetAvailable && targetEstimate.decision === "ready" && resourceReady;
   return {
-    decision: ready ? "ready_to_attempt" : !targetAvailable && targetEstimate.decision !== "below_target" ? "target_unavailable"
+    decision: ready ? "ready_to_attempt" : resources.quintessence.ready == null ? "quintessence_unknown"
+      : !targetAvailable && targetEstimate.decision !== "below_target" ? "target_unavailable"
       : targetEstimate.decision === "increase_trials" ? "increase_trials" : "farm_more",
     conditional: !targetAvailable,
     winRate: { ...targetEstimate, current: roundNumber(targetEstimate.current) },
@@ -1068,9 +1090,10 @@ function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeig
   const currencyEV = estimateCurrencyEV({ currencies, rates: generatorRates(state), routeSeconds, windowSeconds });
   const quintessenceRate = quintessencePerSecond(state);
   const quintessence = {
-    expected: roundNumber(quintessenceRate * windowSeconds),
-    expectedPerRun: routeSeconds == null && quintessenceRate !== 0 ? null : roundNumber(quintessenceRate * (routeSeconds ?? 0)),
-    perSecond: roundNumber(quintessenceRate),
+    expected: reportAmount(scaleAmount(quintessenceRate, windowSeconds), roundNumber),
+    expectedPerRun: routeSeconds == null && quintessenceRate?.m !== 0 ? null
+      : reportAmount(scaleAmount(quintessenceRate, routeSeconds ?? 0), roundNumber),
+    perSecond: reportAmount(quintessenceRate, roundNumber),
   };
 
   return {
@@ -1167,9 +1190,13 @@ function decideSoftcapOrRedraw({ state, seconds, maxSoftcapWaitSeconds, currentR
       decision: "wait_softcap",
       reason: "softcap_is_close",
       secondsToSoftcap: roundNumber(seconds),
-      waitValue: roundNumber(waitValue),
+      waitValue: finiteRounded(waitValue),
       runValue,
     };
+  }
+  if (waitValue == null || runValue == null) {
+    return { decision: "unknown", reason: "quintessence_income_unknown", secondsToSoftcap: roundNumber(seconds),
+      waitValue: finiteRounded(waitValue), runValue };
   }
   if (bestWinRate >= 0.5 && runValue > waitValue) {
     return {
@@ -1222,14 +1249,14 @@ function createFarmPlan({ approach, runEV, opusFarm, state }) {
   const qGap = approach.resources.quintessence;
   const missingCurrency = Object.entries(approach.resources.currencies)
     .find(([, gap]) => !gap.ready && gap.missing > 0);
-  const goal = qGap.goal != null && qGap.missing > 0
+  const goal = qGap.ready !== true
     ? {
       type: "quintessence",
       current: qGap.current,
       goal: qGap.goal,
       missing: qGap.missing,
       perSecond: runEV.quintessence.perSecond,
-      estimatedSeconds: secondsToGoal(qGap.missing, runEV.quintessence.perSecond),
+      estimatedSeconds: finiteRounded(amountRatio(qGap.missing, runEV.quintessence.perSecond)),
     }
     : missingCurrency
       ? {
@@ -1251,15 +1278,17 @@ function createFarmPlan({ approach, runEV, opusFarm, state }) {
       };
 
   return {
-    decision: approach.conditional && goal.type === "win_rate" && goal.missing <= 0 ? "target_unavailable"
+    decision: qGap.ready == null ? "quintessence_unknown"
+      : goal.type === "quintessence" && goal.perSecond == null ? "quintessence_income_unknown"
+      : approach.conditional && goal.type === "win_rate" && goal.missing <= 0 ? "target_unavailable"
       : goal.type === "win_rate" && approach.decision === "increase_trials" ? "increase_trials"
-      : goal.missing <= 0 ? "goal_reached" : goal.estimatedSeconds != null ? "farm_until_goal"
+      : goal.type !== "quintessence" && goal.missing <= 0 ? "goal_reached" : goal.estimatedSeconds != null ? "farm_until_goal"
       : runEV.sketches.some((item) => item.expectedStatScore > 0 || Object.values(item.expectedCurrencies).some((amount) => amount > 0))
         ? "farm_best_active_rewards" : opusFarm.uncertain ? "increase_trials" : "redraw",
     goal,
     windowSeconds: runEV.windowSeconds,
     passiveRates: {
-      quintessence: quintessencePerSecond(state),
+      quintessence: reportAmount(quintessencePerSecond(state)),
       currencies: generatorRates(state),
     },
     bestOpusTargets: opusFarm.estimates.slice(0, 5),
@@ -1794,24 +1823,15 @@ function estimateCurrencyEV({ currencies, rates, routeSeconds, windowSeconds }) 
 function totalEVValue({ currencies, quintessence, statValue, amountKey }) {
   const currencyValue = Object.values(currencies)
     .reduce((sum, item) => sum + Math.log10(1 + Math.max(0, item[amountKey])), 0);
-  const quintessenceValue = Math.log10(1 + Math.max(0, quintessence[amountKey] ?? 0));
+  const quintessenceValue = amountLogValue(quintessence[amountKey]) ?? 0;
   return currencyValue + quintessenceValue + statValue;
 }
 
-function quintessencePerSecond(state) {
-  return toNumber(
-    state.quintessencePerSecond
-    ?? state.quintessenceGeneratorRate
-    ?? state.pendingQuintessencePerSecond
-    ?? state.conceptualSynthesis?.quintessencePerSecond,
-  );
-}
-
 function estimatePassiveWaitValue({ state, seconds }) {
-  const q = quintessencePerSecond(state) * seconds;
+  const q = amountLogValue(scaleAmount(quintessencePerSecond(state), seconds));
   const currency = Object.values(generatorRates(state))
     .reduce((sum, rate) => sum + Math.log10(1 + Math.max(0, rate * seconds)), 0);
-  return Math.log10(1 + Math.max(0, q)) + currency;
+  return q == null ? null : q + currency;
 }
 
 function estimateCurrencyBagValue(currencies = {}) {
@@ -1868,4 +1888,10 @@ function roundNumber(value) {
   const abs = Math.abs(value);
   if (abs >= 1e12 || abs < 1e-6) return Number(value.toPrecision(12));
   return Math.round(value * 1e6) / 1e6;
+}
+
+function finiteRounded(value) {
+  if (!Number.isFinite(value)) return null;
+  const rounded = roundNumber(value);
+  return Number.isFinite(rounded) ? rounded : value;
 }

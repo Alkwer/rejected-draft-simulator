@@ -33,6 +33,19 @@ test("overlapping alternatives are counted once per board", () => {
   assert.equal(result.anyPlanOdds.hits, a.boardOdds.hits + b.boardOdds.hits - result.accepted);
 });
 
+test("a full dashboard analysis accepts Steam retired sketches stored with numeric keys", () => {
+  const { state, ...options } = redrawFarmFixture();
+  function analyze(retiredSketchIds) {
+    const save = { version: 87, meta: { profile: "steam" }, state: { ...state, saveProfile: "steam",
+      multiverse: { currentUniverseId: "mv-brutal-1", retiredSketchIds },
+      guaranteedSketchSelections: { masterpiece: [options.targetId] } } };
+    return createWebAnalysis({ ...options, save, referenceTimeMs: 1 }).redrawFarmPlan;
+  }
+  const expected = analyze(["first"]);
+  assert.ok(expected.targetOdds.hits > 0);
+  assert.deepEqual(analyze({ 0: "first" }), expected);
+});
+
 test("Steam restarts with persistent bonuses and drops shop, combat, tool and victory state", () => {
   const state = { saveProfile: "steam", redrawCount: 10,
     playerStats: { maxHp: 1e9, attack: 1e6, attackSpeed: 500 }, battleStats: { attack: 123, maxHp: 999 },
