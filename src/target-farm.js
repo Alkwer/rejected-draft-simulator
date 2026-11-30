@@ -1,4 +1,4 @@
-import { runMonteCarloWinRate } from "./combat.js";
+import { runMonteCarlo, runMonteCarloWinRate } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { projectVictories } from "./route.js";
 import { createRng } from "./rng.js";
@@ -10,17 +10,34 @@ import { remainingSketchVictories } from "./victory-limit.js";
 const CHECKPOINTS = [1, 2, 3, 4, 5, 25];
 const CREDIT_PATHS = 12;
 const FINALIST_COUNT = 2;
+const MAX_HELPER_TRIALS = 32;
 
 // Compare the same target fights for every build. A replay of the same fight is
 // especially useful when a reward changes just a handful of outcomes.
-export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, trials, currentTargetResult, maxSeconds, seed, assumptions }) {
+export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, trials, currentTargetResult,
+  maxSeconds, helperMaxSeconds = maxSeconds, seed, boardSeed = seed, assumptions }) {
   const target = sketches[targetId];
   const enemy = enemyFromSketch(target, targetId);
   const candidates = rows.filter(row => row.id !== targetId && !row.hidden && row.winRate > 0 && Number.isFinite(row.avgSeconds));
   const skipped = new Set();
+  const helperFights = new Map();
+  const openingKey = JSON.stringify(baseStats);
+  function helperFight(row, player) {
+    const sketch = sketches[row.id];
+    if (player === baseStats || !sketch?.stats) return row;
+    const key = JSON.stringify(player);
+    if (key === openingKey) return row;
+    const fights = helperFights.get(row.id) ?? new Map();
+    helperFights.set(row.id, fights);
+    if (!fights.has(key)) {
+      fights.set(key, runMonteCarlo({ player, enemy: enemyFromSketch(sketch, row.id), maxSeconds: helperMaxSeconds, assumptions,
+        seed: `${boardSeed}:${row.id}`, trials: Math.min(MAX_HELPER_TRIALS, row.trials ?? trials) }));
+    }
+    return fights.get(key);
+  }
   function comparison(sampleSize, savedWinRate) {
     const cache = new Map();
-    if (savedWinRate != null) cache.set(JSON.stringify(baseStats), savedWinRate);
+    if (savedWinRate != null) cache.set(openingKey, savedWinRate);
     function forecast(player) {
       const key = JSON.stringify(player);
       if (!cache.has(key)) {
@@ -34,7 +51,8 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
       if (shop.baseline.winRate === 1) return plans;
       for (const row of opponents) {
         try {
-          const best = bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast });
+          const best = bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, helperFight,
+            variableCredits: assumptions?.victoryCredits?.overkillMultiplier > 0 });
           if (best) plans.push(best);
         } catch (error) {
           if (!(error instanceof RewardProjectionError)) throw error;
@@ -63,8 +81,8 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
     baseline: final.baseline, best: best ?? null, skipped: [...skipped] };
 }
 
-function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }) {
-  const { id, winRate } = row;
+function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, helperFight, variableCredits }) {
+  const { id } = row;
   const remaining = remainingSketchVictories(state, id);
   if (!remaining) return null;
   const credits = new Map();
@@ -74,12 +92,21 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }
   }
   const samples = [...credits.values()].reduce((sum, count) => sum + count, 0);
   if (!samples) return null;
-  const secondsPerWin = expectedSecondsPerWin(row, state);
+  const openingSeconds = expectedSecondsPerWin(row, state);
   let best = null;
   const builds = new WeakMap();
+  const projections = new WeakMap();
   function project(previous, count) {
-    return projectVictories({ state: previous.state, baseStats: previous.stats, sketches, ids: [id],
-      steamVictoriesPerFight: count, requireAvailability: true });
+    let payouts = projections.get(previous);
+    if (!payouts) {
+      payouts = new Map();
+      projections.set(previous, payouts);
+    }
+    if (!payouts.has(count)) {
+      payouts.set(count, projectVictories({ state: previous.state, baseStats: previous.stats, sketches, ids: [id],
+        steamVictoriesPerFight: count, requireAvailability: true }));
+    }
+    return payouts.get(count);
   }
   function assess(outcomes, wins) {
     let afterWinRate = 0;
@@ -98,7 +125,8 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }
       }
     }
     const expectedWins = outcomes.reduce((sum, outcome) => sum + outcome.weight * outcome.fights, 0);
-    const seconds = secondsPerWin * expectedWins;
+    const seconds = outcomes.reduce((sum, outcome) => sum + outcome.weight * outcome.seconds, 0);
+    const winRate = Math.min(...outcomes.map(outcome => outcome.winRate));
     const gainInPercentagePoints = (afterWinRate - shop.baseline.winRate) * 100;
     const pointsPerMinute = gainInPercentagePoints / (seconds / 60);
     if (afterWinRate > shop.baseline.winRate + 1e-12 && (!best || pointsPerMinute > best.pointsPerMinute)) {
@@ -106,6 +134,9 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }
         afterWinRate: Math.min(1, afterWinRate), directWinRate: Math.min(1, directWinRate),
         pointsPerMinute, purchasePlans: [...carts.values()] };
     }
+  }
+  function alreadyOptimal(elapsed) {
+    return best && best.pointsPerMinute * elapsed >= (1 - shop.baseline.winRate) * 6000;
   }
   const opening = { state, stats: baseStats };
   const first = new Map();
@@ -115,15 +146,15 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }
   for (const [count, frequency] of credits) {
     const result = project(opening, count);
     if (!usable(result)) return null;
-    first.set(count, { result, weight: frequency / samples, fights: 1 });
+    first.set(count, { result, weight: frequency / samples, fights: 1, seconds: openingSeconds, winRate: row.winRate });
   }
   assess([...first.values()], 1);
-  if (remaining <= Math.min(...credits.keys())) return best;
+  if (alreadyOptimal(openingSeconds) || remaining <= Math.min(...credits.keys())) return best;
   // Stratify the observed payouts at each win. Paths only spend balances they
   // actually reached and stop accruing time once their own counter is full.
-  const pathCount = credits.size === 1 ? 1 : CREDIT_PATHS;
+  const pathCount = credits.size > 1 || variableCredits ? CREDIT_PATHS : 1;
   const rng = createRng(`target-farm:credits:${id}`);
-  const paths = Array.from({ length: pathCount }, () => ({ result: opening, fights: 0, weight: 1 / pathCount }));
+  const paths = Array.from({ length: pathCount }, () => ({ result: opening, fights: 0, seconds: 0, winRate: 1, weight: 1 / pathCount }));
   let lastCarts;
   for (let wins = 1; wins <= CHECKPOINTS.at(-1); wins++) {
     const order = [...paths];
@@ -134,19 +165,26 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }
     const offset = rng();
     for (const [index, path] of order.entries()) {
       if (!remainingSketchVictories(path.result.state, id)) continue;
-      let ticket = (index + offset) / pathCount * samples;
+      const fight = helperFight(row, path.result.stats);
+      const duration = expectedSecondsPerWin(fight, path.result.state);
+      if (!Number.isFinite(duration)) return best;
+      const payouts = fight === row ? credits : payoutCounts(fight);
+      const total = [...payouts.values()].reduce((sum, frequency) => sum + frequency, 0);
+      let ticket = (index + offset) / pathCount * total;
       let payout;
-      for (const [count, frequency] of credits) {
+      for (const [count, frequency] of payouts) {
         ticket -= frequency;
         if (ticket < 0) { payout = count; break; }
       }
       path.result = wins === 1 ? first.get(payout).result : project(path.result, payout);
       if (!usable(path.result)) return best;
       path.fights++;
+      path.seconds += duration;
+      path.winRate = Math.min(path.winRate, fight.winRate);
     }
     const done = paths.every(path => !remainingSketchVictories(path.result.state, id));
-    const elapsed = paths.reduce((sum, path) => sum + path.weight * path.fights * secondsPerWin, 0);
-    if (best && best.pointsPerMinute * elapsed >= (1 - shop.baseline.winRate) * 6000) break;
+    const elapsed = paths.reduce((sum, path) => sum + path.weight * path.seconds, 0);
+    if (alreadyOptimal(elapsed)) break;
     const carts = paths[0].result.lastReward.currencyRewards.length
       ? JSON.stringify(paths.map(path => shop.purchaseSignature(path.result.state)).sort()) : "";
     if (wins > 1 && (CHECKPOINTS.includes(wins) || done || carts !== lastCarts)) assess(paths, wins);
@@ -154,4 +192,8 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }
     if (done) break;
   }
   return best;
+}
+
+function payoutCounts(fight) {
+  return new Map(Object.entries(fight.winCreditCounts ?? { 1: 1 }).map(([payout, count]) => [Number(payout), count]));
 }

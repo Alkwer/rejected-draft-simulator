@@ -220,6 +220,16 @@ async function checkNextMoveQ(browser, url) {
     await body.getByRole("heading", { name: "Farm Pickle-Oh" }).waitFor();
     assert.equal(await page.getByLabel("Redraw in (minutes)").inputValue(), "60");
     assert.equal(await page.getByLabel("Goal", { exact: true }).inputValue(), "pending_q");
+    await page.getByLabel("Redraw in (minutes)").fill("0");
+    await openDetails(page, "#otherSave");
+    await page.locator("#clearButton").click();
+    assert.ok(await page.locator("#nextActionPanel").isHidden());
+    const reimport = response();
+    await page.locator("#saveFile").setInputFiles({ name: "next-board.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
+    await finish(reimport);
+    assert.equal(await page.getByLabel("Redraw in (minutes)").inputValue(), "60");
+    assert.equal(await page.locator("#redrawMinutes").getAttribute("aria-invalid"), "false");
   } finally {
     await page.close();
   }

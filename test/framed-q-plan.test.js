@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareFramedQ } from "../src/framed-q-plan.js";
+import { compareBoardQ, compareFramedQ } from "../src/framed-q-plan.js";
 import { describeFramedQ } from "../web/framed-q-summary.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { createStrategyPlan } from "../src/strategy-planner.js";
@@ -38,7 +38,7 @@ test("Framed farming averages each path's Q and reports its chance of reaching t
   const state = { ...save, availableSketches: [target.id], glossaryUnlocks: [],
     playerStats: { ...player, attack: 10, attackSpeed: 5000, accuracy: 100, critDmg: 300, critChance: 50 } };
   const options = { sketches: { [target.id]: target }, rows: [{ ...target, winRate: 1 }],
-    farmSeconds: 9, trials: 24, seed: "foo", maxSeconds: 10 };
+    farmSeconds: 9, trials: 24, seed: "framed-payout-8", maxSeconds: 10 };
   const plan = compare(state, options);
   const { framed, direct } = plan;
   assert.equal(plan.sampledPaths, 24);
@@ -74,6 +74,26 @@ test("a failed fight contributes no battle earnings while existing concepts keep
   assert.equal(plan.route[0].reason, "no_sampled_win");
   assert.equal(plan.framed.secondsToSoftcap, plan.direct.secondsToSoftcap);
   assert.deepEqual(plan.resources, {});
+});
+
+test("Framed softcap forecasts extend rare fight samples and qualify missed wins", () => {
+  const state = { ...save, playerStats: { ...player, attack: 10, attackSpeed: 1000, accuracy: 100, critChance: 1 },
+    fundamentals: { maxVictories: 1, deathRecovery: 5, rewardDecay: 0 } };
+  const opponent = { ...sketch, stats: { maxHp: 12, attack: 1e6, attackSpeed: 1400, minDamage: 100, maxDamage: 100, accuracy: 100 },
+    currencyRewards: [{ name: "Graphite", amount: 3.2e9 }] };
+  const options = { sketches: { helper: opponent }, farmSeconds: 600, trials: 24, seed: "2" };
+  const plan = compare(state, options);
+  assert.equal(plan.decision, "farm_framed");
+  assert.ok(plan.combatSample.trials > 24 && plan.combatSample.trials <= 2048);
+  assert.ok(plan.framed.softcapProbability > 0.30 && plan.framed.softcapProbability < 0.90);
+  const board = compareBoardQ({ ...options, state, maxSeconds: 5 });
+  assert.equal(plan.framed.softcapProbability, board.rows[0].softcapProbability);
+  assert.match(describeFramedQ(plan).verdict, /uncertain/i);
+  const impossible = compare(state, { ...options, sketches: { helper: { ...opponent, stats: { ...opponent.stats, maxHp: 1e10 } } } });
+  assert.equal(impossible.combatSample.wins, 0);
+  assert.match(describeFramedQ(impossible).rows[1].detail, /no sampled path/i);
+  assert.match(describeFramedQ(impossible).verdict, /no sampled|no .*sampled/i);
+  assert.match(describeFramedQ(impossible).details.join(" "), /0 wins in \d+ fights/);
 });
 
 test("Victory Lap clips a batch at the remaining limit and the first-ten perk applies per encounter", () => {

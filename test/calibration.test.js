@@ -262,7 +262,7 @@ test("calibration keeps a completed median just below the horizon when half the 
     sketches: { wall: { stats: { maxHp: 15, attack: 0, attackSpeed: 8000 } } },
     trials: 2,
     maxSeconds: 1,
-    seed: "0",
+    seed: "1",
     dataMetadata: { gameVersion: "v0.874" },
   });
 

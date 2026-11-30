@@ -1,23 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRunRecommendation } from "../src/cli-convenience.js";
+import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
+import { runMonteCarlo } from "../src/combat.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 
 const player = { maxHp: 100, attack: 1, attackSpeed: 1000, minDamage: 100, maxDamage: 100, accuracy: 100 };
 const boss = { id: "boss", name: "Boss", stats: { maxHp: 30, attack: 0, attackSpeed: 10000 } };
 const walletUpgrade = { id: "training", statName: "attack", currency: "Wax", baseCost: 10, maxLevel: 1, costMultiplier: 2, perLevel: 100 };
-function analyze(rows, { state = {}, shop = {}, target = boss } = {}) {
+function analyze(rows, { state = {}, shop = {}, target = boss, useSteamCombat = false } = {}) {
   const sketches = { boss: target };
-  const targets = rows.map(({ id, rewards = [], currencyRewards = [], ...fight }) => {
-    sketches[id] = { id, name: id, rarity: "rough", rewards, currencyRewards };
+  const targets = rows.map(({ id, stats, rewards = [], currencyRewards = [], ...fight }) => {
+    sketches[id] = { id, name: id, rarity: "rough", stats, rewards, currencyRewards };
     return { id, winRate: 1, avgSeconds: 5, trials: 100, ...fight };
   });
+  const saved = { saveProfile: "steam", playerStats: player, availableSketches: Object.keys(sketches),
+    fundamentals: { rewardDecay: 0 }, shopLevels: {}, currencies: {}, [STEAM_SHOP_CATALOG]: shop, ...state };
+  const assumptions = useSteamCombat ? combatAssumptionsFromSave(saved) : undefined;
+  for (const row of targets) {
+    const stats = sketches[row.id].stats;
+    if (stats) Object.assign(row, runMonteCarlo({ player, enemy: { ...stats, id: row.id }, seed: `paired:${row.id}`,
+      trials: row.trials, maxSeconds: 5, assumptions }));
+  }
   return createRunRecommendation({ targetId: "boss", currentRun: { targets },
-    rewardContext: { sketches, baseStats: player, state: {
-      saveProfile: "steam", playerStats: player, availableSketches: [...Object.keys(sketches)],
-      fundamentals: { rewardDecay: 0 }, shopLevels: {}, currencies: {}, [STEAM_SHOP_CATALOG]: shop, ...state,
-    } }, targetFarmOptions: { seed: "paired", trials: 32, maxSeconds: 5 } });
+    rewardContext: { sketches, baseStats: player, state: saved },
+    targetFarmOptions: { seed: "paired:boss", boardSeed: "paired", trials: 32, maxSeconds: 5, assumptions } });
 }
 const damage = [{ statName: "attack", amount: 100 }];
 const cash = [{ name: "Wax", amount: 3 }];
@@ -28,6 +36,25 @@ test("recommends stopping as soon as a short farm reaches the best target odds",
   assert.equal(result.farm.best.seconds, 15);
   assert.equal(result.farm.best.afterWinRate, 1);
   assert.equal(result.farm.best.pointsPerMinute, 400);
+});
+
+test("does not extend a farm after its own reward makes the helper unwinnable", () => {
+  const result = analyze([{
+    id: "helper", stats: { ...player, maxHp: 1, attack: 80, attackSpeed: 700 },
+    rewards: [{ statName: "attack", amount: 3 }, { statName: "maxHp", amount: -30 }],
+  }], { state: { fundamentals: { maxVictories: 4, rewardDecay: 0 } }, useSteamCombat: true });
+  assert.equal(result.farm.best, null);
+});
+
+test("values later wins using their new duration and Overkill payout", () => {
+  const result = analyze([{
+    id: "helper", stats: { ...player, maxHp: 2, attack: 0, attackSpeed: 10000 },
+    rewards: [{ statName: "attack", amount: 4 }],
+  }], { state: { fundamentals: { maxVictories: 4, rewardDecay: 0, overkillMultiplier: 1 } }, useSteamCombat: true,
+    target: { ...boss, stats: { ...boss.stats, maxHp: 39 } } });
+  assert.equal(result.farm.best.wins, 2);
+  assert.equal(result.farm.best.afterWinRate, 1);
+  assert.ok(result.farm.best.seconds >= 3 && result.farm.best.seconds < 3.2);
 });
 
 test("chooses target odds per minute across all winnable fights, including losses and recovery", () => {

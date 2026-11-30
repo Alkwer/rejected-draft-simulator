@@ -60,7 +60,8 @@ export function inspectSteamFightHistory(save, { targetId, since, until = Infini
   const savedAt = save.meta?.savedAt;
   if (!Number.isSafeInteger(savedAt)) return { status: "unavailable" };
   if (savedAt < since || savedAt < checkedThrough) return { status: "waiting" };
-  if (!Array.isArray(history)) return { status: fightNotificationsEnabled(save) ? "unavailable" : "settings" };
+  if (!fightNotificationsEnabled(save)) return { status: "settings" };
+  if (!Array.isArray(history)) return { status: "unavailable" };
   const chronological = history.filter((entry) => Number.isSafeInteger(entry?.timestamp) && entry.timestamp <= savedAt)
     .sort((a, b) => a.timestamp - b.timestamp);
   const { docked, priorityTypes } = notificationHistoryPolicy(save.state);
@@ -93,6 +94,5 @@ export function inspectSteamFightHistory(save, { targetId, since, until = Infini
     };
   }
   if (savedAt >= until) return { status: "superseded" };
-  if (!fightNotificationsEnabled(save)) return { status: "settings" };
   return { status: "waiting", checkedThrough: savedAt };
 }
