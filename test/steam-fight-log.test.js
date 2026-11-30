@@ -220,10 +220,85 @@ test("Steam monitor imports a Hyena result in the background from the captured s
   assert.equal((await fetchFight(second.id)).fight.revision, 3);
 });
 
+test("the Steam monitor separates Marie Blurry from Hyena Hulk and leaves older Marie forecasts manual", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-marie-fight-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "log");
+  const slotFile = path.join(dir, "slot-1.json");
+  const pathname = "/api/steam-fights";
+  const options = { root, dataPath: DEFAULT_DATA_PATH, steamSaveDir: dir };
+  const marie = { id: "marie_blur_ie", name: "Marie Blurry" };
+  const original = { ...slot, meta: { ...slot.meta, slot: 1, gameVersion: "v0.9773" } };
+  const store = (savedAt, notificationHistory = []) => fs.writeFileSync(slotFile, JSON.stringify({
+    ...original, meta: { ...original.meta, savedAt }, state: { ...original.state, notificationHistory },
+  }));
+  store(original.meta.savedAt);
+
+  const legacyId = randomUUID();
+  const legacyDir = path.join(root, legacyId);
+  fs.mkdirSync(legacyDir, { recursive: true });
+  const legacy = { id: legacyId, source: "slot-1.json", capturedAt: new Date(original.meta.savedAt).toISOString(),
+    gameVersion: original.meta.gameVersion, forecast: { ...archivedForecast, target: marie } };
+  fs.copyFileSync(slotFile, path.join(legacyDir, "save.json"));
+  fs.writeFileSync(path.join(legacyDir, "forecast.json"), JSON.stringify(legacy));
+
+  const captureFight = async (targetId, source = {}) => (await handleSteamFightRequest({
+    ...options, pathname, method: "POST", body: { targetId, trials: 1, maxSeconds: 2, ...source },
+  })).fight;
+  const previousMarie = await captureFight(marie.id);
+  await delay(5);
+  const latestMarie = await captureFight(marie.id);
+  await delay(5);
+  const hyena = await captureFight("hyena_hulk");
+  const exportedMarie = await captureFight(marie.id, { source: "export", saveText: fs.readFileSync(slotFile, "utf8") });
+
+  const hyenaStart = Date.parse(hyena.capturedAt) + 10;
+  const hyenaResult = { type: "DEFEAT", message: "Defeated by Hyena Hulk! 7 second cooldown.",
+    action: { kind: "combat-log", encounterId: "hyena-encounter", startTime: hyenaStart }, timestamp: hyenaStart + 800 };
+  store(hyenaResult.timestamp, [hyenaResult]);
+  const monitor = createSteamFightMonitor(options);
+  t.after(() => monitor.stop());
+  monitor.start();
+  const loadFight = (id) => handleSteamFightRequest({ ...options, pathname: `${pathname}/${id}`, method: "GET" }).fight;
+  assert.equal(loadFight(hyena.id).observation.encounterId, "hyena-encounter");
+  assert.equal(loadFight(latestMarie.id).observation, null);
+  assert.equal(monitor.status(latestMarie.id), "waiting");
+  assert.equal(monitor.status(previousMarie.id), "superseded");
+  assert.equal(monitor.status(legacyId), null);
+  assert.equal(monitor.status(exportedMarie.id), null);
+
+  const marieStart = hyenaResult.timestamp + 1;
+  const marieResult = { type: "VICTORY", message: "Pokonano Rozmycie Marie!\n+2 zwycięstw",
+    action: { kind: "combat-log", encounterId: "marie-encounter", startTime: marieStart }, timestamp: marieStart + 1250 };
+  store(marieResult.timestamp, [hyenaResult, marieResult]);
+  monitor.stop();
+  const restarted = createSteamFightMonitor(options);
+  t.after(() => restarted.stop());
+  restarted.start();
+  const { observation, forecast } = loadFight(latestMarie.id);
+  assert.deepEqual(forecast.target, marie);
+  assert.equal(observation.source, "steam-notification");
+  assert.equal(observation.outcome, "win");
+  assert.equal(observation.encounterId, "marie-encounter");
+  assert.equal(observation.elapsedSeconds, 1.25);
+  assert.deepEqual(loadFight(legacyId), { ...legacy, revision: 0, observation: null });
+  assert.equal(loadFight(previousMarie.id).observation, null);
+  assert.equal(loadFight(exportedMarie.id).observation, null);
+  const manual = handleSteamFightRequest({
+    ...options, pathname: `${pathname}/${legacyId}/observation`, method: "PUT",
+    body: { revision: 0, outcome: "loss", elapsedSeconds: 1.5 },
+  }).fight;
+  assert.equal(manual.observation.outcome, "loss");
+  assert.equal(manual.observation.source, undefined);
+});
+
 test("Steam monitor keeps an unverified match manual across restarts", async (t) => {
-  for (const [name, { state = {}, meta = {}, withResult = false, missingCapture = false, status }] of Object.entries({
+  for (const [name, { state = {}, meta = {}, withResult = false, missingCapture = false, status,
+    targetId = "hyena_hulk", message = "Hyena Hulk defeated!" }] of Object.entries({
     "changed combat stats": { state: { playerStats: { ...slot.state.playerStats, attack: 100 } }, status: "setup-changed" },
     "changed eraser": { state: { erasedSketchIds: [] }, status: "setup-changed" },
+    "changed eraser for Marie Blurry": { targetId: "marie_blur_ie", message: "Marie Blurry defeated!",
+      state: { erasedSketchIds: [...slot.state.erasedSketchIds, "marie_blur_ie"] }, status: "setup-changed" },
     "disabled notifications": { state: { notificationSettings: { VICTORY: { inGame: false } } }, status: "settings" },
     "changed notification retention": { state: { notificationStyle: "basic" }, withResult: true, status: "history-gap" },
     "changed game version": { meta: { gameVersion: "v0.9772" }, withResult: true, status: "setup-changed" },
@@ -242,10 +317,10 @@ test("Steam monitor keeps an unverified match manual across restarts", async (t)
       store(slot.meta.savedAt);
       const base = "/api/steam-fights";
       const { fight: captured } = await handleSteamFightRequest({
-        ...options, pathname: base, method: "POST", body: { trials: 1, maxSeconds: 2 },
+        ...options, pathname: base, method: "POST", body: { targetId, trials: 1, maxSeconds: 2 },
       });
       const since = Date.parse(captured.capturedAt);
-      const result = { type: "VICTORY", message: "Hyena Hulk defeated!", timestamp: since + 400,
+      const result = { type: "VICTORY", message, timestamp: since + 400,
         action: { kind: "combat-log", startTime: since + 200, encounterId: "later-fight" } };
       if (missingCapture) fs.unlinkSync(path.join(root, captured.id, "save.json"));
       store(since + (withResult ? 500 : 100), state, withResult ? [result] : [], meta);

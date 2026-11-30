@@ -77,8 +77,93 @@ test("the best deadline strategy can reach the next softcap later than another s
   assert.equal(result.complete, true);
   assert.ok(earlyResult.secondsToSoftcap < lateResult.secondsToSoftcap);
   assert.ok(comparePendingQuintessence(lateResult.pendingQ, earlyResult.pendingQ) > 0);
-  assert.equal(result.bestId, "late");
+  const best = result.routes.find(row => row.id === result.bestId);
+  assert.deepEqual(best.steps.map(step => step.id), ["late", "early"]);
+  assert.ok(comparePendingQuintessence(best.pendingQ, lateResult.pendingQ) > 0);
   assert.equal(result.baseline, "1e1");
+});
+
+function unlockedBoss() {
+  return [
+    { ...sketch("helper"), rewards: [{ statName: "attack", amount: 1e6 }] },
+    sketch("boss", "masterpiece", 10_000, [{ name: "Graphite", amount: 3.2e9 }]),
+  ];
+}
+
+test("switching after the first fight uses its stat reward and beats waiting for the victory cap", () => {
+  const board = unlockedBoss();
+  const state = { fundamentals: { maxVictories: 3 } };
+  const options = { farmSeconds: 4, maxSeconds: 2 };
+  const result = compare(board, state, options);
+  assert.equal(result.rows[0].pendingQ, result.baseline);
+  assert.equal(result.rows[1].status, "no_sampled_win");
+  const [first, cap] = result.routes;
+  assert.equal(first.switchAfter, "first_win");
+  assert.equal(cap.switchAfter, "victory_cap");
+  assert.deepEqual(first.steps.map(step => [step.id, step.wins]), [["helper", 1], ["boss", 3]]);
+  assert.deepEqual(cap.steps.map(step => [step.id, step.wins]), [["helper", 3], ["boss", 3]]);
+  assert.equal(first.fightSeconds, 2);
+  assert.equal(cap.fightSeconds, 3);
+  assert.deepEqual(first.resources, cap.resources);
+  assert.ok(comparePendingQuintessence(first.pendingQ, cap.pendingQ) > 0);
+  assert.equal(result.bestId, first.id);
+  assert.match(describeBoardQ(result).detail, /Switch after the first win against helper/);
+  assert.deepEqual(compare([...board].reverse(), state, options).routes, result.routes);
+});
+
+test("a switch can't earn the second opponent's payout beyond the redraw deadline", () => {
+  const result = compare(unlockedBoss(), {}, { farmSeconds: 0.75, maxSeconds: 2 });
+  const [route] = result.routes;
+  assert.equal(result.bestId, null);
+  assert.equal(route.status, "outside_window");
+  assert.deepEqual(route.steps.map(step => step.wins), [1, 0]);
+  assert.equal(route.fightSeconds, 0.5);
+  assert.equal(route.pendingQ, result.baseline);
+  assert.deepEqual(route.resources, {});
+});
+
+test("reaching the first opponent's cap can make the switch viable", () => {
+  const [helper, boss] = unlockedBoss();
+  helper.rewards[0].amount = 7000;
+  const result = compare([helper, boss], { fundamentals: { maxVictories: 3 } },
+    { farmSeconds: 4, maxSeconds: 0.51 });
+  const [first, cap] = result.routes;
+  assert.equal(first.status, "no_sampled_win");
+  assert.equal(first.pendingQ, result.baseline);
+  assert.deepEqual(cap.steps.map(step => step.wins), [3, 3]);
+  assert.equal(result.bestId, cap.id);
+  assert.match(describeBoardQ(result).detail, /Switch at helper’s victory limit/);
+});
+
+test("paths that miss the first win are included in the switched route's average", () => {
+  const [helper, boss] = unlockedBoss();
+  helper.stats.dodge = 60;
+  const result = compare([helper, boss], { fundamentals: { maxVictories: 1, fleePenalty: 10 } },
+    { farmSeconds: 2, maxSeconds: 0.51, trials: 24 });
+  const [route] = result.routes;
+  const win = estimateSteamQuintessence(steam, { horizonSeconds: 2, phases: [
+    { seconds: 0.5, victoryRarity: "scrap", victories: 1, maxedSketches: 1 },
+    { seconds: 0.5, victoryRarity: "masterpiece", victories: 1, maxedSketches: 1,
+      currencyGains: { Graphite: 3.2e9 } },
+  ] });
+  assert.equal(route.sampledPaths, 24);
+  assert.equal(route.steps[0].wins, result.rows[0].wins);
+  assert.equal(route.steps[1].wins, route.steps[0].wins);
+  assert.ok(route.steps[0].wins > 0 && route.steps[0].wins < 1);
+  const expected = route.steps[0].wins * Number(win.projectedPendingQuintessence) +
+    (1 - route.steps[0].wins) * Number(result.baseline);
+  assert.ok(Math.abs(Number(route.pendingQ) - expected) < 1e-9);
+});
+
+test("switch projections have a fixed route budget and report the limited coverage", () => {
+  const board = Array.from({ length: 8 }, (_, index) => sketch(`opponent-${index}`));
+  const result = compare(board);
+  assert.equal(result.rows.length, 8);
+  assert.equal(result.routes.length, 32);
+  assert.equal(result.routesComplete, false);
+  assert.equal(result.complete, false);
+  assert.equal(result.bestId, null);
+  assert.deepEqual(compare([...board].reverse()).routes, result.routes);
 });
 
 test("all rarities use the catalog rarity for their concept boosts and the real rewards", () => {
@@ -140,6 +225,7 @@ test("the first victory and the victory cap can clear the gallery for the synthe
   assert.equal(result.bestId, "higher");
   assert.ok(Math.abs(Number(higher.pendingQ) - (20 - higher.fightSeconds)) < 1e-8);
   assert.equal(comparePendingQuintessence(lower.pendingQ, result.baseline, 1e-11), 0);
+  assert.equal(result.routes.some(route => route.steps[0].id === "higher" && route.steps[1].id === "lower"), false);
 });
 
 test("a battle finishing outside the deadline earns no payout and leaves the synthesis result", () => {

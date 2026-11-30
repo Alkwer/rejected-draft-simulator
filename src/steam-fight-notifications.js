@@ -1,19 +1,35 @@
-// First lines and defeat prefixes from the full Steam renderer locales, build 26823208.
-// Rewards can add lines to a victory. The number in a defeat message is a cooldown.
-const hyenaVictory = new Set([
-  "Hyena Hulk defeated!", "Pokonano Hyena Hulk!", "¡Hyena Hulk derrotado!", "鬣狗浩克 已被击败！",
-  "Hyena Hulk besiegt!", "Hyena Hulk vaincu!", "Hyena Hulk sconfitto!", "Hyena Hulk deriu!",
-  "Hyena Hulk побежден!", "Hyena Hulk を倒した！", "هزم Hyena Hulk!", "Hyena Hulk verslagen!",
-  "Hyena Hulk înfrânt!", "Hyena Hulk 처치 완료!", "Sırtlan Hulk yenildi!",
-]);
-const hyenaDefeat = [
-  "Defeated by Hyena Hulk!", "Pokonane przez Hyena Hulk!", "¡Derrotado por Hyena Hulk!",
-  "被 鬣狗浩克 击败了！", "Besiegt durch Hyena Hulk!", "Vaincu par Hyena Hulk !", "Respinto da Hyena Hulk!",
-  "Derrotado por Hyena Hulk!", "Поражение от Hyena Hulk!", "Hyena Hulkに倒された！",
-  "هزم من قبل Hyena Hulk!", "Verslagen door Hyena Hulk!", "Înfrânt de Hyena Hulk!",
-  "Hyena Hulk에게 패배했습니다!", "Sırtlan Hulk seni yendi!",
+// From the full Steam renderer, app 4574820, build 26933131 (v0.9773).
+// dist/assets/locale-*.js supplies SKETCH_*_NAME, NOTIF_VICTORY and NOTIFICATION_DEFEATED_BY.
+// Victory can add reward lines. The defeat prefixes end before the cooldown.
+const resultLocales = [
+  ["Hyena Hulk", "Marie Blurry", "{name} defeated!", "Defeated by {name}!"],
+  ["Hyena Hulk", "Rozmycie Marie", "Pokonano {name}!", "Pokonane przez {name}!"],
+  ["Hyena Hulk", "Marie Blurry", "¡{name} derrotado!", "¡Derrotado por {name}!"],
+  ["鬣狗浩克", "模糊里夫人", "{name} 已被击败！", "被 {name} 击败了！"],
+  ["Hyena Hulk", "Marie Blurry", "{name} besiegt!", "Besiegt durch {name}!"],
+  ["Hyena Hulk", "Marie floue", "{name} vaincu!", "Vaincu par {name} !"],
+  ["Hyena Hulk", "Marie Blurry", "{name} sconfitto!", "Respinto da {name}!"],
+  ["Hyena Hulk", "Marie desfocada", "{name} deriu!", "Derrotado por {name}!"],
+  ["Hyena Hulk", "Мари Блурри", "{name} побежден!", "Поражение от {name}!"],
+  ["Hyena Hulk", "マリー・ブラリー", "{name} を倒した！", "{name}に倒された！"],
+  ["Hyena Hulk", "ماري بلوري", "هزم {name}!", "هزم من قبل {name}!"],
+  ["Hyena Hulk", "Marie Blurrie", "{name} verslagen!", "Verslagen door {name}!"],
+  ["Hyena Hulk", "dna Marie Blurry", "{name} înfrânt!", "Înfrânt de {name}!"],
+  ["Hyena Hulk", "Marie Blurry", "{name} 처치 완료!", "{name}에게 패배했습니다!"],
+  ["Sırtlan Hulk", "Marie Flurie", "{name} yenildi!", "{name} seni yendi!"],
 ];
+
+const resultMessages = new Map(["hyena_hulk", "marie_blur_ie"].map((id, index) => [
+  id, {
+    victory: new Set(resultLocales.map((locale) => locale[2].replace("{name}", locale[index]))),
+    defeat: resultLocales.map((locale) => locale[3].replace("{name}", locale[index])),
+  },
+]));
 const defaultPriorityTypes = new Set(["MILESTONE", "SKILL", "GLOSSARY", "FEATS"]);
+
+export function hasSteamFightNotifications(targetId) {
+  return resultMessages.has(targetId);
+}
 
 export function notificationHistoryPolicy(state) {
   const types = new Set([...defaultPriorityTypes, ...Object.keys(state.notificationSettings ?? {})]);
@@ -24,25 +40,27 @@ export function notificationHistoryPolicy(state) {
   };
 }
 
-function hyenaOutcome(notice) {
+function fightOutcome(notice, { victory, defeat }) {
   const line = typeof notice?.message === "string" && notice.message.split(/\r?\n/, 1)[0].trim();
   if (!line) return null;
-  if (notice.type === "VICTORY" && hyenaVictory.has(line)) return "win";
-  if (notice.type === "DEFEAT" && hyenaDefeat.some((prefix) => line.startsWith(prefix))) return "loss";
+  if (notice.type === "VICTORY" && victory.has(line)) return "win";
+  if (notice.type === "DEFEAT" && defeat.some((prefix) => line === prefix || line.startsWith(`${prefix} `))) return "loss";
   return null;
 }
 
-export function hyenaNotificationsEnabled({ state }) {
+export function fightNotificationsEnabled({ state }) {
   const settings = state.notificationSettings;
   return state.combatLogUnlocked !== false && settings?.VICTORY?.inGame !== false && settings?.DEFEAT?.inGame !== false;
 }
 
-export function inspectHyenaHistory(save, { since, until = Infinity, checkedThrough = since }) {
+export function inspectSteamFightHistory(save, { targetId, since, until = Infinity, checkedThrough = since }) {
+  const messages = resultMessages.get(targetId);
+  if (!messages) return { status: "unavailable" };
   const history = save.state.notificationHistory;
   const savedAt = save.meta?.savedAt;
   if (!Number.isSafeInteger(savedAt)) return { status: "unavailable" };
   if (savedAt < since || savedAt < checkedThrough) return { status: "waiting" };
-  if (!Array.isArray(history)) return { status: hyenaNotificationsEnabled(save) ? "unavailable" : "settings" };
+  if (!Array.isArray(history)) return { status: fightNotificationsEnabled(save) ? "unavailable" : "settings" };
   const chronological = history.filter((entry) => Number.isSafeInteger(entry?.timestamp) && entry.timestamp <= savedAt)
     .sort((a, b) => a.timestamp - b.timestamp);
   const { docked, priorityTypes } = notificationHistoryPolicy(save.state);
@@ -59,7 +77,7 @@ export function inspectHyenaHistory(save, { since, until = Infinity, checkedThro
     return { status: "history-gap" };
   }
   for (const notice of chronological) {
-    const outcome = hyenaOutcome(notice);
+    const outcome = fightOutcome(notice, messages);
     if (!outcome || notice.timestamp < since || notice.timestamp >= until) continue;
     const action = notice.action;
     if (action?.kind !== "combat-log" || !Number.isSafeInteger(action.startTime) || action.startTime <= 0 ||
@@ -75,6 +93,6 @@ export function inspectHyenaHistory(save, { since, until = Infinity, checkedThro
     };
   }
   if (savedAt >= until) return { status: "superseded" };
-  if (!hyenaNotificationsEnabled(save)) return { status: "settings" };
+  if (!fightNotificationsEnabled(save)) return { status: "settings" };
   return { status: "waiting", checkedThrough: savedAt };
 }

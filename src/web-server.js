@@ -102,7 +102,7 @@ export function createWebServer({
           modelVersion: ANALYSIS_MODEL_VERSION,
         });
       }
-      if (["/api/analyze", "/api/long-farm", "/api/meditation"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/analyze", "/api/long-farm", "/api/meditation", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req);
         const { maxSeconds = 300 } = body;
         if (!Number.isInteger(maxSeconds) || maxSeconds < 5 || maxSeconds > 600 || maxSeconds % 5 !== 0) {
@@ -144,6 +144,22 @@ export function createWebServer({
           }, controller.signal);
           return sendJson(res, { ok: true, plan });
         }
+        if (url.pathname === "/api/first-win") {
+          if (!Number.isInteger(body.sessionSeconds) || body.sessionSeconds < 60 || body.sessionSeconds > 86400) {
+            return sendJson(res, { ok: false, error: "Choose a session between 1 and 1,440 minutes." }, 400);
+          }
+          const plan = await analysisRunner.runFirstWin(catalogPath, { save, targetId: body.targetId, helperId: body.helperId,
+            hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "session", sessionSeconds: body.sessionSeconds, maxSeconds }, controller.signal);
+          return sendJson(res, { ok: true, plan });
+        }
+        if (url.pathname === "/api/farm-progress") {
+          if (!slotName || !body.scenarioSlot || !body.scenarioRunKey || !Number.isInteger(body.trials) || body.trials < 1 || body.trials > 512) {
+            return sendJson(res, { ok: false, error: "Tracking requires the original Steam slot, board and forecast settings." }, 400);
+          }
+          const progress = await analysisRunner.runFarmProgress(catalogPath, { save, targetId: body.targetId, trials: body.trials,
+            maxSeconds, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "long-farm", forecastKey: body.forecastKey }, controller.signal);
+          return sendJson(res, { ok: true, progress });
+        }
         if (url.pathname === "/api/long-farm") {
           const { targetWinRate = 0.5, waitSeconds = 3600 } = body;
           if (!Number.isFinite(targetWinRate) || targetWinRate <= 0 || targetWinRate > 1
@@ -154,7 +170,8 @@ export function createWebServer({
             save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, boosterId: body.boosterId,
             seed: body.seed ?? "long-farm", targetWinRate, waitSeconds, maxSeconds,
           }, controller.signal);
-          return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName });
+          return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName, runKey,
+            targetCredits: toNumber(save.state.sketchVictories?.[body.targetId]) });
         }
         const streaming = req.headers.accept === "application/x-ndjson";
         const streamBoard = streaming && body.streamBoard === true;

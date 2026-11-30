@@ -5,14 +5,14 @@ const outcomeLabels = { win: "Victory", loss: "Defeat", timeout: "Still fighting
 const rangeLabels = { below: "Shorter than forecast range", within: "Within forecast range",
   above: "Longer than forecast range", indeterminate: "Time limit prevents comparison" };
 const watchMessages = {
-  waiting: "Waiting for Steam to save a Hyena Hulk result. You can switch back to the game.",
+  waiting: "Waiting for Steam to save this fight’s result. You can switch back to the game.",
   settings: "Unlock the Combat Log and enable in-game Victory and Defeat notifications in Steam. Save a new pre-fight state or enter this result manually.",
   unavailable: "Waiting for the original Steam slot and its notification history to become available.",
-  "missing-timing": "Steam saved a Hyena Hulk result without a combat start time. Enter this result manually.",
+  "missing-timing": "Steam saved the result without a combat start time. Enter this result manually.",
   "history-gap": "Steam’s saved notifications may be missing an earlier fight. Enter this result manually or capture a new pre-fight state.",
   "setup-changed": "The combat setup or game version changed. Save a new pre-fight state or enter this result manually.",
   "setup-unverified": "The original Steam save could not be checked. Enter this result manually.",
-  superseded: "A newer Hyena Hulk forecast was saved for this slot before a result was found.",
+  superseded: "A newer forecast for this opponent and slot was saved before a result was found.",
 };
 const numbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const timeNumbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
@@ -62,10 +62,6 @@ function pickerOption(fight) {
   return option;
 }
 
-function monitorsHyena(fight) {
-  return fight.forecast.target.id === "hyena_hulk" && /^slot-[1-6]\.json$/.test(fight.source);
-}
-
 function updateWatch(fight, monitorStatus) {
   const observation = fight.observation;
   let message;
@@ -73,8 +69,8 @@ function updateWatch(fight, monitorStatus) {
     const start = dateTime.format(new Date(observation.startedAt));
     message = `Read from Steam · fight started ${start}. Duration is measured to the result notification and may differ slightly from the Combat Log.`;
   } else if (observation) message = "Result entered manually.";
-  else if (monitorsHyena(fight)) message = watchMessages[monitorStatus] ?? watchMessages.waiting;
-  else message = "Automatic results are available for Hyena Hulk forecasts captured from a local Steam slot.";
+  else if (monitorStatus != null) message = watchMessages[monitorStatus] ?? watchMessages.waiting;
+  else message = "Enter this result manually. Automatic results require a new local Steam slot capture for Hyena Hulk or Marie Blurry.";
   if (byId("watchStatus").textContent !== message) status("watchStatus", message);
 }
 
@@ -83,8 +79,8 @@ function showFight(fight, monitorStatus, preserveDraft = false) {
   const { forecast, observation } = fight;
   const { duration, probabilities, assumptions, enemy, player } = forecast;
   const warnings = forecast.warnings ?? [];
-  if (current?.id !== fight.id) byId("manualResult").open = !monitorsHyena(fight) && !fight.observation;
-  current = fight;
+  if (current?.id !== fight.id) byId("manualResult").open = monitorStatus == null && !fight.observation;
+  current = { ...fight, monitorStatus };
   const picker = byId("fightPicker");
   const option = pickerOption(fight);
   const previous = [...picker.options].find((item) => item.value === fight.id);
@@ -255,7 +251,7 @@ async function loadFight(id, preserveDraft = false) {
 let refreshing = false;
 async function refreshObservation() {
   const previous = current;
-  if (refreshing || !previous || previous.observation || !monitorsHyena(previous) ||
+  if (refreshing || !previous || previous.observation || previous.monitorStatus == null ||
       document.hidden || byId("fightPicker").disabled) return;
   refreshing = true;
   try {

@@ -1,10 +1,11 @@
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy, enemyFromSketch, steamEncounterContext } from "./combat/steam-encounter.js";
-import { createMonteCarloAccumulator } from "./combat.js";
+import { createMonteCarloAccumulator, runMonteCarloWinRate } from "./combat.js";
 import { STEAM_GENERATORS } from "./currency-generators.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { steamShopUpgrades } from "./steam-economy-data.js";
+import { targetPurchaseOrders } from "./target-farm-shop.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { boosterRestriction, getSketchFightEligibility } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
@@ -35,7 +36,7 @@ export function planLongFarm({
     status: "unavailable", targetId, requestedTargetWinRate: goal, minHelperWinRate: MIN_HELPER_WIN_RATE,
     waitSeconds: 0, stages: [], totalWins: 0, baseline: null, beforeWait: null, forecast: null,
     boosterId: null, boosterReason: null, generatedCurrencies: {}, purchases: [], upgradesPurchased: 0,
-    combatTrials: 0,
+    combatTrials: 0, purchaseSteps: [],
   };
   const unavailable = unavailableReason(state, stats, board) ?? sketchAvailabilityReason(target, state, retired);
   if (unavailable) return { ...result, reason: unavailable };
@@ -46,12 +47,7 @@ export function planLongFarm({
   // Every estimate represents a fresh challenge. The snapshot can contain Flow State
   // for a different encounter and temporary speed effects that will expire mid-farm.
   const creditRules = victoryCreditRules(state);
-  const fightAssumptions = {
-    ...assumptions, flowStateActive: false, flowStateKnownTargetIds: [], battleSpeedup: undefined,
-    ...(state.trainingState?.isActive === true && { combatSpeedMultiplier: toNumber(state.fundamentals?.timeAcceleration, 1) }),
-    victoryCredits: creditRules,
-    steam: steamEncounterContext(state),
-  };
+  const fightAssumptions = freshFarmAssumptions(state, assumptions);
   const enemies = new Map();
   const enemyFor = (sketch) => {
     if (!enemies.has(sketch.id)) enemies.set(sketch.id, buildSteamEnemy(enemyFromSketch(sketch), fightAssumptions.steam));
@@ -99,11 +95,49 @@ export function planLongFarm({
     return summary;
   }
 
-  function economy(node, seconds = 0) {
-    const projected = projectRouteEconomy({ state: node.state, baseStats: node.stats, waitSeconds: seconds, buyUpgradeIds });
-    requireFiniteEconomy(projected);
-    if (sameStats(projected.stats, node.stats)) projected.stats = node.stats;
-    return projected;
+  let shoppingTrials = 0;
+  function economy(node, seconds = 0, afterStage = result.stages.length) {
+    const wallet = projectRouteEconomy({ state: node.state, baseStats: node.stats, waitSeconds: seconds });
+    requireFiniteEconomy(wallet);
+    const candidates = [];
+    const seenOrders = new Set();
+    for (const order of [buyUpgradeIds, ...(buyUpgradeIds.length ? targetPurchaseOrders(wallet.state, target.vulnerability?.[0]) : []), []]) {
+      const key = JSON.stringify(order);
+      if (seenOrders.has(key)) continue;
+      seenOrders.add(key);
+      let projected = wallet;
+      if (order.length) {
+        try {
+          projected = projectRouteEconomy({ state: wallet.state, baseStats: wallet.stats, buyUpgradeIds: order });
+          requireFiniteEconomy(projected);
+        } catch (error) {
+          if (!(error instanceof RewardProjectionError)) throw error;
+          rewardRangeHit = true;
+          continue;
+        }
+      }
+      if (sameStats(projected.stats, node.stats)) projected.stats = node.stats;
+      if (!candidates.some(other => sameStats(other.projected.stats, projected.stats))) candidates.push({ projected, order });
+    }
+    let choice = candidates[0];
+    const cost = candidates.length * 32;
+    if (candidates.length > 1 && shoppingTrials + cost <= 2048 && result.combatTrials + cost < MAX_COMBAT_TRIALS - 3 * targetTrials) {
+      shoppingTrials += cost;
+      let bestRate = -1;
+      for (const option of candidates) {
+        const rate = runMonteCarloWinRate({ player: option.projected.stats, enemy: enemyFor(target), assumptions: fightAssumptions,
+          trials: 32, maxSeconds: horizon, seed: seed + ":shop:" + targetId });
+        result.combatTrials += 32;
+        if (rate > bestRate) { bestRate = rate; choice = option; }
+      }
+    }
+    const purchases = choice.order.flatMap(id => {
+      const from = toNumber(node.state.shopLevels?.[id]);
+      const to = toNumber(choice.projected.state.shopLevels[id]);
+      return to > from ? [{ id, from, to }] : [];
+    });
+    return { ...choice.projected, generatedCurrencies: wallet.generatedCurrencies,
+      purchaseSteps: purchases.length ? [...(node.purchaseSteps ?? []), { afterStage, waited: seconds, purchases }] : node.purchaseSteps };
   }
 
   function credit(node, sketch, fights, creditsPerWin, available) {
@@ -149,7 +183,7 @@ export function planLongFarm({
     if (!after) return null;
     const to = toNumber(after.state.sketchVictories[sketch.id]);
     return {
-      ...economy(after),
+      ...economy({ ...after, purchaseSteps: node.purchaseSteps }, 0, result.stages.length + 1),
       fights,
       stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
         winRate: Math.min(opening.winRate, mid.winRate, end.winRate),
@@ -185,7 +219,7 @@ export function planLongFarm({
     return { ...result, status, reason, forecast, totalWins, waitSeconds: waited, stages: result.stages.slice(0, stageCount),
       beforeWait: waited ? sample(beforeWait.stats, target, targetTrials, { final: true }) : forecast,
       boosterId: boosterUsed ? result.boosterId : null,
-      generatedCurrencies: waited ? node.generatedCurrencies : {}, purchases,
+      generatedCurrencies: waited ? node.generatedCurrencies : {}, purchases, purchaseSteps: node.purchaseSteps ?? [],
       upgradesPurchased: purchases.reduce((sum, { from, to }) => sum + to - from, 0),
       combatTrials: result.combatTrials };
   }
@@ -261,7 +295,15 @@ export function planLongFarm({
   return finish(best, "limited", budgetHit ? "search_budget" : rewardRangeHit ? "reward_range" : "no_reachable_checkpoint");
 }
 
-function unavailableReason(state, stats, board) {
+export function freshFarmAssumptions(state, assumptions = combatAssumptionsFromSave(state)) {
+  return {
+    ...assumptions, flowStateActive: false, flowStateKnownTargetIds: [], battleSpeedup: undefined,
+    ...(state.trainingState?.isActive === true && { combatSpeedMultiplier: toNumber(state.fundamentals?.timeAcceleration, 1) }),
+    victoryCredits: victoryCreditRules(state), steam: steamEncounterContext(state),
+  };
+}
+
+export function unavailableReason(state, stats, board) {
   if (!isFullSteamSave(state)) return "steam_only";
   if (!board) return "board_missing";
   if (!isRecord(state.sketchVictories)) return "victory_counts_missing";
@@ -274,7 +316,7 @@ function unavailableReason(state, stats, board) {
   return null;
 }
 
-function sketchAvailabilityReason(sketch, state, retired) {
+export function sketchAvailabilityReason(sketch, state, retired = new Set(sketchIds(state.multiverse?.retiredSketchIds))) {
   if (!sketch?.id || !sketch.stats) return "target_unknown";
   if (retired.has(sketch.id)) return "target_retired";
   if (remainingSketchVictories(state, sketch.id) <= 0) return "target_maxed";

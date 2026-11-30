@@ -107,6 +107,12 @@ function purchaseOrders(state, targetStat) {
   return orders;
 }
 
+// Reuse the short farm's strategies with the current wallet and shop levels.
+export function targetPurchaseOrders(state, targetStat) {
+  if (!state.shopLevels || !state.currencies || !areStatUpgradesAvailable(state)) return [];
+  return purchaseOrders(state, targetStat).map(order => order.map(({ upgrade }) => upgrade.id));
+}
+
 function bestCart({ state, stats }, forecast, planForWallet) {
   let best = { winRate: forecast(stats), purchases: [] };
   if (best.winRate === 1) return best;

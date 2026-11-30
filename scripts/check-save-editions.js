@@ -182,9 +182,9 @@ async function checkNextMoveQ(browser, url) {
     await page.locator("#boardRows tr").filter({ hasText: "Pickle-Oh" }).getByText("Recommended fight").waitFor();
     await body.getByText("Compare pending Q at redraw").press("Enter");
     const rows = body.getByRole("table").locator("tbody tr");
-    assert.equal(await rows.count(), 3);
+    assert.equal(await rows.count(), 5);
     assert.equal(await rows.filter({ hasText: "Synthesis alone" }).locator("td").innerText(), "10");
-    await rows.filter({ hasText: "Stick Man" }).waitFor();
+    await rows.filter({ hasText: /Stick Man → Pickle-Oh.*Switch after the first win against Stick Man/ }).waitFor();
     for (const width of [390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -316,7 +316,8 @@ async function checkLongFarm(browser, dir) {
   const { sketches, state, targetId } = redrawFarmFixture();
   const dataPath = path.join(dir, "long-farm-catalog.json");
   await writeFile(dataPath, JSON.stringify({ metadata: { platform: "steam" }, sketches, shopUpgrades: {} }));
-  const server = createWebServer({ dataPath, updateDataOnImport: false });
+  const steamSaveDir = await mkdtemp(path.join(dir, "live-farm-"));
+  const server = createWebServer({ dataPath, steamSaveDir, updateDataOnImport: false });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -324,6 +325,8 @@ async function checkLongFarm(browser, dir) {
     const loaded = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
     const save = { meta: { profile: "steam" }, state: { ...state, redrawCount: 7, sketchVictories: {},
       availableSketches: [targetId, "first", "second"], fundamentals: { ...state.fundamentals, maxVictories: 2 } } };
+    const slot = path.join(steamSaveDir, "slot-1.json");
+    await writeFile(slot, JSON.stringify(save));
     await page.locator("#saveFile").setInputFiles({ name: "long-farm.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(save)) });
     await completedAnalysis(loaded);
@@ -356,6 +359,65 @@ async function checkLongFarm(browser, dir) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await panel.getByLabel(/Generator time/).fill("15");
     assert.equal(await panel.locator("ol").count(), 0);
+    const session = page.locator("#firstWinPanel");
+    await session.getByLabel("Farm for one win first").selectOption("first");
+    await session.getByRole("button", { name: "Compare chances" }).click();
+    await session.getByText(/Win once against First Draft.*by the deadline/).waitFor();
+    assert.equal(await session.locator("li").count(), 3);
+    assert.ok(await panel.locator("#trackFarmRoute").isHidden());
+    const active = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#startSteamButton").click();
+    await completedAnalysis(active);
+    await openDetails(page, "#farmPlanner");
+    await button.click();
+    await panel.getByRole("button", { name: "Track route in Steam" }).click();
+    await panel.getByText(/0 of .*Farm First Draft for 2 more credits/).waitFor();
+    save.state.sketchVictories.first = 2;
+    save.state.playerStats = { ...state.playerStats, attack: 18 };
+    await writeFile(slot, JSON.stringify(save));
+    await panel.getByText(/2 of .*Farm Second Draft/).waitFor();
+    save.state.playerStats.attack = 25;
+    await writeFile(slot, JSON.stringify(save));
+    await panel.getByText(/Try the target now/).waitFor();
+    save.state.redrawCount++;
+    await writeFile(slot, JSON.stringify(save));
+    await panel.getByText(/Tracking stopped.*board changed/).waitFor();
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+  } finally {
+    await page.close();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+  }
+}
+
+async function checkMarieObservation(browser, dir) {
+  const steamSaveDir = await mkdtemp(path.join(dir, "marie-"));
+  const server = createWebServer({ steamSaveDir, fightLogDir: path.join(steamSaveDir, "archive"), updateDataOnImport: false });
+  const page = await browser.newPage();
+  try {
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const slot = { version: 87, meta: { profile: "steam", gameVersion: "v0.9773", savedAt: Date.now() }, state: {
+      playerStats: { attack: 10, maxHp: 100, attackSpeed: 500 }, availableSketches: ["marie_blur_ie"], notificationHistory: [],
+    } };
+    const file = path.join(steamSaveDir, "slot-1.json");
+    await writeFile(file, JSON.stringify(slot));
+    await page.goto(`http://127.0.0.1:${server.address().port}/steam-fights.html`);
+    await page.getByLabel("Target sketch").selectOption("marie_blur_ie");
+    await page.getByText("Forecast settings", { exact: true }).click();
+    await page.getByLabel("Trials", { exact: true }).fill("5");
+    await page.getByLabel("Fight limit (s)").fill("5");
+    await page.getByRole("button", { name: "Save pre-fight state" }).click();
+    await page.locator("#watchStatus").getByText(/Waiting for Steam/).waitFor();
+    const startTime = Date.now();
+    const timestamp = startTime + 1100;
+    slot.meta.savedAt = timestamp;
+    slot.state.notificationHistory.push({ type: "DEFEAT", message: "Defeated by Marie Blurry! 7 second cooldown.", timestamp,
+      action: { kind: "combat-log", encounterId: "browser-marie", startTime } });
+    await writeFile(file, JSON.stringify(slot));
+    await page.locator("#watchStatus").getByText(/Read from Steam/).waitFor();
+    await page.locator("#actualOutcome").getByText(/Defeat/).waitFor();
   } finally {
     await page.close();
     if (server.listening) await new Promise(resolve => server.close(resolve));
@@ -1225,6 +1287,7 @@ try {
   await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir, server);
   await checkRedrawFarmPlans(browser, testDir);
   await checkLongFarm(browser, testDir);
+  await checkMarieObservation(browser, testDir);
   await checkMeditation(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkFramedQ(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkNextMoveQ(browser, `http://127.0.0.1:${server.address().port}/`);

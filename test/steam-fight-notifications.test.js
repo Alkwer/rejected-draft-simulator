@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectHyenaHistory } from "../src/steam-fight-notifications.js";
+import { inspectSteamFightHistory } from "../src/steam-fight-notifications.js";
 
 const since = 1_000_000;
 const win = { type: "VICTORY", message: "Pokonano Hyena Hulk!\n+2 zwycięstw", timestamp: since + 6200,
@@ -8,8 +8,8 @@ const win = { type: "VICTORY", message: "Pokonano Hyena Hulk!\n+2 zwycięstw", t
 const loss = { type: "DEFEAT", message: "Defeated by Hyena Hulk! 7 second cooldown.", timestamp: since + 9000,
   action: { kind: "combat-log", encounterId: "combat-3", startTime: since + 7340 } };
 function inspect(history, window = {}, state = {}) {
-  return inspectHyenaHistory({ meta: { savedAt: since + 10000 },
-    state: { notificationHistory: history, ...state } }, { since, ...window });
+  return inspectSteamFightHistory({ meta: { savedAt: since + 10000 },
+    state: { notificationHistory: history, ...state } }, { targetId: "hyena_hulk", since, ...window });
 }
 
 test("matches the first subsequent Hyena encounter by target, category, timing and slot window", () => {
@@ -28,6 +28,26 @@ test("matches the first subsequent Hyena encounter by target, category, timing a
   assert.equal(inspect([{ ...loss, message: "Pokonane przez Hyena Hulk! 7 sekundowe odnowienie." }]).outcome, "loss");
   assert.equal(inspect([{ ...win, message: "鬣狗浩克 已被击败！" }]).outcome, "win");
   assert.equal(inspect([loss, null, win]).evidence.encounterId, win.action.encounterId);
+});
+
+test("matches localized Marie Blurry results without accepting other opponents or categories", () => {
+  const marie = { targetId: "marie_blur_ie" };
+  const marieWin = { ...win, message: "Pokonano Rozmycie Marie!\r\n+2 zwycięstw" };
+  const marieLoss = { ...loss, message: "Defeated by Marie Blurry! 7 second cooldown." };
+  assert.equal(inspect([win, loss], marie).status, "waiting");
+  assert.equal(inspect([marieWin, marieLoss]).status, "waiting");
+  assert.deepEqual(inspect([win, marieWin], marie), inspect([win]));
+  assert.equal(inspect([loss, marieLoss], marie).outcome, "loss");
+  assert.equal(inspect([{ ...marieLoss, message: "Pokonane przez Rozmycie Marie! 7 sekundowe odnowienie." }], marie).outcome, "loss");
+  assert.equal(inspect([{ ...marieWin, message: "模糊里夫人 已被击败！" }], marie).outcome, "win");
+  assert.equal(inspect([{ ...marieWin, message: "Marie Blurry defeated!" }], marie).outcome, "win");
+  assert.equal(inspect([{ ...marieWin, action: undefined }], marie).status, "missing-timing");
+  assert.equal(inspect([{ ...marieWin, action: { ...marieWin.action, startTime: since - 1 } }], marie).status, "waiting");
+  assert.equal(inspect([{ ...marieLoss, type: "VICTORY" }], marie).status, "waiting");
+  assert.equal(inspect([{ ...marieLoss, message: "Defeated by Marie Blurry’s Double! 7 second cooldown." }], marie).status, "waiting");
+  assert.equal(inspect([{ ...marieLoss, message: "Defeated by Marie Blurry!Duplicate! 7 second cooldown." }], marie).status, "waiting");
+  assert.equal(inspect([marieLoss], { ...marie, until: marieLoss.timestamp }).status, "superseded");
+  assert.equal(inspect([marieLoss], { targetId: "franklyn" }).status, "unavailable");
 });
 
 test("missing timing, disabled notifications and rotated histories never invent a result", () => {

@@ -1,7 +1,7 @@
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecisionReason } from "./decision-reasons.js";
-import { boardQDigits, boardQReason, boardWins, describeFramedQ, formatPendingQ, formatReportedNumber } from "./framed-q-summary.js";
+import { boardQDigits, boardQReason, boardWins, describeBoardQSwitch, describeFramedQ, formatPendingQ, formatReportedNumber } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
 import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
@@ -1155,20 +1155,22 @@ function renderNextAction(analysis) {
 
 function renderBoardQComparison(plan) {
   const details = document.createElement("details");
-  const routes = [{ name: "Synthesis alone", pendingQ: plan.baseline }, ...plan.rows];
+  const routes = [{ name: "Synthesis alone", pendingQ: plan.baseline }, ...plan.rows, ...(plan.routes ?? [])];
   const digits = boardQDigits(plan);
   details.innerHTML = `<summary>Compare pending Q at redraw</summary>
     <table class="board-table q-comparison" aria-label="Projected pending Q by route">
       <thead><tr><th scope="col">Route</th><th scope="col">Pending Q</th></tr></thead>
       <tbody>${routes.map(row => {
         const info = [];
+        if (row.switchAfter) info.push(describeBoardQSwitch(row));
         if (row.wins > 0) info.push(boardWins(row));
         if (row.status && row.status !== "ok") info.push(boardQReason(row.reason ?? row.status));
         return `<tr><th scope="row">${escapeHtml(row.name)}${info.length ? `<small>${escapeHtml(info.join(" · "))}</small>` : ""}</th>
           <td title="${escapeHtml(row.pendingQ ?? "")}">${escapeHtml(formatPendingQ(row.pendingQ, digits))}</td></tr>`;
       }).join("")}</tbody>
     </table>
-    <p>Synthesis runs throughout each route and claims affordable milestones. Each farm repeats one opponent with current upgrades. When fight outcomes vary, pending Q is the average across sampled routes, including losses and recovery.</p>`;
+    <p>Synthesis runs throughout each route and claims affordable milestones. Farms keep current upgrades. Pending Q averages the sampled routes, including losses and recovery.</p>
+    ${plan.routesComplete === false ? "<p>Only part of the two-opponent search was evaluated.</p>" : ""}`;
   els.nextActionBody.append(details);
 }
 
@@ -1845,7 +1847,7 @@ async function api(url, options = {}) {
     ...options,
   });
   const data = await response.json();
-  if (!response.ok || data.ok === false) throw new Error(data.error ?? "API error");
+  if (!response.ok || data.ok === false) throw Object.assign(new Error(data.error ?? "API error"), { status: response.status });
   return data;
 }
 
