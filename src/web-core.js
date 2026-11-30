@@ -191,6 +191,7 @@ export function createWebAnalysis({
     currentRun: { targets: activeSketches },
     rewardContext: { state, baseStats, sketches },
     targetFarmOptions: nextMoveGoal === "board" ? null : { trials: trialsSetting.trials ?? trialsSetting.initialTrials,
+      currentTargetResult: currentSimulation.result,
       maxSeconds: currentSimulation.effectiveMaxSeconds, seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions },
   });
   const recommendationBoardStatus = nextMoveGoal === "board" ? null : targetBoardStatus;
@@ -493,7 +494,7 @@ function createActiveSketchRows({ active, sketches, baseStats, trialsSetting, ma
       runVictories: item.rewardProgress?.runVictories ?? 0,
       totalVictories: item.rewardProgress?.totalVictories ?? 0,
       maxVictories: item.rewardProgress?.maxVictories ?? 0,
-      winRate: round(result.winRate),
+      winRate: result.winRate,
       winRateCi95: result.winRateCi95,
       avgSeconds: result.avgSeconds,
       ...(result.winCreditCounts && { winCreditCounts: result.winCreditCounts }),
@@ -881,8 +882,8 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
       type: target ? "target" : "farm",
       batch: optionalRematch ? undefined : recommendation.batch,
       title: `${rematch ? "Rematch" : singleFight ? "Fight" : "Farm"} ${row.name}`,
-      detail: farm && !target ? farm.detail : `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
-        + (showFarm ? " " + farm.detail : "")
+      detail: showFarm ? farm.detail + (target ? ` Fight time (p90) is ${secondsLabel(row.p90Seconds, row.p90Censored)}.` : "")
+        : `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
         + (optionalRematch ? " Further farming has no projected net gain." : "")
         + (recommendation.reason === "best_board_reward_rate" ? " " + describeDecisionReason(recommendation.reason) : ""),
       ...(showFarm && { notes: farm.notes }),

@@ -475,7 +475,7 @@ async function checkMobileImport(browser, server, url) {
     const batch = page.locator("#nextActionBody .farm-batch strong");
     await batch.waitFor();
     const initialBatch = await batch.innerText();
-    assert.match(await page.locator("#nextActionBody").innerText(), /Little Stapler win chance: .*percentage points per minute/);
+    assert.match(await page.locator("#nextActionBody").innerText(), /Win chance against Little Stapler is [\d.]+% now\..*After .* against Rorschach Bat.*per minute\)/);
     await page.locator("#nextActionBody summary").press("Enter");
     await page.locator("#nextActionBody").getByText(/Buy after farming.*Wax/).waitFor();
     assert.ok(await page.locator("#winRateCi").isHidden());

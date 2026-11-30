@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createRunRecommendation } from "../src/cli-convenience.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
+import { describeTargetFarm } from "../web/target-farm-summary.js";
 
 const player = { maxHp: 100, attack: 1, attackSpeed: 1000, minDamage: 100, maxDamage: 100, accuracy: 100 };
 const boss = { id: "boss", name: "Boss", stats: { maxHp: 30, attack: 0, attackSpeed: 10000 } };
@@ -66,6 +67,19 @@ test("two wins fund a useful purchase, and current savings are credited to the b
   assert.equal(already.action, "buy_upgrades");
   assert.equal(already.farm.baseline.winRate, 1);
   assert.equal(already.farm.best, null);
+  assert.match(describeTargetFarm(already).detail, /against Boss is 0.0% now\. Upgrades you can buy now raise it to 100.0%/);
+});
+
+test("the displayed farm gain matches the rounded odds after currently affordable upgrades", () => {
+  const recommendation = analyze([{ id: "helper", rewards: damage }]);
+  const { farm } = recommendation;
+  farm.currentWinRate = 0.08;
+  farm.baseline = { winRate: 0.1076, purchases: [{ stat: "attack", currency: "Wax", from: 0, to: 1 }] };
+  farm.best.afterWinRate = 0.1133;
+  const { detail } = describeTargetFarm(recommendation);
+  assert.match(detail, /8\.0% now\..*raise it to 10\.8%\..*reaches 11\.3%\. Farming adds 0\.5 percentage points/);
+  farm.best.afterWinRate = 0.1077;
+  assert.match(describeTargetFarm(recommendation).detail, /less than 0\.1 percentage points/);
 });
 
 test("per-win credit probabilities retain a conditional shop unlock at the victory cap", () => {

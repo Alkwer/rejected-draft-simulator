@@ -200,7 +200,7 @@ export function createCurrentRunReport({
       trials: simulation.trials,
       avgSeconds: simulation.avgSeconds,
       ...(simulation.winCreditCounts && { winCreditCounts: simulation.winCreditCounts }),
-      winRate: round(simulation.winRate),
+      winRate: simulation.winRate,
       winRateCi95: simulation.winRateCi95,
       ci95HalfWidth: round(simulation.winRateCi95?.halfWidth ?? 0),
       timeoutRate: round(simulation.timeoutRate ?? 0),

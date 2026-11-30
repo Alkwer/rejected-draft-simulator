@@ -9,37 +9,58 @@ import { remainingSketchVictories } from "./victory-limit.js";
 
 const CHECKPOINTS = [1, 2, 3, 4, 5, 25];
 const CREDIT_PATHS = 12;
+const FINALIST_COUNT = 2;
 
 // Compare the same target fights for every build. A replay of the same fight is
 // especially useful when a reward changes just a handful of outcomes.
-export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, trials, maxSeconds, seed, assumptions }) {
+export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, trials, currentTargetResult, maxSeconds, seed, assumptions }) {
   const target = sketches[targetId];
   const enemy = enemyFromSketch(target, targetId);
-  const cache = new Map();
-  function forecast(player) {
-    const key = JSON.stringify(player);
-    if (!cache.has(key)) {
-      cache.set(key, runMonteCarloWinRate({ player, enemy, seed, trials, assumptions, maxSeconds }));
+  const candidates = rows.filter(row => row.id !== targetId && !row.hidden && row.winRate > 0 && Number.isFinite(row.avgSeconds));
+  const skipped = new Set();
+  function comparison(sampleSize, savedWinRate) {
+    const cache = new Map();
+    if (savedWinRate != null) cache.set(JSON.stringify(baseStats), savedWinRate);
+    function forecast(player) {
+      const key = JSON.stringify(player);
+      if (!cache.has(key)) {
+        cache.set(key, runMonteCarloWinRate({ player, enemy, seed, trials: sampleSize, assumptions, maxSeconds }));
+      }
+      return cache.get(key);
     }
-    return cache.get(key);
-  }
-  const currentWinRate = forecast(baseStats);
-  const shop = createTargetFarmShop({ state, baseStats, forecast, targetStat: target.vulnerability?.[0] });
-  const plans = [];
-  const skipped = [];
-  for (const row of rows) {
-    if (shop.baseline.winRate === 1) break;
-    if (row.id === targetId || row.hidden || !(row.winRate > 0) || !Number.isFinite(row.avgSeconds)) continue;
-    try {
-      const best = bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast });
-      if (best) plans.push(best);
-    } catch (error) {
-      if (!(error instanceof RewardProjectionError)) throw error;
-      skipped.push(row.id);
+    const shop = createTargetFarmShop({ state, baseStats, forecast, targetStat: target.vulnerability?.[0] });
+    function rank(opponents) {
+      const plans = [];
+      if (shop.baseline.winRate === 1) return plans;
+      for (const row of opponents) {
+        try {
+          const best = bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast });
+          if (best) plans.push(best);
+        } catch (error) {
+          if (!(error instanceof RewardProjectionError)) throw error;
+          skipped.add(row.id);
+        }
+      }
+      return plans.sort((a, b) => b.pointsPerMinute - a.pointsPerMinute || a.seconds - b.seconds || a.id.localeCompare(b.id));
     }
+    return { currentWinRate: forecast(baseStats), baseline: shop.baseline, rank };
   }
-  plans.sort((a, b) => b.pointsPerMinute - a.pointsPerMinute || a.seconds - b.seconds || a.id.localeCompare(b.id));
-  return { targetId, targetName: target.name ?? targetId, trials, currentWinRate, baseline: shop.baseline, best: plans[0] ?? null, skipped };
+
+  const finalTrials = currentTargetResult?.trials ?? trials;
+  const final = comparison(finalTrials, currentTargetResult?.winRate);
+  let finalists = candidates;
+  if (final.baseline.winRate < 1 && finalTrials > trials && candidates.length > FINALIST_COUNT) {
+    const screen = comparison(trials).rank(candidates);
+    const ids = new Set(screen.slice(0, FINALIST_COUNT).map(plan => plan.id));
+    if (ids.size) finalists = candidates.filter(row => ids.has(row.id));
+  }
+  let [best] = final.rank(finalists);
+  // A screening gain can disappear on the full sample. Check the rest before reporting no gain.
+  if (!best && finalists.length < candidates.length) {
+    [best] = final.rank(candidates.filter(row => !finalists.includes(row)));
+  }
+  return { targetId, targetName: target.name ?? targetId, trials: finalTrials, currentWinRate: final.currentWinRate,
+    baseline: final.baseline, best: best ?? null, skipped: [...skipped] };
 }
 
 function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast }) {

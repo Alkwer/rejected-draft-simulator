@@ -430,6 +430,31 @@ test("createWebAnalysis defaults omitted trials to auto", () => {
   assert.ok(analysis.result.trials <= 4000);
 });
 
+test("farm odds share the saved board sample before and after a projected victory", () => {
+  const player = { maxHp: 100, attack: 10, attackSpeed: 1000, dodge: 20, critChance: 15 };
+  const boss = { id: "boss", name: "Boss", rarity: "rough", stats: { ...player, maxHp: 120 } };
+  const catalog = { boss };
+  for (const [id, amount] of [["blade", 2], ["knife", 1], ["twig", 0]]) {
+    catalog[id] = { id, name: id, rarity: "rough", stats: { maxHp: 1, attack: 0, attackSpeed: 10000 },
+      rewards: [{ statName: "attack", amount }] };
+  }
+  const options = { sketches: catalog, targetId: boss.id, seed: "board-odds", maxSeconds: 20,
+    save: { state: { playerStats: player, availableSketches: Object.keys(catalog), fundamentals: { maxVictories: 1 } } } };
+  const analysis = createWebAnalysis(options);
+  const row = analysis.activeSketches.find(item => item.id === boss.id);
+  const { farm } = analysis.recommendation;
+  assert.ok(row.trials > 200);
+  assert.equal(farm.trials, row.trials);
+  assert.equal(farm.currentWinRate, row.winRate);
+  assert.equal(farm.baseline.winRate, row.winRate);
+  assert.equal(farm.best.id, "blade");
+  const projected = createWebAnalysis({ ...options, trials: row.trials, assumedVictories: { blade: 1 } });
+  assert.equal(farm.best.afterWinRate, projected.result.winRate);
+  assert.equal(projected.recommendation.farm.currentWinRate, row.winRate);
+  assert.ok(analysis.nextAction.detail.includes(`Win chance against Boss is ${(row.winRate * 100).toFixed(1)}% now.`));
+  assert.ok(analysis.nextAction.detail.includes(`After 1 win against blade, it reaches ${(projected.result.winRate * 100).toFixed(1)}%.`));
+});
+
 test("createWebAnalysis extends target-only timeout windows before reporting a false zero", () => {
   const longFightSketches = {
     ...sketches,

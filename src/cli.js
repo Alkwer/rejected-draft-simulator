@@ -171,6 +171,7 @@ if (args["current-run"] || args.remaining || args.recommend && !args["build-advi
   });
   const recommendation = createRunRecommendation({ currentRun, targetId, rewardContext: { state: save.state, baseStats: player, sketches },
     targetFarmOptions: args.remaining && !wantsJsonOutput(args) ? null : {
+      currentTargetResult: currentRun.targets.find(row => row.id === targetId),
       trials: trialsSetting.trials ?? trialsSetting.initialTrials, maxSeconds, seed: `${seed}:${targetId}`, assumptions: combatAssumptions } });
 
   if (wantsJsonOutput(args)) {
