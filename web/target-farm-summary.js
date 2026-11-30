@@ -15,7 +15,7 @@ export function describeTargetFarm(recommendation) {
   if (baseline.purchases.length) detail += ` Upgrades you can buy now raise it to ${percent(baseline.winRate)}.`;
   if (baseline.purchases.length && !best) return { detail, notes };
   if (!best) return {
-    detail: `${detail} None of the tested farm batches improved it.`, notes,
+    detail: `${detail} The short search tests up to ${farm.maxBatchWins} winning fights against one helper at a time. Farming several helpers in sequence may still improve your odds.`, notes,
   };
   const rate = Number(best.pointsPerMinute.toPrecision(3));
   const batch = `${best.upTo ? "up to " : ""}${best.wins} ${best.wins === 1 ? "win" : "wins"}`;

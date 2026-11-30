@@ -76,7 +76,10 @@
               <input id="redrawMinutes" type="number" min="0" step="any" value="60" required>
             </label>
           </div>
-          <div id="nextActionBody" class="next-action-body" tabindex="-1"></div>
+          <div class="next-action-body">
+            <div id="nextActionBody" tabindex="-1"></div>
+            <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
+          </div>
         </section>
         <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">
           <div class="section-head"><h2 id="boardTitle" tabindex="-1">Current board</h2><span id="boardCount" class="counter"></span></div>
@@ -275,7 +278,7 @@
 
             <section id="longFarmPanel" class="panel" aria-labelledby="longFarmTitle">
               <div class="section-head">
-                <h2 id="longFarmTitle">Long farm on this board</h2>
+                <h2 id="longFarmTitle" tabindex="-1">Long farm on this board</h2>
                 <span id="longFarmTarget" class="counter"></span>
               </div>
               <div class="long-farm-body">

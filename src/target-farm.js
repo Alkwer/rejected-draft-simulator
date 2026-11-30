@@ -59,7 +59,7 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
   if (!best && finalists.length < candidates.length) {
     [best] = final.rank(candidates.filter(row => !finalists.includes(row)));
   }
-  return { targetId, targetName: target.name ?? targetId, trials: finalTrials, currentWinRate: final.currentWinRate,
+  return { targetId, targetName: target.name ?? targetId, trials: finalTrials, maxBatchWins: CHECKPOINTS.at(-1), currentWinRate: final.currentWinRate,
     baseline: final.baseline, best: best ?? null, skipped: [...skipped] };
 }
 

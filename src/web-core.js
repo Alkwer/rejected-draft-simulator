@@ -866,7 +866,7 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
   const farm = recommendation.farm && describeTargetFarm(recommendation);
   if (recommendation.action === "no_target_farm" || recommendation.action === "buy_upgrades") {
     return { type: recommendation.action, title: recommendation.action === "buy_upgrades"
-      ? `Buy upgrades for ${recommendation.farm.targetName}` : "No measurable farm gain", ...farm };
+      ? `Buy upgrades for ${recommendation.farm.targetName}` : "No gain found in short farms", ...farm };
   }
   if (row && recommendation.action === "increase_trials") return {
     type: "uncertain", targetId: row.id, trials: row.trials, title: `Run more trials for ${row.name}`,
