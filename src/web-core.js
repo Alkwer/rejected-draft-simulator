@@ -116,6 +116,7 @@ export function createWebAnalysis({
   referenceTimeMs,
   strategyOptions = {},
   nextMoveGoal = "target",
+  refineBoard = false,
   redrawInSeconds = 3600,
   routeIds = [],
   hiddenSketchIds = [],
@@ -183,34 +184,34 @@ export function createWebAnalysis({
   });
   const auxiliaryTrials = fixedStrategyTrials(trialsSetting);
   const auxiliaryTrialsSetting = parseTrialsSetting(auxiliaryTrials);
-  const targetSimulation = simulateTargetWithAdaptiveLimit({
-    target,
-    player: finalStats,
-    trialsSetting,
-    maxSeconds,
-    seed: `${seed}:${resolvedTargetId}`,
-    assumptions: combatAssumptions,
-  });
-  const result = targetSimulation.result;
-  const targetMaxSeconds = targetSimulation.effectiveMaxSeconds;
-  const report = createCombatReport({ target, player: finalStats, simulation: result });
   const currentTarget = analysis.run.active.target;
   const targetBoardStatus = describeBoardStatus(currentTarget, state.availableSketches);
   const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.defeatedThisRun;
   const boardGoal = nextMoveGoal === "board" || nextMoveGoal === "pending_q";
   const configuredLimit = normalizeMaxSeconds(maxSeconds);
-  const currentSimulation = assumedRouteIds.length && !boardGoal
-    ? simulateTargetWithAdaptiveLimit({ target, player: baseStats, trialsSetting, maxSeconds,
-      seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions })
-    : targetSimulation;
+  const forecastOptions = { target, player: finalStats, trialsSetting, maxSeconds: configuredLimit,
+    seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions };
+  const boardTrialsSetting = nextMoveGoal === "board" && refineBoard && trialsSetting.mode === "fixed"
+    ? trialsSetting : auxiliaryTrialsSetting;
+  const earlyForecast = boardGoal ? null : simulateTargetWithAdaptiveLimit(forecastOptions);
+  const currentSimulation = earlyForecast && assumedRouteIds.length
+    ? simulateTargetWithAdaptiveLimit({ ...forecastOptions, player: baseStats }) : earlyForecast;
+  const boardLimit = currentTargetVisible && currentSimulation ? currentSimulation.effectiveMaxSeconds : configuredLimit;
+  // When the board and detailed forecast use the identical sample, run its configured window once.
+  const sharedBaseline = boardGoal && currentTargetVisible && !assumedRouteIds.length &&
+    trialsSetting.mode === "fixed" && trialsSetting.trials === boardTrialsSetting.trials ? simulateTarget(forecastOptions) : null;
   const activeSketches = createActiveSketchRows({
-    active: analysis.run.active, sketches, baseStats, trialsSetting: auxiliaryTrialsSetting,
-    maxSeconds: currentTargetVisible && !boardGoal ? currentSimulation.effectiveMaxSeconds : configuredLimit,
+    active: analysis.run.active, sketches, baseStats, trialsSetting: boardTrialsSetting, maxSeconds: boardLimit,
     seed, assumptions: combatAssumptions, targetId: resolvedTargetId,
-    currentTargetResult: !boardGoal || (!assumedRouteIds.length && targetMaxSeconds === configuredLimit &&
-      trialsSetting.mode === "fixed" && result.trials === auxiliaryTrials) ? currentSimulation.result : null,
+    currentTargetResult: currentSimulation?.result ?? sharedBaseline,
   });
-  onBoard?.(activeSketches);
+  const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
+  const boardRecommendation = nextMoveGoal === "board" ? createRunRecommendation(runOptions) : null;
+  // A redraw can still become a wait-for-softcap decision in the completed plan.
+  const boardDecision = boardRecommendation && boardRecommendation.action !== "redraw" ? {
+    nextMoveGoal, recommendation: boardRecommendation, nextAction: describeNextAction(boardRecommendation, activeSketches, target),
+  } : undefined;
+  onBoard?.(activeSketches, boardDecision);
   const qPlan = nextMoveGoal === "pending_q" && compareBoardQ({
     state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: redrawInSeconds,
     trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
@@ -218,14 +219,16 @@ export function createWebAnalysis({
   const recommendation = qPlan ? {
     action: qPlan.status !== "ok" ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
     targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
-  } : createRunRecommendation({
-    targetId: nextMoveGoal === "board" ? null : resolvedTargetId,
-    currentRun: { targets: activeSketches },
-    rewardContext: { state, baseStats, sketches },
-    targetFarmOptions: nextMoveGoal === "board" ? null : { trials: trialsSetting.trials ?? trialsSetting.initialTrials,
+  } : boardRecommendation ?? createRunRecommendation({
+    ...runOptions, targetId: resolvedTargetId,
+    targetFarmOptions: { trials: trialsSetting.trials ?? trialsSetting.initialTrials,
       currentTargetResult: currentSimulation.result,
       maxSeconds: currentSimulation.effectiveMaxSeconds, seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions },
   });
+  const targetSimulation = earlyForecast ?? simulateTargetWithAdaptiveLimit(forecastOptions, sharedBaseline);
+  const result = targetSimulation.result;
+  const targetMaxSeconds = targetSimulation.effectiveMaxSeconds;
+  const report = createCombatReport({ target, player: finalStats, simulation: result });
   const recommendationBoardStatus = nextMoveGoal === "board" ? null : targetBoardStatus;
   onPrimary?.({
     nextMoveGoal,
@@ -280,19 +283,25 @@ export function createWebAnalysis({
     ]));
   }
   finishStage("diagnostics");
-  const projectedActive = assumedRouteIds.length ? createActiveSketchRows({
+  const projectedLimit = assumedRouteIds.length && !boardGoal ? targetMaxSeconds : boardLimit;
+  const projectedOptions = {
     active: analyzeActiveSketches({ state: rewardState, sketches, targetId: resolvedTargetId }),
-    sketches, baseStats: finalStats, trialsSetting: auxiliaryTrialsSetting, maxSeconds: boardGoal ? configuredLimit : targetMaxSeconds,
-    seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: boardGoal ? null : result,
+    sketches, baseStats: finalStats, trialsSetting: auxiliaryTrialsSetting, seed, assumptions: combatAssumptions, targetId: resolvedTargetId,
+  };
+  const projectedActive = assumedRouteIds.length ? createActiveSketchRows({
+    ...projectedOptions, maxSeconds: projectedLimit, currentTargetResult: boardGoal ? null : result,
   }) : activeSketches;
+  const comparisonActive = projectedLimit === configuredLimit ? projectedActive : createActiveSketchRows({
+    ...projectedOptions, maxSeconds: configuredLimit, currentTargetResult: targetSimulation.baseline,
+  });
   const targetComparisons = createTargetComparisons({
     analyzedId: resolvedTargetId,
-    analyzedResult: result,
+    analyzedResult: targetSimulation.baseline,
     sketches,
-    activeSketches: projectedActive,
+    activeSketches: comparisonActive,
     finalStats,
     trialsSetting: auxiliaryTrialsSetting,
-    maxSeconds: targetMaxSeconds,
+    maxSeconds: configuredLimit,
     seed,
     assumptions: combatAssumptions,
   });
@@ -341,9 +350,9 @@ export function createWebAnalysis({
     assumptions: combatAssumptions,
   });
   const farmChoice = nextMoveGoal === "board" && !assumedRouteIds.length ? recommendation : createRunRecommendation({
-    targetId: null, currentRun: { targets: projectedActive }, rewardContext: { state: rewardState, baseStats: finalStats, sketches },
+    targetId: null, currentRun: { targets: comparisonActive }, rewardContext: { state: rewardState, baseStats: finalStats, sketches },
   });
-  const farmTarget = projectedActive.find(row => row.id === farmChoice.targetId);
+  const farmTarget = comparisonActive.find(row => row.id === farmChoice.targetId);
   const buildComparison = createBuildComparison({ targetComparisons, farmTarget });
   finishStage("comparisons");
   const strategicPlan = optionalProjection("Strategy plan", () => createStrategyPlan({
@@ -356,7 +365,7 @@ export function createWebAnalysis({
     targetSimulation: result,
     currentRun: { targets: projectedActive },
     framedQBoard: { state, baseStats, rows: activeSketches },
-    targetComparisons,
+    targetComparisons: targetMaxSeconds === configuredLimit ? targetComparisons : [],
     ...normalizeStrategyOptions(strategyOptions),
     trials: auxiliaryTrials,
     maxSeconds: targetMaxSeconds,
@@ -396,6 +405,7 @@ export function createWebAnalysis({
     nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
     strategicPlan,
     targetComparisons,
+    comparisonMaxSeconds: configuredLimit,
     activeDeltas,
     routePreview,
     rollWishlist,
@@ -1022,9 +1032,9 @@ function expandAssumedVictories(plan) {
   return ids;
 }
 
-function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSeconds, seed, assumptions = {} }) {
+function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSeconds, seed, assumptions = {} }, configuredSample) {
   const configuredMaxSeconds = normalizeMaxSeconds(maxSeconds);
-  const baseline = simulateTarget({
+  const baseline = configuredSample ?? simulateTarget({
     target,
     player,
     trialsSetting,
@@ -1041,6 +1051,7 @@ function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSec
     });
     if (isBetterLongFightResult({ baseline, probe })) {
       return {
+        baseline,
         effectiveMaxSeconds: checkedMaxSeconds,
         result: { ...probe, timeLimit: {
           extended: true, configuredMaxSeconds, effectiveMaxSeconds: checkedMaxSeconds,
@@ -1050,6 +1061,7 @@ function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSec
     }
   }
   return {
+    baseline,
     effectiveMaxSeconds: configuredMaxSeconds,
     result: { ...baseline, timeLimit: {
       extended: false, configuredMaxSeconds, effectiveMaxSeconds: configuredMaxSeconds, checkedMaxSeconds,

@@ -14,7 +14,7 @@ if (workerData === workerName && parentPort) {
   parentPort.on("message", ({ id, mode, dataPath, options, progressive, streamBoard }) => {
     try {
       const onPrimary = progressive ? (primary) => parentPort.postMessage({ id, primary }) : undefined;
-      const onBoard = streamBoard ? (board) => parentPort.postMessage({ id, board }) : undefined;
+      const onBoard = streamBoard ? (board, boardDecision) => parentPort.postMessage({ id, board, boardDecision }) : undefined;
       const analysis = mode === "steamForecast" ? createSteamFightForecast(options)
         : catalogAnalyses[mode]({ ...options, ...readGameBundle(dataPath) }, onPrimary, onBoard);
       parentPort.postMessage({ id, analysis });
@@ -52,10 +52,10 @@ export function createAnalysisRunner({ maxQueued = 2 } = {}) {
       if (!worker) {
         const instance = new Worker(new URL(import.meta.url), { workerData: workerName, execArgv: [] });
         worker = instance;
-        instance.on("message", ({ id, board, primary, analysis, error, status }) => {
+        instance.on("message", ({ id, board, boardDecision, primary, analysis, error, status }) => {
           if (worker !== instance || id !== active?.id) return;
           if (board) {
-            active.onBoard(board);
+            active.onBoard(board, boardDecision);
             return;
           }
           if (primary) {

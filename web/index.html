@@ -224,6 +224,7 @@
                 <h2>Active run</h2>
                 <span id="activeCount" class="counter">0</span>
               </div>
+              <p id="assumedBudget" hidden></p>
               <div id="activeSketches" class="sketch-list empty-state">No data</div>
               <section id="sketchDeltaPanel" aria-labelledby="sketchDeltaName" hidden>
                 <h3 id="sketchDeltaName"></h3>
@@ -507,7 +508,7 @@
                 <section class="panel">
                   <div class="section-head">
                     <h2>Build comparison</h2>
-                    <span class="counter">Farm / Duct / Rose</span>
+                    <span class="counter" id="buildComparisonLimit"></span>
                   </div>
                   <div class="table-wrap">
                     <table>
@@ -529,7 +530,7 @@
                 <section id="fullComparePanel" class="panel">
                   <div class="section-head">
                     <h2>All targets</h2>
-                    <span class="counter">Key + active Opuses</span>
+                    <span class="counter" id="targetComparisonLimit"></span>
                   </div>
                   <div class="table-wrap">
                     <table>

@@ -271,6 +271,66 @@ test("when recovery exceeds the deadline, early wins keep their payout and retri
   assert.equal(slow.bestId, "test");
 });
 
+function rareWinBoss(maxHp = 12) {
+  const boss = sketch("boss", "rough", maxHp, [{ name: "Graphite", amount: 3.2e9 }]);
+  Object.assign(boss.stats, { attack: 1e6, attackSpeed: 1400, minDamage: 100, maxDamage: 100, accuracy: 100 });
+  return boss;
+}
+
+const rareWinState = {
+  playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, accuracy: 100, critChance: 1 },
+  fundamentals: { maxVictories: 1, deathRecovery: 5, rewardDecay: 0 },
+};
+const rareWinOptions = { trials: 100, maxSeconds: 5, farmSeconds: 600, seed: "2" };
+
+test("rare wins get an independent fight sample and realistic retries across seeds", () => {
+  const odds = [];
+  for (const seed of ["0", "2", "7", "9", "13", "15"]) {
+    const options = { ...rareWinOptions, seed };
+    const plan = compare([rareWinBoss()], rareWinState, options);
+    const [row] = plan.rows;
+    assert.equal(plan.bestId, "boss");
+    assert.equal(plan.complete, true);
+    assert.ok(row.combatSample.trials > 24 && row.combatSample.trials <= 2048);
+    assert.ok(row.combatSample.wins > 0);
+    assert.ok(row.wins > 0.35 && row.wins < 0.85, `seed ${seed} estimated ${row.wins}`);
+    odds.push(row.wins);
+  }
+  // Independent full-session simulation wins about 59% of the time.
+  const mean = odds.reduce((sum, odds) => sum + odds, 0) / odds.length;
+  assert.ok(Math.abs(mean - 0.59) < 0.08);
+
+  const plan = compare([rareWinBoss()], rareWinState, rareWinOptions);
+  assert.deepEqual(compare([rareWinBoss()], rareWinState, rareWinOptions), plan);
+  const { wins, trials } = plan.combatSample;
+  assert.match(describeBoardQ(plan).detail, new RegExp(`${wins} wins in ${trials} fights.*95% CI.*uncertain`));
+});
+
+test("a rare combat win only pays out if it fits before redraw", () => {
+  const before = compare([rareWinBoss()], rareWinState, { ...rareWinOptions, farmSeconds: 0.5 });
+  const after = compare([rareWinBoss()], rareWinState, { ...rareWinOptions, farmSeconds: 2 });
+  assert.deepEqual(before.combatSample, after.combatSample);
+  assert.ok(before.combatSample.wins > 0);
+  assert.equal(before.rows[0].status, "outside_window");
+  assert.equal(before.rows[0].pendingQ, before.baseline);
+  assert.equal(before.bestId, null);
+  assert.equal(after.bestId, "boss");
+  assert.ok(after.rows[0].wins > 0 && after.rows[0].wins < 0.05);
+});
+
+test("no wins after the expanded sample leaves synthesis ahead with explicit uncertainty", () => {
+  const plan = compare([rareWinBoss(1e10)], rareWinState, rareWinOptions);
+  assert.equal(plan.bestId, null);
+  assert.equal(plan.complete, false);
+  assert.equal(plan.rows[0].status, "no_sampled_win");
+  assert.equal(plan.rows[0].pendingQ, plan.baseline);
+  assert.equal(plan.combatSample.wins, 0);
+  assert.ok(plan.combatSample.trials > 24);
+  assert.equal(plan.combatSample.interval.lower, 0);
+  assert.ok(plan.combatSample.interval.upper > 0);
+  assert.match(describeBoardQ(plan).detail, /0 wins in \d+ fights.*Rare wins could change which option leads/);
+});
+
 test("a zero-win sample and missing catalog entries leave a partial comparison with the best known estimate", () => {
   const easy = sketch("easy", "opus", 1, [{ name: "Graphite", amount: 3.2e9 }]);
   const impossible = sketch("hard", "masterpiece", 1e10);
@@ -282,6 +342,8 @@ test("a zero-win sample and missing catalog entries leave a partial comparison w
   assert.equal(result.rows[1].wins, 0);
   assert.equal(result.rows[1].pendingQ, result.baseline);
   assert.equal(result.rows[2].pendingQ, null);
+  assert.equal(result.combatSample.id, "hard");
+  assert.match(describeBoardQ(result).detail, /0 wins in \d+ fights/);
 });
 
 test("a capped route can lead with the modeled fight prefix in a partial comparison", () => {

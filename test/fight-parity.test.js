@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   compareFightParityFixture,
   normalizeFightFixture,
+  parityStatusLabel,
   renderFightParityMarkdown,
 } from "../src/fight-parity.js";
 
@@ -80,6 +81,80 @@ test("sparse timed attacks match the correct occurrence and report indistinguish
   assert.equal(ambiguous.ok, false);
   assert.equal(ambiguous.status, "ambiguous_observation");
   assert.equal(ambiguous.deviations[0].code, "event_ambiguous");
+});
+
+test("attack sides participate in matching sparse and indexed observations", () => {
+  const compare = (events) => compareFightParityFixture({
+    fixture: { ...deterministicWinFixture, observed: { events } },
+  });
+  const attack = compare([]).trace.events.find((event) => event.event === "attack");
+  assert.equal(compare([{ attackerSide: "player", defenderSide: "enemy", time: 1 }]).status, "match");
+  for (const index of [undefined, attack.index]) {
+    for (const sides of [{ attackerSide: "enemy" }, { defenderSide: "player" }]) {
+      const parity = compare([{ index, event: "attack", time: 1, ...sides }]);
+      assert.equal(parity.status, "mismatch");
+      assert.equal(parity.deviations[0].code, "event_missing");
+      assert.match(renderFightParityMarkdown(parity), /attacker enemy|defender player/);
+    }
+  }
+});
+
+test("attack sides disambiguate events at the same time", () => {
+  const fixture = {
+    ...deterministicWinFixture,
+    enemy: { ...deterministicWinFixture.enemy, maxHp: 75, attackSpeed: 1000 },
+    observed: { events: [{ event: "attack", time: 1, attackerSide: "enemy", enemyHp: 65 }] },
+  };
+  assert.equal(compareFightParityFixture({ fixture }).status, "match");
+});
+
+test("parity reports uncovered observations without confusing them with missing events", () => {
+  const fixture = {
+    ...deterministicWinFixture,
+    enemy: { ...deterministicWinFixture.enemy, maxHp: 1000 },
+  };
+  const compare = (events, options) => compareFightParityFixture({
+    maxSeconds: 10,
+    traceSeconds: 5,
+    ...options,
+    fixture: { ...fixture, observed: { events } },
+  });
+  const attack = { event: "attack", time: 6, attackerSide: "player" };
+  const full = compare([attack], { traceSeconds: 10 });
+  assert.equal(full.status, "match");
+  const index = full.trace.events.find((event) => event.event === "attack" && event.time === 6).index;
+
+  for (const expected of [attack, { ...attack, index }, { event: "attack", index }]) {
+    const partial = compare([expected]);
+    assert.equal(partial.status, "unverified_observation");
+    assert.equal(partial.ok, false);
+    assert.equal(partial.comparedFields, 0);
+    assert.equal(partial.deviations[0].code, "event_unverified");
+    assert.equal(parityStatusLabel(partial), "UNVERIFIED OBSERVATION");
+    assert.match(renderFightParityMarkdown(partial), /UNVERIFIED OBSERVATION/);
+  }
+
+  const earlyAttack = { ...attack, time: 1 };
+  const mixed = compare([earlyAttack, attack]);
+  assert.equal(mixed.status, "unverified_observation");
+  assert.ok(mixed.comparedFields > 0);
+  assert.equal(compare([{ ...earlyAttack, attackerSide: "enemy" }, attack]).status, "mismatch");
+  assert.equal(compare([{ ...attack, time: 11 }]).deviations[0].code, "event_missing");
+  assert.equal(compare([attack], { maxSeconds: 4 }).deviations[0].code, "event_missing");
+  assert.equal(compareFightParityFixture({ traceSeconds: 0.5,
+    fixture: { ...deterministicWinFixture, observed: { events: [attack] } } }).deviations[0].code, "event_missing");
+});
+
+test("parity accounts for a trace truncated by its event count", () => {
+  const fixture = {
+    ...deterministicWinFixture,
+    enemy: { ...deterministicWinFixture.enemy, maxHp: 10000 },
+    observed: { events: [{ event: "attack", time: 250, attackerSide: "player" }] },
+  };
+  const parity = compareFightParityFixture({ fixture, traceSeconds: 300 });
+  assert.ok(parity.trace.events.at(-1).time < 250);
+  assert.equal(parity.status, "unverified_observation");
+  assert.equal(parity.deviations[0].code, "event_unverified");
 });
 
 test("HP alone cannot validate a timeout or silently replace a partial captured setup", () => {

@@ -1386,7 +1386,7 @@ body.has-analysis #startSteamButton { color: var(--ink); border-color: var(--lin
 body.has-analysis #otherSave[open] { flex-basis: 100%; }
 body:not(.has-analysis):not(.board-preview) #boardPanel,
 body:not(.has-analysis) :is(#forecastDetails, .run-summary),
-body.board-preview :is(#saveSourceLabel, #nextActionPanel, #forecastDetails, .run-summary, #plannerTarget) { display: none; }
+body.board-preview :is(#saveSourceLabel, #forecastDetails, .run-summary, #plannerTarget) { display: none; }
 .action-label { color: var(--muted-dark); font-weight: 600; margin: 12px 0 2px; }
 #boardPanel { margin: 20px 0; }
 .board-inspector { margin: 10px 0 0; }

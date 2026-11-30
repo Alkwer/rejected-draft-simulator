@@ -606,7 +606,7 @@ async function checkMobileImport(browser, server, url) {
   }
 }
 
-async function checkMoreTrials(browser, url) {
+async function checkMoreTrials(browser, server, url) {
   const page = await browser.newPage();
   const seeds = [];
   page.on("request", request => {
@@ -666,6 +666,38 @@ async function checkMoreTrials(browser, url) {
     const replayed = await run(manualSample.getByRole("button", { name: "Repeat analysis" }));
     assert.equal(seeds.at(-1), newSeed);
     assert.deepEqual(replayed.result, fresh.result);
+
+    // Expose the board response while the detailed target forecast is still in flight.
+    await openDetails(page, "#otherSave");
+    await run(page.locator("#runAnalyzeButton"));
+    let releaseForecast;
+    const gate = new Promise(resolve => { releaseForecast = resolve; });
+    server.prependOnceListener("request", (_req, res) => {
+      const write = res.write.bind(res);
+      const end = res.end.bind(res);
+      res.write = chunk => {
+        if (!JSON.parse(chunk).primary) return write(chunk);
+        gate.then(() => write(chunk));
+        return true;
+      };
+      res.end = chunk => { gate.then(() => end(chunk)); return res; };
+    });
+    const boardResponse = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    try {
+      await page.locator("#nextMoveGoal").selectOption("board");
+      await page.getByText("Calculating the target forecast…", { exact: false }).waitFor();
+      assert.ok(await page.locator("#forecastDetails").isHidden());
+      assert.ok(await page.locator("#nextActionBody h2").isVisible());
+    } finally { releaseForecast(); }
+    const board = (await completedAnalysis(boardResponse)).analysis;
+    await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+    assert.equal(board.nextAction.trials, 100);
+    const refined = await run(page.getByRole("button", { name: "Run 500 trials", exact: true }));
+    assert.equal(refined.nextMoveGoal, "board");
+    assert.equal(refined.activeSketches[0].trials, 500);
+    assert.notEqual(refined.nextAction.trials, 100);
+    assert.equal(await page.getByRole("button", { name: "Run 500 trials", exact: true }).count(), 0);
+    assert.equal(await page.locator("#targetComparisonLimit").textContent(), "Fight limit 5 s");
   } finally {
     await page.close();
   }
@@ -826,6 +858,28 @@ async function checkAnalysisInputs(browser, server, url) {
     await page.keyboard.press("Tab");
     assert.ok(await row.locator(".kill-controls button").evaluate(el => el === document.activeElement && el.textContent === "Max"));
     assert.equal(requests, 4);
+
+    const large = JSON.parse(file.buffer);
+    large.state.availableSketches.push("little_stapler");
+    large.state.fundamentals.maxVictories = 600;
+    const imported = complete();
+    await input.setInputFiles({ ...file, buffer: Buffer.from(JSON.stringify(large)) });
+    await completedAnalysis(imported);
+    await ready();
+    await openDetails(page, "#farmPlanner");
+    const second = page.locator('#activeSketches [data-sketch-id="little_stapler"]');
+    assert.equal(await kills.getAttribute("max"), "512");
+    const partial = complete();
+    await kills.fill("12");
+    assert.equal(await second.locator(".kill-count").getAttribute("max"), "500");
+    await completedAnalysis(partial);
+    await ready();
+    const maximum = complete();
+    await second.getByRole("button", { name: "Max", exact: true }).click();
+    assert.deepEqual((await completedAnalysis(maximum)).analysis.assumedVictories, { pickle_oh: 12, little_stapler: 500 });
+    await ready();
+    assert.equal(await page.locator("#assumedBudget").textContent(), "0 of 512 assumed victories available.");
+    assert.equal(await kills.getAttribute("max"), "12");
   } finally {
     server.off("request", intercept);
     heldResponse?.destroy();
@@ -1307,7 +1361,7 @@ try {
   await page.locator("#fightLogDialog").waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
   await checkMobileImport(browser, server, `http://127.0.0.1:${server.address().port}/`);
-  await checkMoreTrials(browser, `http://127.0.0.1:${server.address().port}/`);
+  await checkMoreTrials(browser, server, `http://127.0.0.1:${server.address().port}/`);
   await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir, server);
   await checkRedrawFarmPlans(browser, testDir);
   await checkLongFarm(browser, testDir);

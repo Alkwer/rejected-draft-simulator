@@ -14,12 +14,13 @@ test("changing only the forecast target preserves the board sample, horizon and 
     stats: { maxHp: hp, attack: 0, attackSpeed: 10000 }, rewards: [],
     currencyRewards: amount ? [{ name: "Graphite", amount }] : [], immunities: [], vulnerability: null });
   const board = { cheap: sketch("cheap", 5, 0), rich: sketch("rich", 5, 100),
-    slow: sketch("slow", 1500, 10000), medium: sketch("medium", 1100, 0) };
+    slow: sketch("slow", 1500, 10000), medium: { ...sketch("medium", 1100, 0), rarity: "opus" },
+    duct_taped_banana: sketch("duct_taped_banana", 1100, 0) };
   const playerStats = { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 };
   const state = { playerStats, availableSketches: Object.keys(board), currencies: { Graphite: 0 },
     fundamentals: { maxVictories: 2 }, sketchRunVictories: {}, sketchVictories: {} };
-  const analyze = targetId => createWebAnalysis({ targetId, save: { meta: { profile: "steam" }, version: 87, state },
-    sketches: board, trials: 120, maxSeconds: 60, seed: "fixed", nextMoveGoal: "board", includeRedrawFarmPlan: false });
+  const analyze = (targetId, options = {}) => createWebAnalysis({ targetId, save: { meta: { profile: "steam" }, version: 87, state },
+    sketches: board, trials: 120, maxSeconds: 60, seed: "fixed", nextMoveGoal: "board", includeRedrawFarmPlan: false, ...options });
   const fast = analyze("cheap");
   const slow = analyze("slow");
   assert.ok(slow.result.timeLimit.extended);
@@ -28,6 +29,13 @@ test("changing only the forecast target preserves the board sample, horizon and 
   assert.equal(fast.recommendation.targetId, "rich");
   assert.equal(fast.buildComparison[0].targetId, fast.recommendation.targetId);
   assert.ok(fast.activeSketches.every(row => row.trials === fast.performance.auxiliaryTrials));
+  assert.equal(slow.comparisonMaxSeconds, 60);
+  assert.deepEqual(slow.targetComparisons, fast.targetComparisons);
+  assert.deepEqual(slow.targetComparisons.map(row => [row.winRate, row.p90Seconds]), [[0, 60], [0, 60]]);
+  const refinement = { trials: 500, refineBoard: true };
+  const refined = analyze("slow", refinement);
+  assert.ok(refined.activeSketches.every(row => row.trials === 500));
+  assert.deepEqual(refined.activeSketches, analyze("cheap", refinement).activeSketches);
 });
 
 const sketches = {
@@ -519,7 +527,7 @@ test("createWebAnalysis extends target-only timeout windows before reporting a f
   assert.equal(analysis.activeSketches[0].p90Seconds, analysis.result.p90Seconds);
 });
 
-test("Duct comparison, active run and DPS threshold share the primary fight window", () => {
+test("comparison tables keep the configured cutoff when a selected fight extends its forecast", () => {
   const boss = { ...sketches.duct_taped_banana, stats: { maxHp: 3000, attack: 0, attackSpeed: 10000 } };
   const analysis = createWebAnalysis({
     save: { state: { playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
@@ -528,9 +536,13 @@ test("Duct comparison, active run and DPS threshold share the primary fight wind
   });
   assert.equal(analysis.result.timeLimit.effectiveMaxSeconds, 600);
   assert.equal(analysis.result.winRate, 1);
+  assert.equal(analysis.comparisonMaxSeconds, 100);
+  assert.equal(analysis.activeSketches[0].p90Seconds, analysis.result.p90Seconds);
   for (const row of [...analysis.targetComparisons, ...analysis.buildComparison]) {
-    assert.deepEqual(row.winRateCi95, analysis.result.winRateCi95);
-    assert.equal(row.p90Seconds, analysis.result.p90Seconds);
+    if (row.targetId == null && row.label === "Farm") continue;
+    assert.equal(row.winRate, 0);
+    assert.equal(row.p90Seconds, 100);
+    assert.equal(row.p90Censored, true);
   }
   assert.equal(analysis.report.thresholds.find((item) => item.stat === "damagePerSecond").target, 5);
 });

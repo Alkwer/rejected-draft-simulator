@@ -32,9 +32,13 @@ Open the printed local URL, usually `http://127.0.0.1:5173`. Click **Use active 
 
 To choose a meditation for a fight, select the opponent under **Plan a farm → Target**, then open **Target forecast → Compare meditations**. For a full Steam save, the comparison starts from the saved player stats and estimates the win chance for keeping your current buffs or meditating on each eligible sketch. It accounts for random stat draws and assumes gold hits in the minigame. Expand the ranking to see each sketch’s stat pool. Legacy web exports use the build advisor’s target stat priorities.
 
-Board farming and pending Q compare all visible opponents at the configured fight limit with the same capped trial count. A selected target forecast can extend its own fight limit. The Farm comparison uses the board recommendation for the projected build.
+Board farming starts with up to 100 trials per opponent at the configured fight limit. When **Next move** offers more trials, the button increases the sample for every opponent in the board ranking and keeps the selected forecast target. Both comparison tables show their common fight limit. A selected target forecast can extend its own limit.
 
-The dashboard shows the opponents as soon as it reads the save, then fills in win chances and fight times before the farm recommendation arrives. **Why this result?** shows how long the analysis waited for the simulation worker. The queue time excludes the simulations themselves.
+For **Most Q this run**, a small initial sample with few wins triggers a separate sample of up to 2,048 fights within the route’s calculation budget. The recommendation reports rare wins and attempts. The displayed confidence interval estimates the chance of winning one fight.
+
+The dashboard shows the opponents as soon as it reads the save. In board farming mode, actionable recommendations arrive with the board odds, before the detailed target forecast. **Why this result?** shows how long the analysis waited for the simulation worker.
+
+In **Active run**, the victory budget is shared across visible opponents. **Max** uses the smaller of the remaining budget and the opponent’s remaining victories. Restoring a hidden opponent fits its assumed victories into the available budget.
 
 To check redraws while playing, open **Steam redraw watch → Edit targets** beside the save controls, add the sketches you want and turn on **Watch active Steam slot**. Every four seconds it checks the latest saved board and shows **Keep** if any watched target is present, or **Redraw** if all are absent. It marks targets already beaten this run and counts the selected Framed guarantees on the board. Watching is off by default. Your browser remembers the targets and switch.
 

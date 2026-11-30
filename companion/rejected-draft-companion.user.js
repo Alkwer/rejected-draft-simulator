@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rejected Draft Simulator Companion
 // @namespace    local.rejected-draft-simulator
-// @version      0.1.9
+// @version      0.1.10
 // @description  Read-only bridge from Rejected Draft to the local strategy simulator.
 // @match        https://kuzzigames.com/rejected_draft
 // @match        https://kuzzigames.com/rejected_draft/*
@@ -17,7 +17,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.1.9";
+  const VERSION = "0.1.10";
   const HOST_ID = "rd-simulator-companion-host";
   const SAVE_KEY = "unnamed-battler-save";
   const PORTS = Array.from({ length: 21 }, function (_, index) { return 5173 + index; });
@@ -380,14 +380,19 @@
     const parity = capture && capture.parity ? capture.parity : null;
     const fixture = capture && capture.fixture ? capture.fixture : null;
     const warnings = capture && capture.warnings ? capture.warnings : [];
-    const unverified = parity?.status === "unverified_setup";
-    const status = unverified ? "Pre-fight setup unverified" : parity?.status === "no_observation" ? "No observation"
-      : parity ? (parity.ok ? "Fixture PASS" : "Fixture mismatch") : "Fixture captured";
+    const inconclusive = {
+      unverified_setup: "Pre-fight setup unverified",
+      unverified_observation: "Observation outside the recorded trace",
+      ambiguous_observation: "Ambiguous observation",
+      no_observation: "No observation",
+    }[parity?.status];
+    const status = inconclusive || (parity ? (parity.ok ? "Fixture PASS" : "Fixture mismatch") : "Fixture captured");
     const message = capture && capture.source === "no_observed_fight"
       ? "No observed fight log was found"
       : "Captured " + ((capture && capture.targetName) || "target") + " fixture";
-    const detail = unverified
+    const detail = parity?.status === "unverified_setup"
       ? "Observed " + parity.observed.outcome + ". A verified pre-fight setup is needed to compare it."
+      : inconclusive && parity.deviations?.length ? parity.deviations[0].message
       : parity?.simulated
       ? "Observed " + parity.observed.outcome + ", simulated " + parity.simulated.outcome + "."
       : parity?.deviations?.length ? parity.deviations[0].message
@@ -398,7 +403,7 @@
       message: message,
       detail: detail,
       warnings: warnings,
-      kind: parity && !parity.ok && !unverified && parity.status !== "no_observation" ? "error" : "ok",
+      kind: parity && !parity.ok && !inconclusive ? "error" : "ok",
     });
 
     if (fixture) {
