@@ -72,9 +72,11 @@
                 <option value="pending_q">Most Q this run</option>
               </select>
             </label>
-            <label id="redrawWindow" hidden>Redraw in (minutes)
-              <input id="redrawMinutes" type="number" min="0" step="any" value="60" required>
-            </label>
+            <div id="redrawWindow" hidden>
+              <label for="redrawMinutes">Redraw in (minutes)</label>
+              <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
+              <small id="redrawError" role="status"></small>
+            </div>
           </div>
           <div class="next-action-body">
             <div id="nextActionBody" tabindex="-1"></div>

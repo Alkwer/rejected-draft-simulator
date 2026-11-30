@@ -8,7 +8,11 @@ import { RewardProjectionError } from "./rewards.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
 import { creditsForVictory, remainingSketchVictories } from "./victory-limit.js";
 
-const FIGHTS = 128;
+const INITIAL_FIGHTS = 128;
+const MAX_FIGHTS_PER_BUILD = 2048;
+const MIN_SAMPLED_WINS = 12;
+const MAX_EXTRA_FIGHTS = 4096;
+const MAX_EXTRA_FIGHT_SECONDS = 30_000;
 const SESSIONS = 512;
 
 // Preserve the relationship between the outcome, elapsed time and Overkill payout.
@@ -35,6 +39,10 @@ function summarize(times) {
   return { wins: wins.length, chance: wins.length / SESSIONS, medianSeconds: wins[SESSIONS / 2 - 1] ?? null };
 }
 
+function summarizeRoute(times, fightSamples) {
+  return { ...summarize(times), fightSamples, uncertain: fightSamples.some(sample => sample.wins < MIN_SAMPLED_WINS) };
+}
+
 function better(a, b) {
   return a.wins > b.wins || (a.wins === b.wins && (a.medianSeconds ?? Infinity) < (b.medianSeconds ?? Infinity));
 }
@@ -44,23 +52,49 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
   const reason = unavailableReason(state, baseStats, sketchIds(state.availableSketches)) ?? sketchAvailabilityReason(target, state);
   if (reason) return { status: "unavailable", reason };
   const assumptions = freshFarmAssumptions(state);
+  const fightLimit = Math.min(maxSeconds, sessionSeconds);
   const cache = new Map();
+  let extraFights = MAX_EXTRA_FIGHTS;
+  let extraFightSeconds = MAX_EXTRA_FIGHT_SECONDS;
+
   function sample(stats, sketch) {
     const key = JSON.stringify([sketch.id, stats]);
     if (!cache.has(key)) {
       const fight = createSeededFight({ player: stats, enemy: enemyFromSketch(sketch), assumptions,
-        seed: seed + ":attempt:" + sketch.id, maxSeconds: Math.min(maxSeconds, sessionSeconds) });
-      const pool = Array.from({ length: FIGHTS }, (_, index) => {
-        const { seconds, winner, overkillRatio } = fight(index);
-        return { seconds, winner, credits: creditsForVictory(overkillRatio, assumptions.victoryCredits) };
-      });
-      cache.set(key, firstWins(pool, sessionSeconds, state.fundamentals, seed + ":session:" + sketch.id));
+        seed: seed + ":attempt:" + sketch.id, maxSeconds: fightLimit });
+      const pool = [];
+      let wins = 0;
+      function addFight() {
+        const { seconds, winner, overkillRatio } = fight(pool.length);
+        if (winner === "player") wins++;
+        pool.push({ seconds, winner, credits: creditsForVictory(overkillRatio, assumptions.victoryCredits) });
+        return seconds;
+      }
+      while (pool.length < INITIAL_FIGHTS) addFight();
+      // Extend the same sample in batches. Also bound the added work across all
+      // builds, since a long fight can cost far more than a quick loss.
+      while (wins < MIN_SAMPLED_WINS && pool.length < MAX_FIGHTS_PER_BUILD && extraFights > 0 && extraFightSeconds >= fightLimit) {
+        const batchEnd = Math.min(pool.length * 2, MAX_FIGHTS_PER_BUILD);
+        while (pool.length < batchEnd && extraFights > 0 && extraFightSeconds >= fightLimit) {
+          extraFightSeconds -= Math.max(1, addFight());
+          extraFights--;
+        }
+      }
+      cache.set(key, { wins, trials: pool.length,
+        sessions: firstWins(pool, sessionSeconds, state.fundamentals, seed + ":session:" + sketch.id) });
     }
     return cache.get(key);
   }
-  const direct = { id: "direct", ...summarize(sample(baseStats, target).map(win => win?.elapsed)) };
+
+  function targetResult(stats) {
+    const { wins, trials, sessions } = sample(stats, target);
+    return summarizeRoute(sessions.map(win => win?.elapsed), [{ kind: "target", wins, trials }]);
+  }
+
+  const direct = { id: "direct", ...targetResult(baseStats) };
   const rows = [direct];
   let shop = null;
+  let shopUncertain = false;
   let shopReason = state.currencies && state.shopLevels ? "no_purchases" : "shop_data_missing";
   for (const order of targetPurchaseOrders(state, target.vulnerability?.[0])) {
     let projected;
@@ -77,7 +111,8 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
       return to > from ? [{ id, from, to }] : [];
     });
     if (!purchases.length) continue;
-    const option = { id: "shop", purchases, ...summarize(sample(projected.stats, target).map(win => win?.elapsed)) };
+    const option = { id: "shop", purchases, ...targetResult(projected.stats) };
+    shopUncertain ||= option.uncertain;
     if (!shop || better(option, shop)) shop = option;
   }
   rows.push(shop ?? { id: "shop", reason: shopReason });
@@ -86,7 +121,8 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
     const helper = Object.hasOwn(sketches, helperId) && sketches[helperId];
     if (helperId === targetId || sketchAvailabilityReason(helper, state)) return { id: "farm", reason: "helper_unavailable" };
     const variants = new Map();
-    const helperWins = sample(baseStats, helper);
+    const { wins, trials, sessions: helperWins } = sample(baseStats, helper);
+    const fightSamples = [{ kind: "helper", wins, trials }];
     const remaining = remainingSketchVictories(state, helperId);
     const payouts = new Set(helperWins.filter(Boolean).map(win => Math.min(remaining, win.credits)));
     // An extreme Overkill build may need a separate target sample and thousands
@@ -103,11 +139,14 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
           const usable = projected.lastReward?.status === "defeated" && !sketchAvailabilityReason(target, projected.state);
           variants.set(credits, usable ? sample(projected.stats, target) : null);
         }
-        const targetWin = variants.get(credits)?.[index];
+        const targetWin = variants.get(credits)?.sessions[index];
         const elapsed = win.elapsed + (targetWin?.elapsed ?? Infinity);
         return elapsed <= sessionSeconds ? elapsed : null;
       });
-      return { id: "farm", helperId, helperName: helper.name ?? helperId, ...summarize(times) };
+      for (const [credits, variant] of variants) {
+        if (variant) fightSamples.push({ kind: "target", credits, wins: variant.wins, trials: variant.trials });
+      }
+      return { id: "farm", helperId, helperName: helper.name ?? helperId, ...summarizeRoute(times, fightSamples) };
     } catch (error) {
       if (!(error instanceof RewardProjectionError)) throw error;
       return { id: "farm", reason: "reward_range" };
@@ -115,5 +154,6 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
   }
   rows.push(farmRow());
   const best = rows.reduce((best, row) => row.wins != null && better(row, best) ? row : best, direct);
-  return { status: "ok", rows, bestId: best.wins ? best.id : null, fights: FIGHTS, sessions: SESSIONS, sessionSeconds };
+  const recommendationUncertain = shopUncertain || rows.some(row => row.uncertain);
+  return { status: "ok", rows, bestId: best.wins ? best.id : null, recommendationUncertain, sessions: SESSIONS, sessionSeconds };
 }

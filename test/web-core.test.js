@@ -9,6 +9,27 @@ import {
   summarizeGameBundle,
 } from "../src/web-core.js";
 
+test("changing only the forecast target preserves the board sample, horizon and farm choice", () => {
+  const sketch = (id, hp, amount) => ({ id, name: id, rarity: "rough",
+    stats: { maxHp: hp, attack: 0, attackSpeed: 10000 }, rewards: [],
+    currencyRewards: amount ? [{ name: "Graphite", amount }] : [], immunities: [], vulnerability: null });
+  const board = { cheap: sketch("cheap", 5, 0), rich: sketch("rich", 5, 100),
+    slow: sketch("slow", 1500, 10000), medium: sketch("medium", 1100, 0) };
+  const playerStats = { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 };
+  const state = { playerStats, availableSketches: Object.keys(board), currencies: { Graphite: 0 },
+    fundamentals: { maxVictories: 2 }, sketchRunVictories: {}, sketchVictories: {} };
+  const analyze = targetId => createWebAnalysis({ targetId, save: { meta: { profile: "steam" }, version: 87, state },
+    sketches: board, trials: 120, maxSeconds: 60, seed: "fixed", nextMoveGoal: "board", includeRedrawFarmPlan: false });
+  const fast = analyze("cheap");
+  const slow = analyze("slow");
+  assert.ok(slow.result.timeLimit.extended);
+  assert.deepEqual(fast.activeSketches, slow.activeSketches);
+  assert.deepEqual(fast.recommendation, slow.recommendation);
+  assert.equal(fast.recommendation.targetId, "rich");
+  assert.equal(fast.buildComparison[0].targetId, fast.recommendation.targetId);
+  assert.ok(fast.activeSketches.every(row => row.trials === fast.performance.auxiliaryTrials));
+});
+
 const sketches = {
   farm_a: {
     id: "farm_a",

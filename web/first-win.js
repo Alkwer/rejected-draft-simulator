@@ -3,6 +3,13 @@ const unavailable = { no_purchases: "No affordable upgrades", no_helper: "No hel
   helper_unavailable: "Helper unavailable on this board", reward_range: "Projection exceeds the supported range",
   shop_data_missing: "Save lacks balances or shop levels", payout_budget: "Victory payouts exceed the simulation budget" };
 
+function describeSample({ kind, credits, wins, trials }) {
+  const counts = `${wins}/${trials} independent`;
+  if (kind === "helper") return `${counts} helper fights won`;
+  if (credits == null) return `${counts} fights won`;
+  return `${counts} target fights won after ${credits} victory ${credits === 1 ? "credit" : "credits"}`;
+}
+
 export function initFirstWin({ api, requestSettings }) {
   const form = document.querySelector("#firstWinForm");
   const helper = document.querySelector("#firstWinHelper");
@@ -36,18 +43,43 @@ export function initFirstWin({ api, requestSettings }) {
         return;
       }
       status.textContent = plan.bestId ? names[plan.bestId] + " for the best sampled result." : "No sampled session beat the target before the deadline.";
+      if (plan.recommendationUncertain) {
+        status.textContent += plan.bestId ? " Treat this choice as tentative because some fight samples had too few wins." :
+          " The chance is uncertain because some fight samples had too few wins.";
+      }
       const list = document.createElement("ul");
       for (const row of plan.rows) {
         const item = document.createElement("li");
         const label = row.helperName ? "Win once against " + row.helperName + ", then fight" : names[row.id];
-        item.textContent = label + " · " + (row.reason ? unavailable[row.reason] :
-          (row.chance * 100).toFixed(1) + "% by the deadline" + (row.medianSeconds == null ? "" : " · median " + row.medianSeconds.toFixed(1) + " s"));
-        if (row.purchases?.length) item.append(document.createTextNode(" · " + row.purchases.map(p => p.id + " to level " + p.to).join(", ")));
         list.append(item);
+        if (row.reason) {
+          item.textContent = label + " · " + unavailable[row.reason];
+          continue;
+        }
+        const chance = row.uncertain && row.wins === 0 ? "No wins sampled by the deadline" :
+          (row.chance * 100).toFixed(1) + "% by the deadline";
+        item.textContent = label + " · " + chance;
+        if (row.medianSeconds != null) item.append(` · median ${row.medianSeconds.toFixed(1)} s`);
+        if (row.uncertain) item.append(" · Uncertain estimate");
+        if (row.purchases?.length) item.append(document.createTextNode(" · " + row.purchases.map(p => p.id + " to level " + p.to).join(", ")));
+        const samples = row.fightSamples.map(describeSample);
+        if (samples.length > 2) {
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = "Independent fight samples";
+          details.append(summary, ...samples.map(sample => {
+            const paragraph = document.createElement("p");
+            paragraph.textContent = sample;
+            return paragraph;
+          }));
+          item.append(details);
+        } else if (samples.length) {
+          item.append(" · " + samples.join(" · "));
+        }
       }
       const note = document.createElement("p");
-      note.textContent = plan.sessions + " sessions resampled from " + plan.fights +
-        " fights per build. Retries include recovery. Each route starts fresh with saved stats and permanent combat speed.";
+      note.textContent = `${plan.sessions} sessions per route resample the listed fights and include recovery between attempts. ` +
+        "Each route starts fresh with saved stats and permanent combat speed.";
       output.append(list, note);
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message;

@@ -190,9 +190,19 @@ async function checkNextMoveQ(browser, url) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.ok(await rows.last().isVisible());
     }
+    let invalidRequests = 0;
+    const countAnalysis = request => { if (request.url().endsWith("/api/analyze")) invalidRequests++; };
+    page.on("request", countAnalysis);
+    await page.getByLabel("Redraw in (minutes)").fill("0");
+    await page.getByRole("status").filter({ hasText: "Enter a redraw time greater than zero" }).waitFor();
+    assert.equal(await page.locator("#redrawMinutes").getAttribute("aria-invalid"), "true");
+    await page.waitForTimeout(650); // The input schedules analysis after 450 ms.
+    page.off("request", countAnalysis);
+    assert.equal(invalidRequests, 0);
     const shortened = response();
     await page.getByLabel("Redraw in (minutes)").fill("0.001");
     assert.equal((await finish(shortened)).analysis.recommendation.action, "synthesis_only");
+    assert.equal(await page.locator("#redrawMinutes").getAttribute("aria-invalid"), "false");
     await body.getByRole("heading", { name: "Synthesize until redraw" }).waitFor();
     assert.equal(await page.locator("#boardRows .board-pick").count(), 0);
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("rd-sim-history"))[0].replay.settings);
@@ -363,6 +373,9 @@ async function checkLongFarm(browser, dir) {
     await session.getByLabel("Farm for one win first").selectOption("first");
     await session.getByRole("button", { name: "Compare chances" }).click();
     await session.getByText(/Win once against First Draft.*by the deadline/).waitFor();
+    await session.getByText(/The chance is uncertain because some fight samples had too few wins/).waitFor();
+    await session.getByText(/0\/2048 independent fights won/).first().waitFor();
+    await session.getByText(/128\/128 independent helper fights won/).first().waitFor();
     assert.equal(await session.locator("li").count(), 3);
     assert.ok(await panel.locator("#trackFarmRoute").isHidden());
     const active = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
@@ -465,6 +478,7 @@ async function checkFirstRunAndStorage(browser, url) {
         await openDetails(page, "#advancedTools");
         await page.locator("#densityModeSelect").selectOption("compact");
         assert.equal(await page.locator("body").getAttribute("data-density"), "compact");
+        assert.ok((await page.locator("#uiDiagnosticsList").textContent()).trim());
         await openDetails(page, "#compareDetails");
         assert.ok(await page.locator("#historyList .history-item").count() > 0);
         await page.locator("#clearHistoryButton").click();
@@ -1070,6 +1084,7 @@ try {
   await openDetails(page, "#forecastDetails");
   await page.waitForFunction(() => document.querySelector("#winRateCi").textContent.includes("95% CI"));
   const { lower, upper } = web.analysis.result.winRateCi95;
+  assert.equal(await page.locator("#stripTarget").textContent(), web.analysis.target.name);
   const range = `${(100 * lower).toFixed(1)}%–${(100 * upper).toFixed(1)}%`;
   assert.ok((await page.locator("#winRateCi").textContent()).includes(range));
 
@@ -1093,6 +1108,8 @@ try {
   await openDetails(page, "#advancedTools");
   await openDetails(page, "#farmPlanner");
   const attempts = page.locator("#trialsSelect");
+  await page.locator("#densityModeSelect").selectOption("compact");
+  assert.equal(await page.evaluate(() => localStorage.getItem("rd-sim-density")), "compact");
   const requests = [];
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
@@ -1197,6 +1214,13 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `Strategy overflows at ${width}px`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  await openDetails(page, "#farmOptions");
+  const profileResponse = page.waitForResponse(r => r.url().endsWith("/api/analyze") &&
+    r.request().postDataJSON().strategyOptions.strategyProfile === "farm-q");
+  await page.locator("#strategyProfileSelect").selectOption("farm-q");
+  const withProfile = await completedAnalysis(profileResponse);
+  assert.equal(withProfile.ok, true, withProfile.error);
+  await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
   const hiddenResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
   await page.getByRole("button", { name: "Hide", exact: true }).click();
   assert.deepEqual((await completedAnalysis(hiddenResponse)).analysis.strategicPlan.runEV.sketches, []);

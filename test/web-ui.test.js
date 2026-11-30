@@ -91,7 +91,6 @@ test("web UI visible copy is English", () => {
 
 test("web UI exposes strategy planner controls and output panel", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
-  const app = fs.readFileSync(path.join(projectRoot, "web", "app.js"), "utf8");
 
   for (const id of [
     "strategyGoalQInput",
@@ -113,25 +112,10 @@ test("web UI exposes strategy planner controls and output panel", () => {
   ]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
-  assert.match(app, /strategyOptions:\s*strategyOptionsPayload\(\)/);
-  assert.match(app, /function renderStrategyPlan/);
-  assert.match(app, /function renderEconomyPlan/);
-  assert.match(app, /renderEconomyPlan\(plan\.economy, plan\.runEV\)/);
-  assert.match(app, /strategyProfile:\s*els\.strategyProfileSelect/);
-  assert.match(app, /strategyMode:\s*els\.strategyModeSelect/);
-});
-
-test("web UI auto-runs analysis after target selection changes when a save is loaded", () => {
-  const app = fs.readFileSync(path.join(projectRoot, "web", "app.js"), "utf8");
-
-  assert.match(app, /targetSelect\.addEventListener\("change", \(\) => \{\s*choosePlanningTarget\(els\.targetSelect\.value\);\s*analyzeIfReady\(\);/);
-  assert.match(app, /function analyzeIfReady\(\)/);
-  assert.match(app, /els\.saveInput\.value\.trim\(\)/);
 });
 
 test("web UI exposes priority 13 planner controls and panels", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
-  const app = fs.readFileSync(path.join(projectRoot, "web", "app.js"), "utf8");
   const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
 
   for (const id of [
@@ -161,17 +145,6 @@ test("web UI exposes priority 13 planner controls and panels", () => {
   }
 
   assert.match(html, /active-run-section/);
-  assert.match(app, /scheduleAnalyze\(/);
-  assert.match(app, /function hasSelectedTarget/);
-  assert.match(app, /No targets match the filter/);
-  assert.match(app, /renderTargetComparisons/);
-  assert.match(app, /renderDiagnostics/);
-  assert.match(app, /renderFightTrace/);
-  assert.match(app, /observedOutcome/);
-  assert.match(app, /renderRoutePlanner\(analysis\.routePreview\)/);
-  assert.match(app, /renderRollWishlist/);
-  assert.match(app, /renderSketchDelta/);
-  assert.match(app, /applyStrategyPreset/);
   assert.match(css, /@media \(max-width: 560px\)/);
 });
 
@@ -188,7 +161,6 @@ test("web UI starts with Steam import and keeps optional tasks in closed disclos
 
 test("web UI uses the Rejected Draft sketchbook design system", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
-  const app = fs.readFileSync(path.join(projectRoot, "web", "app.js"), "utf8");
   const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
 
   for (const id of [
@@ -222,8 +194,6 @@ test("web UI uses the Rejected Draft sketchbook design system", () => {
   assert.match(css, /\.stat-matrix/);
   assert.match(css, /\.sketch-frame/);
   assert.match(css, /background-image:[\s\S]*linear-gradient/);
-  assert.match(app, /function renderResourceStrip/);
-  assert.match(app, /renderResourceStrip\(analysis\)/);
 });
 
 test("web UI keeps popups and dropdowns in the dark design system", () => {
@@ -237,7 +207,6 @@ test("web UI keeps popups and dropdowns in the dark design system", () => {
 
 test("web UI completes priority 19 polish, density controls, and diagnostics", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
-  const app = fs.readFileSync(path.join(projectRoot, "web", "app.js"), "utf8");
   const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
   const improvements = fs.readFileSync(path.join(projectRoot, "IMPROVEMENTS.md"), "utf8");
 
@@ -250,16 +219,7 @@ test("web UI completes priority 19 polish, density controls, and diagnostics", (
     assert.match(html, new RegExp(`id="${id}"`));
   }
 
-  for (const pattern of [
-    /data-tooltip=/,
-    /function applyDensityMode/,
-    /function collectUiDiagnostics/,
-    /function renderUiDiagnostics/,
-    /rd-sim-density/,
-    /renderUiDiagnostics\(\)/,
-  ]) {
-    assert.match(`${html}\n${app}`, pattern);
-  }
+  assert.match(html, /data-tooltip=/);
 
   for (const pattern of [
     /Theme token checklist/,

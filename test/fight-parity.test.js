@@ -72,6 +72,26 @@ test("parity keeps an unverified captured setup from falling back to the current
   assert.equal(compareFightParityFixture({ fixture: oldDownload }).status, "unverified_setup");
 });
 
+test("sparse timed attacks match the correct occurrence and report indistinguishable candidates", () => {
+  const fixture = { ...deterministicWinFixture, enemy: { ...deterministicWinFixture.enemy, maxHp: 75 } };
+  const compare = (observed, tolerances) => compareFightParityFixture({ fixture: { ...fixture, observed }, tolerances });
+  assert.equal(compare({ events: [{ event: "attack", time: 2, enemyHp: 55 }] }).status, "match");
+  const ambiguous = compare({ events: [{ event: "attack", time: 1.5 }] }, { seconds: 0.6 });
+  assert.equal(ambiguous.ok, false);
+  assert.equal(ambiguous.status, "ambiguous_observation");
+  assert.equal(ambiguous.deviations[0].code, "event_ambiguous");
+});
+
+test("HP alone cannot validate a timeout or silently replace a partial captured setup", () => {
+  const fixture = { player: { maxHp: 5 }, enemy: { maxHp: 5 }, observed: { outcome: "timeout" } };
+  assert.equal(compareFightParityFixture({ fixture }).status, "missing_stats");
+  assert.equal(compareFightParityFixture({ fixture, player: deterministicWinFixture.player }).status, "missing_stats");
+  assert.equal(compareFightParityFixture({ fixture: { ...fixture, enemy: { id: "other", maxHp: 5 } },
+    enemy: deterministicWinFixture.enemy }).status, "target_mismatch");
+  assert.equal(compareFightParityFixture({ fixture: { ...deterministicWinFixture, enemy: { id: "training_target" } },
+    enemy: deterministicWinFixture.enemy }).status, "match");
+});
+
 test("fight parity recognizes terminal HP codes in both nested and flat observations", () => {
   assert.equal(normalizeFightFixture({ observed: { outcome: "player_hp_zero" } }).observed.outcome, "loss");
   assert.equal(normalizeFightFixture({ result: "enemy_hp_zero" }).observed.outcome, "win");

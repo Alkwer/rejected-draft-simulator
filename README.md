@@ -4,7 +4,7 @@ Local Monte Carlo combat simulator for the full Steam edition of Rejected Draft.
 
 ## Requirements
 
-- Node.js 20 or newer.
+- Node.js 20 or newer for the simulator. For development and linting, use Node.js 20.19+, 22.13+ or 24+ on a supported release line.
 
 ## Examples
 
@@ -31,6 +31,8 @@ npm.cmd run dev:open
 Open the printed local URL, usually `http://127.0.0.1:5173`. Click **Use active Steam slot** to see the recommended next move and the odds for opponents on your current board. For a file or pasted export, expand **Other save**. Further simulations using Steam follow the active slot on disk. Changing slots in Steam clears the previous slot’s assumed victories, route and manually hidden sketches on the next analysis. The simulator reads saves locally. Each fight starts at full health.
 
 To choose a meditation for a fight, select the opponent under **Plan a farm → Target**, then open **Target forecast → Compare meditations**. For a full Steam save, the comparison starts from the saved player stats and estimates the win chance for keeping your current buffs or meditating on each eligible sketch. It accounts for random stat draws and assumes gold hits in the minigame. Expand the ranking to see each sketch’s stat pool. Legacy web exports use the build advisor’s target stat priorities.
+
+Board farming and pending Q compare all visible opponents at the configured fight limit with the same capped trial count. A selected target forecast can extend its own fight limit. The Farm comparison uses the board recommendation for the projected build.
 
 The dashboard shows the opponents as soon as it reads the save, then fills in win chances and fight times before the farm recommendation arrives. **Why this result?** shows how long the analysis waited for the simulation worker. The queue time excludes the simulations themselves.
 
@@ -64,7 +66,7 @@ The result shows the target’s odds now, after farming and after any useful wai
 
 For a route from an active slot, select **Track route in Steam**. Every four seconds the simulator reads the saved victory counters and checks the target against the current build. The next stage advances by credited victories, including Victory Lap and Overkill. The tracker can suggest attacking early when the saved build reaches the selected threshold. It stops when the target gains a victory or the slot or board changes. Generator time, booster use and purchases are performed in the game. Imported saves remain available for planning from their saved position.
 
-Under **Plan a farm → First win this session**, choose a session length and helper. **Compare chances** estimates whether you can beat the target at least once before the deadline by fighting immediately, buying affordable upgrades first, or winning one helper fight first. Each estimate resamples 512 sessions from 128 seeded fights per build, including loss recovery, timeout penalties, whole victory payouts and target removals. The farm route keeps the existing shop levels. Median time appears when at least half the sessions win. The model assumes fresh manual attempts, permanent combat speed, immediate input, and no passive income or additional purchases during retries.
+Under **Plan a farm → First win this session**, choose a session length and helper. **Compare chances** estimates whether you can beat the target at least once before the deadline by fighting immediately, buying affordable upgrades first, or winning one helper fight first. Each estimate resamples 512 sessions. A build starts with 128 independent seeded fights and can reach 2,048 when fewer than 12 wins are observed. All builds share a budget of 4,096 additional fights and 30,000 additional simulated fight seconds. The panel shows the sampled wins and attempts behind each route and flags a tentative choice when too few wins were observed. Sessions include loss recovery, timeout penalties, whole victory payouts and target removals. The farm route keeps the existing shop levels. Median time appears when at least half the sessions win. The model assumes fresh manual attempts, permanent combat speed, immediate input, and no passive income or additional purchases during retries.
 
 The redraw forecast is also available from the command line. Add `--json` for per-set counts, confidence intervals and ordered steps.
 
@@ -299,6 +301,8 @@ The default catalog is `data/steam-catalog.json`. It contains normalized combat 
 
 `--calibrate` imports `combatLog` from the save when available, can also include an external JSON/base64 log file, compares observed outcomes to simulated outcomes, reports deviations, and suggests status tick / Thorns-Counter / duration tuning multipliers. Current tested saves have `combatLog: []` with combat logging disabled, so calibration reports that no real fight samples are available instead of inventing evidence.
 
+The local HTTP API accepts up to 1 MiB of JSON, or 16 MiB for a companion fight fixture with snapshots. Dashboard and companion analysis accept 1–4,000 trials or `auto`. Each worker queue runs one job and holds two waiting jobs. Oversized requests return HTTP 413, invalid settings return 400 and a full queue returns 503 with `Retry-After`. Canceling a dashboard request releases its place.
+
 Quality and performance checks:
 
 ```powershell
@@ -312,9 +316,9 @@ npm.cmd run benchmark -- --scenario regen-wall --max-seconds 120 --trials 100
 npm.cmd run benchmark:dashboard
 ```
 
-`npm run lint` syntax-checks the simulator, tests, web UI, companion and browser test script. `npm run benchmark` measures simulations per second. The default `status` scenario exercises status effects. Use `direct` for a short fight won by direct hits or `regen-wall` for a fight prolonged by enemy healing. Use the same scenario, seed, trial count and time limit when comparing performance.
+`npm run lint` checks JavaScript syntax and flags undeclared identifiers in Node, browser and userscript code. `npm run benchmark` measures simulations per second. The default `status` scenario exercises status effects. Use `direct` for a short fight won by direct hits or `regen-wall` for a fight prolonged by enemy healing. Use the same scenario, seed, trial count and time limit when comparing performance.
 
-`npm run benchmark:dashboard` measures time from clicking **Run simulation** until four stages appear in the browser: the opponent list, fight odds, first recommendation and completed analysis. It uses headless Chrome (or `PLAYWRIGHT_CHANNEL`), a local server and three synthetic saves. It prints the median and three individual timings after one warm-up for each scenario, with the catalog build and simulated fight duration.
+`npm run benchmark:dashboard` measures time from clicking **Run simulation** until four stages appear in the browser: the opponent list, fight odds, first recommendation and completed analysis. It uses headless Chrome (or `PLAYWRIGHT_CHANNEL`), a local server and three synthetic saves. It prints the median and three individual timings after one warm-up for each scenario, with the catalog build and simulated fight duration. The report also gives median worker time after the first decision for diagnostics, comparisons, strategy and redraw planning.
 
 `npm run test:browser` checks save imports and the displayed confidence interval in headless Chrome. To use Edge on Windows, set `$env:PLAYWRIGHT_CHANNEL = "msedge"` in PowerShell.
 

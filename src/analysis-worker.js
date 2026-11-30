@@ -1,4 +1,5 @@
 import { Worker, parentPort, workerData } from "node:worker_threads";
+import { createCompanionFightFixture } from "./companion-fight-fixture.js";
 import { readGameBundle } from "./sketch-data.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
 import { createCompanionAnalysis, createWebAnalysis, createWebFarmProgress, createWebFirstWinPlan, createWebLongFarmPlan, createWebMeditationPlan } from "./web-core.js";
@@ -7,7 +8,7 @@ const workerName = "simulator-analysis";
 
 if (workerData === workerName && parentPort) {
   const catalogAnalyses = {
-    dashboard: createWebAnalysis, companion: createCompanionAnalysis,
+    dashboard: createWebAnalysis, companion: createCompanionAnalysis, companionFixture: createCompanionFightFixture,
     longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, farmProgress: createWebFarmProgress,
   };
   parentPort.on("message", ({ id, mode, dataPath, options, progressive, streamBoard }) => {
@@ -24,9 +25,11 @@ if (workerData === workerName && parentPort) {
 }
 
 // Each runner serializes CPU-heavy work while HTTP and Steam monitoring callbacks run on the main thread.
-export function createAnalysisRunner() {
+export function createAnalysisRunner({ maxQueued = 2 } = {}) {
+  if (!Number.isSafeInteger(maxQueued) || maxQueued < 0) throw new RangeError("Invalid analysis queue limit.");
   let worker;
   let active;
+  let stopping = false;
   let closed = false;
   let nextId = 0;
   const pending = new Map();
@@ -40,11 +43,12 @@ export function createAnalysisRunner() {
   }
 
   function dispatch() {
-    if (closed || active || !pending.size) return;
+    if (closed || active || stopping || !pending.size) return;
     const request = pending.values().next().value;
     active = request;
     try {
       request.onStart?.(Math.round(performance.now() - request.queuedAt));
+      if (active !== request) return;
       if (!worker) {
         const instance = new Worker(new URL(import.meta.url), { workerData: workerName, execArgv: [] });
         worker = instance;
@@ -81,11 +85,19 @@ export function createAnalysisRunner() {
     return new Promise((resolve, reject) => {
       if (closed) return reject(new Error("Simulator server closed."));
       signal?.throwIfAborted();
+      if (pending.size + Number(stopping) >= maxQueued + 1) {
+        return reject(Object.assign(new Error("The simulation queue is full. Try again shortly."), { status: 503 }));
+      }
       const request = { id: nextId++, payload, onPrimary, onBoard, onStart, queuedAt: performance.now(), signal, resolve, reject };
       request.cancel = () => {
-        if (active === request) {
-          void worker.terminate();
+        if (active === request && worker) {
+          stopping = true;
+          const canceledWorker = worker;
           worker = undefined;
+          void canceledWorker.terminate().finally(() => {
+            stopping = false;
+            dispatch();
+          });
         }
         finish(request, signal.reason);
         dispatch();
@@ -101,6 +113,9 @@ export function createAnalysisRunner() {
     },
     runSteamForecast(options) {
       return runRequest({ mode: "steamForecast", options });
+    },
+    runCompanionFixture(dataPath, options, signal) {
+      return runRequest({ dataPath, options, mode: "companionFixture" }, undefined, signal);
     },
     runLongFarm(dataPath, options, signal) {
       return runRequest({ dataPath, options, mode: "longFarm" }, undefined, signal);
