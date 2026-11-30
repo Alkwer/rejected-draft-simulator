@@ -13,6 +13,10 @@ export async function completedAnalysis(pendingResponse) {
   assert.equal(complete.ok, true, complete.error);
   if (hasRoster) assert.deepEqual(roster.map(row => row.id).sort(), odds.board.map(row => row.id).sort());
   assert.deepEqual(odds.board, primary.activeSketches);
+  if (request.nextMoveGoal === "board" && primary.nextAction) {
+    assert.deepEqual(odds.boardDecision.nextAction, primary.nextAction);
+    assert.deepEqual(odds.boardDecision.recommendation, primary.recommendation);
+  }
   assert.ok(Number.isInteger(complete.queueWaitMs) && complete.queueWaitMs >= 0);
   assert.equal(odds.queueWaitMs, complete.queueWaitMs);
   for (const key of ["target", "result", "report", "baseStats", "statSource", "finalStats", "bundle"]) {

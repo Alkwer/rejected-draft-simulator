@@ -156,6 +156,8 @@ const state = {
   targetOptions: [],
   chosenPlanningTarget: null,
   manuallySelectedGoal: false,
+  refineBoard: false,
+  assumedWinLimit: null,
   activeSketches: [],
   boardItems: [],
   selectedSketchId: null,
@@ -240,7 +242,10 @@ function bindEvents() {
       scheduleAnalyze();
     }
   });
-  els.trialsSelect.addEventListener("change", scheduleAnalyze);
+  els.trialsSelect.addEventListener("change", () => {
+    state.refineBoard = els.nextMoveGoal.value === "board";
+    scheduleAnalyze();
+  });
   els.nextMoveGoal.addEventListener("change", () => {
     state.manuallySelectedGoal = true;
     els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q";
@@ -280,7 +285,10 @@ function bindEvents() {
   els.restoreSketchButton.addEventListener("click", () => {
     const id = [...state.hiddenSketchIds].at(-1);
     if (!id) return;
+    const restoredCount = getAssumedCount(id);
+    state.assumed.delete(id);
     state.hiddenSketchIds.delete(id);
+    setAssumedCount(id, restoredCount, assumedBudgetLeft());
     renderRestoreSketch();
     renderRoutePlanner();
     analyzeIfReady();
@@ -325,6 +333,7 @@ function resetSaveAnalysis() {
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
   state.runKey = null;
+  state.refineBoard = false;
   state.seed = null;
   state.analysisGeneration += 1;
   state.targetRequest += 1;
@@ -459,6 +468,7 @@ async function loadTargets(platform = "steam", refresh = false) {
   state.platform = data.bundle.platform;
   renderBundle(data.bundle);
   state.targetOptions = data.targets;
+  state.assumedWinLimit = data.assumedWinLimit ?? null;
   renderTargetOptions();
   state.modelVersion = data.modelVersion;
   renderHistory();
@@ -596,6 +606,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       routeIds: loadSlot ? [] : state.routeIds.filter((id) => !state.hiddenSketchIds.has(id)),
       hiddenSketchIds: loadSlot ? [] : [...state.hiddenSketchIds],
       trials: els.trialsSelect.value,
+      ...(els.nextMoveGoal.value === "board" && state.refineBoard && { refineBoard: true }),
       maxSeconds: els.maxSecondsInput.valueAsNumber,
       observedOutcome: els.observedOutcomeSelect.value,
       traceSeconds: Number(els.traceSecondsInput.value || 60),
@@ -667,8 +678,10 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       if (!isCurrent()) return;
       rememberRowFocus();
       document.body.classList.add("board-preview");
-      renderBoard(progress.board ?? progress.roster, null, true);
-      const status = progress.board ? "Choosing the next move…" : "Waiting for fight estimates…";
+      renderBoard(progress.board ?? progress.roster, progress.boardDecision?.recommendation, true);
+      renderNextAction(progress.boardDecision ?? {});
+      const status = progress.boardDecision ? "Calculating the target forecast…" :
+        progress.board ? "Choosing the next move…" : "Waiting for fight estimates…";
       const wait = progress.queueWaitMs >= 1000 ? ` (queued for ${seconds(progress.queueWaitMs / 1000)})` : "";
       showMessage(`${sourceLabel(progress.slotName)}${wait} · ${status}`, "ok");
     });
@@ -712,6 +725,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       if (document.body.classList.contains("board-preview")) {
         document.body.classList.remove("board-preview");
         renderBoard(state.boardItems, state.lastAnalysis?.recommendation);
+        renderNextAction(state.lastAnalysis ?? {});
       }
       state.analysisController = null;
       els.startSteamButton.textContent = state.slotName ? "Reload Steam slot" : "Use active Steam slot";
@@ -736,7 +750,7 @@ function renderAnalysis(analysis, queueWaitMs) {
   renderRollWishlist(analysis.rollWishlist);
   renderRedrawFarmPlans(analysis.redrawFarmPlan, analysis.target);
   renderRoutePlanner(analysis.routePreview);
-  renderTargetComparisons(analysis.targetComparisons);
+  renderTargetComparisons(analysis.targetComparisons, analysis.comparisonMaxSeconds);
   renderBuildComparison(analysis.buildComparison);
   renderUiDiagnostics();
 }
@@ -814,6 +828,7 @@ function renderActiveSketches(items) {
   renderBoard(visibleItems, state.lastAnalysis?.recommendation);
   els.activeCount.textContent = String(visibleItems.length);
   els.activeSketches.innerHTML = "";
+  document.querySelector("#assumedBudget").hidden = !visibleItems.length || state.assumedWinLimit == null;
   if (visibleItems.length === 0) {
     els.activeSketches.className = "sketch-list empty-state";
     els.activeSketches.textContent = "No data";
@@ -827,6 +842,7 @@ function renderActiveSketches(items) {
     const row = document.createElement("div");
     row.className = "sketch-row";
     row.dataset.sketchId = item.id;
+    row.dataset.remaining = String(maxCount);
     row.innerHTML = `
       <input class="assumed-toggle" type="checkbox" title="Assume defeated before target" aria-label="Assume ${escapeHtml(item.name)} defeated before target" ${count > 0 ? "checked" : ""}>
       <button type="button" class="sketch-main" aria-controls="sketchDeltaPanel" aria-label="Inspect rewards for ${escapeHtml(item.name)}">
@@ -834,8 +850,8 @@ function renderActiveSketches(items) {
         <span>${escapeHtml(item.id)} | ${escapeHtml(item.rarity)} | kills ${item.totalVictories}/${item.maxVictories} | left ${maxCount}</span>
       </button>
       <span class="kill-controls">
-        <input class="kill-count" type="number" min="0" max="${maxCount}" step="1" value="${count}" title="Extra kills">
-        <button class="mini-button" type="button" data-tooltip="Assume all remaining kills">Max</button>
+        <input class="kill-count" type="number" min="0" max="${maxCount}" step="1" value="${count}" aria-label="Extra victories against ${escapeHtml(item.name)}" aria-describedby="assumedBudget">
+        <button class="mini-button" type="button" data-tooltip="Use the available victory budget">Max</button>
       </span>
       <span class="quick-actions">
         <button class="mini-button assume-one-button" type="button" title="Assume 1 kill" data-tooltip="Assume one extra kill">1</button>
@@ -865,26 +881,16 @@ function renderActiveSketches(items) {
       if (event.target.closest("button,input") && !event.target.closest(".sketch-main")) return;
       inspectSketch(item.id === state.selectedSketchId ? null : item.id);
     });
-    toggle.addEventListener("change", () => {
-      setAssumedCount(item.id, toggle.checked ? Math.max(1, getAssumedCount(item.id)) : 0, maxCount);
+    function changeAssumed(value) {
+      setAssumedCount(item.id, value, Number(countInput.max));
       updateControls();
+      refreshAssumedLimits();
       scheduleAnalyze();
-    });
-    countInput.addEventListener("input", () => {
-      setAssumedCount(item.id, countInput.value, maxCount);
-      updateControls();
-      scheduleAnalyze();
-    });
-    maxButton.addEventListener("click", () => {
-      setAssumedCount(item.id, maxCount, maxCount);
-      updateControls();
-      scheduleAnalyze();
-    });
-    assumeOneButton.addEventListener("click", () => {
-      setAssumedCount(item.id, 1, maxCount);
-      updateControls();
-      scheduleAnalyze();
-    });
+    }
+    toggle.addEventListener("change", () => changeAssumed(toggle.checked ? Math.max(1, getAssumedCount(item.id)) : 0));
+    countInput.addEventListener("input", () => changeAssumed(countInput.value));
+    maxButton.addEventListener("click", () => changeAssumed(countInput.max));
+    assumeOneButton.addEventListener("click", () => changeAssumed(1));
     routeButton.addEventListener("click", () => {
       addRouteId(item.id);
       inspectSketch(item.id);
@@ -906,6 +912,7 @@ function renderActiveSketches(items) {
     updateControls();
     els.activeSketches.append(row);
   }
+  refreshAssumedLimits();
   renderSketchDelta(state.lastAnalysis);
 }
 
@@ -1164,7 +1171,8 @@ function renderNextAction(analysis) {
   button.textContent = `Run ${nextTrials} trials`;
   button.disabled = state.isBusy;
   button.addEventListener("click", () => {
-    selectTarget(action.targetId, { explicit: false });
+    if (analysis.nextMoveGoal === "board") state.refineBoard = true;
+    else selectTarget(action.targetId, { explicit: false });
     els.trialsSelect.value = String(nextTrials);
     analyzeIfReady();
   });
@@ -1397,7 +1405,10 @@ function renderBuildComparison(items) {
   }
 }
 
-function renderTargetComparisons(items = []) {
+function renderTargetComparisons(items = [], maxSeconds) {
+  const limitLabel = Number.isFinite(maxSeconds) ? `Fight limit ${maxSeconds} s` : "";
+  document.querySelector("#targetComparisonLimit").textContent = limitLabel;
+  document.querySelector("#buildComparisonLimit").textContent = limitLabel;
   els.fullCompareTable.innerHTML = "";
   for (const item of items) {
     const row = document.createElement("tr");
@@ -1974,6 +1985,22 @@ function getAssumedCount(id) {
   return state.assumed.get(id) ?? 0;
 }
 
+function assumedBudgetLeft() {
+  if (state.assumedWinLimit == null) return Infinity;
+  return Math.max(0, state.assumedWinLimit - Object.values(assumedVictoriesPayload()).reduce((sum, count) => sum + count, 0));
+}
+
+function refreshAssumedLimits() {
+  const left = assumedBudgetLeft();
+  if (!Number.isFinite(left)) return;
+  document.querySelector("#assumedBudget").textContent = `${left} of ${state.assumedWinLimit} assumed victories available.`;
+  for (const row of els.activeSketches.querySelectorAll("[data-sketch-id]")) {
+    const max = Math.min(Number(row.dataset.remaining), left + getAssumedCount(row.dataset.sketchId));
+    row.querySelector(".kill-count").max = String(max);
+    for (const control of row.querySelectorAll(".assumed-toggle, .kill-controls button, .assume-one-button")) control.disabled = max === 0;
+  }
+}
+
 function setAssumedCount(id, value, maxCount) {
   const count = Math.min(Math.max(0, Math.floor(Number(value) || 0)), Math.max(0, Math.floor(Number(maxCount) || 0)));
   if (count <= 0) state.assumed.delete(id);
@@ -1999,6 +2026,7 @@ function strategyOptionsPayload() {
 }
 
 function restoreAnalysisSettings(settings) {
+  state.refineBoard = settings.refineBoard === true;
   selectTarget(settings.targetId);
   state.manuallySelectedGoal = true;
   els.nextMoveGoal.value = settings.nextMoveGoal ?? "target";

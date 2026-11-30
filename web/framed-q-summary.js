@@ -58,8 +58,15 @@ export function describeBoardQ(plan) {
     : best && `The farm projects ${boardWins(best)} before switching to synthesis alone.`;
   const comparison = best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. ${farm}`
     : "No evaluated farm gives more pending Q than synthesis alone.";
+  const sample = plan.combatSample;
+  const percent = rate => `${Number((rate * 100).toPrecision(2))}%`;
+  const interval = sample?.interval && ` · 95% CI ${percent(sample.interval.lower)}–${percent(sample.interval.upper)} per fight`;
+  const evidence = sample
+    ? ` Against ${sample.name}, the simulation found ${sample.wins} ${sample.wins === 1 ? "win" : "wins"} in ${sample.trials} fights${interval || ""}. ${best
+      ? "Rare wins make the projected advantage uncertain." : "Rare wins could change which option leads."}`
+    : "";
   return { type: best ? "farm_for_q" : "synthesis_only", title: best ? `Farm ${best.name}` : "Synthesize until redraw",
-    detail: `${detail} ${comparison}${plan.complete ? "" : " Some routes could not be fully evaluated."}` };
+    detail: `${detail} ${comparison}${evidence}${plan.complete ? "" : " Some routes could not be fully evaluated."}` };
 }
 
 export function describeBoardQSwitch(row) {

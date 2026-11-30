@@ -109,6 +109,7 @@ export function createWebServer({
           bundle: summarizeGameBundle({ sketches, dataMetadata }),
           targets: createTargetOptions({ sketches }),
           modelVersion: ANALYSIS_MODEL_VERSION,
+          assumedWinLimit: limits.assumedWins,
         });
       }
       if (["/api/analyze", "/api/long-farm", "/api/meditation", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
@@ -202,6 +203,7 @@ export function createWebServer({
           referenceTimeMs: body.referenceTimeMs,
           strategyOptions: body.strategyOptions,
           nextMoveGoal: body.nextMoveGoal,
+          refineBoard: body.refineBoard === true,
           redrawInSeconds: body.redrawInSeconds,
           routeIds: resetScenario ? [] : body.routeIds,
           hiddenSketchIds,
@@ -218,7 +220,7 @@ export function createWebServer({
               sendProgress({ roster: createBoardRoster({ state: save.state, sketches, hiddenSketchIds }) });
             }
           },
-          onBoard: streamBoard ? board => sendProgress({ board }) : undefined,
+          onBoard: streamBoard ? (board, boardDecision) => sendProgress({ board, boardDecision }) : undefined,
         });
         const result = { ok: true, analysis, ...source, queueWaitMs };
         if (res.destroyed) return;

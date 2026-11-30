@@ -1,6 +1,7 @@
-import { simulateFight } from "./combat.js";
+import { createSeededFight } from "./combat.js";
 import { combatAssumptionsFromSave, steamAutoRepeatTarget } from "./combat-assumptions.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
+import { confidenceInterval95 } from "./combat/math.js";
 import { createRng } from "./rng.js";
 import { projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
@@ -15,14 +16,19 @@ const MAX_PROJECTED_FIGHTS = 4096;
 const MAX_COMBAT_TRIALS_PER_COMPARISON = 24_000;
 const MAX_COMBAT_TRIALS_FOR_SWITCHES = 12_000;
 const MAX_SWITCH_ROUTES = 32;
+const MIN_RARE_COMBAT_TRIALS = 384;
+const MAX_RARE_COMBAT_TRIALS = 2048;
+const BOARD_PATHS_PER_TRIAL = 8;
 const Q_RELATIVE_TOLERANCE = 1e-11;
 
-function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, seed }) {
+function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, seed, independent }) {
   const enemy = enemyFromSketch(sketch);
+  const nextFight = createSeededFight({ player: stats, enemy, assumptions, maxSeconds, seed });
+  const trialSeed = independent && createRng(`${seed}:trial-seeds`);
   const creditRules = victoryCreditRules(state);
   const outcomes = [];
   for (let trial = 0; trial < trials; trial++) {
-    const fight = simulateFight({ player: stats, enemy, assumptions, maxSeconds, rng: createRng(`${seed}:${trial}`) });
+    const fight = nextFight(trialSeed ? `${trial}:${trialSeed()}` : trial);
     let seconds = Math.max(0.033, fight.seconds);
     const credits = fight.winner === "player" ? creditsForVictory(fight.overkillRatio, creditRules) : 0;
     if (!credits) {
@@ -32,7 +38,18 @@ function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, se
     }
     outcomes.push({ seconds, credits });
   }
-  return outcomes.some(outcome => outcome.credits > 0) ? outcomes : null;
+  return outcomes;
+}
+
+function countWins(outcomes) {
+  return outcomes.filter(outcome => outcome.credits > 0).length;
+}
+
+function rareSampleSize({ outcomes, timeLeft, trialBudget }) {
+  const shortestRetry = outcomes.reduce((seconds, outcome) =>
+    outcome.credits ? seconds : Math.min(outcome.seconds, seconds), Infinity);
+  const retries = 1 + Math.floor(timeLeft / shortestRetry);
+  return Math.min(trialBudget, MAX_RARE_COMBAT_TRIALS, Math.max(MIN_RARE_COMBAT_TRIALS, 24 * retries));
 }
 
 function creditFight({ state, baseStats, sketches, id, count, seconds, resources }) {
@@ -110,7 +127,7 @@ function nextRouteStep(path, sketches, horizonSeconds) {
 function splitFightOutcomes(path, outcomes, order, remaining, horizonSeconds) {
   const groups = new Map();
   for (const lane of path.lanes) {
-    const { seconds, credits } = outcomes[order[lane]];
+    const { seconds, credits } = outcomes[order[lane % order.length]];
     const count = Math.min(remaining, credits);
     const outsideWindow = seconds > horizonSeconds - path.elapsed;
     const key = outsideWindow ? "late" : `${seconds}:${count}`;
@@ -128,13 +145,19 @@ function copyPath(path, lanes = path.lanes) {
 // A sample bank gives one path per trial. Paths with the same history share
 // combat samples and reward projection until their sampled outcomes diverge.
 function planFightPaths({ state, sketches, baseStats, route, assumptions, horizonSeconds, trials, maxSeconds, seed,
-  trialBudget, retryTargets, starts, onFirstWin }) {
+  trialBudget, retryTargets, starts, onFirstWin, board }) {
   const paths = [];
+  // Ordinary banks keep their historical trial assignments. Extra copies of
+  // each lane let rare banks estimate retries more finely and keep prefixes
+  // compatible with switched routes, even if they first find a rare bank there.
+  const laneCount = Math.max(1, trials) * (board ? BOARD_PATHS_PER_TRIAL : 1);
+  let rareTrialBudget = Math.floor(trialBudget / 2);
   const queue = starts ?? [{ state, stats: baseStats, route, phases: [], resources: {}, elapsed: 0, preparationSeconds: 0,
     lastWonId: null, stepIndex: 0, lastPassWins: retryTargets ? 0 : null, attempts: 0, batch: null,
-    lanes: Array.from({ length: Math.max(1, trials) }, (_, index) => index) }];
+    lanes: Array.from({ length: laneCount }, (_, index) => index) }];
   const banks = new Map();
   const orders = new Map();
+  const rareOrders = new Map();
   let projectedFights = 0;
   while (queue.length) {
     const path = queue.shift();
@@ -158,21 +181,55 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
           continue;
         }
         trialBudget -= trials;
-        banks.set(key, sampleFight({ sketch: sketches[id], state: path.state, stats: path.stats, assumptions: fightAssumptions,
-          trials, maxSeconds, seed: sampleSeed }));
+        const options = { sketch: sketches[id], state: path.state, stats: path.stats, assumptions: fightAssumptions, maxSeconds };
+        let outcomes = sampleFight({ ...options, trials, seed: sampleSeed });
+        let wins = countWins(outcomes);
+        const rare = board && wins < trials && wins <= Math.floor(trials / 8);
+        let sample;
+        if (rare) {
+          const extra = rareSampleSize({ outcomes, timeLeft: horizonSeconds - path.elapsed,
+            trialBudget: Math.min(trialBudget, rareTrialBudget) });
+          if (extra >= trials) {
+            trialBudget -= extra;
+            rareTrialBudget -= extra;
+            // Use a separate bank after a low-win pilot. The follow-up estimate
+            // is not conditioned on the pilot's unusually small win count.
+            outcomes = sampleFight({ ...options, trials: extra, seed: `${sampleSeed}:rare`, independent: true });
+            wins = countWins(outcomes);
+          }
+          sample = { id, name: step.name, wins, trials: outcomes.length,
+            ...(extra >= trials && { interval: confidenceInterval95(wins / extra, extra) }) };
+        }
+        banks.set(key, { outcomes, wins, rare, sample });
       }
-      const outcomes = banks.get(key);
-      if (!outcomes) {
+      const bank = banks.get(key);
+      if (bank.sample && !path.combatSample) path.combatSample = bank.sample;
+      if (!bank.wins) {
         step.reason = "no_sampled_win";
         path.stepIndex++;
         path.batch = null;
         queue.push(path);
         continue;
       }
-      path.batch = { context, outcomes, until: path.attempts + FIGHTS_PER_SAMPLE };
+      path.batch = { ...bank, context, until: path.attempts + FIGHTS_PER_SAMPLE };
     }
-    if (!orders.has(path.attempts)) orders.set(path.attempts, sampleOrder(trials, seed, path.attempts));
-    const branches = splitFightOutcomes(path, path.batch.outcomes, orders.get(path.attempts), step.goal - step.victories, horizonSeconds);
+    const { rare, outcomes } = path.batch;
+    let order;
+    if (rare) {
+      path.refined = true;
+      const orderKey = `${path.attempts}:${outcomes.length}`;
+      if (!rareOrders.has(orderKey)) {
+        // Draw with replacement on every attempt. Permuting the same few wins
+        // across lanes can make a rare victory appear inevitable over retries.
+        const rng = createRng(`${seed}:rare-attempt:${path.attempts}`);
+        rareOrders.set(orderKey, Array.from({ length: laneCount }, () => Math.floor(rng() * outcomes.length)));
+      }
+      order = rareOrders.get(orderKey);
+    } else {
+      if (!orders.has(path.attempts)) orders.set(path.attempts, sampleOrder(trials, seed, path.attempts));
+      order = orders.get(path.attempts);
+    }
+    const branches = splitFightOutcomes(path, outcomes, order, step.goal - step.victories, horizonSeconds);
     for (const { outcome, path: branch } of branches) {
       const branchStep = branch.route[branch.stepIndex];
       if (outcome.outsideWindow) {
@@ -197,7 +254,7 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
         branchStep.fights++;
         delete branchStep.reason;
         branch.phases.push(result.phase);
-        if (branch.lastWonId !== id) branch.batch = null;
+        if (rare || branch.lastWonId !== id) branch.batch = null;
         branch.lastWonId = id;
         if (branch.phases.length === 1) onFirstWin?.(branch);
       }
@@ -306,7 +363,7 @@ function projectBoardCandidate({ candidate, state, sketches, baseStats, assumpti
   let paths;
   try {
     paths = planFightPaths({ state, sketches, baseStats, route, assumptions, horizonSeconds, trials, maxSeconds,
-      seed, trialBudget, onFirstWin: prefixes && (path => firstWins.push(copyPath(path))) });
+      seed, trialBudget, board: true, onFirstWin: prefixes && (path => firstWins.push(copyPath(path))) });
   } catch (error) {
     if (!(error instanceof RewardProjectionError)) throw error;
     return { ...row, status: "unavailable", reason: "reward_range" };
@@ -329,6 +386,8 @@ function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, step
     credits: average(path => path.route[index].victories),
   }));
   const wins = steps.reduce((sum, step) => sum + step.wins, 0);
+  const combatSample = paths.find(path => path.combatSample)?.combatSample;
+  const effectivePaths = sampledPaths && (paths.some(path => path.refined) ? sampledPaths : sampledPaths / BOARD_PATHS_PER_TRIAL);
   const limit = paths.find(path => path.limit)?.limit;
   if (limit) Object.assign(row, { status: "capped", reason: limit });
   else if (paths.some(path => path.route.some(step => step.reason === "no_sampled_win"))) {
@@ -338,7 +397,8 @@ function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, step
   return { ...row, pendingQ: projection.projectedPendingQuintessence, secondsToSoftcap: projection.secondsToSoftcap,
     wins, credits: steps.reduce((sum, step) => sum + step.credits, 0),
     fightSeconds: average(path => path.preparationSeconds), resources, ...(stepIndex > 0 && { steps }),
-    ...(sampledPaths && { sampledPaths }), ...(softcapProbability != null && { softcapProbability }) };
+    ...(effectivePaths && { sampledPaths: effectivePaths }), ...(combatSample && { combatSample }),
+    ...(softcapProbability != null && { softcapProbability }) };
 }
 
 function switchOptions({ candidates, prefixes, rows, horizonSeconds, trials }) {
@@ -350,7 +410,7 @@ function switchOptions({ candidates, prefixes, rows, horizonSeconds, trials }) {
   const starters = ranked.filter(row => prefixes.has(row.id)).map(row => {
     const prefix = prefixes.get(row.id);
     const timeAfterFirstWin = prefix.firstWins.reduce((sum, path) => sum +
-      (path.lanes.length / trials) * (horizonSeconds - path.elapsed), 0);
+      (path.lanes.length / (trials * BOARD_PATHS_PER_TRIAL)) * (horizonSeconds - path.elapsed), 0);
     return { starter: byId.get(row.id), prefix, timeAfterFirstWin };
   }).sort((a, b) => b.timeAfterFirstWin - a.timeAfterFirstWin || a.starter.id.localeCompare(b.starter.id));
 
@@ -402,7 +462,7 @@ function projectBoardSwitch({ suggestion, state, sketches, assumptions, horizonS
     if (lanes.length) paths.push({ ...end, lanes, route: [...end.route, { ...secondStep }] });
   }
   try {
-    paths.push(...planFightPaths({ sketches, assumptions, horizonSeconds, trials, maxSeconds, seed, trialBudget, starts }));
+    paths.push(...planFightPaths({ sketches, assumptions, horizonSeconds, trials, maxSeconds, seed, trialBudget, starts, board: true }));
   } catch (error) {
     if (!(error instanceof RewardProjectionError)) throw error;
     return { ...row, status: "unavailable", reason: "reward_range" };
@@ -459,7 +519,11 @@ export function compareBoardQ({ state, sketches = {}, baseStats = state?.playerS
   const improvesBaseline = comparePendingQuintessence(maximum, result.baseline, Q_RELATIVE_TOLERANCE) > 0;
   const ties = improvesBaseline ? ranked.filter(row =>
     comparePendingQuintessence(maximum, row.pendingQ, Q_RELATIVE_TOLERANCE) === 0) : [];
-  result.bestId = ties.sort(preferBoardRow)[0]?.id ?? null;
+  const best = ties.sort(preferBoardRow)[0];
+  result.bestId = best?.id ?? null;
+  const decisionSample = best?.combatSample ?? [...result.rows, ...result.routes]
+    .filter(row => row.combatSample && row.pendingQ != null).sort(compareBoardRows)[0]?.combatSample;
+  if (decisionSample) result.combatSample = decisionSample;
   result.complete = result.routesComplete && result.rows.every(row => row.status === "ok" || row.status === "outside_window");
   result.status = "ok";
   return result;
