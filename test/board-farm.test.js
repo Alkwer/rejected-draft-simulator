@@ -35,6 +35,14 @@ test("a projected alternative overtakes the chosen farm as its rewards decay", (
   assert.equal(decision.batch.counter, 7);
 });
 
+test("board reward pace includes the distinct recovery times after losses and timeouts", () => {
+  const quick = { id: "quick", winRate: 0.96, avgSeconds: 1 };
+  const steady = { id: "steady", winRate: 1, avgSeconds: 1.2 };
+  const state = { fundamentals: { deathRecovery: 10, fleePenalty: 1 } };
+  assert.equal(recommend([quick, steady], { state }).targetId, "steady");
+  assert.equal(recommend([{ ...quick, timeoutRate: 0.04 }, steady], { state }).targetId, "quick");
+});
+
 test("single opponent stops at diminishing returns or the saved cap", () => {
   const only = [{ id: "only" }];
   assert.equal(recommend(only).batch.reason, "diminishing_rewards");

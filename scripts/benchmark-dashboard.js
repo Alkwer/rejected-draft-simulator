@@ -46,35 +46,41 @@ async function measure(page, url, scenario) {
   await page.locator("#farmPlanner > summary").click();
   const samples = [];
   const primarySamples = [];
+  const oddsSamples = [];
+  const decisionSamples = [];
   let baseline;
   let gameBuild;
   let redrawWork;
   for (let sample = 0; sample < 4; sample++) {
     const response = page.waitForResponse((r) => r.url().endsWith("/api/analyze"), { timeout: 180000 });
     await page.evaluate(() => {
-      performance.clearMeasures("dashboard");
-      performance.clearMeasures("primary");
+      performance.clearMeasures();
       const button = document.querySelector("#analyzeButton");
       button.addEventListener("click", () => {
         const start = performance.now();
-        const primaryObserver = new MutationObserver(() => {
-          primaryObserver.disconnect();
-          requestAnimationFrame(() => requestAnimationFrame(() => performance.measure("primary", { start })));
-        });
-        primaryObserver.observe(document.querySelector("#boardRows"), { childList: true });
-        const observer = new MutationObserver(() => {
-          if (button.disabled) return;
-          observer.disconnect();
-          requestAnimationFrame(() => requestAnimationFrame(() => performance.measure("dashboard", { start })));
-        });
-        observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+        function onRender(name, element, options, ready) {
+          const observer = new MutationObserver(() => {
+            if (!ready()) return;
+            observer.disconnect();
+            requestAnimationFrame(() => requestAnimationFrame(() => performance.measure(name, { start })));
+          });
+          observer.observe(element, options);
+        }
+        const rows = document.querySelector("#boardRows");
+        const decision = document.querySelector("#nextActionBody");
+        onRender("primary", rows, { childList: true }, () => rows.rows.length > 0);
+        onRender("odds", rows, { childList: true }, () => rows.querySelector("td")?.textContent.includes("%"));
+        onRender("decision", decision, { childList: true }, () => decision.getClientRects().length && decision.querySelector("h2"));
+        onRender("dashboard", button, { attributeFilter: ["disabled"] }, () => !button.disabled);
       }, { once: true, capture: true });
     });
     await page.locator("#analyzeButton").click();
     const data = await completedAnalysis(response);
     assert.equal(data.ok, true, data.error);
-    const elapsed = await (await page.waitForFunction(() => performance.getEntriesByName("dashboard", "measure")[0]?.duration)).jsonValue();
-    const primary = await (await page.waitForFunction(() => performance.getEntriesByName("primary", "measure")[0]?.duration)).jsonValue();
+    const timings = await (await page.waitForFunction(() => {
+      const entries = Object.fromEntries(performance.getEntriesByType("measure").map(entry => [entry.name, Math.round(entry.duration)]));
+      return ["primary", "odds", "decision", "dashboard"].every(name => Object.hasOwn(entries, name)) && entries;
+    })).jsonValue();
     const analysis = data.analysis;
     assert.equal(analysis.bundle.platform, "steam");
     assert.equal(analysis.target.id, scenario.target);
@@ -92,14 +98,19 @@ async function measure(page, url, scenario) {
       gameBuild = analysis.bundle.buildId;
     } else {
       assert.deepEqual(analysis.result, baseline);
-      samples.push(Math.round(elapsed));
-      primarySamples.push(Math.round(primary));
+      samples.push(timings.dashboard);
+      primarySamples.push(timings.primary);
+      oddsSamples.push(timings.odds);
+      decisionSamples.push(timings.decision);
     }
   }
+  const median = values => [...values].sort((a, b) => a - b)[1];
   return { scenario: scenario.name, gameBuild, trials: baseline.trials, ...(redrawWork && { redrawWork }),
     fightMedianSeconds: baseline.medianSeconds, medianCensored: baseline.medianCensored,
-    samplesMs: samples, medianDashboardMs: [...samples].sort((a, b) => a - b)[1],
-    primarySamplesMs: primarySamples, medianPrimaryMs: [...primarySamples].sort((a, b) => a - b)[1] };
+    primarySamplesMs: primarySamples, medianPrimaryMs: median(primarySamples),
+    oddsSamplesMs: oddsSamples, medianOddsMs: median(oddsSamples),
+    decisionSamplesMs: decisionSamples, medianDecisionMs: median(decisionSamples),
+    samplesMs: samples, medianDashboardMs: median(samples) };
 }
 
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chrome", headless: true });

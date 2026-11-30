@@ -40,7 +40,7 @@ For a full Steam save, choose **Most Q this run** and enter the minutes from the
 
 Select a name under **Current board** to inspect that opponent’s odds and fight duration in place. Expand **Target forecast** to see the planning target’s board status, win-rate interval and model confidence. The fight log’s return link brings you back to the same analysis.
 
-**Farm the current board** compares favorable opponents within five percentage points of the highest sampled win rate. It ranks the next win’s projected stat and currency gains relative to your current build and balances, scales by win probability, and divides by average simulated fight time. The display counts winning fights. Steam Victory Lap and sampled Overkill can give several victory credits per win.
+**Farm the current board** compares favorable opponents within five percentage points of the highest sampled win rate. It ranks the next win’s projected stat and currency gains relative to your current build and balances, divided by the expected time per win. That time includes unsuccessful attempts, recovery after defeat and the flee penalty at timeout. The display counts winning fights. Steam Victory Lap and sampled Overkill can give several victory credits per win.
 
 The suggested batch ends at the reward cap, a board change, a better similarly safe alternative, or when the next fight’s projected reward per second falls to half its starting value. The forecast updates rewards and balances after each projected win and holds sampled combat odds and timing fixed. It looks ahead at most 25 winning fights. Reload the save after the batch to use the actual rewards and board.
 
@@ -103,7 +103,7 @@ Reopen the entry under **Saved fights** to review it, correct the observed resul
 
 Open **Compare recorded fights by setup** to compare observed and expected counts across repeated attempts. Each fight contributes one observation and its forecast probabilities. Groups share a target, effective combat setup, game patch, catalog build, model version and time limit. Fights that reach the limit count as timeouts. A fight stopped earlier with an unknown outcome cannot contribute. Correcting a result updates its group.
 
-Each group also counts durations below, within and above the individual forecasts’ p10–p90 ranges. If the time limit prevents a comparison, the group counts it as indeterminate.
+Each group shows observed and expected outcome percentages, the share of comparable durations within the individual forecasts’ p10–p90 ranges, and the number of timings from Steam notifications and manual entries. If the time limit prevents a duration comparison, the group counts it as indeterminate and excludes it from the coverage percentage.
 
 ## Legacy web companion
 
@@ -306,7 +306,7 @@ npm.cmd run benchmark:dashboard
 
 `npm run lint` syntax-checks the simulator, tests, web UI, companion and browser test script. `npm run benchmark` measures simulations per second. The default `status` scenario exercises status effects. Use `direct` for a short fight won by direct hits or `regen-wall` for a fight prolonged by enemy healing. Use the same scenario, seed, trial count and time limit when comparing performance.
 
-`npm run benchmark:dashboard` measures two times from clicking **Run simulation**: the first rendered board and the completed analysis. It uses headless Chrome (or `PLAYWRIGHT_CHANNEL`), a local server and three synthetic saves. It prints the median and three individual timings after one warm-up for each scenario, with the catalog build and simulated fight duration.
+`npm run benchmark:dashboard` measures time from clicking **Run simulation** until four stages appear in the browser: the opponent list, fight odds, first recommendation and completed analysis. It uses headless Chrome (or `PLAYWRIGHT_CHANNEL`), a local server and three synthetic saves. It prints the median and three individual timings after one warm-up for each scenario, with the catalog build and simulated fight duration.
 
 `npm run test:browser` checks save imports and the displayed confidence interval in headless Chrome. To use Edge on Windows, set `$env:PLAYWRIGHT_CHANNEL = "msedge"` in PowerShell.
 

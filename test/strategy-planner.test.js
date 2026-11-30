@@ -120,6 +120,81 @@ test("createStrategyPlan estimates resource gaps, softcap choice, farm plan and 
   assert.ok(plan.runEV.currencies.Graphite.expected > 0);
 });
 
+test("strategy compares and forecasts Q outside Number range", () => {
+  const options = {
+    sketches,
+    state: state({ quintessence: { mantissa: 1, exponent: 400 }, quintessencePerSecond: "2e399" }),
+    targetId: "target",
+    currentRun: { targets: [{ id: "target", winRate: 1, p90Seconds: 5 }] },
+    strategyProfile: "farm-q",
+    farmSeconds: 60,
+    trials: 1,
+  };
+  const reached = createStrategyPlan({ ...options, goalQuintessence: 1000 });
+  assert.deepEqual(reached.approach.resources.quintessence, {
+    current: "1e400", goal: 1000, missing: 0, progress: 1, ready: true,
+  });
+  assert.equal(reached.profileProgress.decision, "goal_reached");
+  assert.equal(reached.economy.secretStash.canUnlock, true);
+  assert.equal(reached.economy.bottlenecks.some(({ type }) => type === "quintessence_goal"), false);
+
+  const needed = createStrategyPlan({ ...options, goalQuintessence: "3e400", softcapSeconds: 60 });
+  const parsed = JSON.parse(JSON.stringify(needed));
+  assert.deepEqual(parsed.approach.resources.quintessence, {
+    current: "1e400", goal: "3e400", missing: "2e400", progress: 0.333333, ready: false,
+  });
+  assert.equal(parsed.farmPlan.decision, "farm_until_goal");
+  assert.equal(parsed.farmPlan.goal.estimatedSeconds, 10);
+  assert.equal(parsed.profileProgress.averageRuns, 2);
+  assert.equal(parsed.runEV.quintessence.expected, "1.2e401");
+  assert.equal(parsed.economy.softcapEV.waitQuintessence, "1.2e401");
+  assert.equal(parsed.economy.bottlenecks.find(({ type }) => type === "quintessence_goal").secondsToClear, 10);
+
+  const smallerBalance = createStrategyPlan({ ...options,
+    state: state({ quintessence: 1000, quintessencePerSecond: "2e399" }), goalQuintessence: "1e400" });
+  assert.equal(smallerBalance.approach.resources.quintessence.ready, false);
+  assert.equal(smallerBalance.farmPlan.goal.missing, "1e400");
+  assert.equal(smallerBalance.farmPlan.goal.estimatedSeconds, 5);
+  const equal = createStrategyPlan({ ...options, goalQuintessence: "10e399" });
+  assert.equal(equal.approach.resources.quintessence.ready, true);
+  assert.equal(equal.profileProgress.missing, 0);
+
+  const growth = createStrategyPlan(options);
+  assert.equal(growth.profile.goal.goal, "1e401");
+  assert.equal(growth.profile.goal.missing, "9e400");
+  assert.equal(growth.farmPlan.goal.estimatedSeconds, 45);
+});
+
+test("strategy leaves unknown Q balances and invalid goals undecided", () => {
+  const options = {
+    sketches,
+    targetId: "target",
+    currentRun: { targets: [{ id: "target", winRate: 1, p90Seconds: 5 }] },
+    trials: 1,
+  };
+  for (const [quintessence, goalQuintessence] of [[undefined, 1000], [{ mantissa: 1, exponent: "" }, 1000], [1000, "bad"]]) {
+    for (const strategyProfile of ["custom", "farm-q"]) {
+      const result = createStrategyPlan({ ...options, strategyProfile, goalQuintessence, state: state({ quintessence }) });
+      assert.equal(result.approach.resources.quintessence.ready, null);
+      assert.equal(result.approach.resources.quintessence.missing, null);
+      assert.equal(result.approach.decision, "quintessence_unknown");
+      assert.equal(result.farmPlan.decision, "quintessence_unknown");
+      assert.equal(result.farmPlan.goal.estimatedSeconds, null);
+      assert.equal(result.profileProgress.decision, "quintessence_unknown");
+      assert.equal(result.economy.bottlenecks.some(({ type }) => type === "quintessence_goal"), false);
+    }
+  }
+  const unknownGrowth = createStrategyPlan({ ...options, strategyProfile: "farm-q", state: state({ quintessence: undefined }) });
+  assert.equal(unknownGrowth.profile.goal.goal, null);
+  assert.equal(unknownGrowth.profileProgress.decision, "quintessence_unknown");
+  const noGoal = createStrategyPlan({ ...options, state: state({ quintessence: undefined }) });
+  assert.equal(noGoal.approach.resources.quintessence.ready, true);
+  const unknownIncome = createStrategyPlan({ ...options, state: state({ quintessencePerSecond: "bad" }), goalQuintessence: 1000 });
+  assert.equal(unknownIncome.farmPlan.decision, "quintessence_income_unknown");
+  assert.equal(unknownIncome.farmPlan.goal.estimatedSeconds, null);
+  assert.equal(unknownIncome.profileProgress.decision, "quintessence_income_unknown");
+});
+
 test("custom progress requires every resource and uses the slowest outstanding goal for its ETA", () => {
   const farm = { id: "farm", name: "Farm", rarity: "rough", stats: { maxHp: 1, attack: 0, attackSpeed: 1000 },
     currencyRewards: [{ name: "Photon", amount: 10 }, { name: "Graphite", amount: 2 }] };

@@ -9,6 +9,19 @@ import { redrawFarmFixture } from "../fixtures/redraw-farm.js";
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const fixtureSave = path.join(projectRoot, "fixtures", "synthetic-save.txt");
 
+test("recommend rejects an unknown target but accepts a known target outside the board", () => {
+  const run = target => spawnSync(process.execPath, ["src/cli.js", "--save", fixtureSave, "--recommend",
+    "--target", target, "--trials", "5", "--max-seconds", "5", "--json"], { cwd: projectRoot, encoding: "utf8" });
+  const invalid = run("not_a_sketch");
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Unknown target sketch: not_a_sketch/);
+  const known = run("tp");
+  assert.equal(known.status, 0, known.stderr);
+  const report = JSON.parse(known.stdout);
+  assert.equal(report.targetId, "transcendent_paragon");
+  assert.ok(!report.currentRun.targets.some(row => row.id === report.targetId));
+});
+
 test("CLI redraw farm returns ordered wins and joint board odds for the selected target", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-farm-cli-"));
   try {

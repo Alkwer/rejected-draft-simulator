@@ -104,6 +104,10 @@ export function createWebServer({
       }
       if (["/api/analyze", "/api/long-farm"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req);
+        const { maxSeconds = 300 } = body;
+        if (!Number.isInteger(maxSeconds) || maxSeconds < 5 || maxSeconds > 600 || maxSeconds % 5 !== 0) {
+          return sendJson(res, { ok: false, error: "Choose a fight limit from 5 to 600 seconds in steps of 5." }, 400);
+        }
         let save;
         let slotName;
         if (body.saveSource === "steam") {
@@ -132,11 +136,10 @@ export function createWebServer({
         res.once("close", () => { if (!res.writableFinished) controller.abort(); });
         if (url.pathname === "/api/long-farm") {
           if (resetScenario) return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
-          const { targetWinRate = 0.5, waitSeconds = 3600, maxSeconds = 300 } = body;
+          const { targetWinRate = 0.5, waitSeconds = 3600 } = body;
           if (!Number.isFinite(targetWinRate) || targetWinRate <= 0 || targetWinRate > 1
-              || !Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 86400
-              || !Number.isFinite(maxSeconds) || maxSeconds <= 0 || maxSeconds > 600) {
-            return sendJson(res, { ok: false, error: "Invalid win goal, generator time or fight limit." }, 400);
+              || !Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 86400) {
+            return sendJson(res, { ok: false, error: "Invalid win goal or generator time." }, 400);
           }
           const plan = await analysisRunner.runLongFarm(dataPath, {
             save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, boosterId: body.boosterId,
@@ -170,7 +173,7 @@ export function createWebServer({
           assumedVictoryIds: resetScenario ? [] : body.assumedVictoryIds,
           assumedVictories: resetScenario ? {} : body.assumedVictories,
           trials: body.trials ?? "auto",
-          maxSeconds: body.maxSeconds ?? 300,
+          maxSeconds,
           seed: body.seed ?? "web-ui",
           referenceTimeMs: body.referenceTimeMs,
           strategyOptions: body.strategyOptions,

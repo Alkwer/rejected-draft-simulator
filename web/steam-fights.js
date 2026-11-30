@@ -211,12 +211,17 @@ async function loadComparisons() {
         name.scope = "row";
         name.textContent = label;
         row.append(name);
-        row.insertCell().textContent = numbers.format(group.observed[outcome]);
-        row.insertCell().textContent = numbers.format(group.expected[outcome]);
+        for (const count of [group.observed[outcome], group.expected[outcome]]) {
+          row.insertCell().textContent = `${numbers.format(count)} (${percentages.format(count / group.fights)})`;
+        }
       }
       const timing = document.createElement("p");
       const range = group.durationRange;
-      timing.textContent = `Duration against each forecast’s p10–p90 range: ${range.within} within, ${range.below} shorter, ${range.above} longer, ${range.indeterminate} indeterminate at cutoff.`;
+      const comparable = range.within + range.below + range.above;
+      const coverage = comparable
+        ? `${range.within} of ${comparable} comparable durations (${percentages.format(range.within / comparable)}) within the forecast p10–p90 range.`
+        : "No durations could be compared with the forecast p10–p90 range.";
+      timing.textContent = `${coverage} ${range.below} shorter, ${range.above} longer, ${range.indeterminate} indeterminate at cutoff. Timing sources: ${group.timingSources.steamNotification} Steam, ${group.timingSources.manual} manual.`;
       section.append(heading, details, table, timing, link);
       container.append(section);
     }

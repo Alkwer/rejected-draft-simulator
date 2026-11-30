@@ -14,6 +14,14 @@ function duration(seconds) {
   return `${Number((seconds / 3600).toFixed(2))} h`;
 }
 
+// Reported Q outside the finite Number range travels through JSON as scientific notation.
+export function formatReportedNumber(value, formatFinite) {
+  if (value == null) return "unknown";
+  const number = Number(value);
+  if ((!Number.isFinite(number) || number === 0) && typeof value === "string" && /^[1-9](?:\.\d+)?e[+-]?\d+$/i.test(value)) return value;
+  return Number.isFinite(number) ? formatFinite(number) : "unknown";
+}
+
 function amount(value, digits = 4) {
   const [mantissa, exponent = 0] = String(value).toLowerCase().split("e");
   const n = Number(value);

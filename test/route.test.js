@@ -392,6 +392,22 @@ test("simulateRoute reports Secret Stash progress and buys hidden shop upgrades 
   assert.equal(result.currencies.Graphite, 200);
 });
 
+test("Secret Stash uses large Q balances and keeps unknown balances unspent", () => {
+  const stash = (quintessence) => simulateRoute({
+    sketches, state: state({ quintessence }), routeIds: [], buySecretStash: true,
+  }).secretStash;
+  const large = stash({ m: 1, e: 400 });
+  assert.equal(large.canAfford, true);
+  assert.equal(large.unlocked, true);
+  assert.equal(large.spentQuintessence, large.cost);
+  assert.equal(JSON.parse(JSON.stringify(large)).remainingQuintessence, "1e400");
+  const unknown = stash({ mantissa: 1 });
+  assert.equal(unknown.canAfford, null);
+  assert.equal(unknown.unlocked, false);
+  assert.equal(unknown.spentQuintessence, 0);
+  assert.equal(unknown.remainingQuintessence, null);
+});
+
 test("simulateRoute includes passive generator income during the route", () => {
   const result = simulateRoute({
     sketches,

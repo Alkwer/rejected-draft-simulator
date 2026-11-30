@@ -333,6 +333,7 @@ function compareSavedFights(root) {
     const key = JSON.stringify([target.id, gameVersion, build, modelVersion, maxSeconds, setup]);
     if (!groups.has(key)) groups.set(key, { target, gameVersion, build, modelVersion, maxSeconds,
       universe: assumptions.steam.universeId, exampleId: id, fights: 0,
+      timingSources: { steamNotification: 0, manual: 0 },
       durationRange: { below: 0, within: 0, above: 0, indeterminate: 0 },
       observed: { win: 0, loss: 0, timeout: 0 }, expected: { win: 0, loss: 0, timeout: 0 } });
     const group = groups.get(key);
@@ -341,6 +342,8 @@ function compareSavedFights(root) {
       outcome, elapsedSeconds: Math.min(observation.elapsedSeconds, maxSeconds),
     });
     group.durationRange[atLimit.rangeStatus]++;
+    const timingSource = observation.source === "steam-notification" ? "steamNotification" : "manual";
+    group.timingSources[timingSource]++;
     group.observed[outcome]++;
     group.fights++;
     for (const name of Object.keys(group.expected)) group.expected[name] += forecast.probabilities[name];

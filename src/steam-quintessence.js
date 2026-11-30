@@ -18,11 +18,11 @@ const SOFTCAP_FACTORS = { "mv-easy-1": 2, "mv-medium-1": 3, "mv-hard-1": 4, "mv-
 const KNOWN_UNIVERSE = /^mv-(?:original|(?:easy|medium|hard)-[1-5]|brutal-[1-3])$/;
 const LOG10_2 = Math.log10(2);
 
-class InvalidProjection extends Error {}
+export class InvalidProjection extends Error {}
 
 // Keep the same significant-digit representation as the Steam save. A Number
 // alone would lose both higher synthesis milestones and late-game Q amounts.
-class Amount {
+export class Amount {
   constructor(mantissa, exponent = 0) {
     if (!Number.isFinite(mantissa) || mantissa < 0 || !Number.isSafeInteger(exponent)) {
       throw new InvalidProjection("invalid_decimal");
@@ -40,16 +40,21 @@ class Amount {
       mantissa *= 10;
       exponent--;
     }
+    if (!Number.isSafeInteger(exponent)) throw new InvalidProjection("invalid_decimal");
     this.m = mantissa;
     this.e = exponent;
   }
 
   static from(value) {
     if (value instanceof Amount) return value;
-    if (value && typeof value === "object") {
-      return Amount.from(value.mantissa ?? value.m).times(
-        new Amount(1, Number(value.exponent ?? value.e)),
-      );
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const mantissa = value.mantissa ?? value.m;
+      const exponent = value.exponent ?? value.e;
+      if ((typeof mantissa !== "number" && typeof mantissa !== "string") ||
+          (typeof exponent !== "number" && (typeof exponent !== "string" || !/^[+-]?\d+$/.test(exponent.trim())))) {
+        throw new InvalidProjection("invalid_decimal");
+      }
+      return Amount.from(mantissa).times(new Amount(1, Number(exponent)));
     }
     if (typeof value !== "number" && typeof value !== "string") throw new InvalidProjection("invalid_decimal");
     const match = String(value).trim().match(/^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i);
@@ -57,8 +62,10 @@ class Amount {
     const [whole, fraction = ""] = match[1].split(".");
     const digits = whole + fraction;
     const first = digits.search(/[1-9]/);
+    const scale = Number(match[2] ?? 0);
+    if (!Number.isSafeInteger(scale)) throw new InvalidProjection("invalid_decimal");
     if (first < 0) return ZERO;
-    const exponent = Number(match[2] ?? 0) + whole.length - first - 1;
+    const exponent = scale + (whole.length - first - 1);
     return new Amount(Number(`${digits[first]}.${digits.slice(first + 1, first + 17)}`), exponent);
   }
 

@@ -1,4 +1,5 @@
 import { extractStats, isSteamSave, toNumber } from "./save.js";
+import { readAmount } from "./quintessence-amount.js";
 import { STEAM_UNIVERSES, VERIFIED_STEAM_BUILD, VERIFIED_STEAM_BUILDS } from "./combat/steam-universes.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
 import { invalidCombatStats, validateCombatStatSources } from "../web/save-format.js";
@@ -184,7 +185,10 @@ export function validateDataCompatibility({ save, steamSave = isSteamSave(save),
     if (dataMetadata?.buildId && !VERIFIED_STEAM_BUILDS.has(dataMetadata.buildId)) {
       warnings.push({ code: "unverified_build", message: `Catalog build ${dataMetadata.buildId} differs from the combat model's verified Steam build ${VERIFIED_STEAM_BUILD}.` });
     }
-    const amounts = [save.state?.quintessence, ...Object.values(save.state?.currencies ?? {})];
+    if (save.state?.quintessence != null && readAmount(save.state.quintessence) == null) {
+      warnings.push({ code: "invalid_quintessence", message: "The saved Q balance could not be read. Progress toward Q goals is unknown." });
+    }
+    const amounts = Object.values(save.state?.currencies ?? {});
     if (amounts.some((value) => value != null && !Number.isFinite(toNumber(value, NaN)))) {
       warnings.push({ code: "economy_numeric_range", message: "A saved currency exceeds the simulator's numeric range. Economy projections for this run are unreliable." });
     }

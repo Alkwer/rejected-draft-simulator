@@ -2,6 +2,7 @@ import { runMonteCarlo } from "./combat.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy } from "./combat/steam-encounter.js";
 import { currencyFundamentalKey, generatorRates } from "./currency-generators.js";
+import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { applyStatReward, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./reward-amounts.js";
 import { createRng } from "./rng.js";
 import { normalizeStats, toNumber } from "./save.js";
@@ -685,21 +686,23 @@ function meditationMultiplier({ fundamentals, zone }) {
 
 function createSecretStashState({ state, buySecretStash }) {
   const skillLevels = numericObject(state.skillLevels ?? {});
-  const quintessence = toNumber(state.quintessence);
+  const quintessence = readAmount(state.quintessence);
+  const cost = readAmount(SECRET_STASH_COST);
+  const canAfford = quintessence == null ? null : quintessence.compare(cost) >= 0;
   let unlocked = toNumber(skillLevels[SECRET_STASH_ID]) > 0 || Boolean(state.secretStashUnlocked);
   let spentQuintessence = 0;
-  if (!unlocked && buySecretStash && quintessence >= SECRET_STASH_COST) {
+  if (!unlocked && buySecretStash && canAfford) {
     unlocked = true;
     spentQuintessence = SECRET_STASH_COST;
   }
   return {
     id: SECRET_STASH_ID,
     cost: SECRET_STASH_COST,
-    quintessence,
-    canAfford: quintessence >= SECRET_STASH_COST,
+    quintessence: reportAmount(quintessence),
+    canAfford,
     unlocked,
     spentQuintessence,
-    remainingQuintessence: Math.max(0, quintessence - spentQuintessence),
+    remainingQuintessence: reportAmount(spentQuintessence > 0 ? quintessence.minus(cost) : quintessence),
   };
 }
 
