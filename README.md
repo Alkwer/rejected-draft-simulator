@@ -68,7 +68,9 @@ The redraw forecast is also available from the command line. Add `--json` for pe
 npm.cmd run simulate -- --save latest --target sharper --redraw-farm --target-win-rate 0.5
 ```
 
-Under **Advanced settings and tools → Diagnostics**, use **Observed outcome** in **Practice vs model** or adjust **Trace (s)** in **Fight trace** to update the current sample’s display. The dashboard shows up to 24 trace events within the chosen window. Automatic scenario changes keep the seed so you can compare them. Click **Run simulation** to draw a fresh sample.
+Loading a Steam slot or an export uses a repeatable sample for each opponent. The same save, settings, catalog and model version give the same fight odds, even after reopening the dashboard. Under **Advanced settings and tools**, **Draw new sample** rolls a fresh set of fights. **Run simulation** and settings changes reuse the current sample. Reload the slot or export to return to the default sample.
+
+Under **Advanced settings and tools → Diagnostics**, use **Observed outcome** in **Practice vs model** or adjust **Trace (s)** in **Fight trace** to update the current sample’s display. The dashboard shows up to 24 trace events within the chosen window.
 
 On Windows, the game stores its six slots under `%APPDATA%\Rejected Draft\saves\steam`. The simulator follows `last-slot.txt` and uses the most recently modified slot if the selected file is missing. CLI users can run:
 

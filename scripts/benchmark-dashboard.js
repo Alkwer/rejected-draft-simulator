@@ -29,7 +29,7 @@ const scenarios = [
 ];
 
 async function measure(page, url, scenario) {
-  // UI-generated seeds and softcap reference times depend on Date.now().
+  // Hold the softcap reference time constant across measurements.
   await page.addInitScript(() => { Date.now = () => Date.UTC(2026, 5, 1, 12); });
   await page.goto(url);
   await page.locator("#farmPlanner > summary").click();

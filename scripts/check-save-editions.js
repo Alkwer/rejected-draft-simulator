@@ -524,9 +524,11 @@ async function checkMobileImport(browser, server, url) {
 
 async function checkMoreTrials(browser, url) {
   const page = await browser.newPage();
+  const seeds = [];
+  page.on("request", request => {
+    if (request.url().endsWith("/api/analyze")) seeds.push(request.postDataJSON().seed);
+  });
   try {
-    // The analysis seed comes from Date.now(). Keep this borderline encounter reproducible.
-    await page.clock.setFixedTime(new Date(1760000000000));
     await page.goto(url);
     await openDetails(page, "#farmPlanner");
     await page.locator("#targetSelect").selectOption("little_stapler");
@@ -553,6 +555,33 @@ async function checkMoreTrials(browser, url) {
     assert.equal(result.result.trials, 500);
     assert.equal(result.activeSketches[0].trials, 500);
     await page.waitForFunction(() => document.querySelector("#winRateCi").textContent.includes("500 attempts"));
+    await openDetails(page, "#advancedTools");
+    async function run(button) {
+      const response = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await button.click();
+      const { analysis } = await completedAnalysis(response);
+      await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+      return analysis;
+    }
+    const defaultSeed = seeds[0];
+    assert.ok(defaultSeed);
+    assert.equal(seeds.at(-1), defaultSeed);
+    const fresh = await run(page.getByRole("button", { name: "Draw new sample" }));
+    const newSeed = seeds.at(-1);
+    assert.ok(newSeed && newSeed !== defaultSeed);
+    const rerun = await run(page.getByRole("button", { name: "Run simulation", exact: true }));
+    assert.equal(seeds.at(-1), newSeed);
+    assert.deepEqual(rerun.result, fresh.result);
+    await openDetails(page, "#otherSave");
+    const imported = await run(page.getByRole("button", { name: "Load export" }));
+    assert.equal(seeds.at(-1), defaultSeed);
+    assert.deepEqual(imported.result, result.result);
+    await openDetails(page, "#advancedTools");
+    await openDetails(page, "#compareDetails");
+    const manualSample = page.locator(".history-item").filter({ hasText: `Seed ${newSeed} ·` }).first();
+    const replayed = await run(manualSample.getByRole("button", { name: "Repeat analysis" }));
+    assert.equal(seeds.at(-1), newSeed);
+    assert.deepEqual(replayed.result, fresh.result);
   } finally {
     await page.close();
   }
@@ -811,10 +840,15 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
       await button.click();
       const data = await completedAnalysis(response);
       await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
-      return data;
+      return { ...data, seed: (await response).request().postDataJSON().seed };
     }
     const steam = page.locator("#startSteamButton");
-    await analyze(steam);
+    const firstLoad = await analyze(steam);
+    const reloaded = await analyze(steam);
+    assert.ok(firstLoad.seed);
+    assert.equal(reloaded.seed, firstLoad.seed);
+    assert.deepEqual(reloaded.analysis.activeSketches, firstLoad.analysis.activeSketches);
+    assert.deepEqual(reloaded.analysis.recommendation, firstLoad.analysis.recommendation);
     await openDetails(page, "#farmPlanner");
     const assumed = page.locator('[data-sketch-id="little_stapler"] .assume-one-button');
     assert.equal((await analyze(assumed)).analysis.finalStats.berserk, 0.7);
