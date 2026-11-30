@@ -19,11 +19,46 @@ test("one helper win can unlock the target only if both fights finish before the
   assert.equal(result.rows[1].reason, "shop_data_missing");
   assert.equal(result.rows[2].chance, 1);
   assert.equal(result.rows[2].medianSeconds, 2);
+  assert.deepEqual(result.rows[2].fightSamples, [
+    { kind: "helper", wins: 128, trials: 128 },
+    { kind: "target", credits: 1, wins: 128, trials: 128 },
+  ]);
   assert.equal(planFirstWin({ ...options, sessionSeconds: 1.9 }).bestId, null);
   assert.deepEqual(planFirstWin(options), result);
   assert.equal(planFirstWin({ ...options, state: { ...state, hiddenSketches: ["helper"] } }).rows[2].reason, "helper_unavailable");
   assert.equal(planFirstWin({ ...options, state: { ...state, gameMode: "madman", sketchRunVictories: {},
     victoryLapActive: true } }).rows[2].chance, 0);
+});
+
+test("a session without sampled wins reports an uncertain estimate and no recommendation", () => {
+  const result = planFirstWin({ ...options, helperId: null });
+  const direct = result.rows[0];
+  assert.equal(direct.wins, 0);
+  assert.deepEqual(direct.fightSamples, [{ kind: "target", wins: 0, trials: 2048 }]);
+  assert.equal(direct.uncertain, true);
+  assert.equal(result.bestId, null);
+  assert.equal(result.recommendationUncertain, true);
+});
+
+test("extra independent fights recover rare wins across fixed seeds and retain uncertainty at the cap", () => {
+  const rareWinOptions = { ...options, helperId: null, sessionSeconds: 600,
+    state: { ...state, playerStats: { ...stats, critChance: 1 }, fundamentals: { ...state.fundamentals, deathRecovery: 5 } },
+    sketches: { ...sketches, boss: enemy("boss", 12) } };
+  // Seeds 0 and 1 had no wins in the initial 128 fights.
+  for (const seed of ["0", "1", "2", "3"]) {
+    const input = { ...rareWinOptions, seed };
+    const result = planFirstWin(input);
+    const direct = result.rows[0];
+    const [sample] = direct.fightSamples;
+    assert.ok(sample.trials > 128 && sample.trials <= 2048, seed);
+    assert.ok(sample.wins > 0, seed);
+    assert.ok(direct.chance > 0.3 && direct.chance < 0.95, seed);
+    assert.equal(result.bestId, "direct", seed);
+    assert.equal(direct.uncertain, seed === "3", seed);
+    assert.equal(result.recommendationUncertain, direct.uncertain, seed);
+    if (direct.uncertain) assert.equal(sample.trials, 2048, seed);
+    assert.deepEqual(planFirstWin(input), result, seed);
+  }
 });
 
 test("loss recovery and timeout penalties reduce the chance of a win by the deadline", () => {

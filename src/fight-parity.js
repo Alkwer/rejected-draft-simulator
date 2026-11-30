@@ -1,6 +1,6 @@
 import { createFightTrace } from "./fight-trace.js";
 import { normalizeFightOutcome } from "./fight-outcome.js";
-import { combatStatNumber, isRecord } from "../web/save-format.js";
+import { combatStatNumber, invalidCombatStats, isRecord } from "../web/save-format.js";
 
 const DEFAULT_TOLERANCES = {
   seconds: 0.05,
@@ -28,7 +28,7 @@ export function compareFightParityFixture({
   const targetIds = new Set([targetId, normalized.targetId, normalized.observed.targetId,
     normalized.enemy.id, enemy?.id].filter(Boolean));
   const mismatchedTarget = targetIds.size > 1;
-  const missingStats = !hasStats(normalized.player) || !hasStats(normalized.enemy);
+  const missingStats = [normalized.player, normalized.enemy].some(stats => invalidCombatStats(stats).length > 0);
   if (mismatchedTarget || normalized.unverifiedSetup || missingStats) {
     const status = mismatchedTarget ? "target_mismatch" : normalized.unverifiedSetup ? "unverified_setup" : "missing_stats";
     const messages = {
@@ -115,10 +115,11 @@ export function compareFightParityFixture({
     targetId: normalized.targetId,
   });
 
+  const onlyAmbiguous = deviations.length > 0 && deviations.every(item => item.code === "event_ambiguous");
   return {
     mode: "fight-parity",
     ok: comparedFields > 0 && deviations.length === 0,
-    status: comparedFields === 0 ? "no_observation" : deviations.length ? "mismatch" : "match",
+    status: comparedFields === 0 ? "no_observation" : onlyAmbiguous ? "ambiguous_observation" : deviations.length ? "mismatch" : "match",
     comparedFields,
     fixtureId: normalized.id,
     targetId: normalized.targetId,
@@ -139,10 +140,13 @@ export function normalizeFightFixture(fixture, fallback = {}) {
   const observed = normalizeObserved(raw);
   const fixtureTargetId = firstString(raw.targetId, raw.sketchId, raw.enemyId, observed.targetId, fallback.targetId);
   const fallbackEnemy = normalizeCombatant(fallback.enemy, fixtureTargetId);
-  const fixtureEnemy = normalizeCombatant(raw.enemy ?? raw.target ?? raw.targetStats, fixtureTargetId);
-  const fixturePlayer = normalizeCombatant(raw.player ?? raw.playerStats, "player");
-  const normalizedEnemy = hasStats(fixtureEnemy) ? fixtureEnemy : fallbackEnemy;
-  const normalizedPlayer = hasStats(fixturePlayer) ? fixturePlayer : normalizeCombatant(fallback.player, "player");
+  const capturedEnemy = [raw.enemy, raw.target, raw.targetStats].find(isRecord);
+  const enemyIdentityOnly = capturedEnemy && Object.keys(capturedEnemy).every(key =>
+    ["id", "name", "sketchId", "sketchName", "targetId", "targetName"].includes(key));
+  const fixtureEnemy = normalizeCombatant(capturedEnemy, fixtureTargetId);
+  const useFallback = !capturedEnemy || (enemyIdentityOnly && fallbackEnemy.id && fixtureEnemy.id === fallbackEnemy.id);
+  const normalizedEnemy = useFallback ? fallbackEnemy : fixtureEnemy;
+  const normalizedPlayer = normalizeCombatant(raw.player ?? raw.playerStats ?? fallback.player, "player");
   const targetName = firstString(
     raw.targetName,
     raw.sketchName,
@@ -178,6 +182,7 @@ export function normalizeFightFixture(fixture, fallback = {}) {
 
 export function parityStatusLabel(parity) {
   if (parity.status === "unverified_setup") return "PRE-FIGHT SETUP UNVERIFIED";
+  if (parity.status === "ambiguous_observation") return "AMBIGUOUS OBSERVATION";
   if (parity.status === "no_observation") return "NO OBSERVATION";
   return parity.ok ? "PASS" : "FAIL";
 }
@@ -374,7 +379,14 @@ function compareExpectedEvents({ expectedEvents, simulatedEvents, tolerances, de
   for (const expected of expectedEvents) {
     const hasIdentity = Boolean(expected.event || expected.action || Number.isInteger(expected.index));
     if (!hasIdentity && ![expected.time, expected.playerHp, expected.enemyHp].some(Number.isFinite)) continue;
-    const simulatedIndex = findSimulatedEvent(expected, simulatedEvents, searchFrom);
+    const matches = findSimulatedEvents(expected, simulatedEvents, searchFrom, tolerances.seconds);
+    if (matches.length > 1) {
+      count += 1;
+      deviations.push({ code: "event_ambiguous", targetId,
+        message: `Multiple simulated events match the observation at ${expected.time}s. Supply an event index.` });
+      continue;
+    }
+    const simulatedIndex = matches[0] ?? -1;
     if (simulatedIndex < 0) {
       count += 1;
       deviations.push({
@@ -423,19 +435,23 @@ function compareExpectedEvents({ expectedEvents, simulatedEvents, tolerances, de
   return count;
 }
 
-function findSimulatedEvent(expected, simulatedEvents, searchFrom) {
+function findSimulatedEvents(expected, simulatedEvents, searchFrom, tolerance) {
   const expectedEvent = expected.event ?? expected.type;
   const expectedAction = expected.action;
   const matches = (event) => (!expectedEvent || event.event === expectedEvent)
     && (!expectedAction || event.action?.type === expectedAction);
   if (Number.isInteger(expected.index)) {
     const index = expected.index - 1;
-    return index >= searchFrom && index < simulatedEvents.length && matches(simulatedEvents[index]) ? index : -1;
+    return index >= searchFrom && index < simulatedEvents.length && matches(simulatedEvents[index]) ? [index] : [];
   }
+  const candidates = [];
   for (let index = searchFrom; index < simulatedEvents.length; index += 1) {
-    if (matches(simulatedEvents[index])) return index;
+    const event = simulatedEvents[index];
+    if (!matches(event)) continue;
+    if (!Number.isFinite(expected.time)) return [index];
+    if (Math.abs(event.time - expected.time) <= tolerance) candidates.push(index);
   }
-  return -1;
+  return candidates;
 }
 
 function normalizeExpectedEvents(rawEvents) {
@@ -477,9 +493,6 @@ function numericObject(raw = {}) {
   return result;
 }
 
-function hasStats(stats) {
-  return Number.isFinite(stats?.maxHp) && stats.maxHp > 0;
-}
 
 function firstString(...values) {
   for (const value of values) {

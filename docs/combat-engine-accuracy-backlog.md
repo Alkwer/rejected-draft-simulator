@@ -8,6 +8,17 @@ The catalog shipped here covers build 26933131, game v0.9773 and save schema 87.
 
 The build's combat store resolves a pending Counter as a full attack, permits one queued counter per turn and prevents a counter from triggering another. Targeted traces cover these rules, the per-effect tick order across both fighters, Disease Spread, Energy Wave with Varnish and intercepted Inspiration. These comparisons use synthetic fights and the installed build's code.
 
+### Hyena Hulk observations checked on 2026-11-30
+
+The local archive has three saved Hyena Hulk forecasts awaiting an outcome. The current v0.9773 Steam slot has no Hyena Hulk on the board or in its retained notifications. There are zero verified repeated observations for build 26933131 in these sources.
+
+| Reference and inputs | Observed wins | Forecast wins | Observed durations | Forecast median | Forecast p10–p90 | Durations within range |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| Build 26885190, model 22 replay of a shared **post-fight** snapshot, original universe, 300 s limit | 0/2 | 0/1,000 | 6.303 s and 6.928 s | 6.280 s | 5.649–6.913 s | 1/2 (50%) |
+| Build 26885190, archived model 8 forecast made 6.002 s **before** a separate fight | 0/1 | 0/1,000 | 12.410 s | 13.627 s | 12.382–14.874 s | 1/1 (100%) |
+
+The two retrospective losses share an unverified starting setup. The separate prospective observation has a verified start and retains only the forecast summary. Keep the groups separate. Calibration for build 26933131 still requires pre-fight captures and completed results for the same setup.
+
 ## Archived web reference
 
 - Source: https://kuzzigames.com/rejected_draft/

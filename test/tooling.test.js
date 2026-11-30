@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { runBenchmark } from "../src/benchmark.js";
 import { collectJsFiles } from "../src/lint.js";
+import { ESLint } from "eslint";
 
 test("benchmark reports simulations per second", () => {
   const result = runBenchmark({ trials: 5, seed: "benchmark-test" });
@@ -43,4 +44,13 @@ test("lint file collector includes source and test JavaScript files", () => {
 
   assert.ok(files.some((file) => file.endsWith("src\\combat.js") || file.endsWith("src/combat.js")));
   assert.ok(files.some((file) => file.endsWith("test\\tooling.test.js") || file.endsWith("test/tooling.test.js")));
+});
+
+test("lint reports undeclared identifiers in server and browser code", async () => {
+  const eslint = new ESLint();
+  for (const [filePath, global] of [["src/sample.js", "process"], ["web/sample.js", "document"]]) {
+    const [result] = await eslint.lintText(`console.log(${global}, missingVariable)`, { filePath });
+    assert.deepEqual(result.messages.map(({ ruleId, message }) => [ruleId, message]),
+      [["no-undef", "'missingVariable' is not defined."]]);
+  }
 });

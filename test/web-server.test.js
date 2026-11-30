@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,6 +9,112 @@ import assert from "node:assert/strict";
 import { createWebServer } from "../src/web-server.js";
 import { compareFightParityFixture } from "../src/fight-parity.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
+
+test("JSON upload limits apply to both declared-size and chunked bodies", async t => {
+  const saveText = fs.readFileSync(new URL("../fixtures/synthetic-save.txt", import.meta.url), "utf8");
+  const body = JSON.stringify({ saveText, targetId: "duct", trials: "1", maxSeconds: 5, seed: "ż" });
+  const jsonBytes = Buffer.byteLength(body);
+  const fixtureJsonBytes = jsonBytes * 4;
+  const server = createWebServer({ requestLimits: { jsonBytes, fixtureJsonBytes } });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const origin = "https://kuzzigames.com";
+  const analyze = await fetch(baseUrl + "/api/analyze", { method: "POST", body });
+  assert.equal(analyze.status, 200);
+  assert.equal((await analyze.json()).analysis.result.trials, 1);
+
+  const oversized = await fetch(baseUrl + "/api/companion/analyze", {
+    method: "POST", headers: { origin }, body: body + " ",
+  });
+  assert.equal(oversized.status, 413);
+  assert.equal(oversized.headers.get("access-control-allow-origin"), origin);
+  assert.match((await oversized.json()).error, /smaller save/i);
+
+  const chunked = await new Promise((resolve, reject) => {
+    const request = http.request(baseUrl + "/api/analyze", { method: "POST" }, response => {
+      response.setEncoding("utf8");
+      let responseBody = "";
+      response.on("data", chunk => { responseBody += chunk; });
+      response.on("end", () => resolve({ status: response.statusCode, body: JSON.parse(responseBody) }));
+      response.on("error", reject);
+    });
+    request.on("error", reject);
+    request.write(body);
+    request.end(" ");
+  });
+  assert.equal(chunked.status, 413);
+  assert.match(chunked.body.error, /too large/i);
+
+  const snapshot = JSON.stringify({ saveText, targetId: "duct", browserSnapshot: { saveHistory: [{ saveText }, { saveText }] } });
+  assert.ok(Buffer.byteLength(snapshot) > jsonBytes);
+  const capture = await fetch(baseUrl + "/api/companion/fight-fixture", { method: "POST", body: snapshot });
+  assert.equal(capture.status, 200);
+  assert.equal((await capture.json()).fixtureCapture.fixture.captureDiagnostics.saveHistoryCount, 2);
+});
+
+test("HTTP rejects simulation settings beyond the configured work limits before streaming", async t => {
+  const server = createWebServer({ requestLimits: { assumedWins: 2, routeSteps: 2 } });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const origin = "https://kuzzigames.com";
+  const expectError = async (route, fields, message) => {
+    const response = await fetch(baseUrl + route, {
+      method: "POST", headers: { accept: "application/x-ndjson", origin },
+      body: JSON.stringify({ targetId: "duct", streamBoard: true, ...fields }),
+    });
+    assert.equal(response.status, 400);
+    if (route.startsWith("/api/companion/")) assert.equal(response.headers.get("access-control-allow-origin"), origin);
+    assert.match((await response.json()).error, message);
+  };
+  await expectError("/api/analyze", { nextMoveGoal: "pending_q", redrawInSeconds: 0 }, /positive redraw time/);
+  for (const trials of [0, 1.5, 4001, "4001", "bad", [100]]) {
+    await expectError("/api/analyze", { trials }, /trials/i);
+  }
+  await expectError("/api/analyze", { assumedVictories: { duct: 2, rose: 1 } }, /2 assumed victories/);
+  await expectError("/api/analyze", { assumedVictories: [{ id: "duct", victories: "2" }, "duct"] }, /2 assumed victories/);
+  await expectError("/api/analyze", { assumedVictoryIds: ["duct", "duct", "rose"] }, /up to 2 entries/);
+  await expectError("/api/analyze", { routeIds: { 0: "duct", 1: "duct", 2: "rose" } }, /up to 2 entries/);
+  await expectError("/api/analyze", { routeIds: "duct,duct,rose" }, /up to 2 entries/);
+  await expectError("/api/analyze", { strategyOptions: { boosterCandidates: "first:duct,rose~second:duct" } }, /2 steps in total/);
+  await expectError("/api/analyze", { strategyOptions: { farmSeconds: "86401" } }, /farm window/i);
+  await expectError("/api/companion/analyze", { trials: 4001 }, /trials/i);
+  await expectError("/api/companion/analyze", { maxSeconds: 601 }, /fight limit/i);
+  await expectError("/api/companion/fight-fixture", { traceSeconds: 121 }, /trace duration/i);
+
+  const saveText = fs.readFileSync(new URL("../fixtures/synthetic-save.txt", import.meta.url), "utf8");
+  const valid = await fetch(baseUrl + "/api/analyze", {
+    method: "POST", body: JSON.stringify({ saveText, targetId: "duct", trials: "1", maxSeconds: 5,
+      routeIds: "duct_taped_banana,rose_window", assumedVictories: [{ id: "rose_window", victories: "2" }] }),
+  });
+  const payload = await valid.json();
+  assert.equal(valid.status, 200, payload.error);
+  assert.deepEqual(payload.analysis.routePreview.routeIds, ["duct_taped_banana", "rose_window"]);
+});
+
+test("a full analysis queue returns 503 before sending NDJSON records", async t => {
+  const server = createWebServer({ maxQueuedAnalyses: 0 });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const saveText = fs.readFileSync(new URL("../fixtures/synthetic-save.txt", import.meta.url), "utf8");
+  const body = JSON.stringify({ saveText, targetId: "duct", trials: 1, maxSeconds: 5, streamBoard: true });
+  const headers = `POST /api/analyze HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/x-ndjson\r\nContent-Length: ${Buffer.byteLength(body)}\r\n`;
+  // Send both requests together so they reach the queue before the first analysis can finish.
+  const response = await new Promise((resolve, reject) => {
+    const socket = net.createConnection(server.address().port, "127.0.0.1", () => {
+      socket.write(headers + "\r\n" + body + headers + "Connection: close\r\n\r\n" + body);
+    });
+    t.after(() => socket.destroy());
+    socket.setEncoding("utf8");
+    let received = "";
+    socket.on("data", chunk => { received += chunk; });
+    socket.on("end", () => resolve(received));
+    socket.on("error", reject);
+  });
+  assert.match(response, /^HTTP\/1\.1 200 OK[\s\S]+"roster"[\s\S]+HTTP\/1\.1 503 Service Unavailable/i);
+  assert.match(response, /HTTP\/1\.1 503 Service Unavailable[\s\S]+retry-after: 1[\s\S]+"ok":false,"error":"The simulation queue is full/i);
+});
 
 test("meditation advice follows the selected edition, board and target", async t => {
   const server = createWebServer();

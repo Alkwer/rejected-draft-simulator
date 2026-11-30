@@ -3,7 +3,6 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createCompanionFightFixture } from "./companion-fight-fixture.js";
 import { createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
 import { createAnalysisRunner } from "./analysis-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
@@ -11,6 +10,10 @@ import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH, updateGameData } from "./game-data
 import { readGameBundle } from "./sketch-data.js";
 import { decodeSaveText, findActiveSteamSave, isSteamSave, readSaveFile, sketchIds, toNumber } from "./save.js";
 import { createSteamFightMonitor, handleSteamFightRequest } from "./steam-fight-log.js";
+import {
+  DEFAULT_REQUEST_LIMITS, requestError, validateAnalysisSettings, validateFightSettings, validateIdList,
+  validateRequestIdentity, validateTrials,
+} from "./web-request-limits.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -26,10 +29,16 @@ export function createWebServer({
   watchSteamFightsOnStart = false,
   updateDataOnImport = true,
   updateGameDataImpl = updateGameData,
+  requestLimits,
+  maxQueuedAnalyses,
 } = {}) {
+  const limits = { ...DEFAULT_REQUEST_LIMITS, ...requestLimits };
+  if (Object.values(limits).some(limit => !Number.isSafeInteger(limit) || limit < 1)) {
+    throw new RangeError("Invalid HTTP request limits.");
+  }
   const monitor = createSteamFightMonitor({ root: fightLogDir, steamSaveDir });
-  const analysisRunner = createAnalysisRunner();
-  const forecastRunner = createAnalysisRunner();
+  const analysisRunner = createAnalysisRunner({ maxQueued: maxQueuedAnalyses });
+  const forecastRunner = createAnalysisRunner({ maxQueued: maxQueuedAnalyses });
   const pendingCaptures = new Map();
   const server = http.createServer(async (req, res) => {
     let url;
@@ -68,7 +77,7 @@ export function createWebServer({
         res.setHeader("cache-control", "no-store");
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the Steam fight log on localhost." }, 403);
         monitor.start();
-        const body = ["POST", "PUT"].includes(req.method) ? await readJsonBody(req) : {};
+        const body = ["POST", "PUT"].includes(req.method) ? await readJsonBody(req, limits.jsonBytes) : {};
         const result = await handleSteamFightRequest({
           root: fightLogDir, dataPath, steamSaveDir, pathname: url.pathname, method: req.method, body,
           calculateForecast: forecastRunner.runSteamForecast, pendingCaptures, onCapture: monitor.captured,
@@ -103,11 +112,12 @@ export function createWebServer({
         });
       }
       if (["/api/analyze", "/api/long-farm", "/api/meditation", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, limits.jsonBytes);
         const { maxSeconds = 300 } = body;
-        if (!Number.isInteger(maxSeconds) || maxSeconds < 5 || maxSeconds > 600 || maxSeconds % 5 !== 0) {
-          return sendJson(res, { ok: false, error: "Choose a fight limit from 5 to 600 seconds in steps of 5." }, 400);
-        }
+        validateFightSettings(body, { minSeconds: 5, step: 5 });
+        validateRequestIdentity(body);
+        validateIdList(body.hiddenSketchIds, "hiddenSketchIds");
+        if (url.pathname === "/api/analyze") validateAnalysisSettings(body, limits);
         let save;
         let slotName;
         if (body.saveSource === "steam") {
@@ -120,20 +130,13 @@ export function createWebServer({
         if (!body.targetId) {
           return sendJson(res, { ok: false, error: "Missing targetId" }, 400);
         }
-        if (!save) {
-          try {
-            save = decodeSaveText(body.saveText);
-          } catch (error) {
-            return sendJson(res, { ok: false, error: error.message }, 400);
-          }
-        }
+        save ??= decodeRequestSave(body.saveText);
         const slotChanged = Boolean(slotName && body.scenarioSlot && slotName !== body.scenarioSlot);
         const runKey = slotName && steamRunKey(save.state);
         const runChanged = Boolean(slotName && !slotChanged && body.scenarioRunKey && body.scenarioRunKey !== runKey);
         const resetScenario = slotChanged || runChanged;
         const source = { slotName, runKey, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) };
-        const controller = new AbortController();
-        res.once("close", () => { if (!res.writableFinished) controller.abort(); });
+        const signal = analysisSignal(res);
         const catalogPath = isSteamSave(save) ? dataPath : legacyDataPath;
         if (url.pathname !== "/api/analyze" && resetScenario) {
           return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
@@ -141,7 +144,7 @@ export function createWebServer({
         if (url.pathname === "/api/meditation") {
           const plan = await analysisRunner.runMeditation(catalogPath, {
             save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "meditation", maxSeconds,
-          }, controller.signal);
+          }, signal);
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/first-win") {
@@ -149,15 +152,16 @@ export function createWebServer({
             return sendJson(res, { ok: false, error: "Choose a session between 1 and 1,440 minutes." }, 400);
           }
           const plan = await analysisRunner.runFirstWin(catalogPath, { save, targetId: body.targetId, helperId: body.helperId,
-            hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "session", sessionSeconds: body.sessionSeconds, maxSeconds }, controller.signal);
+            hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "session", sessionSeconds: body.sessionSeconds, maxSeconds }, signal);
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/farm-progress") {
-          if (!slotName || !body.scenarioSlot || !body.scenarioRunKey || !Number.isInteger(body.trials) || body.trials < 1 || body.trials > 512) {
+          validateTrials(body.trials, 512);
+          if (!slotName || !body.scenarioSlot || !body.scenarioRunKey) {
             return sendJson(res, { ok: false, error: "Tracking requires the original Steam slot, board and forecast settings." }, 400);
           }
           const progress = await analysisRunner.runFarmProgress(catalogPath, { save, targetId: body.targetId, trials: body.trials,
-            maxSeconds, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "long-farm", forecastKey: body.forecastKey }, controller.signal);
+            maxSeconds, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "long-farm", forecastKey: body.forecastKey }, signal);
           return sendJson(res, { ok: true, progress });
         }
         if (url.pathname === "/api/long-farm") {
@@ -169,7 +173,7 @@ export function createWebServer({
           const plan = await analysisRunner.runLongFarm(dataPath, {
             save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, boosterId: body.boosterId,
             seed: body.seed ?? "long-farm", targetWinRate, waitSeconds, maxSeconds,
-          }, controller.signal);
+          }, signal);
           return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName, runKey,
             targetCredits: toNumber(save.state.sketchVictories?.[body.targetId]) });
         }
@@ -182,11 +186,6 @@ export function createWebServer({
           res.write(JSON.stringify({ ...record, ...source, queueWaitMs }) + "\n");
         }
         const hiddenSketchIds = resetScenario ? [] : body.hiddenSketchIds;
-        // A replay must verify its saved identity before showing any part of a different board.
-        if (streamBoard && !body.expectedSaveHash && !body.expectedCatalogHash && !body.expectedModelVersion) {
-          const { sketches } = readGameBundle(catalogPath);
-          sendProgress({ roster: createBoardRoster({ state: save.state, sketches, hiddenSketchIds }) });
-        }
         const onPrimary = streaming ? primary => sendProgress({ primary }) : undefined;
         const analysis = await analysisRunner.run(catalogPath, {
           identifyInputs: true,
@@ -209,8 +208,16 @@ export function createWebServer({
           observedOutcome: body.observedOutcome,
           traceSeconds: body.traceSeconds,
           interactiveDiagnostics: body.interactiveDiagnostics === true,
-        }, false, onPrimary, controller.signal, {
-          onStart: ms => { queueWaitMs = ms; },
+          profileStages: body.profileStages === true,
+        }, false, onPrimary, signal, {
+          onStart: ms => {
+            queueWaitMs = ms;
+            // A replay must verify its saved identity before showing any part of a different board.
+            if (streamBoard && !body.expectedSaveHash && !body.expectedCatalogHash && !body.expectedModelVersion) {
+              const { sketches } = readGameBundle(catalogPath);
+              sendProgress({ roster: createBoardRoster({ state: save.state, sketches, hiddenSketchIds }) });
+            }
+          },
           onBoard: streamBoard ? board => sendProgress({ board }) : undefined,
         });
         const result = { ok: true, analysis, ...source, queueWaitMs };
@@ -219,42 +226,33 @@ export function createWebServer({
         return sendJson(res, result);
       }
       if (url.pathname === "/api/companion/analyze" && req.method === "POST") {
-        const body = await readJsonBody(req);
-        if (!body.saveText) {
-          return sendJson(res, { ok: false, error: "Missing saveText" }, 400, companionCorsHeaders(req));
-        }
+        const body = await readJsonBody(req, limits.jsonBytes);
+        validateTrials(body.trials ?? 100, 4000, { allowAuto: true, allowText: true });
+        validateFightSettings(body);
+        validateRequestIdentity(body);
         const companion = await analysisRunner.run(legacyDataPath, {
-          saveText: body.saveText,
+          save: decodeRequestSave(body.saveText),
           targetId: body.targetId,
           trials: body.trials ?? 100,
           maxSeconds: body.maxSeconds ?? 120,
           seed: body.seed ?? "game-companion",
-        }, true);
+        }, true, undefined, analysisSignal(res));
         return sendJson(res, { ok: true, companion }, 200, companionCorsHeaders(req));
       }
       if (url.pathname === "/api/companion/fight-fixture" && req.method === "POST") {
-        const body = await readJsonBody(req);
-        if (!body.saveText) {
-          return sendJson(res, { ok: false, error: "Missing saveText" }, 400, companionCorsHeaders(req));
-        }
-        let save;
-        try {
-          save = decodeSaveText(body.saveText);
-        } catch (error) {
-          return sendJson(res, { ok: false, error: error.message }, 400, companionCorsHeaders(req));
-        }
-        const { sketches, dataMetadata } = readGameBundle(isSteamSave(save) ? dataPath : legacyDataPath);
-        const fixtureCapture = createCompanionFightFixture({
+        const body = await readJsonBody(req, limits.fixtureJsonBytes);
+        validateFightSettings(body);
+        validateRequestIdentity(body);
+        const save = decodeRequestSave(body.saveText);
+        const fixtureCapture = await analysisRunner.runCompanionFixture(isSteamSave(save) ? dataPath : legacyDataPath, {
           save,
-          sketches,
-          dataMetadata,
           targetId: body.targetId,
           observed: body.observed,
           browserSnapshot: body.browserSnapshot,
           seed: body.seed ?? "companion-fixture",
           maxSeconds: body.maxSeconds ?? 300,
           traceSeconds: body.traceSeconds ?? 60,
-        });
+        }, analysisSignal(res));
         return sendJson(res, { ok: true, fixtureCapture }, 200, companionCorsHeaders(req));
       }
 
@@ -262,10 +260,14 @@ export function createWebServer({
     } catch (error) {
       if (res.destroyed) return;
       if (res.headersSent) return res.end(JSON.stringify({ ok: false, error: error.message ?? String(error) }) + "\n");
+      const status = error.status ?? 500;
+      const headers = url.pathname.startsWith("/api/companion/") ? companionCorsHeaders(req) : {};
+      if (status === 413) headers.connection = "close";
+      if (status === 503) headers["retry-after"] = "1";
       return sendJson(res, {
         ok: false,
         error: error.message ?? String(error),
-      }, error.status ?? 500, url.pathname.startsWith("/api/companion/") ? companionCorsHeaders(req) : {});
+      }, status, headers);
     }
   });
   if (watchSteamFightsOnStart) server.once("listening", () => monitor.start());
@@ -339,19 +341,43 @@ function sendJson(res, payload, status = 200, headers = {}) {
   res.end(JSON.stringify(payload));
 }
 
-async function readJsonBody(req) {
+function analysisSignal(res) {
+  const controller = new AbortController();
+  if (res.destroyed) controller.abort();
+  else res.once("close", () => { if (!res.writableFinished) controller.abort(); });
+  return controller.signal;
+}
+
+function decodeRequestSave(saveText) {
+  if (typeof saveText !== "string" || !saveText) throw requestError("Missing saveText. Choose a save file or paste an export.");
+  try {
+    return decodeSaveText(saveText);
+  } catch (error) {
+    throw requestError(error.message);
+  }
+}
+
+async function readJsonBody(req, maxBytes) {
+  const tooLarge = () => requestError(`Request is too large. Choose a smaller save or snapshot (limit: ${maxBytes.toLocaleString("en-US")} bytes).`, 413);
+  if (Number(req.headers["content-length"]) > maxBytes) throw tooLarge();
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const text = Buffer.concat(chunks).toString("utf8");
+  let size = 0;
+  // Keep the socket open long enough to send the 413 when rejecting a chunked request.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBytes) throw tooLarge();
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks, size).toString("utf8");
   if (!text) return {};
   let body;
   try {
     body = JSON.parse(text);
   } catch {
-    throw Object.assign(new Error("Invalid JSON request."), { status: 400 });
+    throw requestError("Invalid JSON request.");
   }
   if (body === null || typeof body !== "object" || Array.isArray(body)) {
-    throw Object.assign(new Error("Expected a JSON object."), { status: 400 });
+    throw requestError("Expected a JSON object.");
   }
   return body;
 }

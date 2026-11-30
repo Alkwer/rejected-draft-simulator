@@ -29,6 +29,9 @@ const scenarios = [
 ];
 
 async function measure(page, url, scenario) {
+  await page.route("**/api/analyze", route => route.continue({
+    postData: JSON.stringify({ ...route.request().postDataJSON(), profileStages: true }),
+  }));
   // Hold the softcap reference time constant across measurements.
   await page.addInitScript(() => { Date.now = () => Date.UTC(2026, 5, 1, 12); });
   await page.goto(url);
@@ -48,6 +51,7 @@ async function measure(page, url, scenario) {
   const primarySamples = [];
   const oddsSamples = [];
   const decisionSamples = [];
+  const stages = { diagnostics: [], comparisons: [], strategy: [], redraw: [] };
   let baseline;
   let gameBuild;
   let redrawWork;
@@ -102,6 +106,11 @@ async function measure(page, url, scenario) {
       primarySamples.push(timings.primary);
       oddsSamples.push(timings.odds);
       decisionSamples.push(timings.decision);
+      for (const [name, values] of Object.entries(stages)) {
+        const ms = analysis.performance.stagesMs[name];
+        assert.ok(Number.isFinite(ms) && ms >= 0, name);
+        values.push(ms);
+      }
     }
   }
   const median = values => [...values].sort((a, b) => a - b)[1];
@@ -110,6 +119,7 @@ async function measure(page, url, scenario) {
     primarySamplesMs: primarySamples, medianPrimaryMs: median(primarySamples),
     oddsSamplesMs: oddsSamples, medianOddsMs: median(oddsSamples),
     decisionSamplesMs: decisionSamples, medianDecisionMs: median(decisionSamples),
+    medianWorkerMs: Object.fromEntries(Object.entries(stages).map(([name, values]) => [name, median(values)])),
     samplesMs: samples, medianDashboardMs: median(samples) };
 }
 

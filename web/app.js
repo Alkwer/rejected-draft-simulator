@@ -369,6 +369,7 @@ function resetSaveAnalysis() {
 }
 
 function analyzeIfReady() {
+  if (!validRedrawWindow()) return;
   if (state.isBusy) {
     state.pendingAnalysis = true;
     if (analysisTargetId() && !els.targetSelect.disabled) state.analysisController?.abort();
@@ -384,6 +385,7 @@ function openTargetForecast() {
 }
 
 function scheduleAnalyze() {
+  if (!validRedrawWindow()) return;
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
   if (state.isBusy) {
@@ -395,6 +397,21 @@ function scheduleAnalyze() {
   if (!(els.saveInput.value.trim() || state.slotName) || !analysisTargetId()) return;
   window.clearTimeout(state.autoAnalyzeTimer);
   state.autoAnalyzeTimer = window.setTimeout(analyzeIfReady, 450);
+}
+
+function validRedrawWindow() {
+  const minutes = els.redrawMinutes.valueAsNumber;
+  const invalid = els.nextMoveGoal.value === "pending_q" && !(minutes > 0 && minutes <= 1440);
+  const error = invalid ? "Enter a redraw time greater than zero and up to 1,440 minutes to update the forecast." : "";
+  els.redrawMinutes.setCustomValidity(error);
+  els.redrawMinutes.setAttribute("aria-invalid", String(invalid));
+  document.querySelector("#redrawError").textContent = error;
+  if (invalid) {
+    window.clearTimeout(state.autoAnalyzeTimer);
+    state.pendingAnalysis = false;
+    state.analysisController?.abort();
+  }
+  return !invalid;
 }
 
 function syncExportTargets() {
@@ -509,6 +526,7 @@ async function importBundle() {
 
 async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null } = {}) {
   if (state.isBusy) return;
+  if (!replay && !planningTarget && !validRedrawWindow()) return;
   if (!replay && !els.maxSecondsInput.validity.valid) {
     document.querySelector("#advancedTools").open = true;
     els.maxSecondsInput.reportValidity();
@@ -573,7 +591,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     const settings = replay?.settings ?? {
       targetId,
       nextMoveGoal: els.nextMoveGoal.value,
-      redrawInSeconds: els.redrawMinutes.valueAsNumber * 60,
+      redrawInSeconds: els.nextMoveGoal.value === "pending_q" ? els.redrawMinutes.valueAsNumber * 60 : 3600,
       assumedVictories: loadSlot ? [] : assumedVictoriesPayload(),
       routeIds: loadSlot ? [] : state.routeIds.filter((id) => !state.hiddenSketchIds.has(id)),
       hiddenSketchIds: loadSlot ? [] : [...state.hiddenSketchIds],
@@ -1986,6 +2004,7 @@ function restoreAnalysisSettings(settings) {
   els.nextMoveGoal.value = settings.nextMoveGoal ?? "target";
   els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q";
   els.redrawMinutes.value = settings.redrawInSeconds === null ? "" : (settings.redrawInSeconds ?? 3600) / 60;
+  validRedrawWindow();
   els.trialsSelect.value = settings.trials;
   els.maxSecondsInput.value = settings.maxSeconds;
   els.traceSecondsInput.value = settings.traceSeconds;

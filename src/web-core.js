@@ -123,6 +123,7 @@ export function createWebAnalysis({
   traceSeconds = 60,
   interactiveDiagnostics = false,
   includeRedrawFarmPlan = true,
+  profileStages = false,
   identifyInputs = false,
   expectedSaveHash,
   expectedCatalogHash,
@@ -196,14 +197,18 @@ export function createWebAnalysis({
   const currentTarget = analysis.run.active.target;
   const targetBoardStatus = describeBoardStatus(currentTarget, state.availableSketches);
   const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.defeatedThisRun;
-  const currentSimulation = assumedRouteIds.length
+  const boardGoal = nextMoveGoal === "board" || nextMoveGoal === "pending_q";
+  const configuredLimit = normalizeMaxSeconds(maxSeconds);
+  const currentSimulation = assumedRouteIds.length && !boardGoal
     ? simulateTargetWithAdaptiveLimit({ target, player: baseStats, trialsSetting, maxSeconds,
       seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions })
     : targetSimulation;
   const activeSketches = createActiveSketchRows({
     active: analysis.run.active, sketches, baseStats, trialsSetting: auxiliaryTrialsSetting,
-    maxSeconds: currentTargetVisible ? currentSimulation.effectiveMaxSeconds : normalizeMaxSeconds(maxSeconds),
-    seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: currentSimulation.result,
+    maxSeconds: currentTargetVisible && !boardGoal ? currentSimulation.effectiveMaxSeconds : configuredLimit,
+    seed, assumptions: combatAssumptions, targetId: resolvedTargetId,
+    currentTargetResult: !boardGoal || (!assumedRouteIds.length && targetMaxSeconds === configuredLimit &&
+      trialsSetting.mode === "fixed" && result.trials === auxiliaryTrials) ? currentSimulation.result : null,
   });
   onBoard?.(activeSketches);
   const qPlan = nextMoveGoal === "pending_q" && compareBoardQ({
@@ -231,6 +236,14 @@ export function createWebAnalysis({
     target: targetSummary(target), targetBoardStatus, statSource, baseStats, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
     bundle: summarizeGameBundle({ sketches, dataMetadata }), warnings: analysis.warnings,
   });
+  const stagesMs = {};
+  let stageStart = profileStages ? performance.now() : 0;
+  function finishStage(name) {
+    if (!profileStages) return;
+    const now = performance.now();
+    stagesMs[name] = Math.round((now - stageStart) * 10) / 10;
+    stageStart = now;
+  }
   const assumptionComparisons = createModelAssumptionComparisons({
     target,
     player: finalStats,
@@ -266,10 +279,11 @@ export function createWebAnalysis({
       outcome, compareObservedOutcome({ observedOutcome: outcome, simulation: result, diagnostics }),
     ]));
   }
+  finishStage("diagnostics");
   const projectedActive = assumedRouteIds.length ? createActiveSketchRows({
     active: analyzeActiveSketches({ state: rewardState, sketches, targetId: resolvedTargetId }),
-    sketches, baseStats: finalStats, trialsSetting: auxiliaryTrialsSetting, maxSeconds: targetMaxSeconds,
-    seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: result,
+    sketches, baseStats: finalStats, trialsSetting: auxiliaryTrialsSetting, maxSeconds: boardGoal ? configuredLimit : targetMaxSeconds,
+    seed, assumptions: combatAssumptions, targetId: resolvedTargetId, currentTargetResult: boardGoal ? null : result,
   }) : activeSketches;
   const targetComparisons = createTargetComparisons({
     analyzedId: resolvedTargetId,
@@ -326,6 +340,12 @@ export function createWebAnalysis({
     seed,
     assumptions: combatAssumptions,
   });
+  const farmChoice = nextMoveGoal === "board" && !assumedRouteIds.length ? recommendation : createRunRecommendation({
+    targetId: null, currentRun: { targets: projectedActive }, rewardContext: { state: rewardState, baseStats: finalStats, sketches },
+  });
+  const farmTarget = projectedActive.find(row => row.id === farmChoice.targetId);
+  const buildComparison = createBuildComparison({ targetComparisons, farmTarget });
+  finishStage("comparisons");
   const strategicPlan = optionalProjection("Strategy plan", () => createStrategyPlan({
     referenceTimeMs,
     sketches,
@@ -342,6 +362,7 @@ export function createWebAnalysis({
     maxSeconds: targetMaxSeconds,
     seed,
   }));
+  finishStage("strategy");
   const farmWinGoal = strategicPlan?.assumptions.targetWinRate ?? resolveTargetWinRate(
     strategyOptions.strategyProfile ?? strategyOptions.profile, blankToNull(strategyOptions.targetWinRate));
   const redrawFarmPlan = includeRedrawFarmPlan ? optionalProjection("Redraw farm plans", () => planRedrawFarm({
@@ -350,6 +371,7 @@ export function createWebAnalysis({
     trials: trialsSetting.mode === "fixed" ? trialsSetting.trials : trialsSetting.initialTrials,
     maxSeconds: targetMaxSeconds, seed,
   })) : null;
+  finishStage("redraw");
 
   return {
     ...(replayIdentity && { replayIdentity }),
@@ -380,18 +402,20 @@ export function createWebAnalysis({
     redrawFarmPlan,
     farmWinGoal,
     longFarmBoosters: isFullSteamSave(save) ? getLongFarmBoosterOptions(state, sketches, resolvedTargetId) : null,
-    buildComparison: createBuildComparison({ targetComparisons, activeSketches: projectedActive }),
+    buildComparison,
     bundle: summarizeGameBundle({ sketches, dataMetadata }),
     performance: {
       primaryTrials: result.trials,
       auxiliaryTrials,
       auxiliaryTrialCap: WEB_AUXILIARY_TRIAL_CAP,
+      ...(profileStages && { stagesMs }),
     },
   };
 }
 
 export function createCompanionAnalysis({
   saveText,
+  save = decodeSaveText(saveText),
   sketches = {},
   dataMetadata = null,
   targetId = null,
@@ -399,7 +423,6 @@ export function createCompanionAnalysis({
   maxSeconds = 120,
   seed = "game-companion",
 } = {}) {
-  const save = decodeSaveText(saveText);
   const resolvedTargetId = inferCompanionTargetId({ save, sketches, targetId });
   const analysis = createWebAnalysis({
     save,
@@ -540,8 +563,7 @@ function createActiveSketchRows({ active, sketches, baseStats, trialsSetting, ma
   return rows.sort((a, b) => b.winRate - a.winRate || rarityRank(b.rarity) - rarityRank(a.rarity) || a.id.localeCompare(b.id));
 }
 
-function createBuildComparison({ targetComparisons, activeSketches }) {
-  const farmTarget = activeSketches[0] ?? null;
+function createBuildComparison({ targetComparisons, farmTarget }) {
   const rows = [];
   rows.push({
     label: "Farm",
@@ -633,6 +655,8 @@ function sourceRank(source) {
 
 function compareSketchRewards({ state, stats, sketches, pairedOptions, optionalProjection }) {
   const rewardBaseline = simulateTarget({ ...pairedOptions, player: stats });
+  // Rewards with identical resulting stats use the same opponent, seed and trial settings.
+  const simulations = new Map();
   const results = new Map();
   function simulateAfterReward(id, afterRedraw = false) {
     const key = afterRedraw ? `redraw:${id}` : id;
@@ -641,7 +665,10 @@ function compareSketchRewards({ state, stats, sketches, pairedOptions, optionalP
         const { stats: next, lastReward } = projectVictories({ baseStats: stats, sketches, state, ids: [id], afterRedraw });
         if (lastReward?.status !== "defeated") return null;
         const changed = lastReward.statRewards?.some(({ statName }) => toNumber(next[statName]) !== toNumber(stats[statName]));
-        return { simulation: changed ? simulateTarget({ ...pairedOptions, player: next }) : rewardBaseline, reward: lastReward };
+        if (!changed) return { simulation: rewardBaseline, reward: lastReward };
+        const build = JSON.stringify(next, sortedJsonKeys);
+        if (!simulations.has(build)) simulations.set(build, simulateTarget({ ...pairedOptions, player: next }));
+        return { simulation: simulations.get(build), reward: lastReward };
       }));
     }
     return results.get(key);
@@ -747,6 +774,8 @@ function createRollWishlist({
 
   for (const candidate of preselected) {
     const sketch = candidate.sketch;
+    // A redraw-only candidate must improve the sampled win rate to appear.
+    if (candidate.source === "roll_pool" && currentResult.winRate === 1) continue;
     const projection = simulateAfterReward(sketch.id, candidate.source === "roll_pool");
     if (!projection) continue;
     const { simulation: targetResult, reward } = projection;

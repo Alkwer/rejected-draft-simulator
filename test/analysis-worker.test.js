@@ -9,7 +9,7 @@ import { createWebAnalysis } from "../src/web-core.js";
 import { readGameBundle } from "../src/sketch-data.js";
 
 test("canceling one dashboard after the board arrives preserves another queued analysis", async (t) => {
-  const runner = createAnalysisRunner();
+  const runner = createAnalysisRunner({ maxQueued: 1 });
   t.after(() => runner.close());
   const dataPath = fileURLToPath(new URL("../data/artistLinks.js", import.meta.url));
   const saveText = readFileSync(new URL("../fixtures/synthetic-save.txt", import.meta.url), "utf8");
@@ -18,13 +18,15 @@ test("canceling one dashboard after the board arrives preserves another queued a
   const queued = new AbortController();
   const first = runner.run(dataPath, options, false, () => active.abort(), active.signal);
   const skipped = runner.run(dataPath, options, false, () => assert.fail("Canceled queued job ran"), queued.signal);
+  await assert.rejects(runner.run(dataPath, options), { status: 503, message: /queue is full/ });
+  const skippedResult = assert.rejects(skipped, { name: "AbortError" });
+  queued.abort();
   let queueWaitMs;
   const next = runner.run(dataPath, { ...options, targetId: "rose" }, false, undefined, undefined, {
     onStart: ms => { queueWaitMs = ms; },
   });
   assert.equal(queueWaitMs, undefined);
-  queued.abort();
-  await Promise.all([assert.rejects(first, { name: "AbortError" }), assert.rejects(skipped, { name: "AbortError" })]);
+  await Promise.all([assert.rejects(first, { name: "AbortError" }), skippedResult]);
   assert.equal((await next).target.id, "rose_window");
   assert.ok(Number.isInteger(queueWaitMs) && queueWaitMs > 0);
 });

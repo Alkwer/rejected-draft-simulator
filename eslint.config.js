@@ -1,0 +1,12 @@
+import globals from "globals";
+
+export default [
+  { ignores: ["node_modules/**", ".local/**"] },
+  { files: ["**/*.js"], rules: { "no-undef": ["error", { typeof: true }] } },
+  { files: ["eslint.config.js", "src/**/*.js", "test/**/*.js", "scripts/**/*.js", "fixtures/**/*.js"],
+    languageOptions: { globals: globals.nodeBuiltin } },
+  { files: ["web/**/*.js", "companion/**/*.js"], languageOptions: { globals: globals.browser } },
+  { files: ["companion/**/*.js"], languageOptions: { globals: { GM_xmlhttpRequest: "readonly", unsafeWindow: "readonly" } } },
+  // These scripts also contain callbacks evaluated inside Chromium.
+  { files: ["scripts/benchmark-dashboard.js", "scripts/check-save-editions.js"], languageOptions: { globals: globals.browser } },
+];
