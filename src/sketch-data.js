@@ -1,6 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
 
+const jsonCatalogCache = new Map();
+
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+export function readOnlyGameBundle(dataPath) {
+  if (path.extname(dataPath) === ".json") {
+    const key = path.resolve(dataPath);
+    const stat = fs.statSync(key, { bigint: true });
+    const revision = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    let entry = jsonCatalogCache.get(key);
+    if (!entry || entry.revision !== revision) {
+      entry = { revision, bundle: deepFreeze(readGameBundle(key)) };
+      if (jsonCatalogCache.size >= 4) jsonCatalogCache.delete(jsonCatalogCache.keys().next().value);
+      jsonCatalogCache.set(key, entry);
+    }
+    return entry.bundle;
+  }
+  return readGameBundle(dataPath);
+}
+
 export function readGameBundle(dataPath) {
   if (path.extname(dataPath) === ".json") {
     const { metadata, sketches, shopUpgrades } = JSON.parse(fs.readFileSync(dataPath, "utf8"));
@@ -32,15 +58,28 @@ export function readDataMetadata(dataPath) {
 
 export function parseSketches(source, { strict = false } = {}) {
   const sketches = {};
-  const re =
-    /\{id:"([^"]+)",name:"([^"]+)"[\s\S]*?rarity:"([^"]+)"[\s\S]*?stats:\{([\s\S]*?)\},\s*rewards:\[([\s\S]*?)\](?:,\s*currencyRewards:\[([\s\S]*?)\])?/g;
-
+  const recordStart = /\{id:"([^"]+)",name:"([^"]+)"/g;
   let match;
-  while ((match = re.exec(source))) {
-    const [, id, name, rarity, statsRaw, rewardsRaw, currencyRaw = ""] = match;
+  while ((match = recordStart.exec(source))) {
+    const [, id, name] = match;
+    const record = sketchFields(source, match.index);
+    recordStart.lastIndex = record.end;
+    const rarity = record.fields.get("rarity")?.match(/^"([^"]+)"$/)?.[1];
+    const statsRaw = record.fields.get("stats")?.match(/^\{([\s\S]*)\}$/)?.[1];
+    const rewardsRaw = record.fields.get("rewards")?.match(/^\[([\s\S]*)\]$/)?.[1];
+    const currencyField = record.fields.get("currencyRewards");
+    const currencyRaw = currencyField?.match(/^\[([\s\S]*)\]$/)?.[1] ?? "";
+    if (!rarity || statsRaw == null || rewardsRaw == null || (currencyField != null && !/^\[[\s\S]*\]$/.test(currencyField))) {
+      if (strict) throw new Error("Unrecognized Steam sketch fields in " + id);
+      continue;
+    }
     const { stats, vulnerability, immunities } = parseStats(statsRaw, strict);
     const rewards = parseRewards(rewardsRaw, strict);
     const currencyRewards = parseCurrencyRewards(currencyRaw, strict);
+    if (strict && [rewardsRaw, currencyRaw].some(value =>
+      value.replace(/\{[^{}]*\}/g, "").replace(/[,\s]/g, "") !== "")) {
+      throw new Error(`Unsupported Steam reward in sketch ${id}.`);
+    }
     if (strict && (rewards.length !== (rewardsRaw.match(/{/g) ?? []).length ||
         currencyRewards.length !== (currencyRaw.match(/{/g) ?? []).length)) {
       throw new Error(`Unsupported Steam reward in sketch ${id}.`);
@@ -58,6 +97,31 @@ export function parseSketches(source, { strict = false } = {}) {
   }
 
   return sketches;
+}
+
+// Split the known catalog object at its own commas. Nested reward objects and quoted descriptions can contain commas or braces.
+function sketchFields(source, start) {
+  const fields = new Map();
+  let field = start + 1;
+  let depth = 0;
+  let quote = "";
+  for (let i = field; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (!depth && (ch === "," || ch === "}")) {
+      const pair = source.slice(field, i).match(/^\s*([\w$]+)\s*:\s*([\s\S]*)$/);
+      if (pair) fields.set(pair[1], pair[2].trim());
+      if (ch === "}") return { fields, end: i + 1 };
+      field = i + 1;
+    } else if ("[{(".includes(ch)) depth++;
+    else if ("]})".includes(ch)) depth--;
+  }
+  throw new Error("Incomplete sketch catalog record.");
 }
 
 function parseStats(raw, strict) {

@@ -16,6 +16,110 @@ async function openDetails(page, selector) {
   }
 }
 
+async function checkCompanionAndLibrary(browser, base) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(base + "/sketch-library.html?sketch=rose_window");
+    await page.getByRole("heading", { name: "Rose Window" }).waitFor();
+    await page.getByLabel("Search name, alias, reward or mechanic").fill("moebius");
+    await page.getByRole("heading", { name: "Mobius Strip" }).waitFor();
+    await page.getByLabel("Search name, alias, reward or mechanic").fill("unmatched sketch example");
+    await page.getByText("No matching sketch").waitFor();
+    await page.getByLabel("Search name, alias, reward or mechanic").fill("");
+    for (const width of [320, 1250]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "library-" + width + ".png") });
+    }
+
+    // Exercise the real userscript UI. All userscript traffic is answered locally by the GM test double.
+    await page.goto(base + "/sketch-library.html");
+    await page.evaluate(() => {
+      localStorage.setItem("unnamed-battler-save", "test-only");
+      window.gmRequests = [];
+      window.GM_xmlhttpRequest = options => {
+        window.gmRequests.push({ method: options.method, body: options.data });
+        const response = options.method === "GET" ? { status: 200, responseText: JSON.stringify({
+          service: "rejected-draft-simulator", protocol: 1 }) } : window.gmReply;
+        options.onload(response);
+      };
+      window.gmReply = { status: 413, responseText: '{"error":"Too large"}' };
+    });
+    await page.addScriptTag({ content: await readFile(new URL("../companion/rejected-draft-companion.user.js", import.meta.url), "utf8") });
+    const analyze = page.getByRole("button", { name: "Analyze current run" });
+    await analyze.click();
+    await page.getByText("HTTP 413: Too large", { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.gmRequests.map(r => [r.method, Boolean(r.body)])), [["GET", false], ["POST", true]]);
+    await page.evaluate(() => window.__rdSimulatorCompanion.remount());
+    assert.ok(await page.getByText("HTTP 413: Too large", { exact: true }).isVisible());
+    await page.evaluate(() => { window.gmReply = { status: 200, responseText: '{"ok":false,"error":"Bad response"}' }; });
+    await page.getByRole("button", { name: "Capture fight fixture" }).click();
+    await page.getByText("Bad response", { exact: true }).waitFor();
+    assert.ok(await analyze.isEnabled());
+  } finally { await page.close(); }
+}
+
+async function checkLoadoutsAndRouteLimit(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 1250, height: 900 } });
+  try {
+    await page.goto(base);
+    const save = { version: 87, meta: { profile: "steam", gameVersion: "v0.9773" }, state: {
+      playerStats: { maxHp: 1e12, attack: 1e12, attackSpeed: 100, accuracy: 100, minDamage: 100, maxDamage: 100 },
+      fundamentals: { maxVictories: 100, roughSketches: 1 }, rarityChances: { rough: 75, scrap: 100 }, sketchVictories: {}, shopLevels: {},
+      availableSketches: ["hyena_hulk", "little_stapler"], glossaryUnlocks: ["hyena_hulk", "little_stapler"]
+    } };
+    const imported = page.waitForResponse(response => response.url().endsWith("/api/analyze"));
+    await page.locator("#saveFile").setInputFiles({ name: "loadouts.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(save)) });
+    await completedAnalysis(imported);
+    await page.waitForFunction(() => document.body.classList.contains("has-analysis") && !document.body.classList.contains("primary-result-only") && !document.querySelector("#startSteamButton").disabled);
+    await openDetails(page, "#farmPlanner");
+    const selected = page.waitForResponse(r => r.url().endsWith("/api/analyze") && r.request().postDataJSON().targetId === "hyena_hulk");
+    await page.locator("#targetSelect").selectOption("hyena_hulk");
+    await completedAnalysis(selected);
+    await openDetails(page, "#advancedTools");
+    await openDetails(page, "#whatIf");
+    const panel = page.locator("#whatIfContent");
+    await panel.getByLabel("Loadout name").fill("After Stapler");
+    await panel.getByLabel("Route fights in order").fill("little_stapler");
+    await panel.getByLabel("Trials per fight").fill("4");
+    await panel.getByLabel("Redraw trials per loadout").fill("8");
+    const response = page.waitForResponse(r => r.url().endsWith("/api/what-if"));
+    await panel.getByRole("button", { name: "Compare loadouts" }).click();
+    const { comparison } = await (await response).json();
+    assert.equal(comparison.status, "ok");
+    assert.equal(comparison.targetId, "hyena_hulk");
+    assert.ok(comparison.rows.every(row => row.fight.status === "ok" && Number.isFinite(row.fight.winRate)));
+    await panel.getByRole("rowheader", { name: "After Stapler" }).waitFor();
+    assert.equal(await panel.locator("tbody tr").count(), 2);
+    const download = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "Download CSV" }).click();
+    assert.equal((await download).suggestedFilename(), "rejected-draft-loadouts.csv");
+    for (const width of [320, 1250]) {
+      await page.setViewportSize({ width, height: 850 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) {
+        await panel.getByRole("rowheader", { name: "After Stapler" }).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "loadouts-" + width + ".png") });
+      }
+    }
+    await openDetails(page, "#farmPlanner");
+    const add = page.locator('[data-sketch-id="little_stapler"] .route-button');
+    await add.evaluate(button => { for (let i = 0; i < 33; i++) button.click(); });
+    await page.getByText("32 of 32 route steps used.").waitFor();
+    assert.equal(await add.isDisabled(), true);
+    const rows = page.locator("#routePlannerList button");
+    assert.equal(await rows.count(), 32);
+    await rows.last().press("Enter");
+    assert.equal(await rows.count(), 31);
+    assert.ok(await rows.last().evaluate(button => button === document.activeElement));
+    await rows.evaluateAll(() => {
+      while (document.querySelector("#routePlannerList button")) document.querySelector("#routePlannerList button").click();
+    });
+    assert.ok(await page.locator(".route-button:focus").count());
+  } finally { await page.close(); }
+}
+
 async function checkRedrawWatch(browser, url, dir) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   try {
@@ -925,7 +1029,7 @@ async function checkAnalysisInputs(browser, server, url) {
     await completedAnalysis(partial);
     await ready();
     const maximum = complete();
-    await second.getByRole("button", { name: "Max", exact: true }).click();
+    await second.getByRole("button", { name: "Assume maximum victories against Little Stapler", exact: true }).click();
     assert.deepEqual((await completedAnalysis(maximum)).analysis.assumedVictories, { pickle_oh: 12, little_stapler: 500 });
     await ready();
     assert.equal(await page.locator("#assumedBudget").textContent(), "0 of 512 assumed victories available.");
@@ -1105,7 +1209,7 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
     const step = page.locator("#routePlannerList .route-item").filter({ hasText: "Rorschach Bat" });
     assert.match(await step.innerText(), /Removed from this run: Little Stapler/);
     assert.match(await step.innerText(), /target win[\s\S]*p90/i);
-    assert.ok(await step.getByRole("button", { name: "Remove", exact: true }).isVisible());
+    assert.ok(await step.getByRole("button", { name: "Remove step 1, Rorschach Bat", exact: true }).isVisible());
     assert.equal(await page.locator("#routePreviewList").count(), 0);
     const refreshed = await analyze(steam);
     assert.equal(refreshed.slotName, "slot-2.json");
@@ -1326,7 +1430,7 @@ try {
   assert.equal(withProfile.ok, true, withProfile.error);
   await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
   const hiddenResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
-  await page.getByRole("button", { name: "Hide", exact: true }).click();
+  await page.getByRole("button", { name: /^Hide / }).click();
   assert.deepEqual((await completedAnalysis(hiddenResponse)).analysis.strategicPlan.runEV.sketches, []);
   await openDetails(page, "#advancedTools");
   await openDetails(page, "#compareDetails");
@@ -1335,8 +1439,9 @@ try {
   await page.locator("#logSource").selectOption("export");
   state.activeBattleSpeedupRemainingSeconds = 0.1;
   state.fundamentals = { ...state.fundamentals, timeAcceleration: 1, battleSpeedupRate: 2 };
+  const { metadata: archiveCatalog } = await (await page.request.get(new URL("/api/sketch-library?edition=steam", page.url()).href)).json();
   await page.locator("#logFile").setInputFiles({ name: "test-slot.json", mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam", gameVersion: "v0.9772" }, version: 999, state })) });
+    buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam", gameVersion: archiveCatalog.gameVersion }, version: 999, state })) });
   await page.getByText("Forecast settings", { exact: true }).click();
   await page.locator("#logTrials").fill("1");
   await page.locator("#captureForm button[type=submit]").click();
@@ -1410,6 +1515,8 @@ try {
   await journalFrame.locator("#returnToDashboard").press("Escape");
   await page.locator("#fightLogDialog").waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
+  await checkCompanionAndLibrary(browser, `http://127.0.0.1:${server.address().port}`);
+  await checkLoadoutsAndRouteLimit(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkMobileImport(browser, server, `http://127.0.0.1:${server.address().port}/`);
   await checkMoreTrials(browser, server, `http://127.0.0.1:${server.address().port}/`);
   await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir, server);

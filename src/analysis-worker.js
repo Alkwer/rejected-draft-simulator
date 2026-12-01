@@ -1,7 +1,8 @@
+import { compareWhatIf } from "./what-if.js";
 import { Worker, parentPort, workerData } from "node:worker_threads";
 import { compareFarmCheckpoint } from "./farm-checkpoint.js";
 import { createCompanionFightFixture } from "./companion-fight-fixture.js";
-import { readGameBundle } from "./sketch-data.js";
+import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
 import { createCompanionAnalysis, createWebAnalysis, createWebFarmProgress, createWebFirstWinPlan, createWebLongFarmPlan, createWebMeditationPlan } from "./web-core.js";
 
@@ -9,7 +10,7 @@ const workerName = "simulator-analysis";
 
 if (workerData === workerName && parentPort) {
   const catalogAnalyses = {
-    checkpoint: compareFarmCheckpoint, dashboard: createWebAnalysis, companion: createCompanionAnalysis, companionFixture: createCompanionFightFixture,
+    whatIf: compareWhatIf, checkpoint: compareFarmCheckpoint, dashboard: createWebAnalysis, companion: createCompanionAnalysis, companionFixture: createCompanionFightFixture,
     longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, farmProgress: createWebFarmProgress,
   };
   parentPort.on("message", ({ id, mode, dataPath, options, progressive, streamBoard }) => {
@@ -111,6 +112,9 @@ export function createAnalysisRunner({ maxQueued = 2 } = {}) {
   return {
     run(dataPath, options, companion = false, onPrimary, signal, progress) {
       return runRequest({ dataPath, options, mode: companion ? "companion" : "dashboard" }, onPrimary, signal, progress);
+    },
+    runWhatIf(dataPath, options, signal) {
+      return runRequest({ dataPath, options, mode: "whatIf" }, undefined, signal);
     },
     runSteamForecast(options) {
       return runRequest({ mode: "steamForecast", options });

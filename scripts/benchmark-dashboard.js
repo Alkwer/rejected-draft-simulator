@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import { chromium } from "playwright-core";
 import { createWebServer } from "../src/web-server.js";
 import { completedAnalysis } from "./browser-analysis.js";
 
+const [operation, baselineFile] = process.argv.slice(2);
+if (operation && (!["--write-baseline", "--compare-baseline"].includes(operation) || !baselineFile)) {
+  throw new Error("Use --write-baseline <file> or --compare-baseline <file>.");
+}
+const environment = { platform: process.platform, arch: process.arch, node: process.versions.node,
+  cpu: os.cpus()[0]?.model, threads: os.cpus().length };
+const previous = operation === "--compare-baseline" ? JSON.parse(fs.readFileSync(baselineFile, "utf8")) : null;
+const measurements = [];
 const scenarios = [
   {
     name: "Steam active run", target: "hyena_hulk", maxSeconds: 30,
@@ -114,7 +124,7 @@ async function measure(page, url, scenario) {
     }
   }
   const median = values => [...values].sort((a, b) => a - b)[1];
-  return { scenario: scenario.name, gameBuild, trials: baseline.trials, ...(redrawWork && { redrawWork }),
+  return { scenario: scenario.name, settings: scenario, gameBuild, trials: baseline.trials, ...(redrawWork && { redrawWork }),
     fightMedianSeconds: baseline.medianSeconds, medianCensored: baseline.medianCensored,
     primarySamplesMs: primarySamples, medianPrimaryMs: median(primarySamples),
     oddsSamplesMs: oddsSamples, medianOddsMs: median(oddsSamples),
@@ -126,17 +136,32 @@ async function measure(page, url, scenario) {
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chrome", headless: true });
 const server = createWebServer({ updateDataOnImport: false });
 try {
+  environment.browser = browser.version();
+  if (previous) assert.deepEqual(previous.environment, environment, "Use a baseline from this environment.");
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
   for (const scenario of scenarios) {
     const page = await browser.newPage();
     try {
       const result = await measure(page, url, scenario);
+      measurements.push(result);
       console.log(JSON.stringify(result));
     } finally {
       await page.close();
     }
   }
+  if (previous) {
+    for (const result of measurements) {
+      const base = previous.measurements.find(item => item.scenario === result.scenario);
+      assert.ok(base && base.trials === result.trials && base.gameBuild === result.gameBuild, "Use matching benchmark settings and catalog.");
+      assert.deepEqual(base.settings, result.settings, "Use the same scenario inputs.");
+      for (const [label, before, now] of [["decision", base.medianDecisionMs, result.medianDecisionMs],
+        ["dashboard", base.medianDashboardMs, result.medianDashboardMs], ["comparisons", base.medianWorkerMs.comparisons, result.medianWorkerMs.comparisons]]) {
+        assert.ok(now <= before * 1.35 + 50, result.scenario + " " + label + ": " + before + " ms → " + now + " ms");
+      }
+    }
+  }
+  if (operation === "--write-baseline") fs.writeFileSync(baselineFile, JSON.stringify({ environment, measurements }, null, 2));
 } finally {
   await browser.close();
   if (server.listening) await new Promise((resolve) => server.close(resolve));

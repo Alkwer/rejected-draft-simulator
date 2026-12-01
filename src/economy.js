@@ -53,7 +53,7 @@ export function createEconomyPlan({
   runEV = null,
   profile = null,
 } = {}) {
-  const windowSeconds = Math.max(1, toNumber(farmSeconds, DEFAULT_FARM_SECONDS));
+  const windowSeconds = Math.max(0, toNumber(farmSeconds, DEFAULT_FARM_SECONDS));
   const stats = numericObject(baseStats);
   const currencies = state.currencies ?? {};
   const shopUpgrades = analyzeShopUpgrades({

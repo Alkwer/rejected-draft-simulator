@@ -2,6 +2,14 @@
 
 The numbered sections record previous work and ideas. The active backlog starts with the work order below.
 
+## December 2026 implementation status
+
+- Farm routes, board estimates and strategy account for multiple victory credits. Conditional redraw routes expose their required payouts. Board recommendations include the probability of reaching a victory limit during the suggested series.
+- Target farms evaluate mixed reward prefixes. Flow State expires after its five-second window. Zero seconds of farming produces zero time-based income.
+- Steam notification matching checks the result snapshot. Historical comparisons require encounter evidence, ambiguous events are reported and JSONL imports identify rejected lines. See the [combat accuracy backlog](docs/combat-engine-accuracy-backlog.md) for observations by build.
+- The companion discovers the simulator before sending a save, keeps its result on remount and recovers after API errors. Route editing enforces the server limit and supports contextual keyboard navigation.
+- Sections 20–25 below give the original scope. Shipped features include the sketch encyclopedia, complete loadout comparison, CSV export, suggestion evidence and recheck rules, archived catalog differences, read-only catalog caching and local diagnostics. The general snapshot library and manual-observation project remain deferred as requested.
+
 ## November 2026 audit
 
 - [x] Keep missing or unreadable fight links from selecting another Steam fight. Hide the result form until a fight is selected.
@@ -19,7 +27,7 @@ The numbered sections record previous work and ideas. The active backlog starts 
 - [x] Recover from an initial target catalog failure, show which history entries can be replayed, and preserve large finite values in JSON reports.
 - [x] Match full Steam Counter turns and periodic effect order against build 26933131, including Remedy, Paralysis, Disease Spread, Energy Wave and Inspiration.
 - [x] Report only credited victories in CLI projections. Resolve targets by their catalog names and require evidence for the selected fight when comparing browser save history.
-- [ ] Compare seeded forecasts against repeated, observed Hyena Hulk fights on the same Steam build and setup. See the [combat accuracy backlog](docs/combat-engine-accuracy-backlog.md).
+- [x] Compared five pre-fight model 26 forecasts against observed Hyena Hulk fights in the same build and setup. Further observations should cover different setups and win probabilities. See the [combat accuracy backlog](docs/combat-engine-accuracy-backlog.md).
 
 ## Priority 1: More Accurate Combat Engine
 
@@ -240,6 +248,8 @@ Deferred for now at the user's request.
 
 ## Priority 20: Sketch Knowledge Base and Mechanics Encyclopedia
 
+Available in Advanced settings and tools. Older names appear when a local archived catalog contains them. Target-specific advice is limited to documented profiles.
+
 - Add a searchable sketch encyclopedia generated from the current game data bundle.
 - Show one page per sketch with rarity, rewards, enemy stats, vulnerabilities, statuses, self-buffs, immunities and patch metadata.
 - Add aliases and renamed-sketch mapping so old names, new names and shorthand names resolve to the same sketch.
@@ -250,6 +260,8 @@ Deferred for now at the user's request.
 - Add a glossary for mechanics the game does not explain clearly, such as vulnerability, remedy, opacity, thorns, leap and reward decay.
 
 ## Priority 21: What-If Lab and Batch Planner
+
+Compare loadouts implements full-set scenarios, booster pairs, conditional meditation rolls, sensitivity, attempt budgets and CSV output. A general automatic search across every combination of all tools and named scenario presets remain potential extensions.
 
 - Add a batch simulation mode that tests many guarantee, booster, eraser and meditation combinations for the same save.
 - Add "best two boosters" search within current booster limits, including Opus/Masterpiece restrictions.
@@ -262,6 +274,8 @@ Deferred for now at the user's request.
 
 ## Priority 22: Performance, Caching and Determinism
 
+Implemented: reproducible samples and replay, cancelable server workers, independent read-only catalog caches, progress streaming, and opt-in same-machine benchmark thresholds. Browser-side simulation, a general result cache and parallel batch execution are separate proposals.
+
 - Cache decoded save data, parsed sketch data and target option lists so UI interactions do not repeat expensive parsing.
 - Move long UI simulations into a Web Worker so the page stays responsive during large batch comparisons.
 - Add deterministic seed controls in the UI for reproducing surprising simulation results.
@@ -272,6 +286,8 @@ Deferred for now at the user's request.
 - Add cancellation for long-running UI simulations when the user changes the target or save.
 
 ## Priority 23: Confidence, Risk and Decision Quality
+
+The dashboard now shows decision-specific evidence, competing short farms, overlapping estimates, a loss-streak recheck threshold and board-change conditions when relevant.
 
 - Add a decision-confidence score separate from win rate, based on CI width, known uncertain mechanics, patch freshness, timeout rate and route assumptions.
 - Add "bad luck vs likely model issue" math for streaks, such as losing many times against a reported 48% target.
@@ -284,6 +300,8 @@ Deferred for now at the user's request.
 
 ## Priority 24: Patch Diff and Data Freshness Tools
 
+Steam refreshes archive the previous usable catalog. The CLI lists revisions and their differences and accepts archived data for simulation. The encyclopedia exposes historical names and per-sketch changes.
+
 - Store previous game-data bundles locally so the simulator can compare the current patch with older patches.
 - Add a patch diff report for sketch stat changes, reward changes, rarity changes and renamed sketches.
 - Highlight material target changes, for example Duct/Rose/Mobius/Paragon nerfs or buffs.
@@ -294,6 +312,8 @@ Deferred for now at the user's request.
 - Add a safe rollback option to simulate against the previous data bundle for comparison.
 
 ## Priority 25: Packaging and Local App Experience
+
+Implemented: one-click Windows launcher, automatic port selection, IPv6 and ephemeral ports, copyable runtime diagnostics, catalog backups, portable setup and troubleshooting instructions. A standalone executable and a separate launcher status window remain optional.
 
 - Turn the UI launcher into a cleaner one-click experience, such as a desktop shortcut or small `.exe` wrapper.
 - Add a local launcher status window that shows the server URL, selected port, logs and restart button.

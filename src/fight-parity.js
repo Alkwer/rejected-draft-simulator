@@ -1,5 +1,5 @@
 import { createFightTrace } from "./fight-trace.js";
-import { normalizeFightOutcome } from "./fight-outcome.js";
+import { fightOutcomeEvidence, normalizeFightOutcome } from "./fight-outcome.js";
 import { combatStatNumber, invalidCombatStats, isRecord } from "../web/save-format.js";
 
 const DEFAULT_TOLERANCES = {
@@ -234,7 +234,7 @@ function normalizeObserved(fixture) {
   return {
     targetId: firstString(raw.targetId, raw.sketchId, raw.enemyId, target.id),
     targetName: firstString(raw.targetName, raw.sketchName, raw.enemyName, target.name),
-    outcome: normalizeFightOutcome(raw),
+    ...fightOutcomeEvidence(raw),
     seconds: normalizeSeconds(raw),
     reason: firstString(raw.reason, raw.cause, raw.deathCause, raw.resultReason, raw.outcomeReason),
     playerHp: firstFiniteOrNull(
@@ -310,6 +310,10 @@ function summarizeEvents(events = []) {
 }
 
 function compareOutcome({ observed, simulated, deviations }) {
+  if (observed.outcomeConflict) {
+    deviations.push({ code: "outcome_ambiguous", message: "Recorded fight outcome fields disagree." });
+    return 0;
+  }
   if (!observed?.outcome || observed.outcome === "unknown") return 0;
   if (observed.outcome === simulated.outcome) return 1;
   deviations.push({
@@ -335,10 +339,7 @@ function compareScalar({
 }) {
   if (!Number.isFinite(actual) || !Number.isFinite(expected)) return 0;
   const diff = Math.abs(actual - expected);
-  const allowed = tolerance ?? Math.max(
-    absoluteTolerance ?? 0,
-    Math.max(Math.abs(actual), Math.abs(expected), 1) * (relativeTolerance ?? 0),
-  );
+  const allowed = tolerance ?? relativeAllowance(actual, expected, absoluteTolerance, relativeTolerance);
   if (diff <= allowed) return 1;
   deviations.push({
     code,
@@ -350,6 +351,10 @@ function compareScalar({
     message: `Observed ${label} ${formatNumber(actual)}${unit}, but simulated ${formatNumber(expected)}${unit}.`,
   });
   return 1;
+}
+
+function relativeAllowance(actual, expected, absolute, relative) {
+  return Math.max(absolute ?? 0, Math.max(Math.abs(actual), Math.abs(expected), 1) * (relative ?? 0));
 }
 
 function compareBreakdown({ observed, simulated, tolerances, deviations, targetId }) {
@@ -375,7 +380,7 @@ function compareBreakdown({ observed, simulated, tolerances, deviations, targetI
 }
 
 function comparisonStatus(comparedFields, deviations) {
-  if (deviations.some(({ code }) => code !== "event_ambiguous" && code !== "event_unverified")) return "mismatch";
+  if (deviations.some(({ code }) => !["event_ambiguous", "event_unverified", "outcome_ambiguous"].includes(code))) return "mismatch";
   if (deviations.some(({ code }) => code === "event_unverified")) return "unverified_observation";
   if (deviations.length > 0) return "ambiguous_observation";
   return comparedFields > 0 ? "match" : "no_observation";
@@ -383,22 +388,37 @@ function comparisonStatus(comparedFields, deviations) {
 
 function compareExpectedEvents({ expectedEvents, trace, tolerances, deviations, targetId }) {
   let count = 0;
-  const simulatedEvents = trace.events;
-
-  let searchFrom = 0;
-  for (const expected of expectedEvents) {
+  const observed = expectedEvents.flatMap((expected) => {
     const hasIdentity = Boolean(expected.event || expected.action || expected.attackerSide || expected.defenderSide ||
       Number.isInteger(expected.index));
-    if (!hasIdentity && ![expected.time, expected.playerHp, expected.enemyHp].some(Number.isFinite)) continue;
-    const matches = findSimulatedEvents(expected, simulatedEvents, searchFrom, tolerances.seconds);
+    const hpFields = ["playerHp", "enemyHp"].filter((key) => Number.isFinite(expected[key]));
+    if (!hasIdentity && !Number.isFinite(expected.time) && hpFields.length === 0) return [];
+    return [{ expected, hasIdentity, matches: findSimulatedEvents(expected, trace.events, tolerances, hpFields) }];
+  });
+
+  // The latest possible match of the remaining observations bounds an
+  // earlier candidate, even when some observations have no event index.
+  const upperBounds = [];
+  let latest = Infinity;
+  for (let index = observed.length - 1; index >= 0; index--) {
+    upperBounds[index] = latest;
+    const match = observed[index].matches.findLast((eventIndex) => eventIndex < latest);
+    if (match !== undefined) latest = match;
+  }
+
+  let searchFrom = 0;
+  for (const [index, { expected, hasIdentity, matches: candidates }] of observed.entries()) {
+    const matches = candidates.filter(eventIndex => eventIndex >= searchFrom && eventIndex < upperBounds[index]);
     if (matches.length > 1) {
-      count += 1;
       deviations.push({ code: "event_ambiguous", targetId,
-        message: `Multiple simulated events match the observation at ${expected.time}s. Supply an event index.` });
+        message: `Multiple simulated events match observation ${index + 1}. Supply an event index.` });
+      searchFrom = matches[0] + 1;
       continue;
     }
     const simulatedIndex = matches[0] ?? -1;
-    if (simulatedIndex < 0) {
+    const uncovered = upperBounds[index] === Infinity && candidates.length === matches.length &&
+      couldBeOutsideTrace(expected, trace, tolerances.seconds);
+    if (simulatedIndex < 0 || uncovered) {
       const event = expected.event ?? expected.action ?? "event";
       const details = [
         Number.isInteger(expected.index) ? `#${expected.index}` : null,
@@ -407,7 +427,7 @@ function compareExpectedEvents({ expectedEvents, trace, tolerances, deviations, 
         expected.defenderSide ? `defender ${expected.defenderSide}` : null,
       ].filter(Boolean).join(", ");
       const description = details ? `${event} (${details})` : event;
-      const unverified = couldBeOutsideTrace(expected, trace, tolerances.seconds);
+      const unverified = uncovered;
       if (!unverified) count += 1;
       deviations.push({
         code: unverified ? "event_unverified" : "event_missing",
@@ -421,7 +441,7 @@ function compareExpectedEvents({ expectedEvents, trace, tolerances, deviations, 
     }
 
     if (hasIdentity) count += 1;
-    const simulated = simulatedEvents[simulatedIndex];
+    const simulated = trace.events[simulatedIndex];
     searchFrom = simulatedIndex + 1;
     count += compareScalar({
       code: "event_time_mismatch",
@@ -470,22 +490,30 @@ function couldBeOutsideTrace(expected, trace, tolerance) {
   return trace.result.seconds > traceEnd && latestExpectedTime > traceEnd;
 }
 
-function findSimulatedEvents(expected, simulatedEvents, searchFrom, tolerance) {
+function findSimulatedEvents(expected, simulatedEvents, tolerances, hpFields) {
   const matches = (event) => (!expected.event || event.event === expected.event)
     && (!expected.action || event.action?.type === expected.action)
     && (!expected.attackerSide || event.attackerSide === expected.attackerSide)
     && (!expected.defenderSide || event.defenderSide === expected.defenderSide);
   if (Number.isInteger(expected.index)) {
     const index = expected.index - 1;
-    return index >= searchFrom && index < simulatedEvents.length && matches(simulatedEvents[index]) ? [index] : [];
+    return index >= 0 && index < simulatedEvents.length && matches(simulatedEvents[index]) ? [index] : [];
   }
   const candidates = [];
-  for (let index = searchFrom; index < simulatedEvents.length; index += 1) {
+  for (let index = 0; index < simulatedEvents.length; index += 1) {
     const event = simulatedEvents[index];
     if (!matches(event)) continue;
-    if (!Number.isFinite(expected.time)) return [index];
-    if (Math.abs(event.time - expected.time) <= tolerance) candidates.push(index);
+    if (!Number.isFinite(expected.time) || Math.abs(event.time - expected.time) <= tolerances.seconds) candidates.push(index);
   }
+  if (hpFields.length === 0) return candidates;
+  const hpMatches = candidates.filter(index => hpFields.every(key => {
+    const actual = expected[key];
+    const simulated = simulatedEvents[index][key];
+    return Number.isFinite(simulated) &&
+      Math.abs(actual - simulated) <= relativeAllowance(actual, simulated, tolerances.hpAbsolute, tolerances.hpRelative);
+  }));
+  if (hpMatches.length || (!expected.event && !expected.action && !expected.attackerSide &&
+      !expected.defenderSide && !Number.isFinite(expected.time))) return hpMatches;
   return candidates;
 }
 

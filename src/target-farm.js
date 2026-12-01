@@ -79,7 +79,9 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
     ranked = final.rank(candidates.filter(row => !finalists.includes(row)));
   }
   return { targetId, targetName: target.name ?? targetId, trials: finalTrials, maxBatchWins: MAX_BATCH_WINS, currentWinRate: final.currentWinRate,
-    baseline: final.baseline, best: ranked[0] ?? null, rankedHelperIds: ranked.map(plan => plan.id), skipped: [...skipped],
+    baseline: final.baseline, best: ranked[0] ?? null,
+    runnerUp: ranked[1] ? { id: ranked[1].id, name: ranked[1].name, pointsPerMinute: ranked[1].pointsPerMinute,
+      afterWinRate: ranked[1].afterWinRate } : null, rankedHelperIds: ranked.map(plan => plan.id), skipped: [...skipped],
     ...(final.costRangeLimited && final.baseline.winRate < 1 && { shopCoverage: "cost_range" }) };
 }
 

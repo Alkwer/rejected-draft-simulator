@@ -2,6 +2,14 @@
 
 Local Monte Carlo combat simulator for the full Steam edition of Rejected Draft. The included catalog covers **v0.9773, Steam build 26933131, save schema 87**. It contains 232 sketches, four training dummies and 53 stat upgrades.
 
+## Exploring and comparing a save
+
+Open **Advanced settings and tools → Compare loadouts** on a full Steam save. Compare up to five sets or search pairs from four booster candidates. Set route fights, erasers, guarantees and meditation rolls. The table shows fight odds conditional on winning the specified route, plus the separate chance of drawing the target or its whole set. Open the sample details for confidence intervals, attempt budgets and stat sensitivity, or download the CSV.
+
+**Sketch encyclopedia** searches by name, alias, reward and mechanic. Each sketch has a linkable page in the current or archived catalog. When Steam data changes, the updater saves a local version alongside the catalog. Run `npm run update-data -- --history` for revision IDs and file paths, `npm run update-data -- --diff <revision>` for changes, or pass an archived path to `npm run simulate -- --data <file>` together with the original save and settings. The encyclopedia shows per-sketch differences in archived revisions.
+
+**Copy local diagnostics** under Advanced settings and tools → Diagnostics copies the server address, application and model versions, runtime, catalog summary and last displayed error. To move the simulator, copy the project including `data` and any private `.local` history you want to retain. Install Node and run `npm ci` in the destination for development tools. Launch with `Start Simulator.cmd` or `npm run dev`. Use the address printed by the launcher if the default port was busy. If an import fails, check the selected Steam slot and read permissions. After changing versions, reload the browser and the matching companion script.
+
 ## Requirements
 
 - Node.js 20 or newer for the simulator. For development and linting, use Node.js 20.19+, 22.13+ or 24+ on a supported release line.
@@ -103,13 +111,13 @@ You can also set `REJECTED_DRAFT_STEAM_DIR` for both the UI and CLI. `npm.cmd ru
 
 ## Compare a Steam fight
 
-1. For automatic **Hyena Hulk** or **Marie Blurry** results, unlock the **Combat Log** and enable **Victory** and **Defeat** in the game's notification settings. Save the active Steam slot just before starting the fight.
+1. For automatic results from **Hyena Hulk, Marie Blurry, Little Stapler, Duct-Taped Banana, Rose Window, Mobius Strip, Abe Linkin, Vinchy, Joan of Art, Freedraw Kahlo or Transcendent Paragon**, unlock the **Combat Log** and enable **Victory** and **Defeat** in the game's notification settings. Save the active Steam slot just before starting the fight.
 2. Open **Advanced settings and tools → Steam fight log**, select your opponent and click **Save pre-fight state**. The simulator copies the slot from disk and stores a forecast alongside it. You can also choose an exported Steam save. The default forecast runs 1,000 fights with a 300-second limit.
 3. Fight that opponent with the captured setup and keep the simulator server running. After Steam writes its next save, the simulator reads the original slot and fills in **Steam result**. You can close the simulator tab while playing. The entry shows the start time and the source of the result.
 
 The Steam slot contains recent victory and defeat notifications. Each linked notification identifies the encounter and records its start and notification timestamps. The simulator compares their difference (**≈**) with the forecast at millisecond precision. The in-game Combat Log finalizes the encounter separately, so its displayed duration can differ slightly.
 
-The monitor accepts the first matching fight it sees that started after the capture and finished before the next capture for the same opponent and slot. Older Marie Blurry entries and exports use manual results. If an intervening save shows different combat stats, assumptions or game version, or prevents the setup from being verified, the monitor requires a new capture or manual result. The monitor checks Battle Speedup against the confirmed start time. If the countdown or expiry changes the speed available during the forecast horizon, the original forecast is preserved and the automatic comparison is excluded. If an intervening save has Victory or Defeat notifications disabled, automatic matching stops for that capture even if notifications are enabled again later. A result save alone cannot identify changes to player stats caused by rewards. Steam retains up to ten notifications in docked mode and five in basic mode. If the saved history has rolled over or lacks timing, the entry explains how to proceed. **Enter or correct a result manually** also works with exports and other opponents.
+The monitor accepts the first matching fight it sees that started after the capture and finished before the next capture for the same opponent and slot. Older Marie Blurry entries and exports use manual results. If an intervening save shows different combat stats, assumptions or game version, or prevents the setup from being verified, the monitor requires a new capture or manual result. The monitor checks Battle Speedup against the confirmed start time. If the countdown or expiry changes the speed available during the forecast horizon, the original forecast is preserved and the automatic comparison is excluded. If an intervening save has Victory or Defeat notifications disabled, automatic matching stops for that capture even if notifications are enabled again later. The result snapshot is also checked for changes incompatible with this fight. Ambiguous changes require manual verification. Steam retains up to ten notifications in docked mode and five in basic mode. If the saved history has rolled over or lacks timing, the entry explains how to proceed. **Enter or correct a result manually** also works with exports and other opponents.
 
 Each Steam forecast records its simulator model version, catalog build, simulation seed, trial count and time limit. Earlier forecasts show “Not recorded” for the model version. Group attempts by model version, game build, universe and setup when checking predicted win rates.
 
@@ -256,7 +264,7 @@ Farm window earnings include passive generation for the entire window and payout
 
 Farm decisions weigh the projected Opus reward per minute against the win-rate interval. Booster comparisons estimate the chance of winning each prerequisite from the stats available at that step and compare the route with the same route unboosted. The manual route planner can still show hypothetical rewards after listed victories. Immediate fight and tool recommendations check the active roster.
 
-Steam route previews apply seeded sketch removals in Medium 2 and Madman and retirement in Brutal 1. The preview names the affected sketches and skips later victories against opponents the route removed. Route comparisons rank options that retain the target first. For runs with possible removals, the reward forecast follows fight order and weights later rewards by the chance their opponents remain available. It uses the starting odds for each fight.
+Steam route previews apply seeded sketch removals in Medium 2 and Madman and retirement in Brutal 1. The preview names the affected sketches and skips later victories against opponents the route removed. With variable Overkill payouts, the displayed stats and wallet follow the lowest sampled winning payout at each step. The preview checks alternative payouts for target availability. It reports uncertainty when alternative paths disagree or the search reaches its budget. Route comparisons rank options that retain the target first. For runs with possible removals, the reward forecast follows fight order and weights later rewards by the chance their opponents remain available. It uses the starting odds for each fight.
 
 Steam saves supply generator unlocks and accumulated battle income. The planner uses these values for flat and income-based generators and applies the active speed and generator multipliers.
 
@@ -321,6 +329,8 @@ npm.cmd run benchmark -- --scenario direct --trials 1000
 npm.cmd run benchmark -- --scenario regen-wall --max-seconds 120 --trials 100
 npm.cmd run benchmark:dashboard
 ```
+
+For a same-machine dashboard performance check, run `npm run benchmark:dashboard -- --write-baseline baseline.json` before a change and `npm run benchmark:dashboard -- --compare-baseline baseline.json` after it. Use the same Node runtime and game catalog. The comparison checks decision latency, complete render time and the worker comparison stage. A median above 135% of the baseline plus 50 ms fails the check.
 
 `npm run lint` checks JavaScript syntax and flags undeclared identifiers in Node, browser and userscript code. `npm run benchmark` measures simulations per second. The default `status` scenario exercises status effects. Use `direct` for a short fight won by direct hits or `regen-wall` for a fight prolonged by enemy healing. Use the same scenario, seed, trial count and time limit when comparing performance.
 

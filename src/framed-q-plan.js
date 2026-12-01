@@ -68,12 +68,13 @@ function creditFight({ state, baseStats, sketches, id, count, seconds, resources
   return { stats: result.stats, state: result.state, phase };
 }
 
-function assumptionsAt({ state, assumptions, elapsed, targetId, lastWonId }) {
+function assumptionsAt({ state, assumptions, elapsed, targetId, lastWonId, lastWonAt }) {
   const speedupRemaining = Math.max(0, (assumptions.battleSpeedup?.remainingSeconds ?? 0) - elapsed);
   const fightAssumptions = { ...assumptions, battleSpeedup: speedupRemaining
     ? { ...assumptions.battleSpeedup, remainingSeconds: speedupRemaining } : undefined };
   if (elapsed > 0) {
-    fightAssumptions.flowStateActive = steamAutoRepeatTarget(state, lastWonId, lastWonId) === targetId &&
+    fightAssumptions.flowStateActive = elapsed - lastWonAt < 5 &&
+      steamAutoRepeatTarget(state, lastWonId, lastWonId) === targetId &&
       state.glossaryUnlocks?.includes(targetId) === true;
     fightAssumptions.flowStateKnownTargetIds = fightAssumptions.flowStateActive ? [targetId] : [];
   }
@@ -153,7 +154,7 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
   const laneCount = Math.max(1, trials) * PATHS_PER_TRIAL;
   let rareTrialBudget = Math.floor(trialBudget / 2);
   const queue = starts ?? [{ state, stats: baseStats, route, phases: [], resources: {}, elapsed: 0, preparationSeconds: 0,
-    lastWonId: null, stepIndex: 0, lastPassWins: retryTargets ? 0 : null, attempts: 0, batch: null,
+    lastWonId: null, lastWonAt: -Infinity, stepIndex: 0, lastPassWins: retryTargets ? 0 : null, attempts: 0, batch: null,
     lanes: Array.from({ length: laneCount }, (_, index) => index) }];
   const banks = new Map();
   const orders = new Map();
@@ -169,7 +170,7 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
     }
     const { id } = step;
     const fightAssumptions = assumptionsAt({ state: path.state, assumptions, elapsed: path.elapsed,
-      targetId: id, lastWonId: path.lastWonId });
+      targetId: id, lastWonId: path.lastWonId, lastWonAt: path.lastWonAt });
     const context = JSON.stringify([id, fightAssumptions.flowStateActive, fightAssumptions.flowStateKnownTargetIds?.includes(id),
       fightAssumptions.battleSpeedup?.remainingSeconds]);
     if (path.batch?.context !== context || path.attempts >= path.batch.until) {
@@ -256,6 +257,7 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
         branch.phases.push(result.phase);
         if (rare || branch.lastWonId !== id) branch.batch = null;
         branch.lastWonId = id;
+        branch.lastWonAt = branch.elapsed;
         if (branch.phases.length === 1) onFirstWin?.(branch);
       }
       queue.push(branch);
@@ -295,7 +297,7 @@ function reachesGoal(projected, goal) {
 export function compareFramedQ({ state, sketches, baseStats, rows, assumptions, farmSeconds, trials, maxSeconds, seed }) {
   if (!isFullSteamSave(state)) return { status: "steam_only" };
   const horizonSeconds = Number(farmSeconds);
-  if (!Number.isFinite(horizonSeconds) || horizonSeconds <= 0) return { status: "invalid_window" };
+  if (!Number.isFinite(horizonSeconds) || horizonSeconds < 0) return { status: "invalid_window" };
   const direct = estimateSteamQuintessence(state, { horizonSeconds });
   if (direct.threshold == null) return { status: "unavailable", reason: direct.reason, direct };
   const initialRoute = rows.filter(row => row.rarity === "framed")
@@ -319,7 +321,7 @@ export function compareFramedQ({ state, sketches, baseStats, rows, assumptions, 
   const limited = paths.some(path => path.limit);
   const complete = paths.every(path => path.route.every(step => step.victories === step.goal));
   let allFramedNow = null;
-  if (route.length && !complete) {
+  if (horizonSeconds > 0 && route.length && !complete) {
     try {
       allFramedNow = instantClear({ state, baseStats, sketches, route, horizonSeconds });
     } catch (error) {

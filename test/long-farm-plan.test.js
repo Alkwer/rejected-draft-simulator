@@ -69,6 +69,18 @@ test("checks short prefixes even when a helper has rewards with mixed signs", ()
   assert.equal(plan.forecast.wins, 96);
 });
 
+test("finds a winning prefix when the final reward would make the target unwinnable", () => {
+  const plan = planLongFarm(settings({
+    target: sketch("target", 20, { attack: 50, attackSpeed: 600 }),
+    helper: sketch("helper", 5, { rewards: [{ statName: "attack", amount: 15 }, { statName: "maxHp", amount: -30 }] }),
+  }));
+  assert.equal(plan.status, "found");
+  assert.equal(plan.baseline.winRate, 0);
+  assert.equal(plan.totalWins, 1);
+  assert.equal(plan.stages[0].to, 1);
+  assert.equal(plan.forecast.winRate, 1);
+});
+
 test("rechecks a helper that becomes reachable after a later stage", () => {
   const plan = planLongFarm(settings({
     target: sketch("target", 20),

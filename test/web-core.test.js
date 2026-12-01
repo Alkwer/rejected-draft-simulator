@@ -171,10 +171,13 @@ test("Next move forecasts pending Q on the saved board independently of fight an
 test("replay fingerprints retain array order and the catalog order used for redraw odds", () => {
   const state = { playerStats: { maxHp: 100, attack: 100, attackSpeed: 1000 },
     availableSketches: ["farm_a", "duct_taped_banana"] };
-  const options = { save: { state }, sketches, trials: 1, maxSeconds: 5, identifyInputs: true };
+  const shopUpgrades = { first: { id: "first" }, second: { id: "second" } };
+  const options = { save: { state }, sketches, shopUpgrades, trials: 1, maxSeconds: 5, identifyInputs: true };
   const identity = createWebAnalysis(options).replayIdentity;
   const replay = { ...options, expectedModelVersion: identity.modelVersion,
     expectedSaveHash: identity.saveHash, expectedCatalogHash: identity.catalogHash };
+  assert.throws(() => createWebAnalysis({ ...replay, shopUpgrades: Object.fromEntries(Object.entries(shopUpgrades).reverse()) }),
+    /catalog has changed/);
   assert.throws(() => createWebAnalysis({ ...replay, sketches: Object.fromEntries(Object.entries(sketches).reverse()) }),
     /catalog has changed/);
   assert.throws(() => createWebAnalysis({ ...replay, save: { state: { ...state,

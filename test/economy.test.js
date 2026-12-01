@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createEconomyPlan } from "../src/economy.js";
+import { createStrategyPlan } from "../src/strategy-planner.js";
 
 test("the economy compares large balances to shop costs and divides large income and goals", () => {
   const plan = createEconomyPlan({
@@ -27,4 +28,21 @@ test("capped speed and damage upgrades have no marginal gain or purchase value",
     assert.equal(upgrade.roi, 0);
     assert.equal(upgrade.nextLevel, null);
   }
+});
+
+test("a zero strategy window accrues no passive or battle earnings", () => {
+  const id = "target";
+  const state = {
+    quintessencePerSecond: 10, currencyGeneratorRates: { Graphite: 20 }, availableSketches: [id],
+  };
+  const sketches = { [id]: { id, stats: { maxHp: 1, attackSpeed: 1000 }, currencyRewards: [{ name: "Graphite", amount: 30 }] } };
+  const currentRun = { targets: [{ id, winRate: 1, p90Seconds: 0 }] };
+  const plan = createStrategyPlan({ state, sketches, currentRun, targetId: id, farmSeconds: 0 });
+  assert.equal(plan.runEV.windowSeconds, 0);
+  assert.equal(plan.runEV.quintessence.expected, 0);
+  assert.equal(plan.runEV.currencies.Graphite.battleWindowExpected, 0);
+  assert.equal(plan.runEV.currencies.Graphite.passiveExpected, 0);
+  assert.equal(plan.runEV.currencies.Graphite.battleExpectedPerRun, 30);
+  assert.equal(plan.economy.generatorEV.windowSeconds, 0);
+  assert.equal(plan.economy.generatorEV.currencies.Graphite.windowExpected, 0);
 });

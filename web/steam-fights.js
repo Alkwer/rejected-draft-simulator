@@ -70,7 +70,7 @@ function updateWatch(fight, monitorStatus) {
     message = `Read from Steam · fight started ${start}. Duration is measured to the result notification and may differ slightly from the Combat Log.`;
   } else if (observation) message = "Result entered manually.";
   else if (monitorStatus != null) message = watchMessages[monitorStatus] ?? watchMessages.waiting;
-  else message = "Enter this result manually. Automatic results require a new local Steam slot capture for Hyena Hulk or Marie Blurry.";
+  else message = "Enter this result manually. Automatic results require a new local Steam slot capture for a supported opponent.";
   if (byId("watchStatus").textContent !== message) status("watchStatus", message);
 }
 

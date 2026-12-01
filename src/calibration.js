@@ -7,7 +7,7 @@ import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { percentile } from "./combat/math.js";
 import { STEAM_UNIVERSES } from "./combat/steam-universes.js";
-import { normalizeFightOutcome } from "./fight-outcome.js";
+import { fightOutcomeEvidence } from "./fight-outcome.js";
 import { combatStatNumber, invalidCombatStats, isRecord } from "../web/save-format.js";
 
 export const GAME_DATA_VERSIONS = {
@@ -269,19 +269,37 @@ const SAVE_LOG_KEYS = [
   "combatHistory",
   "recentCombatResults",
 ];
+const INVALID_COMBAT_LOG_JSON = Symbol("invalid combat log JSON");
 
 export function parseCombatLogText(text) {
+  return parseCombatLogImport(text).logs;
+}
+
+export function parseCombatLogImport(text) {
   const trimmed = String(text ?? "").trim();
-  if (!trimmed) return [];
-
+  if (!trimmed) return { logs: [], diagnostics: { format: "empty", accepted: 0, rejected: 0, issues: [] } };
+  const issues = [];
   const parsed = parseJsonLike(trimmed);
-  if (parsed != null) return normalizeLogCollection(parsed, "external");
+  let logs;
+  if (parsed !== INVALID_COMBAT_LOG_JSON) {
+    logs = normalizeLogCollection(parsed, "external", (index) => issues.push({
+      record: index + 1, code: "invalid_combat_log_record",
+    }));
+    if (parsed == null || typeof parsed !== "object") issues.push({ record: 1, code: "invalid_combat_log_record" });
+  } else {
+    logs = String(text).split(/\r?\n/).flatMap((lineText, index) => {
+      if (!lineText.trim()) return [];
+      const line = index + 1;
+      const raw = parseJsonLike(lineText.trim());
+      const log = normalizeLogEntry(raw, "external", index, null);
+      if (log) return [log];
+      issues.push({ line, code: raw === INVALID_COMBAT_LOG_JSON ? "invalid_combat_log_json" : "invalid_combat_log_record" });
+      return [];
+    });
+  }
 
-  const lineLogs = trimmed
-    .split(/\r?\n/)
-    .map((line) => parseJsonLike(line.trim()))
-    .filter((item) => item != null);
-  return normalizeLogCollection(lineLogs, "external");
+  return { logs, diagnostics: { format: parsed !== INVALID_COMBAT_LOG_JSON ? "json" : logs.length ? "jsonl" : "invalid",
+    accepted: logs.length, rejected: issues.length, issues } };
 }
 
 export function extractCombatLogs(save) {
@@ -302,6 +320,7 @@ export function createCalibrationReport({
   targetId = null,
   player = {},
   externalLogs = [],
+  externalLogDiagnostics = null,
   trials = 1000,
   maxSeconds = 300,
   seed = "calibration",
@@ -314,6 +333,12 @@ export function createCalibrationReport({
   const gameDataVersion = firstString(dataMetadata?.gameVersion);
   const warnings = [];
 
+  if (externalLogDiagnostics?.rejected) {
+    const lines = externalLogDiagnostics.issues.flatMap(({ line }) => Number.isInteger(line) ? [line] : []);
+    const positions = lines.length ? ` Invalid lines: ${lines.join(", ")}.` : "";
+    warnings.push({ code: "combat_log_import_rejected",
+      message: `Accepted ${externalLogDiagnostics.accepted} and rejected ${externalLogDiagnostics.rejected} external combat log record(s).${positions}` });
+  }
   if (save?.state?.combatLoggingEnabled === false) {
     warnings.push({
       code: "combat_logging_disabled",
@@ -347,7 +372,7 @@ export function createCalibrationReport({
       catalogMatches: patchExclusion === null && (!dataMetadata?.platform || dataMetadata.platform === encounterPlatform),
       historicalAssumptions,
     });
-    const tuningExclusion = patchExclusion
+    const tuningExclusion = (log.outcomeConflict ? "calibration_encounter_conflict" : patchExclusion)
       ?? (!hasLoggedPlayerStats(log.playerStats) ? "calibration_player_stats_missing" : null)
       ?? (log.combatAssumptions === undefined ? "calibration_combat_assumptions_missing" : null)
       ?? (!historicalAssumptions ? "calibration_combat_assumptions_invalid" : null)
@@ -410,6 +435,7 @@ export function createCalibrationReport({
       total: allLogs.length,
       fromSave: saveLogs.length,
       external: normalizedExternalLogs.length,
+      ...(externalLogDiagnostics && { import: externalLogDiagnostics }),
       used: comparisons.length,
       duplicates: filteredLogs.length - comparisons.length,
       tuningEligible: comparisons.filter((comparison) => comparison.tuningExclusion === null).length,
@@ -899,15 +925,37 @@ function resolveCalibrationEnemy(log, sketch, { catalogMatches, historicalAssump
   return { enemy: null, exclusion: "calibration_target_stats_incomplete" };
 }
 
-function normalizeLogCollection(value, sourceKey) {
+export function historicalFightEnemy(observation, sketch, { catalogMatches, historicalAssumptions }) {
+  const { targetStats, targetStatsInvalid, immunities, vulnerability } = observation;
+  const hasRecordedSetup = invalidCombatStats(targetStats).length === 0;
+  if (!catalogMatches && (!hasRecordedSetup || targetStatsInvalid)) return null;
+  const { enemy, exclusion } = resolveCalibrationEnemy(
+    { targetId: observation.targetId, targetStats: targetStats ?? {}, targetStatsInvalid, immunities, vulnerability },
+    sketch, { catalogMatches, historicalAssumptions },
+  );
+  if (exclusion || !enemy) return null;
+  if (historicalAssumptions.steam?.erasedSketchIds.includes(observation.targetId) && enemy.source !== "catalog") {
+    return { ...enemy, isPreciseErased: true };
+  }
+  return enemy;
+}
+
+export function normalizeCombatLogEntry(raw) {
+  return normalizeLogEntry(raw, "external", 0, null);
+}
+
+function normalizeLogCollection(value, sourceKey, onInvalid) {
   const wrappedEntries = [value?.logs, value?.entries, value?.history].find(Array.isArray);
   const entries = wrappedEntries ?? unwrapLogCollection(value);
   const collectionPatch = wrappedEntries
     ? firstString(value.patchVersion, value.gameVersion, value.metadata?.gameVersion, value.version)
     : null;
-  return entries
-    .map((entry, index) => normalizeLogEntry(entry, sourceKey, index, collectionPatch))
-    .filter(Boolean);
+  return entries.flatMap((entry, index) => {
+    const log = normalizeLogEntry(entry, sourceKey, index, collectionPatch);
+    if (log) return [log];
+    onInvalid?.(index);
+    return [];
+  });
 }
 
 function unwrapLogCollection(value) {
@@ -932,7 +980,7 @@ function normalizeLogEntry(raw, sourceKey, index, collectionPatch) {
     target.id,
   );
   const targetName = firstString(raw.targetName, raw.sketchName, raw.enemyName, target.name);
-  const outcome = normalizeFightOutcome(raw);
+  const outcomeEvidence = fightOutcomeEvidence(raw);
   const seconds = normalizeSeconds(raw);
   const playerStats = raw.playerStats ?? raw.player?.stats ?? raw.attackerStats;
   const targetStats = raw.targetStats ?? raw.enemyStats ?? raw.defenderStats ?? target.stats;
@@ -944,7 +992,7 @@ function normalizeLogEntry(raw, sourceKey, index, collectionPatch) {
     || (targetVulnerability != null && !Array.isArray(targetVulnerability));
   const damageBreakdown = normalizeDamageBreakdown(raw.damageBreakdown ?? raw.damage ?? raw.breakdown);
 
-  if (!targetId && !targetName && outcome === "unknown" && !Number.isFinite(seconds)) {
+  if (!targetId && !targetName && outcomeEvidence.outcome === "unknown" && !outcomeEvidence.outcomeConflict && !Number.isFinite(seconds)) {
     return null;
   }
 
@@ -954,7 +1002,7 @@ function normalizeLogEntry(raw, sourceKey, index, collectionPatch) {
     encounterId: firstString(raw.encounterId),
     targetId,
     targetName,
-    outcome,
+    ...outcomeEvidence,
     seconds,
     reason: firstString(raw.reason, raw.cause, raw.deathCause, raw.resultReason, raw.outcomeReason),
     playerStats: numericObject(playerStats),
@@ -1166,14 +1214,14 @@ function firstFinite(...values) {
 }
 
 function parseJsonLike(text) {
-  if (!text) return null;
+  if (!text) return INVALID_COMBAT_LOG_JSON;
   try {
     return JSON.parse(text);
   } catch {
     try {
       return JSON.parse(Buffer.from(text, "base64").toString("utf8"));
     } catch {
-      return null;
+      return INVALID_COMBAT_LOG_JSON;
     }
   }
 }

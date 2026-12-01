@@ -5,12 +5,13 @@ import { describeFramedQ, formatReportedNumber } from "../web/framed-q-summary.j
 import fs from "node:fs";
 import path from "node:path";
 
+import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { analyzeBuildAdvice } from "./build-advisor.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import {
   checkPatchSanity,
   createCalibrationReport,
-  parseCombatLogText,
+  parseCombatLogImport,
 } from "./calibration.js";
 import {
   createCurrentRunReport,
@@ -135,15 +136,13 @@ const seed = args.seed ?? `${targetId ?? "calibration"}:${Date.now()}`;
 const combatAssumptions = combatAssumptionsFromSave(save);
 
 if (args.calibrate || args["import-combat-logs"]) {
-  const externalLogs = args["combat-log"]
-    ? parseCombatLogText(fs.readFileSync(args["combat-log"], "utf8"))
-    : [];
+  const imported = args["combat-log"] ? parseCombatLogImport(fs.readFileSync(args["combat-log"], "utf8")) : null;
   const calibration = createCalibrationReport({
     save,
     sketches,
     targetId,
     player,
-    externalLogs,
+    externalLogs: imported?.logs ?? [], externalLogDiagnostics: imported?.diagnostics,
     trials,
     maxSeconds,
     seed,
@@ -196,10 +195,33 @@ if (args["current-run"] || args.remaining || args.recommend && !args["build-advi
 }
 
 const target = Object.hasOwn(sketches, targetId) && sketchForEncounter(sketches[targetId], combatAssumptions);
-if (!target) {
+const findNewSketches = Boolean(args["find-new-sketches"] || args["search-new"]);
+if (!target && (!findNewSketches || args.target != null)) {
   console.error(`Unknown target sketch: ${targetId}`);
   console.error("Use --list-targets --rarity masterpiece to see ids.");
   process.exit(1);
+}
+
+if (args["plan-redraw"] || findNewSketches) {
+  const threshold = args["farm-keep-threshold"];
+  const farmKeepThreshold = threshold === undefined ? undefined : Number(threshold);
+  if (threshold !== undefined && (threshold === true || !Number.isFinite(farmKeepThreshold) || farmKeepThreshold < 0)) {
+    console.error("--farm-keep-threshold must be a finite, non-negative score.");
+    process.exit(1);
+  }
+  const redrawPlan = createRedrawPlan({
+    farmKeepThreshold,
+    sketches,
+    save,
+    targetId,
+    args,
+    trials,
+    seed,
+  });
+
+  if (wantsJsonOutput(args)) console.log(JSON.stringify({ target: target ? targetSummary(target) : null, redrawPlan }, null, 2));
+  else printRedrawPlan({ target, redrawPlan });
+  process.exit(0);
 }
 
 if (args.explain) {
@@ -293,10 +315,13 @@ if (args["redraw-farm"]) {
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ redrawFarmPlan }, null, 2));
   else {
     console.log(`${target.name} · redraw farm · ${(goal * 100).toFixed(1)}% win goal`);
+    if (redrawFarmPlan.unconditionalPlanOdds) console.log(`  Board with a route for every sampled payout: ${(100 * redrawFarmPlan.unconditionalPlanOdds.rate).toFixed(3)}% per redraw.`);
     for (const plan of redrawFarmPlan.plans) {
       const { hits, draws, rate } = plan.boardOdds;
       console.log(`  ${plan.required.map((s) => s.name).join(" + ")} | ${(100 * rate).toFixed(3)}% per redraw (${hits}/${draws})`);
       const certain = plan.required.filter((s) => s.alwaysDrawn);
+      if (plan.payoutRequirements?.length) console.log("    Required payouts on wins: " + plan.payoutRequirements.map(r =>
+        r.id + " (fight " + r.fight + "): " + r.credits + " credits").join(", ") + " (" + (plan.payoutChance * 100).toFixed(1) + "% conditional on these wins).");
       if (certain.length) console.log("    Always drawn with these settings: " + certain.map((s) => s.name).join(", "));
       console.log("    " + [...plan.stages.map((s) => `${s.name} × ${s.wins}`), `Fight ${target.name}`].join(" → "));
       console.log(`    Target win chance after these wins: ${(100 * plan.targetWinRate).toFixed(1)}%`);
@@ -306,28 +331,6 @@ if (args["redraw-farm"]) {
     } else if (!redrawFarmPlan.plans.length) console.log("  " + redrawFarmPlan.status.replaceAll("_", " "));
     if (redrawFarmPlan.limited) console.log("  Search limited. Other routes may work.");
   }
-  process.exit(0);
-}
-
-if (args["plan-redraw"]) {
-  const threshold = args["farm-keep-threshold"];
-  const farmKeepThreshold = threshold === undefined ? undefined : Number(threshold);
-  if (threshold !== undefined && (threshold === true || !Number.isFinite(farmKeepThreshold) || farmKeepThreshold < 0)) {
-    console.error("--farm-keep-threshold must be a finite, non-negative score.");
-    process.exit(1);
-  }
-  const redrawPlan = createRedrawPlan({
-    farmKeepThreshold,
-    sketches,
-    save,
-    targetId,
-    args,
-    trials,
-    seed,
-  });
-
-  if (wantsJsonOutput(args)) console.log(JSON.stringify({ target: targetSummary(target), redrawPlan }, null, 2));
-  else printRedrawPlan({ target, redrawPlan });
   process.exit(0);
 }
 
@@ -356,6 +359,7 @@ if (args["compare-routes"] || args.compare) {
 }
 
 if (args.route) {
+  if (args.route === true) { console.error("--route requires sketch IDs."); process.exit(1); }
   const routeResult = simulateRoute({
     sketches,
     state: save.state,
@@ -380,7 +384,7 @@ if (args.route) {
     : null;
 
   if (wantsMarkdownOutput(args) && routeReport) {
-    console.log(exportMarkdownReport(routeReport));
+    console.log(exportMarkdownReport(routeReport, reportSettings(routeResult.routeIds)));
   } else if (wantsJsonOutput(args)) {
     console.log(JSON.stringify({
       target: targetSummary(routeTarget),
@@ -530,7 +534,7 @@ const diagnostics = createDiagnosticReport({
 });
 
 if (wantsMarkdownOutput(args)) {
-  console.log(exportMarkdownReport(report));
+  console.log(exportMarkdownReport(report, reportSettings(appliedIds)));
 } else if (wantsJsonOutput(args)) {
   console.log(JSON.stringify({
     target: targetSummary(target),
@@ -559,6 +563,12 @@ if (wantsMarkdownOutput(args)) {
     report,
     diagnostics,
   });
+}
+
+function reportSettings(ids) {
+  return { seed, maxSeconds, statSource, edition: save.meta?.profile ?? dataMetadata?.platform ?? "legacy web",
+    gameVersion: dataMetadata?.gameVersion, buildId: dataMetadata?.buildId, modelVersion: ANALYSIS_MODEL_VERSION,
+    appliedIds: ids, options: args, warnings: analysis.warnings };
 }
 
 function printHelp() {
@@ -618,7 +628,7 @@ Options:
   --booster-candidates <x> Booster sets separated by ~, for example "old:franklyn,vinchy~new:new_tone,mariline".
   --calibrate            Import combat logs from save and compare real fights to simulation.
   --import-combat-logs   Alias for --calibrate.
-  --combat-log <file>    Optional JSON/base64 combat log file to include in calibration.
+  --combat-log <file>    Optional JSON, JSONL or base64 combat log file to include in calibration.
   --patch-sanity         Check versioned Duct/Rose/Mobius snapshots for the current data.
   --game-version <v>     Version to check with --patch-sanity. Default from data metadata.
   --plan-redraw          Estimate Targeted Redraw odds and keep/redraw decision.
@@ -1053,6 +1063,8 @@ function printRouteResult({
 }
 
 function routeForecastLabel(route) {
+  if (route.target?.availabilityReasonAfterRoute === "payout_search_limit") return " (target availability unverified within payout search budget)";
+  if (route.target?.availabilityUncertain) return " (some victory payouts remove the target)";
   if (route.target?.availableAfterRoute === false) return " (target unavailable after route)";
   return route.conditional ? " (conditional forecast)" : "";
 }
@@ -1293,6 +1305,8 @@ function printSaveInspection(analysis) {
 
 function printCalibrationReport({ statSource, calibration }) {
   printWarnings(calibration.warnings);
+  const imported = calibration.logs.import;
+  if (imported) console.log(`Log import (${imported.format}): ${imported.accepted} accepted, ${imported.rejected} rejected`);
   console.log("Calibration report");
   console.log(`Game data version: ${calibration.gameDataVersion ?? "unknown"}`);
   console.log(`Save version: ${calibration.saveVersion ?? "unknown"}`);
@@ -1523,11 +1537,23 @@ function formatSigned(value) {
 }
 
 function parseArgs(argv) {
+  const supported = new Set((
+    "help save target data seed stats trials max-seconds list-targets rarity patch-sanity game-version inspect-save downloads-dir " +
+    "calibrate import-combat-logs combat-log current-run remaining recommend build-advice include-hidden explain " +
+    "strategy strategy-plan strategy-profile profile strategy-mode mode compare-profiles strategy-trials target-win-rate " +
+    "goal-currency goal-q goal-quintessence farm-seconds softcap-seconds max-softcap-wait booster-candidates " +
+    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw farm-keep-threshold find-new-sketches search-new " +
+    "redraw-minimums minimums redraw-total redraw-candidates max-redraws guaranteed unscrambled paragon-weight star-weight targets " +
+    "compare-routes compare route apply boosted booster-effect reward-decay erase erased swap meditate meditation-stats meditation-zone " +
+    "buy-secret-stash buy-upgrades buy-upgrade-ids route-seconds trace-fight trace-seconds trace-rng fight-fixture " +
+    "fail-on-parity-mismatch observed-outcome json markdown export"
+  ).split(" "));
   const parsed = {};
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) continue;
     const key = token.slice(2);
+    if (!supported.has(key)) { console.error(`Unknown option --${key}. See --help.`); process.exit(1); }
     const next = argv[i + 1];
     if (!next || next.startsWith("--")) {
       parsed[key] = true;

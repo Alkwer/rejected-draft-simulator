@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { runMonteCarlo } from "./combat.js";
@@ -34,7 +34,14 @@ export function compareFarmCheckpoint({ checkpoint, currentSave, sketches, dataM
 
 export function readFarmCheckpoint(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    const bytes = fs.readFileSync(file);
+    try {
+      const checkpoint = JSON.parse(bytes.toString("utf8"));
+      if (checkpoint?.id && checkpoint.save && checkpoint.settings) return checkpoint;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    return { damaged: true, id: "damaged-" + createHash("sha256").update(bytes).digest("hex") };
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -42,17 +49,21 @@ export function readFarmCheckpoint(file) {
 }
 
 export function checkpointInfo(checkpoint) {
-  if (!checkpoint) return null;
+  if (!checkpoint || checkpoint.damaged) return checkpoint;
   const { id, pinnedAt, slotName, settings, targetName, projection, modelVersion } = checkpoint;
   return { id, pinnedAt, slotName, settings, targetName, projection, modelVersion };
 }
 
-export function writeFarmCheckpoint(file, data) {
+export function writeFarmCheckpoint(file, data, previous) {
   const checkpoint = { ...data, id: randomUUID(), pinnedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = file + "." + checkpoint.id + ".tmp";
   try {
     fs.writeFileSync(temporary, JSON.stringify(checkpoint), { flag: "wx" });
+    if (previous?.damaged) {
+      const backup = file + "." + previous.id + "." + checkpoint.id + ".bak";
+      fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+    }
     fs.renameSync(temporary, file);
   } finally {
     fs.rmSync(temporary, { force: true });
