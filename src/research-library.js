@@ -155,13 +155,18 @@ export function importObservations(root, { text, snapshotId }) {
     if (!log.targetId || log.outcome === "unknown" || log.outcomeConflict || log.durationInvalid) {
       issues.push({ record: index + 1, code: "invalid_outcome_target_or_duration" }); return;
     }
+    if (log.playerStatsInvalid || log.targetStatsInvalid) {
+      issues.push({ record: log.index + 1, code: "invalid_combat_stats" }); return;
+    }
     const raw = log.raw;
     const probability = raw.forecastWinRate;
-    const winRate = probability == null || probability === "" ? null : Number(probability);
+    const winRate = probability == null || probability === "" ? null
+      : ["string","number"].includes(typeof probability) && String(probability).trim() ? Number(probability) : NaN;
     if (winRate !== null && (!Number.isFinite(winRate) || winRate < 0 || winRate > 1)) {
       issues.push({ record: index + 1, code: "invalid_forecast_probability" }); return;
     }
-    const horizon = raw.maxSeconds == null || raw.maxSeconds === "" ? null : Number(raw.maxSeconds);
+    const horizon = raw.maxSeconds == null || raw.maxSeconds === "" ? null
+      : ["string","number"].includes(typeof raw.maxSeconds) ? Number(raw.maxSeconds) : NaN;
     if ((horizon !== null && (!Number.isFinite(horizon) || horizon <= 0))
         || (raw.setupId != null && typeof raw.setupId !== "string")
         || (raw.modelVersion != null && !["string","number"].includes(typeof raw.modelVersion))) {
@@ -197,7 +202,7 @@ export function libraryOverview(root) {
     if (!o.build || !o.setup || !o.model || o.winRate === null || !(o.maxSeconds > 0) || o.seconds == null
         || (o.outcome === "timeout" && o.seconds < o.maxSeconds)) { ungrouped++; continue; }
     const key = JSON.stringify([o.build, o.patch, o.schema, o.targetId, o.setup, o.model, o.maxSeconds]);
-    if (!groups.has(key)) groups.set(key, { targetId: o.targetId, build: o.build, setup: o.setup, model: o.model,
+    if (!groups.has(key)) groups.set(key, { targetId: o.targetId, build: o.build, patch: o.patch, schema: o.schema, setup: o.setup, model: o.model,
       maxSeconds: o.maxSeconds, count: 0, wins: 0, expectedWins: 0, times: [] });
     const g = groups.get(key);
     g.count++; g.expectedWins += o.winRate;

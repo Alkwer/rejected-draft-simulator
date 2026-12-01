@@ -80,7 +80,19 @@ try {
   await evaluate("const r=document.querySelector('#rd-simulator-companion-host').shadowRoot; r.querySelector('input[type=url]').value=arguments[0]; [...r.querySelectorAll('button')].find(x=>x.textContent==='Use address').click();",["http://127.0.0.1:"+simulatorPort+"/"]);
   await evaluate("document.querySelector('#rd-simulator-companion-host').shadowRoot.querySelector('[data-rdsc-analyze]').click()");
   await until(()=>evaluate("return /% vs /.test(document.querySelector('#rd-simulator-companion-host').shadowRoot.textContent)"),"live GM forecast");
-  console.log("Firefox + signed Violentmonkey: manager installation, companion overlay and real local simulator forecast passed.");
+  const origin = "http://127.0.0.1:" + simulatorPort;
+  await command("POST","/refresh",{});
+  await until(() => evaluate("return document.querySelector('#rd-simulator-companion-host')?.shadowRoot?.querySelector('input[type=url]')?.value === arguments[0]", [origin+"/"]), "saved simulator origin");
+  const existing = new Set(await command("GET","/window/handles"));
+  await evaluate("document.querySelector('#rd-simulator-companion-host').shadowRoot.querySelector('[data-rdsc-open]').click()");
+  await until(async () => {
+    for (const handle of await command("GET","/window/handles")) {
+      if (existing.has(handle)) continue;
+      await command("POST","/window",{handle});
+      if (await command("GET","/url") === origin + "/") return true;
+    }
+  }, "the configured simulator tab");
+  console.log("Firefox + signed Violentmonkey passed installation, live GM forecast, saved settings and opening the configured simulator.");
 } finally {
   if(id)await wd("DELETE","/session/"+id).catch(()=>{});
   if(driver&&driver.exitCode===null){const exited=once(driver,"exit");driver.kill();await exited;}

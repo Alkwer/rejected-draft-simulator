@@ -52,8 +52,8 @@ async function refresh() {
   }
   table(el("history"), ["Snapshot","Imported","Q","Redraw","Tags","Decision","Notes"],
     snapshots.map(s => [s.name, new Date(s.importedAt).toLocaleString(),s.q,s.redraw,s.tags,s.decision,s.note]), "Import a save to start a local progress history.");
-  table(el("profiles"), ["Target / build / model","Setup","Wins","Expected wins","Timing outliers","Additional fights¹","Result"],
-    data.profiles.map(g => [g.targetId + " / " + g.build + " / " + g.model, g.setup, g.wins + "/" + g.count, g.expectedWins.toFixed(2), g.unusualDurations,
+  table(el("profiles"), ["Target / build / model","Patch / schema / horizon","Setup","Wins","Expected wins","Timing outliers","Additional fights¹","Result"],
+    data.profiles.map(g => [g.targetId + " / " + g.build + " / " + g.model, [g.patch ?? "—",g.schema ?? "—",g.maxSeconds + " s"].join(" / "), g.setup, g.wins + "/" + g.count, g.expectedWins.toFixed(2), g.unusualDurations,
       g.additionalForTenPoints, g.review ? "Review observed win rate" : "Within sampling interval"]), "No comparable fight groups yet.");
   el("profiles").append(text("p",data.observations + " imported · " + data.ungrouped + " without comparable setup or timing."));
   if (data.profiles.length) el("profiles").append(text("p","¹ Approximate sample for ±10 percentage points at 95% confidence under independent, repeated conditions."));

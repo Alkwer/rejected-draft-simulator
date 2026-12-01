@@ -88,6 +88,7 @@ test("snapshot library deduplicates, preserves decisions, compares builds and se
   assert.equal(imp(JSON.stringify({targetId:"a",outcome:"timeout",seconds:3})).created,1);
   assert.equal(imp(JSON.stringify({targetId:"a",outcome:"loss",seconds:-1})).issues.length,1);
   assert.equal(imp(JSON.stringify({targetId:"a",outcome:"win",seconds:3,maxSeconds:"invalid"})).issues[0].code,"invalid_setup_model_or_horizon");
+  assert.equal(imp(JSON.stringify({targetId:"a",outcome:"loss",seconds:3,playerStats:{...playerStats,armor:"oops"}})).issues[0].code,"invalid_combat_stats");
   const damaged = path.join(dir,"snapshots","f".repeat(64));
   fs.mkdirSync(damaged); fs.writeFileSync(path.join(damaged,"entry.json"),"null");
   const overview=libraryOverview(dir);
