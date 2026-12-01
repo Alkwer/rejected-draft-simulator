@@ -2,6 +2,8 @@
 
 Local Monte Carlo combat simulator for the full Steam edition of Rejected Draft. The included catalog covers **v0.9773, Steam build 26933131, save schema 87**. It contains 232 sketches, four training dummies and 53 stat upgrades.
 
+The Steam edition is the maintenance target. The original browser game and its companion are archived. The local browser dashboard remains the interface for Steam saves.
+
 ## Exploring and comparing a save
 
 Open **Advanced settings and tools → Compare loadouts** on a full Steam save. Save named presets in this browser or compare up to five sets. Search combinations of Booster, Eraser, Guarantee and Meditation candidates within the displayed branch and trial budgets. Set route fights, erasers, guarantees and meditation rolls. The table shows fight odds conditional on winning the specified route, plus the separate chance of drawing the target or its whole set. Open the sample details for confidence intervals, attempt budgets and stat sensitivity, or download the CSV.

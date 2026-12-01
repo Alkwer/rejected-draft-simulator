@@ -48,6 +48,26 @@ test("replays combat fingerprints and identifies mechanics changes across catalo
     { field: "constants.statusTickMilliseconds", before: 1002, after: 1010 });
 });
 
+test("compares Steam Battle Speedup capacity and its unit across releases", () => {
+  const skill = (value, unit) => `const base={maxBattleSpeedup:${value}},fields=[{key:"maxBattleSpeedup",format:"${unit}",category:"Core"}];`;
+  const capture = skillSource => captureSteamCombatMechanics({ skillSource });
+  const old = capture(skill(10, "minutes"));
+  const current = capture(skill(15, "minutes"));
+  assert.deepEqual(current.fundamentals.maxBattleSpeedup, { base: 15, unit: "minutes" });
+  assert.deepEqual(diffSteamCombatMechanics(old, current).changes, [
+    { field: "fundamentals.maxBattleSpeedup.base", before: 10, after: 15 },
+  ]);
+  assert.deepEqual(diffSteamCombatMechanics(current, capture(skill(15, "seconds"))).changes, [
+    { field: "fundamentals.maxBattleSpeedup.unit", before: "minutes", after: "seconds" },
+  ]);
+  const { fundamentals, ...olderSnapshot } = current;
+  assert.deepEqual(diffSteamCombatMechanics(olderSnapshot, current).changes, [
+    { field: "fundamentals.maxBattleSpeedup", before: null, after: fundamentals.maxBattleSpeedup },
+  ]);
+  assert.equal(capture(skill("10 * rate", "minutes")).fundamentals.maxBattleSpeedup.base, null);
+  assert.deepEqual(capture(skill(10, "hours") + skill(15, "minutes")).fundamentals.maxBattleSpeedup, { base: null, unit: null });
+});
+
 test("reports missing historical data and keeps unrecognized source values unknown", () => {
   const baseline = captureSteamCombatMechanics(renderer);
   const unrecognized = captureSteamCombatMechanics({ sketches: renderer.sketches });
