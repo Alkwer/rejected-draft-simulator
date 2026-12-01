@@ -289,7 +289,8 @@ export function simulateRoute(options = {}) {
   // A second variable win can cross the cap even if neither win does on the
   // minimum-payout path. Recompute the downstream stats and board for each prefix.
   const queue = [];
-  const budget = Math.max(1, Math.min(16, Math.floor(12000 / (Math.max(1, options.trials) * route.steps.length))));
+  const budget = Math.max(1, Math.min(16, options.payoutBranchLimit ?? 16,
+    Math.floor(12000 / (Math.max(1, options.trials) * route.steps.length))));
   let truncated = false;
   function enqueue(path, prefixLength) {
     const prefix = path.steps.map(step => step.victoryCredits ?? 0);

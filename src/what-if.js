@@ -15,6 +15,7 @@ const MAX_LOADOUTS = 5;
 const MAX_CANDIDATES = 4;
 const MAX_ROUTE_WINS = 8;
 const MAX_COMBAT_TRIALS = 16000;
+const MAX_PAYOUT_ALTERNATIVES = 2;
 const MAX_DRAWS = 8000;
 const SENSITIVITY_STATS = ["attack", "maxHp", "armorPen", "burnDamage", "bleedDamage", "poisonDamage"];
 const GUARANTEE_RARITIES = ["rough", "framed", "opus", "masterpiece"];
@@ -187,7 +188,7 @@ function currentBoardFight({ loadout, save, state, sketches, targetId, trials, m
     const route = simulateRoute({
       ...context, state: prepared.state, sketches, baseStats: prepared.player, targetId,
       routeIds: loadout.routeIds, boostedIds: loadout.boostedIds, erasedIds: loadout.erasedIds,
-      includeStepCombat: true, requireAvailability: true, includeProjectedState: true,
+      includeStepCombat: true, requireAvailability: true, includeProjectedState: true, payoutBranchLimit: MAX_PAYOUT_ALTERNATIVES,
     });
     const rejected = [...route.tools.boostedSkipped, ...route.tools.erasedSkipped];
     if (rejected.length) return { status: "unavailable", reason: rejected.map(({ id, reason }) =>
@@ -262,7 +263,12 @@ export function compareWhatIf({
       ...(loadout.meditation ? [loadout.meditation.sketchId] : [])].find(id => !Object.hasOwn(sketches, id));
     if (unknown) badRequest(`Unknown sketch ID ${unknown}.`);
   }
-  const combatUnits = applied.reduce((sum, loadout) => sum + loadout.routeIds.length + 1 + SENSITIVITY_STATS.length, 0);
+  const overkill = toNumber(state.fundamentals?.overkillMultiplier) > 0;
+  const combatUnits = applied.reduce((sum, loadout) => {
+    const steps = loadout.routeIds.length;
+    const alternateSteps = overkill && steps > 1 ? steps * MAX_PAYOUT_ALTERNATIVES : 0;
+    return sum + steps + alternateSteps + 1 + SENSITIVITY_STATS.length;
+  }, 0);
   const meditationUnits = applied.filter(loadout => loadout.meditation).length * 2;
   const fightTrials = Math.min(trials, Math.floor((MAX_COMBAT_TRIALS - meditationUnits) / combatUnits));
   const draws = Math.min(redrawTrials, Math.floor(MAX_DRAWS / applied.length));

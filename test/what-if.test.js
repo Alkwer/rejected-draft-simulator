@@ -80,6 +80,15 @@ test("a specified meditation roll uses the saved unlocks and the gold multiplier
   assert.match(compare({ preBattleMeditationUnlocked: false }, { loadouts: [roll] }).rows[1].fight.reason, /locked/);
 });
 
+test("loadout trial allowance includes alternative multi-step Overkill payouts", () => {
+  const routeIds = Array(8).fill("first");
+  const loadouts = Array.from({ length: 5 }, (_, i) => ({ name: "Route " + i, routeIds }));
+  const result = compare({ gameMode: "madman", fundamentals: { ...state.fundamentals, overkillMultiplier: 1 } },
+    { trials: 512, loadouts });
+  const units = 7 + 5 * (7 + 8 + 2 * 8);
+  assert.ok(result.budget.fightTrials * units <= result.budget.maxCombatTrials);
+});
+
 test("budgets are shared and CSV keeps user-entered names as text", () => {
   const result = compare({}, { trials: 512, redrawTrials: 2000, boosterCandidates: ["first", "second", "target", "expensive"],
     loadouts: Array.from({ length: 5 }, (_, i) => ({ name: `=${i},"`, routeIds: Array(8).fill("first") })) });
