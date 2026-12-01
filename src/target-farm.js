@@ -1,5 +1,6 @@
 import { runMonteCarlo, runMonteCarloWinRate } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
+import { MAX_RARE_HELPER_RATE, screenRareHelperOpenings } from "./rare-helper-farm.js";
 import { projectVictories } from "./route.js";
 import { createRng } from "./rng.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
@@ -11,6 +12,8 @@ const MAX_BATCH_WINS = 25;
 const CREDIT_PATHS = 12;
 const FINALIST_COUNT = 2;
 const MAX_HELPER_TRIALS = 32;
+const RARE_FOLLOWUP_TRIALS = 96;
+const MAX_RARE_TARGET_TRIALS = 512;
 
 // Compare the same target fights for every build. A replay of the same fight is
 // especially useful when a reward changes just a handful of outcomes.
@@ -46,12 +49,18 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
       return cache.get(key);
     }
     const shop = createTargetFarmShop({ state, baseStats, forecast, targetStat: target.vulnerability?.[0] });
-    function rank(opponents) {
+    function rank(opponents, rareVariants = false, reportOpening = false) {
       const plans = [];
       if (shop.baseline.winRate === 1) return plans;
-      for (const row of opponents) {
+      for (const opponent of opponents) {
+        const row = rareVariants ? opponent.row : opponent;
         try {
-          const best = bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, helperFight,
+          const opening = rareVariants ? opponent : { state, stats: baseStats };
+          const { meditation } = opening;
+          const setupWinRate = meditation ? shop.evaluate(opening).winRate : shop.baseline.winRate;
+          const fight = rareVariants ? refinedHelperFight(row, opening.stats) : helperFight;
+          const best = bestBatch({ row, state: opening.state, sketches, baseStats: opening.stats, targetId, shop, forecast,
+            helperFight: fight, setupWinRate, rareOpening: rareVariants || reportOpening ? opening : null,
             variableCredits: assumptions?.victoryCredits?.overkillMultiplier > 0 });
           if (best) plans.push(best);
         } catch (error) {
@@ -59,14 +68,29 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
           skipped.add(row.id);
         }
       }
-      return plans.sort((a, b) => b.pointsPerMinute - a.pointsPerMinute || a.seconds - b.seconds || a.id.localeCompare(b.id));
+      plans.sort(comparePlans);
+      return rareVariants ? plans.filter((plan, index) => plans.findIndex(other => other.id === plan.id) === index) : plans;
     }
     return { currentWinRate: forecast(baseStats), baseline: shop.baseline, rank,
       get costRangeLimited() { return shop.costRangeLimited; } };
   }
 
-  const finalTrials = currentTargetResult?.trials ?? trials;
-  const final = comparison(finalTrials, currentTargetResult?.winRate);
+  function refinedHelperFight(row, openingStats) {
+    const openingBuild = JSON.stringify(openingStats);
+    const fights = new Map([[openingBuild, row]]);
+    const enemy = enemyFromSketch(sketches[row.id], row.id);
+    return (_row, player) => {
+      const key = JSON.stringify(player);
+      if (!fights.has(key)) {
+        fights.set(key, runMonteCarlo({ player, enemy, maxSeconds: helperMaxSeconds, assumptions,
+          seed: `${boardSeed}:${row.id}:rare-opening:followup`, trials: RARE_FOLLOWUP_TRIALS }));
+      }
+      return fights.get(key);
+    };
+  }
+
+  let finalTrials = currentTargetResult?.trials ?? trials;
+  let final = comparison(finalTrials, currentTargetResult?.winRate);
   let finalists = candidates;
   if (final.baseline.winRate < 1 && finalTrials > trials && candidates.length > FINALIST_COUNT) {
     const screen = comparison(trials).rank(candidates);
@@ -78,6 +102,32 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
   if (!ranked.length && finalists.length < candidates.length) {
     ranked = final.rank(candidates.filter(row => !finalists.includes(row)));
   }
+  const winnerRow = candidates.find(row => row.id === ranked[0]?.id);
+  if (winnerRow?.winRate <= MAX_RARE_HELPER_RATE && sketches[winnerRow.id]?.stats) {
+    const { variants } = screenRareHelperOpenings({ rows: [winnerRow], state, sketches, baseStats, targetId,
+      maxSeconds: helperMaxSeconds, boardSeed, assumptions });
+    const measured = final.rank(variants, true);
+    if (measured.length) ranked = [...measured, ...ranked.slice(1)].sort(comparePlans);
+    // Keep an observed route when the independent rare sample misses its wins.
+    // A reranked runner-up may also be rare and need the opening details.
+    const savedWinner = candidates.find(row => row.id === ranked[0].id);
+    if (!ranked[0].opening && savedWinner?.winRate <= MAX_RARE_HELPER_RATE) {
+      ranked[0] = final.rank([savedWinner], false, true)[0] ?? ranked[0];
+    }
+  }
+  if (!ranked.length && final.baseline.winRate < 1) {
+    const { variants } = screenRareHelperOpenings({ rows, state, sketches, baseStats, targetId,
+      maxSeconds: helperMaxSeconds, boardSeed, assumptions });
+    if (variants.length) {
+      const sampleSize = Math.min(finalTrials, MAX_RARE_TARGET_TRIALS);
+      const rare = sampleSize === finalTrials ? final : comparison(sampleSize);
+      ranked = rare.rank(variants, true);
+      if (ranked.length) {
+        final = rare;
+        finalTrials = sampleSize;
+      }
+    }
+  }
   return { targetId, targetName: target.name ?? targetId, trials: finalTrials, maxBatchWins: MAX_BATCH_WINS, currentWinRate: final.currentWinRate,
     baseline: final.baseline, best: ranked[0] ?? null,
     runnerUp: ranked[1] ? { id: ranked[1].id, name: ranked[1].name, pointsPerMinute: ranked[1].pointsPerMinute,
@@ -85,7 +135,12 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
     ...(final.costRangeLimited && final.baseline.winRate < 1 && { shopCoverage: "cost_range" }) };
 }
 
-function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, helperFight, variableCredits }) {
+function comparePlans(a, b) {
+  return b.pointsPerMinute - a.pointsPerMinute || a.seconds - b.seconds || a.id.localeCompare(b.id);
+}
+
+function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, helperFight, variableCredits,
+  setupWinRate, rareOpening }) {
   const { id } = row;
   const remaining = remainingSketchVictories(state, id);
   if (!remaining) return null;
@@ -96,7 +151,9 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
   }
   const samples = [...credits.values()].reduce((sum, count) => sum + count, 0);
   if (!samples) return null;
-  const openingSeconds = expectedSecondsPerWin(row, state);
+  const meditation = rareOpening?.meditation;
+  const setupSeconds = meditation?.cooldownSeconds ?? 0;
+  const openingSeconds = setupSeconds + expectedSecondsPerWin(row, state);
   let best = null;
   const builds = new WeakMap();
   const projections = new WeakMap();
@@ -133,7 +190,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
     const winRate = Math.min(...outcomes.map(outcome => outcome.winRate));
     const gainInPercentagePoints = (afterWinRate - shop.baseline.winRate) * 100;
     const pointsPerMinute = gainInPercentagePoints / (seconds / 60);
-    if (afterWinRate > shop.baseline.winRate + 1e-12 && (!best || pointsPerMinute > best.pointsPerMinute)) {
+    if (afterWinRate > Math.max(shop.baseline.winRate, setupWinRate) + 1e-12 && (!best || pointsPerMinute > best.pointsPerMinute)) {
       best = { id, name: row.name ?? sketches[id].name ?? id, wins, upTo: expectedWins < wins - 1e-9, seconds, winRate,
         afterWinRate: Math.min(1, afterWinRate), directWinRate: Math.min(1, directWinRate),
         pointsPerMinute, purchasePlans: [...carts.values()] };
@@ -152,13 +209,32 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
     if (!usable(result)) return null;
     first.set(count, { result, weight: frequency / samples, fights: 1, seconds: openingSeconds, winRate: row.winRate });
   }
+  function withOpening() {
+    if (!best || !rareOpening) return best;
+    let afterFirstWinRate = 0;
+    let rematchWeight = 0;
+    let afterFirstWinTrials = Infinity;
+    for (const { result, weight } of first.values()) {
+      if (!remainingSketchVictories(result.state, id) ||
+          result.lastReward.availabilityChanges?.some(change => change.id === id)) continue;
+      const fight = helperFight(row, result.stats);
+      rematchWeight += weight;
+      afterFirstWinRate += weight * fight.winRate;
+      afterFirstWinTrials = Math.min(afterFirstWinTrials, fight.trials);
+    }
+    return { ...best, opening: { winRate: row.winRate, trials: row.trials, seconds: openingSeconds,
+      afterFirstWinRate: rematchWeight ? afterFirstWinRate / rematchWeight : null,
+      rematchAvailability: rematchWeight, afterFirstWinTrials: Number.isFinite(afterFirstWinTrials) ? afterFirstWinTrials : 0,
+      ...(meditation && { meditation }) } };
+  }
   assess([...first.values()], 1);
-  if (alreadyOptimal(openingSeconds) || remaining <= Math.min(...credits.keys())) return best;
+  if (alreadyOptimal(openingSeconds) || remaining <= Math.min(...credits.keys())) return withOpening();
   // Stratify the observed payouts at each win. Paths only spend balances they
   // actually reached and stop accruing time once their own counter is full.
   const pathCount = credits.size > 1 || variableCredits ? CREDIT_PATHS : 1;
   const rng = createRng(`target-farm:credits:${id}`);
-  const paths = Array.from({ length: pathCount }, () => ({ result: opening, fights: 0, seconds: 0, winRate: 1, weight: 1 / pathCount }));
+  const paths = Array.from({ length: pathCount }, () => ({ result: opening, fights: 0, seconds: setupSeconds,
+    winRate: 1, weight: 1 / pathCount }));
   for (let wins = 1; wins <= MAX_BATCH_WINS; wins++) {
     const order = [...paths];
     for (let i = order.length - 1; i > 0; i--) {
@@ -170,7 +246,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
       if (!remainingSketchVictories(path.result.state, id)) continue;
       const fight = helperFight(row, path.result.stats);
       const duration = expectedSecondsPerWin(fight, path.result.state);
-      if (!Number.isFinite(duration)) return best;
+      if (!Number.isFinite(duration)) return withOpening();
       const payouts = fight === row ? credits : payoutCounts(fight);
       const total = [...payouts.values()].reduce((sum, frequency) => sum + frequency, 0);
       let ticket = (index + offset) / pathCount * total;
@@ -180,7 +256,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
         if (ticket < 0) { payout = count; break; }
       }
       path.result = wins === 1 ? first.get(payout).result : project(path.result, payout);
-      if (!usable(path.result)) return best;
+      if (!usable(path.result)) return withOpening();
       path.fights++;
       path.seconds += duration;
       path.winRate = Math.min(path.winRate, fight.winRate);
@@ -191,7 +267,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
     if (wins > 1) assess(paths, wins);
     if (done) break;
   }
-  return best;
+  return withOpening();
 }
 
 function payoutCounts(fight) {

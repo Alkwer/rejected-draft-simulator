@@ -7,6 +7,8 @@ import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js"
 import { steamShopUpgrades } from "./steam-economy-data.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
+import { screenRareHelperOpenings } from "./rare-helper-farm.js";
+import { expectedSecondsPerWin } from "./farm-timing.js";
 import { boosterRestriction, getSketchFightEligibility } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
@@ -89,10 +91,13 @@ export function planLongFarm({
     });
     simulation.advanceTo(trials);
     result.combatTrials += newTrials;
-    const { wins, winRate, winRateCi95, winCreditCounts } = simulation.finish();
+    const { wins, winRate, winRateCi95, winCreditCounts, avgSeconds } = simulation.finish();
     const summary = { wins, trials, winRate, winRateLower95: winRateCi95.lower };
     if (isTarget) targetSamples.set(player, { simulation, summary });
-    else summary.creditsPerWin = winCreditCounts ? Math.min(...Object.keys(winCreditCounts).map(Number)) : 1;
+    else {
+      summary.avgSeconds = avgSeconds;
+      summary.creditsPerWin = winCreditCounts ? Math.min(...Object.keys(winCreditCounts).map(Number)) : 1;
+    }
     return summary;
   }
 
@@ -220,6 +225,42 @@ export function planLongFarm({
     }
   }
 
+  // Test a difficult first win only when the ordinary helper search stalls.
+  // Record it as its own stage so later forecasts use the credited rewards and buffs.
+  function rareFirstWin(node, rows, available) {
+    const { variants, trialsUsed } = screenRareHelperOpenings({ rows, state: node.state,
+      sketches, baseStats: node.stats, targetId, maxSeconds: horizon, boardSeed: seed, assumptions: fightAssumptions,
+      maxTrials: Math.max(0, MAX_COMBAT_TRIALS - result.combatTrials - 3 * targetTrials - 256) });
+    result.combatTrials += trialsUsed;
+    let bestSetup;
+    for (const { row, stats, state: build, meditation } of variants) {
+      const sketch = sketches[row.id];
+      if (meditation) {
+        const forecast = sample(stats, target, targetTrials);
+        if (forecast && (!bestSetup || forecast.winRate > bestSetup.forecast.winRate)) {
+          bestSetup = { forecast, node: { ...node, state: build, stats }, meditation, waited: 0 };
+          if (meetsGoal(forecast, goal)) break;
+        }
+      }
+      const remaining = remainingSketchVictories(build, sketch.id);
+      if (targetCanBeCulledAtCap && creditRules.overkillMultiplier > 0 && maxPayout >= remaining) continue;
+      const payout = Math.min(...Object.keys(row.winCreditCounts ?? { 1: 1 }).map(Number));
+      const paid = credit({ state: build, stats }, sketch, 1, payout, available);
+      if (!paid) continue;
+      const after = economy({ ...paid, purchaseSteps: node.purchaseSteps }, 0, result.stages.length + 1);
+      const from = toNumber(build.sketchVictories[sketch.id]);
+      const to = toNumber(after.state.sketchVictories[sketch.id]);
+      const done = Boolean(sketchAvailabilityReason(sketch, after.state, retired));
+      const followUp = done ? null : sample(after.stats, sketch, 128);
+      if (!done && !meetsRate(followUp, MIN_HELPER_WIN_RATE)) continue;
+      const opening = { winRate: row.winRate, trials: row.trials, afterFirstWinRate: followUp?.winRate ?? null,
+        seconds: expectedSecondsPerWin(row, build) + (meditation?.cooldownSeconds ?? 0), meditation };
+      return { bestSetup, first: { after, followUp, stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
+        winRate: row.winRate, openingWinRate: row.winRate, opening } } };
+    }
+    return { bestSetup };
+  }
+
   function shortenLastStage(best, { beforeStage, sketch, opening, stageBudget, stagePosition, projected }) {
     const winsBeforeStage = best.totalWins - projected.stage.wins;
     function check(fights) {
@@ -268,6 +309,7 @@ export function planLongFarm({
     });
     const boosterUsed = result.boosterId && node.state.boostedSketchIds?.includes(result.boosterId);
     return { ...result, status, reason, forecast, totalWins, waitSeconds: waited, stages: result.stages.slice(0, stageCount),
+      ...(best.meditation && { finalMeditation: best.meditation }),
       beforeWait: waited ? sample(beforeWait.stats, target, targetTrials, { final: true }) : forecast,
       boosterId: boosterUsed ? result.boosterId : null,
       generatedCurrencies: waited ? node.generatedCurrencies : {}, purchases, purchaseSteps: node.purchaseSteps ?? [],
@@ -300,9 +342,11 @@ export function planLongFarm({
 
     // Start with easier encounters, then revisit any skipped helper after the
     // completed stages have changed stats, available currencies or the board.
-    let progress;
+    let progress, rareStage;
+    let checkedRareOpenings = false;
     do {
       progress = false;
+      const skipped = [];
       for (const sketch of helpers) {
         if (budgetHit) break;
         if (sketchAvailabilityReason(sketch, node.state, retired)) continue;
@@ -311,8 +355,12 @@ export function planLongFarm({
           budgetHit = true;
           break;
         }
-        const opening = sample(node.stats, sketch, HELPER_TRIALS);
-        if (!meetsRate(opening, MIN_HELPER_WIN_RATE)) continue;
+        const useFollowUp = rareStage?.after.stats === node.stats && rareStage.stage.id === sketch.id;
+        const opening = useFollowUp ? rareStage.followUp : sample(node.stats, sketch, HELPER_TRIALS);
+        if (!meetsRate(opening, MIN_HELPER_WIN_RATE)) {
+          if (opening) skipped.push({ id: sketch.id, name: sketch.name, winRate: opening.winRate, avgSeconds: opening.avgSeconds });
+          continue;
+        }
         const stageBudget = Math.min(available, Math.max(MAX_STAGE_CREDITS, opening.creditsPerWin));
         const stageLimit = Math.min(Math.ceil(remainingSketchVictories(node.state, sketch.id) / opening.creditsPerWin),
           Math.max(1, Math.floor(stageBudget / opening.creditsPerWin)));
@@ -342,6 +390,25 @@ export function planLongFarm({
             return finish({ ...earlier, beforeWait: prefix, stageCount: stagePosition.afterStage,
               totalWins: totalWins - projected.stage.wins + prefix.stage.wins }, "found");
           }
+        }
+      }
+      if (!progress && !budgetHit && !checkedRareOpenings && skipped.length && totalWins < MAX_PROJECTED_CREDITS) {
+        checkedRareOpenings = true;
+        const { bestSetup, first } = rareFirstWin(node, skipped, MAX_PROJECTED_CREDITS - totalWins);
+        best = betterCheckpoint(best, bestSetup, node, totalWins, result.stages.length);
+        if (meetsGoal(best.forecast, goal)) return finish(best, "found");
+        rareStage = first;
+        if (rareStage) {
+          node = rareStage.after;
+          lastStage = null;
+          const { stage } = rareStage;
+          farmedFights.set(stage.id, (farmedFights.get(stage.id) ?? 0) + 1);
+          result.stages.push(stage);
+          totalWins += stage.wins;
+          const current = checkpoint(node, { force: true });
+          best = betterCheckpoint(best, current, node, totalWins, result.stages.length);
+          if (meetsGoal(best.forecast, goal)) return finish(best, "found");
+          progress = true;
         }
       }
     } while (progress && !budgetHit);

@@ -91,6 +91,33 @@ test("rechecks a helper that becomes reachable after a later stage", () => {
   assert.deepEqual(plan.stages.map(({ id }) => id), ["support", "hard"]);
 });
 
+test("a gold meditation can open a helper that failed the initial board screen", () => {
+  const helper = sketch("helper", 25, { attack: 100, attackSpeed: 600, rewards: [{ statName: "attack", amount: 100 }] });
+  helper.stats.armor = 1;
+  const options = settings({ helper, target: sketch("target", 150, { attack: 10000, attackSpeed: 3000 }) }, {
+    playerStats: { ...playerStats, armor: 90, maxHp: 5 }, preBattleMeditationUnlocked: true,
+    fundamentals: { maxVictories: 3, rewardDecay: 0 },
+  });
+  const plan = planLongFarm({ ...options, maxSeconds: 6 });
+  assert.equal(plan.status, "found");
+  assert.equal(plan.stages[0].opening.meditation.id, "helper");
+  assert.deepEqual(plan.stages[0].opening.meditation.stats, ["armor"]);
+  assert.ok(plan.stages[0].opening.seconds > 0);
+  assert.equal(plan.stages[0].wins, 1);
+  assert.ok(plan.stages[0].opening.afterFirstWinRate >= 0.25);
+  assert.equal(plan.baseline.wins, 0);
+  assert.ok(plan.forecast.winRateLower95 >= plan.requestedTargetWinRate);
+  assert.ok(plan.combatTrials <= 10000);
+  assert.equal(options.state.activeMeditationBuffs, undefined);
+  assert.equal(planLongFarm({ ...options, maxSeconds: 6, state: { ...options.state, preBattleMeditationUnlocked: false } }).status, "limited");
+  const direct = planLongFarm({ ...options, maxSeconds: 6,
+    sketches: { ...options.sketches, target: sketch("target", 25, { attack: 100, attackSpeed: 600 }) } });
+  assert.equal(direct.status, "found");
+  assert.equal(direct.finalMeditation.id, "helper");
+  assert.equal(direct.totalWins, 0);
+  assert.deepEqual(direct.stages, []);
+});
+
 test("uses only saved generators and carries battle earnings, balances and shop levels between stages", () => {
   const options = settings({
     target: sketch("target", 17),

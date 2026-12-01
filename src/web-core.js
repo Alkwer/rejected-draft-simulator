@@ -86,7 +86,8 @@ export function createWebFarmProgress(options) {
   if (!counters || Array.isArray(counters) || typeof counters !== "object") return { reason: "victory_counts_missing" };
   if (state.availableSketches == null) return { counters, reason: "board_missing" };
   const availableIds = normalizeIds(state.availableSketches).filter(id => !sketchAvailabilityReason(sketches[id], state));
-  const progress = { counters, availableIds, reason: sketchAvailabilityReason(sketches[targetId], state) };
+  const progress = { counters, availableIds, meditationBuffs: state.activeMeditationBuffs ?? [],
+    reason: sketchAvailabilityReason(sketches[targetId], state) };
   if (progress.reason) return progress;
   const assumptions = freshFarmAssumptions(state);
   const { seed, maxSeconds, trials } = options;
@@ -953,11 +954,12 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
     const singleFight = target || recommendation.batch?.reason === "board_progress";
     const rematch = singleFight && row.runVictories > 0;
     const optionalRematch = rematch && recommendation.batch?.reason === "board_progress";
+    const meditation = recommendation.action === "finish_first" && recommendation.farm?.best?.opening?.meditation;
     const showFarm = farm && (!target || recommendation.farm.best || recommendation.farm.baseline.purchases.length);
     return {
       type: target ? "target" : "farm",
       batch: optionalRematch ? undefined : recommendation.batch,
-      title: `${rematch ? "Rematch" : singleFight ? "Fight" : "Farm"} ${row.name}`,
+      title: meditation ? `Meditate on ${meditation.name}` : `${rematch ? "Rematch" : singleFight ? "Fight" : "Farm"} ${row.name}`,
       detail: showFarm ? farm.detail + (target ? ` Fight time (p90) is ${secondsLabel(row.p90Seconds, row.p90Censored)}.` : "")
         : `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
         + (optionalRematch ? " Further farming has no projected net gain." : "")
