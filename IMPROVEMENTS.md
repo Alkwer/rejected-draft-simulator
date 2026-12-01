@@ -1,6 +1,6 @@
 # Simulator Improvement Ideas
 
-The numbered sections record previous work and ideas. The active backlog starts with the work order below.
+The numbered sections record previous work and ideas. See the [December audit delivery record](docs/implementation-audit-2026-12-01.md) for implementation, measured performance and remaining evidence gaps.
 
 ## December 2026 implementation status
 
@@ -8,7 +8,7 @@ The numbered sections record previous work and ideas. The active backlog starts 
 - Target farms evaluate mixed reward prefixes. Flow State expires after its five-second window. Zero seconds of farming produces zero time-based income.
 - Steam notification matching checks the result snapshot. Historical comparisons require encounter evidence, ambiguous events are reported and JSONL imports identify rejected lines. See the [combat accuracy backlog](docs/combat-engine-accuracy-backlog.md) for observations by build.
 - The companion discovers the simulator before sending a save, keeps its result on remount and recovers after API errors. Route editing enforces the server limit and supports contextual keyboard navigation.
-- Sections 20–25 below give the original scope. Shipped features include the sketch encyclopedia, complete loadout comparison, CSV export, suggestion evidence and recheck rules, archived catalog differences, read-only catalog caching and local diagnostics. The general snapshot library and manual-observation project remain deferred as requested.
+- Sections 20–25 below give the original scope. Shipped features include the sketch encyclopedia, complete loadout comparison, CSV export, suggestion evidence and recheck rules, archived catalog differences, read-only catalog caching and local diagnostics. The local research library now imports multiple snapshots and fight observations and compares like-for-like setups.
 
 ## November 2026 audit
 
@@ -106,7 +106,7 @@ The numbered sections record previous work and ideas. The active backlog starts 
 ## Priority 8: CLI Convenience
 
 - DONE: target aliases: `duct`, `rose`, `mobius`, `tp`.
-- DONE: `--save latest` takes the newest `rejected-draft-save-*.txt` export from Downloads; `--downloads-dir` can point to another folder.
+- DONE: `--save latest` reads the active Steam slot, falling back to the newest `rejected-draft-save-*.txt` export from Downloads; `--downloads-dir` can point to another folder.
 - DONE: `--current-run` automatically simulates remaining visible unbeaten sketches from the active run.
 - DONE: `--remaining` shows the list of unbeaten sketches and each one's chance with CI, p90 and main problem.
 - DONE: `--recommend` prints a concrete decision: fight target / finish first / farm current run / redraw, plus hide candidates.
@@ -194,7 +194,7 @@ The numbered sections record previous work and ideas. The active backlog starts 
 
 ## Priority 16: Save and Build Snapshot Comparison
 
-Deferred for now at the user's request.
+The research library ships multi-file imports, immutable snapshots, labels, dated history, decision notes, field differences and same-target forecasts. This original list also includes ideas beyond the December audit.
 
 - Add a local save snapshot library in the UI: name, date, Q, game version, active target and description.
 - Add a diff of two saves: stats, currency, fundamentals, shop levels, sketch victories and active run.
@@ -222,7 +222,7 @@ Deferred for now at the user's request.
 
 ## Priority 18: Debugging and Calibration from Manual Observations
 
-Deferred for now at the user's request.
+The research library ships bulk JSON, JSONL and CSV observation import, versioned setup profiles, discrepancy intervals, timing outliers and sample estimates. Experimental tuning flags below are historical proposals.
 
 - Add a fight-observation form in the UI: target, result, fight time, main loss cause and subjective note.
 - Add manual-observation import from JSON/CSV and connect it to the current save.
@@ -313,7 +313,7 @@ Steam refreshes archive the previous usable catalog. The CLI lists revisions and
 
 ## Priority 25: Packaging and Local App Experience
 
-Implemented: one-click Windows launcher, automatic port selection, IPv6 and ephemeral ports, copyable runtime diagnostics, catalog backups, portable setup and troubleshooting instructions. A standalone executable and a separate launcher status window remain optional.
+Implemented: one-click Windows launcher, automatic port selection, IPv6 and ephemeral ports, copyable runtime diagnostics, catalog backups, portable setup and troubleshooting instructions. The portable Windows x64 package includes a verified Node runtime and an optional launcher status window.
 
 - Turn the UI launcher into a cleaner one-click experience, such as a desktop shortcut or small `.exe` wrapper.
 - Add a local launcher status window that shows the server URL, selected port, logs and restart button.
@@ -525,7 +525,7 @@ Started on 2026-05-23 with the observability slice: status deltas, ordered RNG t
 
 ## Best Work Order
 
-1. Collect repeatable Steam fight comparisons for build 26933131 (save schema 87), starting with Hyena Hulk. Capture the pre-fight state and archive the actual outcome and timing source. Follow the [comparison workflow](README.md#compare-a-steam-fight).
+1. Repeat the Step Hero and Ominous Sphere comparisons on build 26933131 (schema 87). The December sample includes 12 comparable observations on eight opponents. Capture identical pre-fight setups and both notification and combat-log timing. Follow the [comparison workflow](README.md#compare-a-steam-fight).
 2. Compare repeated attempts with the seeded forecast for the same build, universe, opponent and setup. Record censored durations and the number of observed fights. Use these observations to prioritize discrepancies in tick and counter timing.
 3. After the next patch, keep the old observations tagged with their build and run a fresh comparison on the new build. Track legacy web reference checks separately in the [accuracy backlog](docs/combat-engine-accuracy-backlog.md).
 

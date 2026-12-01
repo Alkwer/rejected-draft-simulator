@@ -70,6 +70,7 @@ const els = {
   densityModeSelect: document.querySelector("#densityModeSelect"),
   strategyPresetButtons: document.querySelector("#strategyPresetButtons"),
   strategyProfileSelect: document.querySelector("#strategyProfileSelect"),
+  riskTolerance: document.querySelector("#riskTolerance"),
   strategyModeSelect: document.querySelector("#strategyModeSelect"),
   strategyCompareProfilesInput: document.querySelector("#strategyCompareProfilesInput"),
   strategyGoalQInput: document.querySelector("#strategyGoalQInput"),
@@ -283,6 +284,7 @@ function bindEvents() {
   for (const input of [
     els.strategyProfileSelect,
     els.strategyModeSelect,
+    els.riskTolerance,
     els.strategyCompareProfilesInput,
     els.strategyGoalQInput,
     els.strategyWinGoal,
@@ -1638,7 +1640,8 @@ function renderStrategyPlan(plan) {
     els.strategyProfileList,
     (plan.profileComparison ?? []).map((item) => ({
       title: `${item.label ?? item.id} | ${item.mode}`,
-      detail: `runs ${nullableNumber(item.estimatedRuns)} | redraws ${nullableNumber(item.estimatedRedraws)} | best ${item.bestSketchId ?? "none"}`,
+      detail: `runs ${nullableNumber(item.estimatedRuns)} | redraws ${nullableNumber(item.estimatedRedraws)} | best ${item.bestSketchId ?? "none"}`
+        + (item.failureCostComparison ? ` · For one win, using p90 fight times, ${item.failureCostComparison.saferId} takes less time than ${item.failureCostComparison.otherId} when recovery exceeds ${formatNumber(item.failureCostComparison.recoverySeconds)} s per failed attempt.` : ""),
     })),
   );
   renderEconomyPlan(plan.economy, plan.runEV);
@@ -2042,7 +2045,8 @@ async function copyDiagnostics() {
   try {
     const health = await api("/api/health");
     const text = ["Simulator: " + location.origin, "Application: " + health.appVersion, "Model: " + health.modelVersion,
-      "Runtime: " + health.runtime, "Catalog: " + els.bundleStatus.textContent, "Last error: " + (lastDiagnosticError || "none")].join("\n");
+      "Runtime: " + health.runtime, ...(health.loadoutCache ? ["Repeated loadouts reused this session: "
+        + health.loadoutCache.reused + "/" + health.loadoutCache.comparisons] : []), "Catalog: " + els.bundleStatus.textContent, "Last error: " + (lastDiagnosticError || "none")].join("\n");
     try { await navigator.clipboard.writeText(text); panel.textContent = "Copied."; }
     catch { panel.textContent = text; }
   } catch (error) { panel.textContent = error.message; }
@@ -2168,7 +2172,7 @@ function assumedVictoriesPayload() {
 function strategyFields() {
   return {
     strategyProfile: els.strategyProfileSelect, strategyMode: els.strategyModeSelect,
-    targetWinRate: els.strategyWinGoal,
+    targetWinRate: els.strategyWinGoal, riskTolerance: els.riskTolerance,
     compareProfiles: els.strategyCompareProfilesInput, goalQuintessence: els.strategyGoalQInput,
     goalCurrency: els.strategyGoalCurrencyInput, softcapSeconds: els.strategySoftcapSecondsInput,
     farmSeconds: els.strategyFarmSecondsInput, boosterCandidates: els.strategyBoosterCandidatesInput,

@@ -6,6 +6,7 @@ import { addAmounts, readAmount, reportAmount, subtractAmounts } from "./quintes
 import { applyStatReward, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./reward-amounts.js";
 import { createRng } from "./rng.js";
 import { normalizeStats, toNumber } from "./save.js";
+import { getPlannerPlayerStats } from "./save-analysis.js";
 import { applySteamVictoryAvailability } from "./steam-route-availability.js";
 import {
   areStatUpgradesAvailable, canAffordUpgrade, missingUpgradeSkill, SECRET_STASH_COST, SECRET_STASH_ID, shopUpgradesForState,
@@ -167,7 +168,8 @@ function rewardLedgerState(ledger) {
 
 function routeFightEligibility(ledger, sketch, id) {
   const availability = getSketchFightEligibility(sketch, ledger.fightState);
-  if (sketch?.id && !availability.eligible && remainingSketchVictories(ledger.fightState, id) <= 0) {
+  if (sketch?.id && !availability.eligible && availability.reason !== "retired_sketch"
+      && remainingSketchVictories(ledger.fightState, id) <= 0) {
     return { eligible: false, reason: "max_victories" };
   }
   return availability;
@@ -176,7 +178,7 @@ function routeFightEligibility(ledger, sketch, id) {
 function allowsHypotheticalVictory({ ledger, id, initialAvailability, requireAvailability, afterRedraw = false }) {
   // An explicitly hypothetical win can start off the board, and a redraw can bring back a culled sketch.
   return !requireAvailability && (afterRedraw || !ledger.removedIds.has(id))
-    && !initialAvailability.eligible;
+    && !initialAvailability.eligible && initialAvailability.reason !== "retired_sketch";
 }
 
 function creditVictory({ ledger, state, sketches, id, boosted, availability, hypothetical, victoryCount = 1 }) {
@@ -347,8 +349,8 @@ function simulateRoutePath({
   requireAvailability = false,
 } = {}, payoutPrefix = null) {
   const fundamentals = numericObject(state.fundamentals ?? {});
-  const savedStats = assumptions.steam ? state.playerStats : state.runStats ?? state.battleStats ?? state.playerStats;
-  const ledger = createRewardLedger(state, baseStats ?? savedStats);
+  const savedStats = baseStats ?? getPlannerPlayerStats(state, Boolean(assumptions.steam));
+  const ledger = createRewardLedger(state, savedStats);
   const { stats, projection, currencies, totalEarnedCurrencies, totalBattleEarnedCurrencies, victories, runVictories } = ledger;
   const generatedCurrencies = {};
   const shopLevels = numericObject(state.shopLevels ?? {});
@@ -410,6 +412,7 @@ function simulateRoutePath({
   const swapState = createSwapState({ existingIds: normalizeList(state.swappedSketchIds), swapMap, fundamentals });
   const target = targetId ? buildTarget({ sketches, targetId, erasedSet, tools, steam: assumptions.steam }) : null;
   const targetAvailability = target ? getSketchFightEligibility(sketches[targetId], state) : null;
+  const canForecastTarget = target && targetAvailability.reason !== "retired_sketch" && trials > 0;
   const opening = includeStepCombat ? { stats: roundObject(stats), battleCurrencies: roundObject(totalBattleEarnedCurrencies) } : null;
   const forecast = () => runMonteCarlo({ player: stats, enemy: target.stats, trials, maxSeconds, seed, assumptions });
   let lastForecast;
@@ -453,14 +456,14 @@ function simulateRoutePath({
         stats, projection, currencies, shop, fundamentals, state, secretStash });
     }
     if (includeStepForecasts) {
-      if (target && trials > 0 && (!lastForecast || step.status === "defeated")) lastForecast = forecast();
+      if (canForecastTarget && (!lastForecast || step.status === "defeated")) lastForecast = forecast();
       step.forecast = { winRate: lastForecast?.winRate, p90Seconds: lastForecast?.p90Seconds,
         p90Censored: lastForecast?.p90Censored, finalStats: roundObject(stats), currencies: roundObject(currencies) };
     }
     steps.push(step);
   }
 
-  if (target && trials > 0 && !payoutPrefix) {
+  if (canForecastTarget && !payoutPrefix) {
     target.simulation = lastForecast ?? forecast();
   }
   if (target) {
@@ -584,7 +587,8 @@ function applyRequestedBoosters({ requestedIds, sketches, state, ledger, tools }
       tools.boostedApplied.push(id);
       continue;
     }
-    const restriction = boosterRestriction(sketches[id], state);
+    const retired = getSketchFightEligibility(sketches[id], state).reason === "retired_sketch";
+    const restriction = retired ? "retired_sketch" : boosterRestriction(sketches[id], state);
     if (restriction) {
       tools.boostedSkipped.push({ id, reason: restriction });
       continue;
@@ -653,7 +657,8 @@ function applyRequestedErasers({ requestedIds, existingIds, sketches, state, fun
       tools.erasedApplied.push(id);
       continue;
     }
-    const eligibility = getPreciseEraserEligibility(sketches?.[id], state);
+    const availability = getSketchFightEligibility(sketches[id], state);
+    const eligibility = availability.reason === "retired_sketch" ? availability : getPreciseEraserEligibility(sketches[id], state);
     if (!eligibility.eligible) {
       tools.erasedSkipped.push({ id, reason: eligibility.reason });
       continue;

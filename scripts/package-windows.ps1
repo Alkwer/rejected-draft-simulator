@@ -1,0 +1,55 @@
+param(
+  [string]$OutputPath,
+  [string]$RuntimeArchive
+)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$version = '24.23.0'
+$expected = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'
+$distribution = "node-v$version-win-x64"
+if (!$OutputPath) { $OutputPath = Join-Path $root ".local/packages/Rejected-Draft-Simulator-win-x64.zip" }
+$destination = [IO.Path]::GetFullPath($OutputPath)
+if (Test-Path -LiteralPath $destination) { throw "Package already exists at $destination. Choose another output path." }
+[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+$staging = "$destination.$([guid]::NewGuid()).tmp"
+$download = $null
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+try {
+  if (!$RuntimeArchive) {
+    $download = [IO.Path]::GetTempFileName()
+    Invoke-WebRequest "https://nodejs.org/dist/v$version/$distribution.zip" -UseBasicParsing -OutFile $download
+    $RuntimeArchive = $download
+  }
+  if ((Get-FileHash -LiteralPath $RuntimeArchive -Algorithm SHA256).Hash -ne $expected) {
+    throw 'The Windows Node runtime does not match the pinned official SHA-256.'
+  }
+  $zip = [IO.Compression.ZipFile]::Open($staging, 'Create')
+  try {
+    $files = @('Start Simulator.cmd', 'Simulator Status.cmd', 'scripts/launcher-status.ps1', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md',
+      'fixtures/sketch-snapshots.json', 'docs/implementation-audit-2026-12-01.md', 'docs/combat-engine-accuracy-backlog.md',
+      'data/steam-catalog.json', 'data/metadata.json', 'data/game-versions.json', 'data/artistLinks.js')
+    foreach ($folder in @('src','web','companion')) {
+      foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse) {
+        $files += $file.FullName.Substring($root.Length + 1).Replace('\','/')
+      }
+    }
+    foreach ($name in $files) {
+      [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $root $name), $name)
+    }
+    $runtime = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $RuntimeArchive).Path)
+    try {
+      foreach ($name in @('node.exe','LICENSE')) {
+        $src = $runtime.GetEntry("$distribution/$name").Open()
+        try {
+          $dst = $zip.CreateEntry("runtime/$name").Open()
+          try { $src.CopyTo($dst) } finally { $dst.Dispose() }
+        } finally { $src.Dispose() }
+      }
+    } finally { $runtime.Dispose() }
+  } finally { $zip.Dispose() }
+  [IO.File]::Move($staging, $destination)
+  Write-Output $destination
+} finally {
+  if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging }
+  if ($download -and (Test-Path -LiteralPath $download)) { Remove-Item -LiteralPath $download }
+}

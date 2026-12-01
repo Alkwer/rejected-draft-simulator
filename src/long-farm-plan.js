@@ -3,13 +3,14 @@ import { buildSteamEnemy, enemyFromSketch, steamEncounterContext } from "./comba
 import { createMonteCarloAccumulator, runMonteCarloWinRate } from "./combat.js";
 import { STEAM_GENERATORS } from "./currency-generators.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
+import { readAmount } from "./quintessence-amount.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { steamShopUpgrades } from "./steam-economy-data.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { screenRareHelperOpenings } from "./rare-helper-farm.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
-import { boosterRestriction, getSketchFightEligibility } from "./tool-rules.js";
+import { boosterRestriction, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 const HELPER_TRIALS = 16;
@@ -207,8 +208,23 @@ export function planLongFarm({
       }
       if (meetsGoal(item.forecast, goal)) return item;
       if (item.waited === 0 && generatorWait > 0) {
-        const afterWait = economy(node, generatorWait, afterStage);
-        if (afterWait.stats !== node.stats) outcomes.push({ node: afterWait, waited: generatorWait });
+        const unsupportedRate = STEAM_GENERATORS.some(([flag, currency, flat]) => {
+          if (flat != null || node.state[flag] !== true) return false;
+          const total = readAmount(node.state.totalBattleEarnedCurrencies?.[currency]);
+          return total != null && !Number.isFinite(total.asNumber());
+        });
+        if (unsupportedRate) {
+          result.waitReason = "generator_range";
+          rewardRangeHit = true;
+        }
+        try {
+          const afterWait = economy(node, generatorWait, afterStage);
+          if (afterWait.stats !== node.stats) outcomes.push({ node: afterWait, waited: generatorWait });
+        } catch (error) {
+          if (!(error instanceof RewardProjectionError)) throw error;
+          result.waitReason = "generator_range";
+          rewardRangeHit = true;
+        }
       }
     }
     return outcomes.filter((item) => item.forecast)
@@ -233,6 +249,7 @@ export function planLongFarm({
       maxTrials: Math.max(0, MAX_COMBAT_TRIALS - result.combatTrials - 3 * targetTrials - 256) });
     result.combatTrials += trialsUsed;
     let bestSetup;
+    let first;
     for (const { row, stats, state: build, meditation } of variants) {
       const sketch = sketches[row.id];
       if (meditation) {
@@ -251,14 +268,18 @@ export function planLongFarm({
       const from = toNumber(build.sketchVictories[sketch.id]);
       const to = toNumber(after.state.sketchVictories[sketch.id]);
       const done = Boolean(sketchAvailabilityReason(sketch, after.state, retired));
+      const ready = checkpoint(after, { confirm: true, afterStage: result.stages.length + 1 });
       const followUp = done ? null : sample(after.stats, sketch, 128);
-      if (!done && !meetsRate(followUp, MIN_HELPER_WIN_RATE)) continue;
+      const reachesGoal = meetsGoal(ready?.forecast, goal);
+      if (!reachesGoal && !done && !meetsRate(followUp, MIN_HELPER_WIN_RATE)) continue;
       const opening = { winRate: row.winRate, trials: row.trials, afterFirstWinRate: followUp?.winRate ?? null,
         seconds: expectedSecondsPerWin(row, build) + (meditation?.cooldownSeconds ?? 0), meditation };
-      return { bestSetup, first: { after, followUp, stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
-        winRate: row.winRate, openingWinRate: row.winRate, opening } } };
+      const candidate = { after, followUp, ready, stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
+        winRate: row.winRate, openingWinRate: row.winRate, opening } };
+      if (reachesGoal) return { bestSetup, first: candidate };
+      first ??= candidate;
     }
-    return { bestSetup };
+    return { bestSetup, first };
   }
 
   function shortenLastStage(best, { beforeStage, sketch, opening, stageBudget, stagePosition, projected }) {
@@ -405,7 +426,7 @@ export function planLongFarm({
           farmedFights.set(stage.id, (farmedFights.get(stage.id) ?? 0) + 1);
           result.stages.push(stage);
           totalWins += stage.wins;
-          const current = checkpoint(node, { force: true });
+          const current = rareStage.ready ?? checkpoint(node, { force: true });
           best = betterCheckpoint(best, current, node, totalWins, result.stages.length);
           if (meetsGoal(best.forecast, goal)) return finish(best, "found");
           progress = true;
@@ -453,7 +474,7 @@ export function sketchAvailabilityReason(sketch, state, retired = new Set(sketch
 }
 
 export function getLongFarmBoosterOptions(state, sketches, targetId) {
-  if (state.rewardBoosterUnlocked !== true || !isRecord(state.sketchVictories)) return [];
+  if (!isSketchToolUnlocked(state, "booster") || !isRecord(state.sketchVictories)) return [];
   const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds));
   return (sketchIds(state.availableSketches) ?? [])
     .filter((id) => !farmBoosterReason(state, sketches, targetId, id, retired))
@@ -468,7 +489,6 @@ function farmBoosterReason(state, sketches, targetId, boosterId, retired) {
   const sketch = Object.hasOwn(sketches, boosterId) && sketches[boosterId];
   const availability = sketchAvailabilityReason(sketch, state, retired);
   if (availability) return availability;
-  if (state.rewardBoosterUnlocked !== true) return "booster_locked";
   const restriction = boosterRestriction(sketch, state);
   if (restriction) return restriction;
   if (saved.size >= 1 + toNumber(state.fundamentals?.rewardBoosterUses)) return "no_booster_uses";
@@ -479,7 +499,9 @@ function farmBoosterReason(state, sketches, targetId, boosterId, retired) {
 
 function requireFiniteEconomy({ state }) {
   for (const values of [state.currencies, state.totalEarnedCurrencies, state.totalBattleEarnedCurrencies]) {
-    if (Object.values(values).some((value) => !Number.isFinite(value))) throw new RewardProjectionError("Farm currencies exceed the numeric range.");
+    if (Object.values(values).some((value) => value == null || readAmount(value) == null)) {
+      throw new RewardProjectionError("Farm currencies exceed the supported numeric range.");
+    }
   }
 }
 

@@ -27,7 +27,9 @@ import { compareBoardQ } from "./framed-q-plan.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 
-function sortedJsonKeys(_key, value) {
+function sortedJsonKeys(key, value) {
+  // The game samples board slots in insertion order, including object-form saves.
+  if (key === "availableSketches") return value;
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
 }
@@ -1160,6 +1162,7 @@ function normalizeStrategyOptions(options = {}) {
     goalQuintessence: blankToNull(options.goalQuintessence ?? options.goalQ),
     goalCurrencies: parseStrategyCurrencyGoals(options.goalCurrencies ?? options.goalCurrency),
     targetWinRate: blankToNull(options.targetWinRate),
+    riskTolerance: blankToNull(options.riskTolerance) == null ? undefined : Number(options.riskTolerance),
     softcapSeconds: blankToNull(options.softcapSeconds),
     maxSoftcapWaitSeconds: toNumber(options.maxSoftcapWaitSeconds, 1800),
     farmSeconds: toNumber(options.farmSeconds, 3600),

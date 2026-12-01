@@ -3,6 +3,7 @@ import test from "node:test";
 import { createAnalysisRunner } from "../src/analysis-worker.js";
 import { DEFAULT_DATA_PATH } from "../src/game-data-update.js";
 import { compareWhatIf } from "../src/what-if.js";
+import { getPreciseEraserEligibility, boosterRestriction, sketchToolUnlockState } from "../src/tool-rules.js";
 
 function draft(id, rarity, hp, reward = 0) {
   return { id, name: id, rarity, stats: { maxHp: hp, attack: 0, attackSpeed: 4000, regen: 0 },
@@ -60,6 +61,60 @@ test("the booster search tests singles and pairs while enforcing game limits", (
   assert.match(singleSlot.rows.find(row => row.loadout.name === duo.loadout.name).fight.reason, /no booster uses/i);
 });
 
+test("the tool search compares all four kinds of tool and reports its branch and sampling budgets", () => {
+  const search = { eraserIds: ["target"], guaranteeIds: ["target"], meditationIds: ["first"] };
+  const options = { loadouts: [{ name: "First route", routeIds: ["first"] }],
+    boosterCandidates: ["first"], toolSearch: search, trials: 32, redrawTrials: 200 };
+  const result = compare({}, options);
+  assert.deepEqual(result.search, {
+    candidates: 15, checked: 15, branchLimit: 24, compared: 15, truncated: false, rejected: [],
+  });
+  const combined = result.rows.find(({ loadout }) =>
+    loadout.boostedIds.length && loadout.guaranteedIds.length && loadout.erasedIds.length && loadout.meditation);
+  assert.deepEqual(combined.loadout.routeIds, ["first"]);
+  assert.deepEqual(combined.loadout.meditation, { sketchId: "first", zone: "gold", stats: ["regen"] });
+  assert.equal(combined.fight.status, "ok");
+  assert.equal(combined.redraw.targetChance, 1);
+  assert.deepEqual(compare({}, options), result);
+  assert.ok(result.budget.redrawTrials * result.rows.length <= result.budget.maxDraws);
+});
+
+test("the tool search reports rejected combinations and stops at its branch limit", () => {
+  const options = { boosterCandidates: ["first", "second", "expensive"], toolSearch: {
+    eraserIds: ["target", "second"], guaranteeIds: ["target", "expensive"], meditationIds: ["first", "second"],
+  }, trials: 8, redrawTrials: 10 };
+  const result = compare({ rewardBoosterUnlocked: false }, options);
+  assert.equal(result.search.truncated, true);
+  assert.equal(result.search.checked, result.search.branchLimit);
+  assert.ok(result.search.candidates > result.search.checked);
+  assert.equal(result.search.checked, result.search.compared + result.search.rejected.length);
+  assert.ok(result.search.rejected.some(({ reason }) => /booster locked/i.test(reason)));
+  assert.ok(result.search.rejected.some(({ reason }) => /slots|capacity/i.test(reason)));
+  assert.ok(result.rows.every(({ loadout }) => !loadout.boostedIds.length));
+  assert.throws(() => compare({}, { toolSearch: { meditationIds: ["not_a_sketch"] } }), { status: 400 });
+});
+
+test("Steam loadouts and shared tool rules distinguish unlocked, locked and unknown tools", () => {
+  for (const [value, unlock] of [[true, "unlocked"], [false, "locked"], [undefined, "unknown"]]) {
+    const snapshot = { ...state, rewardBoosterUnlocked: value, preciseEraserUnlocked: value };
+    const { rows } = compare(snapshot, { loadouts: [{ boostedIds: ["first"] }, { erasedIds: ["target"] }] });
+    const booster = boosterRestriction(sketches.first, snapshot);
+    const eraser = getPreciseEraserEligibility(sketches.target, snapshot);
+    assert.equal(sketchToolUnlockState(snapshot, "booster"), unlock);
+    assert.equal(sketchToolUnlockState(snapshot, "eraser"), unlock);
+    assert.equal(booster, value === true ? null : value === false ? "booster_locked" : "booster_unlock_unknown");
+    assert.equal(eraser.reason, value === true ? null : value === false ? "eraser_locked" : "eraser_unlock_unknown");
+    if (value === true) {
+      assert.equal(rows[1].fight.status, "ok");
+      assert.equal(rows[2].fight.status, "ok");
+    } else {
+      const message = value === false ? /unavailable/ : /does not report/;
+      assert.match(rows[1].fight.reason, message);
+      assert.match(rows[2].fight.reason, message);
+    }
+  }
+});
+
 test("a draw-only guarantee can succeed while the target is off the current board", () => {
   const result = compare({ availableSketches: ["first"] }, { loadouts: [{ guaranteedIds: ["target"] }] });
   assert.equal(result.rows[1].fight.status, "unavailable");
@@ -105,7 +160,11 @@ test("the dashboard worker compares catalog loadouts and returns the CSV", async
   t.after(() => runner.close());
   const targetId = "duct_taped_banana";
   const save = { state: { ...state, availableSketches: [targetId], glossaryUnlocks: [targetId] }, meta: { profile: "steam" } };
-  const result = await runner.runWhatIf(DEFAULT_DATA_PATH, { save, targetId, maxSeconds: 2, trials: 2, redrawTrials: 5 });
+  const opts = { save, targetId, maxSeconds: 2, trials: 2, redrawTrials: 5 };
+  const result = await runner.runWhatIf(DEFAULT_DATA_PATH, opts);
+  assert.deepEqual(await runner.runWhatIf(DEFAULT_DATA_PATH,opts), result);
+  await runner.runWhatIf(DEFAULT_DATA_PATH,{ ...opts, seed: "different" });
+  assert.deepEqual(runner.comparisonCacheStats(),{ comparisons:3,reused:1 });
   assert.equal(result.status, "ok");
   assert.equal(result.targetId, targetId);
   assert.equal(result.rows[0].fight.trials, 2);

@@ -36,10 +36,12 @@
               <button class="icon-button primary" type="submit">Save pre-fight state</button>
             </fieldset>
           </form>
+          <button type="button" class="mini-button" id="retryTargets" hidden>Reload targets</button>
           <p id="captureStatus" role="status" class="log-status"></p>
         </section>
         <section class="panel log-panel" aria-labelledby="savedHeading">
           <h2 id="savedHeading">Saved fights</h2>
+          <button type="button" class="mini-button" id="retryArchive" hidden>Reload saved fights</button>
           <p id="emptyFights">Loading saved fights…</p>
           <div id="unreadableFights" hidden>
             <p>Could not read these saved fights.</p>

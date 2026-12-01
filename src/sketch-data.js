@@ -29,8 +29,8 @@ export function readOnlyGameBundle(dataPath) {
 
 export function readGameBundle(dataPath) {
   if (path.extname(dataPath) === ".json") {
-    const { metadata, sketches, shopUpgrades } = JSON.parse(fs.readFileSync(dataPath, "utf8"));
-    return { dataMetadata: metadata, sketches, ...(shopUpgrades && { shopUpgrades }) };
+    const { metadata, sketches, shopUpgrades, combatMechanics } = JSON.parse(fs.readFileSync(dataPath, "utf8"));
+    return { dataMetadata: metadata, sketches, ...(combatMechanics && { combatMechanics }), ...(shopUpgrades && { shopUpgrades }) };
   }
   return { sketches: readSketchData(dataPath), dataMetadata: readDataMetadata(dataPath) };
 }

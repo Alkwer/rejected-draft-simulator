@@ -347,6 +347,44 @@ function getArchiveIndex(root) {
   return index;
 }
 
+// Yield during the first scan so unrelated HTTP requests can proceed. The sync
+// reader still reconciles concurrent captures and removals against the original stamp.
+export function prepareSteamArchive(root) {
+  const index = getArchiveIndex(root);
+  if (index.loading) return index.loading;
+  if (index.checkedAt) return Promise.resolve();
+  const stamp = directoryStamp(root);
+  if (!stamp) return Promise.resolve();
+  let firstBatchReady;
+  index.firstBatch = new Promise(resolve => { firstBatchReady = resolve; });
+  async function load() {
+    const items = await fs.promises.readdir(root, { withFileTypes: true });
+    let count = 0;
+    for (const item of items) {
+      if (!item.isDirectory() || !UUID.test(item.name)) continue;
+      if (!index.entries.has(item.name)) index.entries.set(item.name, readArchiveEntry(root, item.name));
+      if (++count % 8 === 0) {
+        if (count === 8) firstBatchReady();
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    }
+    index.stamp = stamp;
+    index.checkedAt = performance.now();
+    orderArchiveIndex(index);
+    readArchiveIndex(root);
+  }
+  index.loading = load().finally(() => { firstBatchReady(); delete index.firstBatch; delete index.loading; });
+  return index.loading;
+}
+
+export async function previewSteamArchive(root) {
+  const index = getArchiveIndex(root);
+  if (index.firstBatch) await index.firstBatch;
+  if (!index.loading) return { fights: listSteamFights(root), indexing: false };
+  const fights = [...index.entries.values()].slice(0, 32).map(({ summary: { automaticResult, ...summary } }) => summary);
+  return { fights, indexing: true };
+}
+
 function readArchiveIndex(root) {
   const index = getArchiveIndex(root);
   const stamp = directoryStamp(root);

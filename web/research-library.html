@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Save snapshots and observations · Rejected Draft Simulator</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/steam-fights.css"></head>
+<body><main class="fight-log">
+<header class="log-heading"><a href="/">← Rejected Draft Simulator</a><h1>Save snapshots and fight observations</h1></header>
+<div class="log-columns">
+<section class="panel log-panel"><h2>Import snapshots</h2>
+<form id="snapshotForm" class="log-fields"><label>Save exports<input id="files" type="file" accept=".txt,.json" multiple required></label>
+<label>Name or group<input id="label" maxlength="80"></label><label>Tags<input id="tags" maxlength="120" placeholder="farm, before redraw"></label>
+<label>Decision taken<input id="decision" maxlength="500"></label><label>Notes<input id="note" maxlength="1000"></label>
+<button class="mini-button" type="submit">Save snapshots</button></form>
+<h2>Import observations</h2><form id="observationForm" class="log-fields">
+<label>Fight records (JSON, JSONL or CSV)<input id="observations" type="file" accept=".csv,.json,.jsonl" required></label>
+<label>Associated snapshot<select id="associated"></select></label>
+<button class="mini-button" type="submit">Import fights</button></form>
+<details><summary>Observation fields</summary><p>Include targetId, outcome (win, loss or timeout) and seconds. Use encounterId to identify repeats. For comparisons, include buildId, modelVersion, setupId or a snapshot, maxSeconds and forecastWinRate (0–1).</p></details>
+<p id="message" role="status"></p><button id="refresh" class="mini-button" type="button">Refresh library</button></section>
+<section class="panel log-panel"><h2>Progress history</h2><div id="history"></div>
+<details><summary>Progress over time</summary><label>Metric<select id="trendMetric"></select></label><div id="trend"></div></details>
+<h2>Compare snapshots</h2><form id="compareForm" class="log-fields"><label>Earlier snapshot<select id="left" required></select></label><label>Later snapshot<select id="right" required></select></label>
+<label>Target sketch ID (optional)<input id="opponent" maxlength="100" placeholder="hyena_hulk"></label><button class="mini-button" type="submit">Compare snapshots</button></form>
+<div id="comparison" aria-live="polite"></div><h2>Observation profiles</h2><div id="profiles"></div>
+</section></div></main><script type="module" src="/research-library.js"></script></body></html>

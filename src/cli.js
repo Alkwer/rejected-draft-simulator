@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DEFAULT_LIBRARY, importObservations, libraryOverview } from "./research-library.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { describeFramedQ, formatReportedNumber } from "../web/framed-q-summary.js";
@@ -60,6 +61,18 @@ import { createStrategyPlan, parseStrategyCurrencyGoals } from "./strategy-plann
 import { getSketchFightEligibility } from "./tool-rules.js";
 
 const args = parseArgs(process.argv.slice(2));
+
+if (!args.help && (args["add-observation"] || args["observation-report"])) {
+  const root = path.resolve(args["library-dir"] || DEFAULT_LIBRARY);
+  try {
+    const result = args["add-observation"] ? importObservations(root, {
+      text: fs.readFileSync(String(args["add-observation"]), "utf8"), snapshotId: args["snapshot-id"],
+    }) : libraryOverview(root);
+    console.log(JSON.stringify(result, null, 2));
+    process.exitCode = result.issues?.length ? 2 : 0;
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  process.exit(process.exitCode);
+}
 
 if (args.help || !args.save && !args["list-targets"] && !args["patch-sanity"]) {
   printHelp();
@@ -254,6 +267,13 @@ if (targetWinRate !== null && (args["strategy-plan"] || args.strategy || args["r
 }
 
 if (args["strategy-plan"] || args.strategy) {
+  for (const [option, maximum] of [["farm-seconds", 86400], ["softcap-seconds", Infinity], ["max-softcap-wait", Infinity], ["risk-tolerance", 1]]) {
+    const value = args[option];
+    if (value !== undefined && (value === true || !String(value).trim() || !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > maximum)) {
+      console.error(`Invalid --${option}. Choose a non-negative number${Number.isFinite(maximum) ? ` up to ${maximum}` : ""}.`);
+      process.exit(1);
+    }
+  }
   const strategyTrialsArgument = args["strategy-trials"];
   if (strategyTrialsArgument !== undefined && !isPositiveIntegerArgument(strategyTrialsArgument)) {
     console.error("--strategy-trials must be a positive integer.");
@@ -295,6 +315,7 @@ if (args["strategy-plan"] || args.strategy) {
     farmSeconds: Number(args["farm-seconds"] ?? 3600),
     boosterCandidates: args["booster-candidates"] ? parseRouteSpecs(args["booster-candidates"]) : [],
     masterpieceTargetIds: parseIdList(args["masterpiece-targets"]),
+    riskTolerance: args["risk-tolerance"] === undefined ? undefined : Number(args["risk-tolerance"]),
     strategyProfile: args["strategy-profile"] ?? args.profile,
     strategyMode: args["strategy-mode"] ?? args.mode,
     compareProfiles: parseIdList(args["compare-profiles"]),
@@ -618,6 +639,9 @@ Options:
   --recommend            Print one concrete run decision: fight, finish first, hide or redraw.
   --strategy-plan        Print strategic farm/softcap/EV/booster/roll advice for a target.
   --strategy-trials <n>  Positive trial count for strategy forecasts. Defaults to --trials, capped at 1000.
+  --add-observation <f>  Import JSON, JSONL or CSV into the local observation library. Optional --snapshot-id and --library-dir.
+  --observation-report   Show observation profiles and snapshot history.
+  --risk-tolerance <n>   Profile ranking from cautious (0) to point estimate (1).
   --strategy-profile <p> Profile: farm-q, farm-photon, farm-gold-leaf, farm-acrylic, 3-masterpiece, 4-masterpiece, transcendent-paragon.
   --strategy-mode <m>    Mode: safe-farm, greedy-farm, boss-approach or redraw-fishing.
   --compare-profiles <x> Comma-separated strategy profiles to compare side by side.
@@ -1539,8 +1563,8 @@ function formatSigned(value) {
 function parseArgs(argv) {
   const supported = new Set((
     "help save target data seed stats trials max-seconds list-targets rarity patch-sanity game-version inspect-save downloads-dir " +
-    "calibrate import-combat-logs combat-log current-run remaining recommend build-advice include-hidden explain " +
-    "strategy strategy-plan strategy-profile profile strategy-mode mode compare-profiles strategy-trials target-win-rate " +
+    "add-observation observation-report snapshot-id library-dir calibrate import-combat-logs combat-log current-run remaining recommend build-advice include-hidden explain " +
+    "strategy strategy-plan strategy-profile profile strategy-mode mode compare-profiles strategy-trials target-win-rate risk-tolerance " +
     "goal-currency goal-q goal-quintessence farm-seconds softcap-seconds max-softcap-wait booster-candidates " +
     "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw farm-keep-threshold find-new-sketches search-new " +
     "redraw-minimums minimums redraw-total redraw-candidates max-redraws guaranteed unscrambled paragon-weight star-weight targets " +

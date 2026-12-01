@@ -11,7 +11,7 @@
     "storeAsset": "game-store-BF-TsoL-.js",
     "shopAsset": "data-skill-tree-BMPR6qco.js",
     "sourceUrl": "https://store.steampowered.com/app/4574820/",
-    "capturedAt": "2026-11-26"
+    "capturedAt": "2026-12-01"
   },
   "sketches": {
     "stick man": {
@@ -9887,6 +9887,438 @@
       "perLevel": 0.05,
       "requiredSkillId": "stats-masterpiece-hunter",
       "hidden": true
+    }
+  },
+  "combatMechanics": {
+    "schemaVersion": 1,
+    "constants": {
+      "regenTickMilliseconds": 1001,
+      "statusTickMilliseconds": 1002,
+      "counterDelayMilliseconds": 200,
+      "slowPerStack": 0.001,
+      "hastePerStack": 0.001,
+      "bananaSlipAttackDelayMultiplier": 2
+    },
+    "fields": {
+      "absorb": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "accuracy": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "armor": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": ""
+      },
+      "armorPen": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": ""
+      },
+      "attack": {
+        "base": 1,
+        "decimals": 2,
+        "suffix": ""
+      },
+      "attackSpeed": {
+        "base": 3000,
+        "decimals": 0,
+        "suffix": ""
+      },
+      "balloonChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "bananaPeelChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "berserk": {
+        "base": 100,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "blackFlameChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "bleedChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "blockAmount": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": ""
+      },
+      "blockChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "brittleChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "burnChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "counter": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "critChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "critDmg": {
+        "base": 150,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "curseChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "diseaseSpreadChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "dodge": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "electrocuteChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "elementalManipulationChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "energyWaveChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "exacerbateChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "execute": {
+        "base": 100,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "frailtyChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "freezeChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "glancingBlow": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "goldenLuckChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "goldenLuckDamage": {
+        "base": 150,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "grappleChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "hasteChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "hinderChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "hotPotatoChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "hypnotizeChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "inspirationChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "interceptChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "irradiateChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "isolation": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "leapChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "lifesteal": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "maxDamage": {
+        "base": 125,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "maxHp": {
+        "base": 10,
+        "decimals": 2,
+        "suffix": ""
+      },
+      "minDamage": {
+        "base": 75,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "multiStrikeChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "opacity": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "paralysisChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "parry": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "parryDmg": {
+        "base": 5,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "plagueChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "poisonChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "purgeChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "regen": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": ""
+      },
+      "remedy": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "resonanceChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "slowChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "surrealism": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "thornsChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "varnish": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      },
+      "woundChance": {
+        "base": 0,
+        "decimals": 2,
+        "suffix": "%"
+      }
+    },
+    "functions": {
+      "consolidateCombatTick": "056f289227324c98423a486b53e4a700561c2de60924b3381da75fd10b6d966f",
+      "resolveAttack": "5c987e764f5751c071a15334bd8876fcf882f8963e69167b056cf8795e7ffc87",
+      "applyRegenerationTick": "b594791c42fac181f81705bfe7a10a21ee4096b14501d9d92c21aaed69618c3a",
+      "applyStatusTick": "4482ce7653124dc3bcce991eb088198c113055d3dfa0a1855f1353e8aefb267c"
+    },
+    "fixtures": {
+      "dark_tater": {
+        "stats": {
+          "maxHp": 300000000,
+          "attack": 3000000,
+          "attackSpeed": 1750,
+          "hinderChance": 2750,
+          "slowChance": 2750,
+          "armor": 5000000,
+          "armorPen": 2750000,
+          "brittleChance": 3000
+        },
+        "immunities": [
+          "energyWaveChance"
+        ],
+        "vulnerability": null,
+        "timing": {
+          "attackDelayWith10Slow5HasteAndSlipMilliseconds": 3517.4129353233834,
+          "regenTickAtDoubleSpeedMilliseconds": 500.5,
+          "statusTickAtDoubleSpeedMilliseconds": 501
+        }
+      },
+      "cursed_marionette": {
+        "stats": {
+          "maxHp": 450000000,
+          "attack": 250000,
+          "attackSpeed": 500,
+          "dodge": 25,
+          "curseChance": 75,
+          "plagueChance": 45,
+          "bleedChance": 55,
+          "exacerbateChance": 50
+        },
+        "immunities": [],
+        "vulnerability": null,
+        "timing": {
+          "attackDelayWith10Slow5HasteAndSlipMilliseconds": 1004.9751243781095,
+          "regenTickAtDoubleSpeedMilliseconds": 500.5,
+          "statusTickAtDoubleSpeedMilliseconds": 501
+        }
+      },
+      "hyena_hulk": {
+        "stats": {
+          "maxHp": 1000000000,
+          "attack": 400000,
+          "attackSpeed": 600,
+          "armorPen": 2000000,
+          "absorb": 80,
+          "multiStrikeChance": 70,
+          "bleedChance": 500,
+          "lifesteal": 3000
+        },
+        "immunities": [
+          "blackFlameChance",
+          "brittleChance",
+          "plagueChance"
+        ],
+        "vulnerability": [
+          "slowChance",
+          50
+        ],
+        "timing": {
+          "attackDelayWith10Slow5HasteAndSlipMilliseconds": 1205.9701492537315,
+          "regenTickAtDoubleSpeedMilliseconds": 500.5,
+          "statusTickAtDoubleSpeedMilliseconds": 501
+        }
+      },
+      "sponge_mob": {
+        "stats": {
+          "maxHp": 120000000,
+          "attack": 120000,
+          "attackSpeed": 950,
+          "armorPen": 100000,
+          "multiStrikeChance": 1000,
+          "isolation": 90,
+          "absorb": 90,
+          "thornsChance": 1000000
+        },
+        "immunities": [],
+        "vulnerability": [
+          "burnChance",
+          1000
+        ],
+        "timing": {
+          "attackDelayWith10Slow5HasteAndSlipMilliseconds": 1909.4527363184081,
+          "regenTickAtDoubleSpeedMilliseconds": 500.5,
+          "statusTickAtDoubleSpeedMilliseconds": 501
+        }
+      },
+      "transcendent_paragon": {
+        "stats": {
+          "maxHp": 3500000000000,
+          "attack": 3500000000,
+          "attackSpeed": 850,
+          "regen": 35000000000,
+          "armor": 35000000000,
+          "isolation": 85,
+          "purgeChance": 160
+        },
+        "immunities": [],
+        "vulnerability": null,
+        "timing": {
+          "attackDelayWith10Slow5HasteAndSlipMilliseconds": 1708.4577114427861,
+          "regenTickAtDoubleSpeedMilliseconds": 500.5,
+          "statusTickAtDoubleSpeedMilliseconds": 501
+        }
+      }
     }
   }
 }

@@ -848,7 +848,8 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       isSelfAttack: targetSide === attackerSide,
       ...(counterEffect && { isCounter: true }),
     };
-    let damage = baseAttackDamage(rng, attacker, attackerStatuses, offenseTrace, counterEffect?.amount);
+    const stages = combat.trace ? [] : null;
+    let damage = baseAttackDamage(rng, attacker, attackerStatuses, offenseTrace, counterEffect?.amount, stages);
     // Aggregate reports only need to know whether Execute contributed damage.
     const mitigationCapture = !combat.winRateOnly && attackerSide === "player" && targetSide === "enemy" ? {} : null;
     damage = applyOffensiveMultipliers(
@@ -861,10 +862,11 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       offenseTrace,
       steam ? combat[`${attackerSide}Hp`] : null,
       mitigationCapture,
+      stages,
     );
     recordMechanic(combat, offenseTrace);
 
-    const evasion = resolveEvasion({ rng, combat, attackerSide, defenderSide: targetSide, damage, isSurreal });
+    const evasion = resolveEvasion({ rng, combat, attackerSide, defenderSide: targetSide, damage, isSurreal, stages });
     if (evasion.type === "dodge") {
       dodgedHits += 1;
       continue;
@@ -883,9 +885,12 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       attackerSide,
       defenderSide: targetSide,
       capture: mitigationCapture,
+      stages,
     });
     const paralysisMultiplier = combat.assumptions.steam && targetStatuses.ParalysisExposed > 0 ? 2 : 1;
+    const beforeParalysis = damage;
     damage = applyParalysisExposure(combat, targetSide, damage);
+    if (paralysisMultiplier > 1) recordHitStage(stages, "paralysisExposure", beforeParalysis, damage);
 
     let electrocuteTrace = null;
     let electrocuteDamage = 0;
@@ -914,15 +919,18 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       attackerSide,
       defenderSide: targetSide,
       capture: directModifierCapture,
+      stages,
     });
 
     const requestedDamage = damage + electrocuteDamage;
+    if (electrocuteDamage > 0) recordHitStage(stages, "electrocute", damage, requestedDamage);
     const tags = combat.trace ? directDamageTags(offenseTrace, directModifierCapture.trace, electrocuteTrace) : null;
     if (counterEffect) tags?.push("counter");
     const appliedDamage = applyDamageToSide(combat, targetSide, requestedDamage, rng, counterEffect ? "reflect" : "direct", {
       attackerSide,
       defenderSide: targetSide,
       tags,
+      ...(stages && { stages }),
     });
     if (mitigationCapture?.damageWithoutExecute != null && appliedDamage > 0) {
       const baseline = mitigationCapture.damageWithoutExecute * paralysisMultiplier;
@@ -1042,7 +1050,11 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
   };
 }
 
-function baseAttackDamage(rng, attacker, attackerStatuses, trace, baseDamage = null) {
+function recordHitStage(stages, modifier, before, after) {
+  if (stages) stages.push({ modifier, before, after, delta: after - before });
+}
+
+function baseAttackDamage(rng, attacker, attackerStatuses, trace, baseDamage = null, stages) {
   let damage = baseDamage == null || !Number.isFinite(Number(baseDamage))
     ? stat(attacker, "attack")
     : Number(baseDamage);
@@ -1053,6 +1065,7 @@ function baseAttackDamage(rng, attacker, attackerStatuses, trace, baseDamage = n
   if (inspiration > 0) {
     const before = damage;
     damage *= 1 + inspiration / 100;
+    recordHitStage(stages, "inspiration", before, damage);
     if (trace) {
       trace.inspiration = {
         stacks: roundTraceNumber(inspiration),
@@ -1067,6 +1080,7 @@ function baseAttackDamage(rng, attacker, attackerStatuses, trace, baseDamage = n
   const beforeRoll = damage;
   const damageRoll = randomBetween(rng, rollMin, rollMax, "hit.damageRoll");
   damage *= damageRoll;
+  recordHitStage(stages, "damageRoll", beforeRoll, damage);
   if (trace) {
     trace.damageRoll = {
       min: roundTraceNumber(rollMin),
@@ -1079,13 +1093,14 @@ function baseAttackDamage(rng, attacker, attackerStatuses, trace, baseDamage = n
   return damage;
 }
 
-function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, defenderMaxHp, trace, steamAttackerHp, capture) {
+function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, defenderMaxHp, trace, steamAttackerHp, capture, stages) {
   let result = damage;
   const hpRatio = defenderMaxHp <= 0 ? 1 : defenderHp / defenderMaxHp;
   const execute = stat(attacker, "execute");
   if (hpRatio <= 0.3 && execute > 100 && !defender.immunities.has("execute")) {
     const before = result;
     result *= execute / 100;
+    recordHitStage(stages, "execute", before, result);
     if (capture) capture.executeMultiplier = execute / 100;
     if (trace) {
       trace.execute = {
@@ -1107,6 +1122,7 @@ function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, 
       const before = result;
       const multiplier = berserk / 100;
       result *= multiplier;
+      recordHitStage(stages, "berserk", before, result);
       if (trace) {
         trace.berserk = {
           triggered: true,
@@ -1141,6 +1157,7 @@ function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, 
       const beforeCrit = result;
       const critMultiplier = (stat(attacker, "critDmg", 150) * vulnerabilityMultiplier(defender, "critDmg", "critDamage")) / 100;
       result *= critMultiplier;
+      recordHitStage(stages, "crit", beforeCrit, result);
       if (trace) {
         trace.crit = {
           chance: roundTraceNumber(critChance),
@@ -1162,6 +1179,7 @@ function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, 
         const beforeGoldenLuck = result;
         const goldenLuckMultiplier = stat(attacker, "goldenLuckDamage", 150) / 100;
         result *= goldenLuckMultiplier;
+        recordHitStage(stages, "goldenLuck", beforeGoldenLuck, result);
         if (trace) {
           trace.goldenLuck = {
             chance: roundTraceNumber(goldenLuckChance),
@@ -1201,6 +1219,7 @@ function applyDefensiveMitigation(rng, damage, attacker, defender, defenderStatu
       const blockAmount = blockSuccess ? stat(defender, "blockAmount") : 0;
       if (blockSuccess) {
         result = Math.max(0, result - blockAmount);
+        recordHitStage(options.stages, "block", before, result);
         if (damageWithoutExecute != null) damageWithoutExecute = Math.max(0, damageWithoutExecute - blockAmount);
       }
       if (trace) trace.block = {
@@ -1218,6 +1237,7 @@ function applyDefensiveMitigation(rng, damage, attacker, defender, defenderStatu
     const effectiveArmor = Math.max(0, stat(defender, "armor") - stat(attacker, "armorPen"));
     const beforeArmor = result;
     result = Math.max(0, result - effectiveArmor);
+    if (effectiveArmor > 0) recordHitStage(options.stages, "armor", beforeArmor, result);
     if (damageWithoutExecute != null) damageWithoutExecute = Math.max(0, damageWithoutExecute - effectiveArmor);
     if (trace && effectiveArmor > 0) {
       trace.armor = {
@@ -1232,6 +1252,7 @@ function applyDefensiveMitigation(rng, damage, attacker, defender, defenderStatu
     const absorb = absorbPercent / 100;
     const beforeAbsorb = result;
     result *= 1 - absorb;
+    if (absorbPercent > 0) recordHitStage(options.stages, "absorb", beforeAbsorb, result);
     if (damageWithoutExecute != null) damageWithoutExecute *= 1 - absorb;
     if (trace && absorbPercent > 0) {
       trace.absorb = {
@@ -1266,6 +1287,7 @@ function applyDirectStatusDamageModifiers(damage, defenderStatuses, options = {}
   if (frailty > 0) {
     const before = result;
     result *= 1 + frailty / 100;
+    recordHitStage(options.stages, "frailty", before, result);
     if (trace) trace.frailty = {
       stacks: roundTraceNumber(frailty),
       before: roundTraceNumber(before),
@@ -1278,6 +1300,7 @@ function applyDirectStatusDamageModifiers(damage, defenderStatuses, options = {}
   if (brittle > 0) {
     const before = result;
     result += brittle;
+    recordHitStage(options.stages, "brittle", before, result);
     if (trace) trace.brittle = {
       stacks: roundTraceNumber(brittle),
       before: roundTraceNumber(before),
@@ -1303,7 +1326,7 @@ function applyParalysisExposure(combat, side, damage) {
   return damage * 2;
 }
 
-function resolveEvasion({ rng, combat, attackerSide, defenderSide, damage, isSurreal }) {
+function resolveEvasion({ rng, combat, attackerSide, defenderSide, damage, isSurreal, stages }) {
   if (isSurreal) return { type: "hit", damage };
 
   const attacker = combat[attackerSide];
@@ -1331,7 +1354,10 @@ function resolveEvasion({ rng, combat, attackerSide, defenderSide, damage, isSur
       });
     }
     if (!accuracySuccess) return { type: "dodge" };
-    if (steam) damage *= 1.5;
+    if (steam) {
+      recordHitStage(stages, "accuracyAgainstDodge", damage, damage * 1.5);
+      damage *= 1.5;
+    }
   }
 
   const parryChance = stat(defender, "parry");
@@ -1361,7 +1387,10 @@ function resolveEvasion({ rng, combat, attackerSide, defenderSide, damage, isSur
       outcome: accuracySuccess ? "bypassed" : "parry",
       ...(accuracySuccess && { outgoingDamage: roundTraceNumber(damage * 1.5) }),
     });
-    return accuracySuccess ? { type: "hit", damage: damage * 1.5 } : { type: "parry" };
+    if (!accuracySuccess) return { type: "parry" };
+    const bypassDamage = damage * 1.5;
+    recordHitStage(stages, "accuracyAgainstParry", damage, bypassDamage);
+    return { type: "hit", damage: bypassDamage };
   }
 
   return { type: "hit", damage };
@@ -1820,13 +1849,20 @@ function applyDamageToSide(combat, side, damage, rng, source = "direct", detail 
   return applied;
 }
 
-function recordDamageEvent(combat, event) {
+function recordDamageEvent(combat, { stages, ...event }) {
   if (!combat?.trace) return;
   const tags = normalizeDamageTags(event.source, event.tags, event.overkillDamage);
-  combat.damageEvents.push(roundMechanicNumbers({
-    ...event,
-    tags,
-  }));
+  const entry = roundMechanicNumbers({ ...event, tags });
+  if (stages) {
+    const overkill = event.overkillDamage > 0;
+    const survival = event.afterHp > Math.max(0, event.rawAfterHp);
+    entry.attribution = {
+      stages,
+      appliedDamageAttribution: overkill || survival ? "unresolved" : "same-as-requested",
+      ...(overkill || survival ? { limitations: [overkill && "overkill", survival && "survival"].filter(Boolean) } : {}),
+    };
+  }
+  combat.damageEvents.push(entry);
 }
 
 function normalizeDamageTags(source, tags = [], overkillDamage = 0) {
@@ -2053,6 +2089,7 @@ function recordTrace(combat, event, detail = {}) {
     mechanics: detail.mechanics ?? [],
     damageEvents: detail.damageEvents ?? [],
     action: detail.action ?? null,
+    ...(detail.tickType && { tickType: detail.tickType, deltaSeconds: detail.deltaSeconds }),
     attackerSide: detail.attackerSide ?? null,
     defenderSide: detail.defenderSide ?? null,
     winner: detail.winner ?? null,

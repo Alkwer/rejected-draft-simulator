@@ -1,5 +1,6 @@
 export function initFarmCheckpoint({ api, getPinSettings }) {
   const panel = document.querySelector("#farmCheckpoint");
+  const retry = panel.querySelector("#retryCheckpoint");
   const pin = panel.querySelector("#pinCheckpoint");
   const compare = panel.querySelector("#compareCheckpoint");
   const summary = panel.querySelector("#checkpointSummary");
@@ -50,6 +51,7 @@ export function initFarmCheckpoint({ api, getPinSettings }) {
     const settings = action === "pin" && getPinSettings();
     if (action === "pin" && !settings) return;
     busy = true;
+    retry.hidden = true;
     update();
     output.replaceChildren();
     status.textContent = action === "compare" ? "Comparing both saves…" : "Reading checkpoint…";
@@ -66,13 +68,14 @@ export function initFarmCheckpoint({ api, getPinSettings }) {
       }
     } catch (error) {
       status.textContent = error.message;
-      if (error.status === 409 || action === "load") loaded = false;
+      if (error.status === 409 || action === "load") { loaded = false; retry.hidden = false; }
     } finally {
       busy = false;
       update();
     }
   }
   panel.addEventListener("toggle", () => { if (panel.open) void request("load"); });
+  retry.addEventListener("click", () => request("load"));
   pin.addEventListener("click", () => request("pin"));
   compare.addEventListener("click", () => request("compare"));
   return { update };

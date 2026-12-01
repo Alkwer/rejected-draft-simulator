@@ -47,7 +47,7 @@ test("matches localized Marie Blurry results without accepting other opponents o
   assert.equal(inspect([{ ...marieLoss, message: "Defeated by Marie Blurry’s Double! 7 second cooldown." }], marie).status, "waiting");
   assert.equal(inspect([{ ...marieLoss, message: "Defeated by Marie Blurry!Duplicate! 7 second cooldown." }], marie).status, "waiting");
   assert.equal(inspect([marieLoss], { ...marie, until: marieLoss.timestamp }).status, "superseded");
-  assert.equal(inspect([marieLoss], { targetId: "franklyn" }).status, "unavailable");
+  assert.equal(inspect([marieLoss], { targetId: "training_dummy_1" }).status, "unavailable");
 });
 
 test("missing timing, disabled notifications and rotated histories never invent a result", () => {
@@ -71,6 +71,17 @@ test("matches additional sketches using the installed renderer's localized resul
   assert.equal(inspect([{ ...loss, message: "メビウスの帯に倒された！ 復活まで：7 秒" }],
     { targetId: "mobius_strip" }).outcome, "loss");
   assert.equal(inspect([{ ...win, message: "Rose Window defeated!" }], { targetId: "mobius_strip" }).status, "waiting");
+});
+
+test("recognizes expanded names and requires the verified defeat suffix for ambiguous prefixes", () => {
+  assert.equal(inspect([{ ...win, message: "Darth Patates yenildi!" }], { targetId: "dark_tater" }).outcome, "win");
+  assert.equal(inspect([{ ...loss, message: "被 被诅咒的提线木偶 击败了！ 休整 6.1 秒。" }],
+    { targetId: "cursed_marionette" }).outcome, "loss");
+  assert.equal(inspect([{ ...loss, message: "Defeated by Sponge Mob! (Dummy) 6.1 second cooldown." }],
+    { targetId: "sponge_mob" }).status, "waiting");
+  assert.equal(inspect([{ ...win, message: "Nascent Paragon (Dummy) defeated!" }], { targetId: "nascent_paragon" }).status, "waiting");
+  assert.equal(inspect([{ ...loss, message: "Defeated by Nascent Paragon! 6.1 second cooldown." }],
+    { targetId: "awakened_paragon" }).status, "waiting");
 });
 
 test("a matching notice cannot establish the first result when either outcome may be missing", () => {

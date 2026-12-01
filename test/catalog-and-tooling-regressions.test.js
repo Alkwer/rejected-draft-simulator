@@ -54,7 +54,7 @@ test("replacing a damaged checkpoint preserves the exact original bytes", t => {
   const damaged = readFarmCheckpoint(file);
   assert.equal(damaged.damaged, true);
   assert.deepEqual(readFarmCheckpoint(file), damaged);
-  const info = writeFarmCheckpoint(file, { save: { version: 87, state: {} }, settings: { targetId: "a" } }, damaged);
+  const info = writeFarmCheckpoint(file, { slotName: "slot-1.json", save: { version: 87, state: { playerStats: { maxHp: 10, attack: 1, attackSpeed: 500 } } }, settings: { targetId: "a", seed: "test", trials: 1, maxSeconds: 30 } }, damaged);
   assert.equal(readFarmCheckpoint(file).id, info.id);
   const copies = fs.readdirSync(dir).filter(name => name.endsWith(".bak"));
   assert.equal(copies.length, 1);

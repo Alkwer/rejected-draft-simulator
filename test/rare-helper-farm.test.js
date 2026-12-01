@@ -39,6 +39,26 @@ test("refines a zero-win helper with guaranteed self-meditation and projects a r
   assert.deepEqual(best, rankTargetFarms(options).best);
 });
 
+test("a faster rare opening can beat a viable ordinary farm", () => {
+  const options = fixture();
+  const common = { id: "common", rarity: "rough", stats: { maxHp: 400, attack: 0, attackSpeed: 100000,
+    minDamage: 100, maxDamage: 100 }, rewards: [{ statName: "attack", amount: 10 }] };
+  options.sketches.common = common;
+  options.state.availableSketches.push(common.id);
+  options.state.sketchVictories.common = 19;
+  options.helperMaxSeconds = 600;
+  const commonRow = { id: common.id, ...runMonteCarlo({ player: options.baseStats, enemy: common.stats, seed: "rare:common",
+    trials: 32, maxSeconds: options.helperMaxSeconds, assumptions: options.assumptions }) };
+  assert.equal(commonRow.winRate, 1);
+  assert.equal(rankTargetFarms({ ...options, rows: [commonRow] }).best.id, common.id);
+  const plan = rankTargetFarms({ ...options, rows: [commonRow, ...options.rows] });
+  assert.equal(plan.best.id, "helper");
+  assert.equal(plan.runnerUp.id, common.id);
+  assert.ok(plan.best.pointsPerMinute > plan.runnerUp.pointsPerMinute);
+  assert.equal(plan.rareSearch.candidates, 1);
+  assert.ok(plan.rareSearch.trialsUsed <= plan.rareSearch.trialBudget);
+});
+
 test("refines a zero-win helper without meditation when its first win is still possible", () => {
   const options = fixture({ helperHp: 19.5 });
   options.state.preBattleMeditationUnlocked = false;
@@ -131,6 +151,8 @@ test("rejects unavailable and capped helpers before spending the bounded probe b
   }
   const options = fixture();
   const maxTrials = 53;
-  const probe = screenRareHelperOpenings({ ...options, maxTrials });
+  const probe = screenRareHelperOpenings({ ...options, maxTrials, reportCoverage: true });
   assert.ok(probe.trialsUsed > 0 && probe.trialsUsed <= maxTrials);
+  assert.equal(probe.trialBudget, maxTrials);
+  assert.equal(probe.limited, true);
 });

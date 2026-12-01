@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rejected Draft Simulator Companion
 // @namespace    local.rejected-draft-simulator
-// @version      0.1.11
+// @version      0.1.12
 // @description  Read-only bridge from Rejected Draft to the local strategy simulator.
 // @match        https://kuzzigames.com/rejected_draft
 // @match        https://kuzzigames.com/rejected_draft/*
@@ -9,30 +9,31 @@
 // @match        https://www.kuzzigames.com/rejected_draft/*
 // @run-at       document-end
 // @grant        GM_xmlhttpRequest
+// @grant        GM_openInTab
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
 // @connect      127.0.0.1
 // @connect      localhost
+// @connect      ::1
 // ==/UserScript==
 
 (function () {
   "use strict";
 
-  const VERSION = "0.1.11";
+  const VERSION = "0.1.12";
   const HOST_ID = "rd-simulator-companion-host";
   const SAVE_KEY = "unnamed-battler-save";
   const PORTS = Array.from({ length: 21 }, function (_, index) { return 5173 + index; });
-  const ANALYZE_ENDPOINTS = PORTS.map(function (port) {
-    return "http://127.0.0.1:" + port + "/api/companion/analyze";
-  });
-  const FIXTURE_ENDPOINTS = PORTS.map(function (port) {
-    return "http://127.0.0.1:" + port + "/api/companion/fight-fixture";
-  });
+  const ANALYZE_ENDPOINT = "/api/companion/analyze";
+  const FIXTURE_ENDPOINT = "/api/companion/fight-fixture";
   const OPEN_URLS = PORTS.map(function (port) {
     return "http://127.0.0.1:" + port + "/";
   });
 
   const state = {
-    lastBaseUrl: OPEN_URLS[0],
+    lastBaseUrl: null,
     busy: false,
     mounted: false,
     guardStarted: false,
@@ -43,6 +44,23 @@
     lastSaveText: null,
     lastSaveChangedAt: null,
   };
+
+  function localBase(value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+          && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) return url.origin + "/";
+    } catch { /* An empty preference uses discovery. */ }
+    return null;
+  }
+
+  if (typeof GM_registerMenuCommand === "function") GM_registerMenuCommand("Local simulator address", function () {
+    const value = window.prompt("Local HTTP address (leave empty for automatic discovery)", GM_getValue("simulatorAddress", ""));
+    if (value === null) return;
+    if (value.trim() && !localBase(value.trim())) return updateBody({ status: "Invalid address", message: "Enter a local HTTP origin, for example http://localhost:5174/.", kind: "error" });
+    GM_setValue("simulatorAddress", value.trim());
+    state.lastBaseUrl = null;
+  });
 
   bootWhenReady();
 
@@ -181,7 +199,10 @@
     panel.analyzeButton.addEventListener("click", analyzeCurrentRun);
     panel.captureButton.addEventListener("click", captureFightFixture);
     panel.openButton.addEventListener("click", function () {
-      window.open(state.lastBaseUrl, "_blank", "noopener,noreferrer");
+      discoverSimulator().then(function (base) {
+        if (typeof GM_openInTab === "function") GM_openInTab(base, { active: true });
+        else window.open(base, "_blank", "noopener,noreferrer");
+      }).catch(function (error) { updateBody({ status: "Simulator unavailable", message: error.message, kind: "error" }); });
     });
     panel.remountButton.addEventListener("click", function () {
       mountCompanion();
@@ -205,7 +226,7 @@
     setBusy(true);
     updateBody({ status: "Analyzing", message: "Reading current save and asking the local simulator..." });
 
-    postToFirstAvailableEndpoint(ANALYZE_ENDPOINTS, {
+    postToFirstAvailableEndpoint(ANALYZE_ENDPOINT, {
       saveText: saveText,
       trials: 100,
       maxSeconds: 120,
@@ -244,7 +265,7 @@
     setBusy(true);
     updateBody({ status: "Capturing", message: "Collecting current save and recent fight logs..." });
 
-    postToFirstAvailableEndpoint(FIXTURE_ENDPOINTS, {
+    postToFirstAvailableEndpoint(FIXTURE_ENDPOINT, {
       saveText: saveText,
       browserSnapshot: captureBrowserSnapshot(),
       maxSeconds: 300,
@@ -328,26 +349,30 @@
     return entry;
   }
 
-  function postToFirstAvailableEndpoint(endpoints, body) {
-    const preferred = OPEN_URLS.indexOf(state.lastBaseUrl);
-    const order = [preferred].concat(PORTS.map(function (_, i) { return i; }).filter(function (i) { return i !== preferred; }));
+  function discoverSimulator() {
+    const configured = typeof GM_getValue === "function" && localBase(GM_getValue("simulatorAddress", ""));
+    const order = Array.from(new Set([configured, state.lastBaseUrl].concat(OPEN_URLS).filter(Boolean)));
     function discover(position) {
       if (position === order.length) {
         const error = new Error("Start or update the local simulator with npm.cmd run dev, then try again.");
         error.offline = true;
         return Promise.reject(error);
       }
-      const index = order[position];
-      return gmRequest({ method: "GET", url: OPEN_URLS[index] + "api/health", timeout: 1200 })
+      const base = order[position];
+      return gmRequest({ method: "GET", url: base + "api/health", timeout: 1200 })
         .then(function (response) {
           const health = JSON.parse(response.responseText);
           if (health.service !== "rejected-draft-simulator" || health.protocol !== 1) throw new Error("Unknown service");
-          return index;
+          state.lastBaseUrl = base;
+          return base;
         }).catch(function () { return discover(position + 1); });
     }
-    return discover(0).then(function (index) {
-      state.lastBaseUrl = OPEN_URLS[index];
-      return gmRequest({ method: "POST", url: endpoints[index], headers: { "content-type": "application/json" },
+    return discover(0);
+  }
+
+  function postToFirstAvailableEndpoint(endpoint, body) {
+    return discoverSimulator().then(function (base) {
+      return gmRequest({ method: "POST", url: base.slice(0, -1) + endpoint, headers: { "content-type": "application/json" },
         data: JSON.stringify(body), timeout: 12000 });
     }).then(function (response) { return JSON.parse(response.responseText); });
   }
@@ -620,7 +645,27 @@
     body.className = "rdsc-body";
     body.dataset.rdscBody = "";
 
-    root.append(head, actions, body);
+    const connection = document.createElement("details");
+    const detailLabel = document.createElement("summary");
+    detailLabel.textContent = "Local connection";
+    const address = document.createElement("input");
+    address.type = "url";
+    address.placeholder = "http://localhost:5173/";
+    address.setAttribute("aria-label", "Local simulator address");
+    address.value = typeof GM_getValue === "function" ? GM_getValue("simulatorAddress", "") : "";
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.textContent = "Use address";
+    apply.addEventListener("click", function () {
+      const value = address.value.trim();
+      if (value && !localBase(value)) return updateBody({ status: "Invalid address", message: "Use a local HTTP origin.", kind: "error" });
+      if (typeof GM_setValue === "function") GM_setValue("simulatorAddress", value);
+      state.lastBaseUrl = localBase(value);
+      connection.open = false;
+      updateBody({ status: "Ready", message: value ? "Local simulator address saved." : "Automatic discovery enabled." });
+    });
+    connection.append(detailLabel, address, apply);
+    root.append(head, actions, body, connection);
     return {
       root: root,
       status: status,

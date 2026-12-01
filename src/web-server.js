@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { DEFAULT_LIBRARY, importObservations, libraryOverview, readSnapshot, storeSnapshot } from "./research-library.js";
 import { checkpointInfo, readFarmCheckpoint, writeFarmCheckpoint } from "./farm-checkpoint.js";
 import { serializeSave, createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
 import { createAnalysisRunner } from "./analysis-worker.js";
@@ -10,11 +11,11 @@ import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
 import { catalogRevisions, resolveCatalogFile, diffCatalogs } from "./catalog-history.js";
 import { TARGET_ALIASES } from "./cli-convenience.js";
-import { targetProfile } from "./target-profile.js";
+import { catalogCountermeasures, targetProfile } from "./target-profile.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { decodeSaveText, findActiveSteamSave, isFullSteamSave, isSteamSave, readSaveFile, sketchIds, toNumber } from "./save.js";
 import { validateSteamFightForecastInput } from "./steam-fight-forecast.js";
-import { createSteamFightMonitor, handleSteamFightRequest } from "./steam-fight-log.js";
+import { createSteamFightMonitor, handleSteamFightRequest, prepareSteamArchive, previewSteamArchive } from "./steam-fight-log.js";
 import {
   DEFAULT_REQUEST_LIMITS, requestError, validateAnalysisSettings, validateFightSettings, validateIdList,
   validateRequestIdentity, validateTrials,
@@ -33,6 +34,7 @@ export function createWebServer({
   steamDir,
   fightLogDir = path.join(PROJECT_ROOT, ".local", "steam-fights"),
   checkpointPath = path.join(PROJECT_ROOT, ".local", "farm-checkpoint.json"),
+  libraryDir = DEFAULT_LIBRARY,
   watchSteamFightsOnStart = false,
   updateDataOnImport = true,
   updateGameDataImpl = updateGameData,
@@ -44,6 +46,13 @@ export function createWebServer({
     throw new RangeError("Invalid HTTP request limits.");
   }
   const monitor = createSteamFightMonitor({ root: fightLogDir, steamSaveDir });
+  let monitorReady;
+  let closed = false;
+  function startMonitor() {
+    monitorReady ??= prepareSteamArchive(fightLogDir).then(() => { if (!closed) monitor.start(); })
+      .catch(error => { monitorReady = undefined; throw error; });
+    return monitorReady;
+  }
   const analysisRunner = createAnalysisRunner({ maxQueued: maxQueuedAnalyses });
   const forecastRunner = createAnalysisRunner({ maxQueued: maxQueuedAnalyses });
   const pendingCaptures = new Map();
@@ -61,7 +70,22 @@ export function createWebServer({
         return;
       }
       if (url.pathname === "/api/health") {
-        return sendJson(res, { ok: true, service: "rejected-draft-simulator", protocol: 1, modelVersion: ANALYSIS_MODEL_VERSION, appVersion: APP_VERSION, runtime: process.platform + " / Node " + process.versions.node });
+        return sendJson(res, { ok: true, service: "rejected-draft-simulator", protocol: 1, modelVersion: ANALYSIS_MODEL_VERSION, appVersion: APP_VERSION, loadoutCache: analysisRunner.comparisonCacheStats(), runtime: process.platform + " / Node " + process.versions.node });
+      }
+      if (url.pathname === "/api/library" || url.pathname.startsWith("/api/library/")) {
+        if (!isLocalRequest(req)) throw requestError("Open the library on localhost.", 403);
+        res.setHeader("cache-control", "no-store");
+        if (req.method === "GET" && url.pathname === "/api/library") return sendJson(res, { ok: true, ...libraryOverview(libraryDir) });
+        if (req.method !== "POST") throw requestError("Unsupported library operation.", 405);
+        const body = await readJsonBody(req, limits.fixtureJsonBytes);
+        if (url.pathname === "/api/library/snapshots") return sendJson(res, { ok: true, ...storeSnapshot(libraryDir, body) });
+        if (url.pathname === "/api/library/observations") return sendJson(res, { ok: true, ...importObservations(libraryDir, body) });
+        if (url.pathname !== "/api/library/compare") throw requestError("Unknown library operation.", 404);
+        const left = readSnapshot(libraryDir, body.left), right = readSnapshot(libraryDir, body.right);
+        validateRequestIdentity(body);
+        const comparison = await analysisRunner.compareSnapshots(isSteamSave(left) ? dataPath : legacyDataPath,
+          { left, right, targetId: body.targetId }, analysisSignal(res));
+        return sendJson(res, { ok: true, comparison });
       }
       if (url.pathname === "/api/steam-board" && req.method === "GET") {
         res.setHeader("cache-control", "no-store");
@@ -83,11 +107,18 @@ export function createWebServer({
       if (url.pathname === "/api/steam-fights" || url.pathname.startsWith("/api/steam-fights/")) {
         res.setHeader("cache-control", "no-store");
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the Steam fight log on localhost." }, 403);
-        monitor.start();
+        const ready = startMonitor();
+        if (req.method === "GET" && url.pathname === "/api/steam-fights" && url.searchParams.has("preview")) {
+          // Deliver whichever saved fights the cold scan verified first.
+          void ready.catch(error => console.warn("Steam archive:", error.message));
+          return sendJson(res, { ok: true, ...await previewSteamArchive(fightLogDir) });
+        }
+        if (req.method === "GET" && ["/api/steam-fights", "/api/steam-fights/comparisons"].includes(url.pathname)) await ready;
+        else void ready.catch(error => console.warn("Steam archive:", error.message));
         const body = ["POST", "PUT"].includes(req.method) ? await readJsonBody(req, limits.jsonBytes) : {};
         const result = await handleSteamFightRequest({
           root: fightLogDir, dataPath, steamSaveDir, pathname: url.pathname, method: req.method, body,
-          calculateForecast: forecastRunner.runSteamForecast, pendingCaptures, onCapture: monitor.captured,
+          calculateForecast: forecastRunner.runSteamForecast, pendingCaptures, onCapture: () => { void ready.then(() => { if (!closed) monitor.captured(); }).catch(error => console.warn("Steam archive:", error.message)); },
         });
         if (result.download) {
           res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${result.filename}"` });
@@ -95,7 +126,7 @@ export function createWebServer({
           return;
         }
         if (result.fight) {
-          if (req.method === "POST") monitor.captured();
+          if (req.method === "POST") await ready.then(() => monitor.captured());
           if (result.fight.observation) monitor.recorded(result.fight.id);
           result.monitorStatus = monitor.status(result.fight.id);
         }
@@ -110,7 +141,7 @@ export function createWebServer({
         if (req.method !== "POST") throw requestError("Method not supported.", 405);
         const body = await readJsonBody(req, limits.jsonBytes);
         const pinned = readFarmCheckpoint(checkpointPath);
-        if ((body.checkpointId ?? null) !== (pinned?.id ?? null)) throw requestError("The pinned save changed. Reopen the checkpoint to refresh.", 409);
+        if ((body.checkpointId ?? null) !== (pinned?.id ?? null)) throw requestError("The pinned save changed. Reload the checkpoint to refresh.", 409);
         const compare = url.pathname.endsWith("/compare");
         if (compare && pinned?.damaged) throw requestError("Replace the damaged checkpoint before comparing.", 422);
         if (compare && !pinned) throw requestError("Pin a save before comparing.", 404);
@@ -158,25 +189,28 @@ export function createWebServer({
         const legacy = url.searchParams.get("edition") === "web";
         const base = legacy ? legacyDataPath : dataPath;
         const id = url.searchParams.get("revision") ?? "current";
-        const catalog = readGameBundle(resolveCatalogFile(base, id));
-        const revisions = legacy ? [] : catalogRevisions(base);
         const previousNames = Object.create(null);
-        for (const version of revisions) {
-          const old = readGameBundle(resolveCatalogFile(base, version.id));
-          for (const [key, sketch] of Object.entries(old.sketches)) {
-            if (catalog.sketches[key] && catalog.sketches[key].name !== sketch.name) {
-              const names = previousNames[key] ??= [];
-              if (!names.includes(sketch.name)) names.push(sketch.name);
-            }
-          }
+        const warnings = [];
+        const file = resolveCatalogFile(base, id);
+        let catalog;
+        try { catalog = readGameBundle(file); }
+        catch (error) {
+          if (id === "current") throw error;
+          throw requestError("Catalog revision " + id + " is unreadable.", 422);
         }
+        const revisions = legacy ? [] : catalogRevisions(base, { warnings, previousNames(key, name) {
+          if (catalog.sketches[key] && catalog.sketches[key].name !== name) {
+            const names = previousNames[key] ??= [];
+            if (!names.includes(name)) names.push(name);
+          }
+        } });
         const sketches = Object.values(catalog.sketches).map(sketch => {
           const profile = targetProfile(sketch);
           const aliases = Object.keys(TARGET_ALIASES).filter(alias => TARGET_ALIASES[alias] === sketch.id);
-          return { ...sketch, aliases, tags: profile.id === sketch.id ? profile.tags : [],
+          return { ...sketch, aliases, countermeasures: catalogCountermeasures(sketch), tags: profile.id === sketch.id ? profile.tags : [],
             advice: profile.id === sketch.id ? profile.strategy : null };
         });
-        return sendJson(res, { ok: true, sketches, metadata: catalog.dataMetadata, revisions, previousNames,
+        return sendJson(res, { ok: true, sketches, metadata: catalog.dataMetadata, revisions, previousNames, warnings,
           changes: id === "current" ? [] : diffCatalogs(catalog, readGameBundle(base)) });
       }
       if (url.pathname === "/api/targets") {
@@ -360,8 +394,8 @@ export function createWebServer({
       }, status, headers);
     }
   });
-  if (watchSteamFightsOnStart) server.once("listening", () => monitor.start());
-  server.once("close", () => monitor.stop());
+  if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(error => console.warn("Steam archive:", error.message)); });
+  server.once("close", () => { closed = true; monitor.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());
   return server;

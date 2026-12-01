@@ -60,7 +60,7 @@ export function readSaveFile(file) {
 }
 
 export function decodeSaveText(text) {
-  const save = parseSaveEnvelope(text, (value) => Buffer.from(value, "base64").toString("utf8"));
+  const save = parseSaveEnvelope(text);
   if (isSteamSave(save)) {
     save.state.saveProfile ??= save.meta?.profile;
   }

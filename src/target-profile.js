@@ -88,6 +88,21 @@ const TARGET_PROFILES = {
   },
 };
 
+// These countermeasures follow the stats in the selected catalog revision.
+export function catalogCountermeasures(sketch) {
+  const stats = sketch.stats ?? {};
+  const rules = [
+    ["armor", "Armor penetration", "Compare penetration with the target's armor before adding more direct attack."],
+    ["regen", "Sustained damage", "Compare damage per second with healing and check timeout probability."],
+    ["thornsChance", "Survival after hits", "Check reflected damage in the trace before adding extra hits."],
+    ["opacity", "Direct damage", "Compare a direct-damage build when the enemy prevents status application."],
+    ["remedy", "Status application rate", "Check how many stacks survive cleansing before relying on damage over time."],
+    ["dodge", "Accuracy", "Check the miss rate and compare accuracy rewards against this opponent."],
+  ];
+  return rules.filter(([stat]) => Number(stats[stat]) > 0)
+    .map(([stat, counter, advice]) => ({ stat, value: stats[stat], counter, advice }));
+}
+
 const DEFAULT_PROFILE = {
   id: "default",
   label: "Generic Target",

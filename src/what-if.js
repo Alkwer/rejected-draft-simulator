@@ -1,6 +1,6 @@
 import { runMonteCarlo } from "./combat.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
-import { planMeditation } from "./meditation-plan.js";
+import { guaranteedGoldMeditations, planMeditation } from "./meditation-plan.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { getGlossaryUnlocks, isRedrawRarityEnabled, PARAGON_IDS } from "./redraw-chances.js";
 import { analyzeTargetedRedrawLimits, parseMinimums } from "./redraw-planner.js";
@@ -9,10 +9,13 @@ import { simulateRoute } from "./route.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { createSteamStatProjection, RewardProjectionError } from "./steam-stat-projection.js";
-import { getSketchFightEligibility } from "./tool-rules.js";
+import {
+  boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, sketchToolUnlockState,
+} from "./tool-rules.js";
 
 const MAX_LOADOUTS = 5;
 const MAX_CANDIDATES = 4;
+const MAX_TOOL_BRANCHES = 24;
 const MAX_ROUTE_WINS = 8;
 const MAX_COMBAT_TRIALS = 16000;
 const MAX_PAYOUT_ALTERNATIVES = 2;
@@ -79,8 +82,96 @@ function boostVariants(ids, basis, sketches) {
   return variants;
 }
 
+function candidateSets(ids) {
+  return ids.flatMap((id, index) => [[id], ...ids.slice(index + 1).map(second => [id, second])]);
+}
+
+function parseToolSearch(value, boosterIds) {
+  if (value == null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) badRequest("Choose sketch IDs for the tool search.");
+  return {
+    boostedIds: boosterIds,
+    erasedIds: list(value.eraserIds, MAX_CANDIDATES, "eraser search candidates"),
+    guaranteedIds: list(value.guaranteeIds, MAX_CANDIDATES, "guarantee search candidates"),
+    meditation: list(value.meditationIds, MAX_CANDIDATES, "meditation search candidates"),
+  };
+}
+
+function toolBranches({ candidateIds, basis, explicit, state, sketches }) {
+  const known = id => Object.hasOwn(sketches, id);
+  const candidateList = Object.values(candidateIds).flat();
+  const unknown = candidateList.find(id => !known(id));
+  if (unknown) badRequest(`Unknown sketch ID ${unknown}.`);
+  if (!candidateList.length) return null;
+
+  const guaranteedRolls = new Map(guaranteedGoldMeditations(state, sketches).map(roll => [roll.id, roll]));
+  const labels = { boostedIds: "Boost", erasedIds: "Erase", guaranteedIds: "Guarantee", meditation: "Meditate" };
+  const sketchName = id => sketches[id].name ?? id;
+  const signature = ({ routeIds, boostedIds, erasedIds, guaranteedIds, meditation, minimums }) =>
+    JSON.stringify([routeIds, [...boostedIds].sort(), [...erasedIds].sort(), [...guaranteedIds].sort(),
+      meditation ? [meditation.sketchId, meditation.zone, [...meditation.stats].sort()] : null,
+      minimums ? Object.entries(minimums).sort() : null]);
+  const seen = new Set(explicit.map(signature));
+  const options = Object.entries(candidateIds)
+    .map(([key, ids]) => (key === "meditation" ? ids.map(id => [id]) : candidateSets(ids)).map(ids => ({ key, ids })));
+  const byToolCount = Array.from({ length: options.length }, () => []);
+  function collect(index, selected) {
+    if (index < options.length) {
+      collect(index + 1, selected);
+      for (const option of options[index]) collect(index + 1, [...selected, option]);
+    } else if (selected.length) byToolCount[selected.length - 1].push(selected);
+  }
+  collect(0, []);
+
+  const branches = [];
+  let candidates = 0;
+  const remaining = byToolCount.map(() => 0);
+  while (byToolCount.some((group, index) => remaining[index] < group.length)) {
+    for (const [index, group] of byToolCount.entries()) {
+      const selected = group[remaining[index]++];
+      if (!selected) continue;
+      const label = selected.map(({ key, ids }) => `${labels[key]} ${ids.map(sketchName).join(" + ")}`).join(" · ");
+      const loadout = { ...basis, name: label.length <= 80 ? label : label.slice(0, 77) + "…" };
+      let reason;
+      for (const { key, ids } of selected) {
+        if (key !== "meditation") loadout[key] = ids;
+        else {
+          const roll = guaranteedRolls.get(ids[0]);
+          if (roll) loadout.meditation = { sketchId: roll.id, stats: roll.stats, zone: "gold" };
+          else reason = `${sketchName(ids[0])} has no guaranteed Gold meditation roll on this board.`;
+        }
+      }
+      const key = reason ? JSON.stringify([signature(loadout), label]) : signature(loadout);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates++;
+      if (branches.length >= MAX_TOOL_BRANCHES) continue;
+      const forbidden = reason ?? searchToolRestriction({ loadout, state, sketches });
+      branches.push({ loadout, changedGuarantees: selected.some(({ key }) => key === "guaranteedIds"),
+        ...(forbidden && { reason: forbidden }) });
+    }
+  }
+  return { branches, candidates, branchLimit: MAX_TOOL_BRANCHES, truncated: candidates > branches.length };
+}
+
+function searchToolRestriction({ loadout, state, sketches }) {
+  for (const [ids, assigned, max, restriction, tool] of [
+    [loadout.boostedIds, state.boostedSketchIds, state.fundamentals?.rewardBoosterUses, boosterRestriction, "Reward Booster"],
+    [loadout.erasedIds, state.erasedSketchIds, state.fundamentals?.preciseEraserUses,
+      (sketch, state) => getPreciseEraserEligibility(sketch, state).reason, "Precise Eraser"],
+  ]) {
+    const saved = new Set(sketchIds(assigned));
+    const additions = ids.filter(id => !saved.has(id));
+    for (const id of additions) {
+      const blocked = eligibilityError(state, sketches[id], { allowMaxed: true }) ?? restriction(sketches[id], state);
+      if (blocked) return `${sketches[id].name ?? id} · ${blocked.replaceAll("_", " ")}`;
+    }
+    if (additions.length && saved.size + additions.length > 1 + toNumber(max)) return `No ${tool} uses remain for this combination.`;
+  }
+  return guaranteesError(loadout.guaranteedIds, state, sketches);
+}
+
 function eligibilityError(state, sketch, { allowMaxed = false } = {}) {
-  if (sketchIds(state.multiverse?.retiredSketchIds)?.includes(sketch.id)) return `${sketch.name ?? sketch.id} is retired.`;
   const availability = getSketchFightEligibility(sketch, state);
   return availability.eligible || (allowMaxed && availability.reason === "max_victories") ? null : availability.message;
 }
@@ -178,8 +269,17 @@ function currentBoardFight({ loadout, save, state, sketches, targetId, trials, m
     const error = eligibilityError(state, sketches[id], { allowMaxed: utilityOnly });
     if (error) return { status: "unavailable", reason: `${sketches[id].name ?? id} · ${error}` };
   }
-  if (loadout.boostedIds.length && state.rewardBoosterUnlocked !== true) return { status: "unavailable", reason: "Reward Booster is unavailable in this save." };
-  if (loadout.erasedIds.length && state.preciseEraserUnlocked !== true) return { status: "unavailable", reason: "Precise Eraser is unavailable in this save." };
+  const tools = [
+    ["booster", "Reward Booster", loadout.boostedIds, state.boostedSketchIds],
+    ["eraser", "Precise Eraser", loadout.erasedIds, state.erasedSketchIds],
+  ];
+  for (const [tool, label, requested, saved] of tools) {
+    const assigned = new Set(sketchIds(saved));
+    if (!requested.some(id => !assigned.has(id))) continue;
+    const unlocked = sketchToolUnlockState(state, tool);
+    if (unlocked === "unknown") return { status: "unavailable", reason: `The save does not report whether ${label} is unlocked.` };
+    if (unlocked === "locked") return { status: "unavailable", reason: `${label} is unavailable in this save.` };
+  }
   try {
     const prepared = applyMeditation({ loadout, save, sketches, targetId, state, seed, maxSeconds });
     if (prepared.error) return { status: "unavailable", reason: prepared.error };
@@ -240,7 +340,7 @@ function comparisonCsv(rows) {
 
 export function compareWhatIf({
   save, sketches = {}, shopUpgrades, targetId, trials = 100, redrawTrials = 500, maxSeconds = 300,
-  seed = "compare-loadouts", loadouts = [], boosterCandidates = [], hiddenSketchIds, attemptGoal = 0.9,
+  seed = "compare-loadouts", loadouts = [], boosterCandidates = [], toolSearch, hiddenSketchIds, attemptGoal = 0.9,
 } = {}) {
   if (!isFullSteamSave(save)) return { status: "unavailable", reason: "Load a full Steam save to compare loadouts." };
   if (!Object.hasOwn(sketches, targetId) || !sketches[targetId]?.stats) badRequest("Choose a known target.");
@@ -250,19 +350,23 @@ export function compareWhatIf({
   if (!Number.isFinite(maxSeconds) || maxSeconds <= 0 || maxSeconds > 1800) badRequest("Choose a positive fight limit of up to 1800 seconds.");
   if (!(attemptGoal > 0 && attemptGoal < 1)) badRequest("Choose an attempt goal greater than 0% and below 100%.");
   const candidates = list(boosterCandidates, MAX_CANDIDATES, "booster search candidates");
+  const candidateIds = parseToolSearch(toolSearch, candidates);
   const saved = parseLoadout({ name: "Saved setup" }, 0);
   const requested = loadouts.map(parseLoadout);
-  const applied = [saved, ...requested, ...boostVariants(candidates, requested[0] ?? saved, sketches)];
+  const explicit = [saved, ...requested, ...(candidateIds ? [] : boostVariants(candidates, requested[0] ?? saved, sketches))];
   const state = { ...save.state, saveProfile: "steam", [STEAM_SHOP_CATALOG]: shopUpgrades,
     hiddenSketches: [...new Set([...(sketchIds(save.state.hiddenSketches) ?? []), ...(sketchIds(hiddenSketchIds) ?? [])])] };
   if (!(toNumber(state.playerStats?.maxHp) > 0 && toNumber(state.playerStats?.attackSpeed) > 0)) {
     return { status: "unavailable", reason: "The Steam save has incomplete player stats." };
   }
-  for (const loadout of applied) {
+  for (const loadout of explicit) {
     const unknown = [...loadout.routeIds, ...loadout.boostedIds, ...loadout.erasedIds, ...loadout.guaranteedIds,
       ...(loadout.meditation ? [loadout.meditation.sketchId] : [])].find(id => !Object.hasOwn(sketches, id));
     if (unknown) badRequest(`Unknown sketch ID ${unknown}.`);
   }
+  const search = candidateIds && toolBranches({ candidateIds, basis: requested[0] ?? saved, explicit, state, sketches });
+  const eligibleBranches = search?.branches.filter(branch => !branch.reason) ?? [];
+  const applied = [...explicit, ...eligibleBranches.map(branch => branch.loadout)];
   const overkill = toNumber(state.fundamentals?.overkillMultiplier) > 0;
   const combatUnits = applied.reduce((sum, loadout) => {
     const steps = loadout.routeIds.length;
@@ -272,12 +376,28 @@ export function compareWhatIf({
   const meditationUnits = applied.filter(loadout => loadout.meditation).length * 2;
   const fightTrials = Math.min(trials, Math.floor((MAX_COMBAT_TRIALS - meditationUnits) / combatUnits));
   const draws = Math.min(redrawTrials, Math.floor(MAX_DRAWS / applied.length));
-  const rows = applied.map(loadout => ({
+  const results = applied.map(loadout => ({
     loadout,
     fight: currentBoardFight({ loadout, save, state, sketches, targetId, trials: fightTrials, maxSeconds, seed, attemptGoal }),
     redraw: redrawOdds({ loadout, state, sketches, targetId, draws, seed: seed + ":redraw" }),
   }));
+  const rows = results.slice(0, explicit.length);
+  const searchSummary = search ? {
+    candidates: search.candidates, branchLimit: search.branchLimit, checked: search.branches.length,
+    truncated: search.truncated, compared: 0,
+    rejected: search.branches.filter(branch => branch.reason).map(({ loadout, reason }) => ({ name: loadout.name, reason })),
+  } : null;
+  for (const [index, row] of results.slice(explicit.length).entries()) {
+    const reason = eligibleBranches[index].changedGuarantees && row.redraw.status === "unavailable" ? row.redraw.reason
+      : row.fight.status === "unavailable" && row.redraw.status === "unavailable" ? row.fight.reason : null;
+    if (reason) searchSummary.rejected.push({ name: row.loadout.name, reason });
+    else {
+      rows.push(row);
+      searchSummary.compared++;
+    }
+  }
   return { status: "ok", targetId, targetName: sketches[targetId].name ?? targetId,
     rows, attemptGoal, budget: { requestedFightTrials: trials, fightTrials, requestedRedrawTrials: redrawTrials, redrawTrials: draws,
-      maxCombatTrials: MAX_COMBAT_TRIALS, maxDraws: MAX_DRAWS, maxSeconds }, csv: comparisonCsv(rows) };
+      maxCombatTrials: MAX_COMBAT_TRIALS, maxDraws: MAX_DRAWS, maxSeconds },
+    ...(searchSummary && { search: searchSummary }), csv: comparisonCsv(rows) };
 }

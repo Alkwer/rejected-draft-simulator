@@ -100,7 +100,11 @@ function validateStrategyOptions(options, routeSteps) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw requestError("strategyOptions must be an object.");
   }
-  const { boosterCandidates, farmSeconds } = options;
+  const { boosterCandidates, farmSeconds, riskTolerance } = options;
+  if (riskTolerance != null && riskTolerance !== "" && (!["string", "number"].includes(typeof riskTolerance)
+      || !String(riskTolerance).trim() || !Number.isFinite(Number(riskTolerance)) || Number(riskTolerance) < 0 || Number(riskTolerance) > 1)) {
+    throw requestError("Choose a risk tolerance from 0 to 1.");
+  }
   if (farmSeconds != null && farmSeconds !== "") {
     const seconds = typeof farmSeconds === "number" || typeof farmSeconds === "string" ? Number(farmSeconds) : NaN;
     if (!Number.isFinite(seconds) || seconds < 0 || seconds > 86400) {

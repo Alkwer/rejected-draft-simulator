@@ -15,14 +15,20 @@ for (const [name, description] of Object.entries(glossary)) $("glossary").append
 const normalize = text => String(text).normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[_-]/g, " ");
 let catalog;
 let generation = 0;
+let requestedId;
 function historicalNames(item) { return catalog.previousNames?.[item.id] ?? []; }
-function selectMatches(preferred = $("sketch").value) {
+function selectMatches(preferred = $("sketch").value, keepRequested = false) {
   const query = normalize($("search").value.trim());
   const matches = catalog.sketches.filter(s => normalize([s.name, s.id, s.rarity, ...s.tags, ...s.aliases, ...historicalNames(s),
     ...Object.keys(s.stats), ...(s.vulnerability ?? []), ...(s.immunities ?? []), ...s.rewards.map(r => r.statName), ...s.currencyRewards.map(r => r.name)].join(" ")).includes(query));
   $("sketch").replaceChildren(...matches.map(s => new Option(s.name + " · " + s.rarity, s.id)));
   if (matches.some(s => s.id === preferred)) $("sketch").value = preferred;
   $("libraryStatus").textContent = matches.length + " sketches · " + (catalog.metadata?.gameVersion ?? "unknown patch") + (catalog.metadata?.buildId ? " · build " + catalog.metadata.buildId : "");
+  if (keepRequested && preferred && !matches.some(s => s.id === preferred)) {
+    $("sketch").selectedIndex = -1;
+    $("libraryStatus").textContent = "The linked sketch is unavailable in this catalog. Choose another sketch.";
+  }
+  if (catalog.warnings?.length) $("libraryStatus").textContent += " " + catalog.warnings.join(" ");
   render();
 }
 function render() {
@@ -49,11 +55,15 @@ function render() {
   if (!item.rewards.length && !item.currencyRewards.length) facts.append(element("p", "No catalog reward."));
   group("Enemy stats and effects", Object.entries(item.stats));
   if (item.advice) facts.append(element("h3","Approach"), element("p", item.advice + " Tags: " + item.tags.join(", ")));
+  if (item.countermeasures?.length) group("Countermeasures for this catalog",
+    item.countermeasures.map(rule => [rule.counter, rule.stat + " " + rule.value + " · " + rule.advice]));
   const relevant = catalog.changes.filter(x => x.field === "sketches." + item.id || x.field.startsWith("sketches." + item.id + "."));
   $("patchDiff").hidden = $("revision").value === "current";
   $("changes").replaceChildren(...(relevant.length ? relevant.map(x => element("p", x.field + ": " + JSON.stringify(x.before) + " → " + JSON.stringify(x.after))) : [element("p", "No changes for this sketch.")]));
 }
 async function load(preferred) {
+  requestedId = preferred;
+  catalog = null;
   const run = ++generation;
   $("libraryStatus").textContent = "Loading catalog…"; $("reload").hidden = true; $("sketch").disabled = true;
   try {
@@ -64,7 +74,7 @@ async function load(preferred) {
     catalog = data;
     $("revision").replaceChildren(new Option("Current", "current"), ...data.revisions.map(r => new Option(r.gameVersion + " · " + (r.buildId || r.id.slice(0,8)), r.id)));
     $("revision").value = revision; $("sketch").disabled = false;
-    selectMatches(preferred);
+    selectMatches(preferred, true);
   } catch (error) {
     if (run !== generation) return;
     catalog = null; $("sketch").replaceChildren(); $("sketchName").textContent = "Catalog unavailable"; $("sketchFacts").replaceChildren();
@@ -75,7 +85,7 @@ $("edition").onchange = () => { $("revision").value = "current"; void load(); };
 $("revision").onchange = () => load($("sketch").value);
 $("search").oninput = () => { if (catalog) selectMatches(); };
 $("sketch").onchange = render;
-$("reload").onclick = () => load();
+$("reload").onclick = () => load(requestedId);
 const params = new URLSearchParams(location.search);
 if (params.get("edition") === "web") $("edition").value = "web";
 const revision = params.get("revision");
