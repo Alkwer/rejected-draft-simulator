@@ -188,6 +188,9 @@ test("createCurrentRunReport simulates unbeaten visible active sketches", () => 
   assert.equal(report.targets[0].remainingToMax, 2);
   assert.equal(report.skipped.hidden.length, 1);
   assert.equal(report.skipped.completed.length, 1);
+  const completed = createRunRecommendation({ currentRun: report, targetId: "done" });
+  assert.equal(completed.action, "target_complete");
+  assert.equal(completed.victoryLimit, 2);
 });
 
 test("createCurrentRunReport applies Steam universe scaling to catalog sketches by rarity", () => {

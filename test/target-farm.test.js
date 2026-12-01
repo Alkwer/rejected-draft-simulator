@@ -31,6 +31,21 @@ function analyze(rows, { state = {}, shop = {}, target = boss, useSteamCombat = 
 const damage = [{ statName: "attack", amount: 100 }];
 const cash = [{ name: "Wax", amount: 3 }];
 
+test("the saved reward cap stops target farming even with a profitable helper or purchase", () => {
+  const helpers = [{ id: "helper", rewards: damage }];
+  const state = { fundamentals: { maxVictories: 200 }, sketchRunVictories: { boss: 1 } };
+  assert.equal(analyze(helpers, { state: { ...state, sketchVictories: { boss: 199 } } }).action, "finish_first");
+  for (const victories of [200, 201]) {
+    const result = analyze(helpers, { state: { ...state, sketchVictories: { boss: victories }, currencies: { Wax: 10 } },
+      shop: { training: walletUpgrade } });
+    assert.equal(result.action, "target_complete");
+    assert.equal(result.targetId, "boss");
+    assert.equal(result.victoryLimit, 200);
+    assert.equal(result.farm, undefined);
+    assert.equal(result.batch, undefined);
+  }
+});
+
 test("recommends stopping as soon as a short farm reaches the best target odds", () => {
   const result = analyze([{ id: "helper", rewards: [{ statName: "attack", amount: 2.5 }] }]);
   assert.equal(result.farm.best.wins, 3);

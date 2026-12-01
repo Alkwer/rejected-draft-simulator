@@ -939,6 +939,11 @@ function describeBoardStatus(target, board) {
 
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
   if (recommendation.qPlan) return describeBoardQ(recommendation.qPlan);
+  if (recommendation.action === "target_complete") {
+    const limit = recommendation.victoryLimit;
+    return { type: "target_complete", title: `${planningTarget.name ?? planningTarget.id} reached the victory limit`,
+      detail: `Reward progress is ${limit}/${limit}. Choose another target or change your farming goal.` };
+  }
   const row = activeSketches.find((item) => item.id === recommendation.targetId);
   const farm = recommendation.farm && describeTargetFarm(recommendation);
   if (recommendation.action === "no_target_farm" || recommendation.action === "buy_upgrades") {
@@ -978,10 +983,6 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
   if (boardStatus === "hidden") {
     return { type: "unavailable", title: `${name} is hidden`,
       detail: "This opponent is on the analyzed board and hidden from available fights." };
-  }
-  if (boardStatus === "completed") {
-    return { type: "unavailable", title: `${name} reached the victory limit`,
-      detail: "This opponent has no remaining reward victories." };
   }
   if (boardStatus === "absent") {
     return { type: "redraw", title: `Redraw for ${name}`, detail: `${name} is outside the analyzed board.` };

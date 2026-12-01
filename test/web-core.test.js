@@ -90,9 +90,15 @@ test("next move names the missing planning target and recognizes a saved rematch
   assert.equal(analyze({}).nextAction.title, "Redraw for Duct-Taped Banana");
   const board = { availableSketches: ["farm_a", targetId] };
   assert.equal(analyze({ ...board, hiddenSketches: [targetId] }).nextAction.title, "Duct-Taped Banana is hidden");
-  assert.equal(analyze({ ...board, sketchVictories: { [targetId]: 250 } }).nextAction.title, "Duct-Taped Banana reached the victory limit");
-  assert.equal(analyze({ availableSketches: [targetId], sketchVictories: { [targetId]: 250 } }).nextAction.title,
-    "Duct-Taped Banana reached the victory limit");
+  for (const availableSketches of [board.availableSketches, [targetId]]) {
+    let primary;
+    const completed = analyze({ availableSketches, sketchVictories: { [targetId]: 250 } }, result => { primary = result; });
+    assert.equal(completed.nextAction.type, "target_complete");
+    assert.equal(completed.nextAction.title, "Duct-Taped Banana reached the victory limit");
+    assert.match(completed.nextAction.detail, /250\/250/);
+    assert.deepEqual(primary.nextAction, completed.nextAction);
+    assert.deepEqual(primary.recommendation, completed.recommendation);
+  }
   assert.equal(analyze({ ...board, sketchVictories: { [targetId]: 5 } }).nextAction.title, "Fight Duct-Taped Banana");
   let primary;
   const rematch = analyze({ ...board, sketchVictories: { [targetId]: 6 }, sketchRunVictories: { [targetId]: 1 } },
@@ -112,6 +118,9 @@ test("board farming ranks the saved opponents independently of the target foreca
   assert.deepEqual(primary.nextAction, result.nextAction);
   const other = createWebAnalysis({ ...options, targetId: "mobius_strip" });
   assert.deepEqual(other.recommendation, result.recommendation);
+  const capped = { ...state, availableSketches: ["farm_a", "mobius_strip"], sketchVictories: { mobius_strip: 250 } };
+  assert.deepEqual(createWebAnalysis({ ...options, targetId: "mobius_strip", save: { state: capped } }).recommendation,
+    result.recommendation);
   const target = createWebAnalysis({ ...options, nextMoveGoal: "target" });
   assert.deepEqual(target.activeSketches, result.activeSketches);
   assert.deepEqual(target.result, result.result);
@@ -151,6 +160,10 @@ test("Next move forecasts pending Q on the saved board independently of fight an
   assert.equal(farm.recommendation.targetId, "farm_a");
   assert.deepEqual(primary.nextAction, farm.nextAction);
   assert.deepEqual(primary.recommendation, farm.recommendation);
+  const capped = createWebAnalysis({ ...options, save: { ...options.save, state: { ...state,
+    sketchVictories: { duct_taped_banana: 1 } } } });
+  assert.equal(capped.recommendation.action, "farm_for_q");
+  assert.equal(capped.recommendation.targetId, "farm_a");
   const projected = createWebAnalysis({ ...options, targetId: "rose_window",
     assumedVictories: { farm_a: 1 }, routeIds: ["farm_a"] });
   assert.deepEqual(projected.recommendation, farm.recommendation);
