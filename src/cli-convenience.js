@@ -244,6 +244,13 @@ export function createRunRecommendation({ currentRun, targetId = null, rewardCon
       reason: item.topFailure ?? "low_win_rate",
     }));
 
+  if (targetId && (remainingSketchVictories(rewardContext?.state, targetId) === 0 || currentRun?.skipped?.completed?.includes(targetId))) {
+    return {
+      action: "target_complete", targetId, confidence: "high", reason: "victory_limit_reached",
+      victoryLimit: currentRun?.maxVictories ?? maxSketchVictories(rewardContext?.state), hideCandidates,
+    };
+  }
+
   if (targets.length === 0) {
     return {
       action: "redraw",

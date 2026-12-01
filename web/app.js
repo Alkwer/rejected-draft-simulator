@@ -1229,6 +1229,7 @@ function renderNextAction(analysis) {
     }
     els.nextActionBody.append(details);
   }
+  if (action.type === "target_complete") return;
   renderDecisionEvidence(analysis);
   if (action.type !== "uncertain") return;
   const selectedTrials = Number(els.trialsSelect.value) || 0;
