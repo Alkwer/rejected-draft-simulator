@@ -1462,6 +1462,7 @@ function renderRoutePlanner(preview) {
   els.routePreviewSummary.hidden = !steps.length;
   let targetStatus = "";
   if (preview?.targetAvailableNow === false) targetStatus = " · target unavailable this run";
+  else if (preview?.targetAvailabilityReasonAfterRoute === "payout_search_limit") targetStatus = " · payout search limit reached, target availability unverified";
   else if (preview?.targetAvailabilityUncertain) targetStatus = " · some victory payouts remove the target";
   else if (preview?.targetAvailableAfterRoute === false) {
     targetStatus = preview.targetAvailabilityReasonAfterRoute === "max_victories"

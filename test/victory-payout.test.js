@@ -137,6 +137,29 @@ test("redraw distinguishes payable branches when an excess Overkill payout remov
   assert.equal(route.target.availableAfterRoute, false);
 });
 
+test("two variable payouts can jointly remove a target that survives either high payout alone", () => {
+  const args = options({ overkillMultiplier: 1, maxVictories: 6 });
+  args.state.playerStats = args.baseStats = { ...playerStats, critChance: 50, critDmg: 300 };
+  args.sketches.helper = sketch("helper", 10, 0, 0);
+  const single = simulateRoute({ ...args, routeIds: ["helper"] });
+  const payouts = single.steps[0].victoryCreditOptions.map(outcome => outcome.credits);
+  assert.deepEqual(payouts, [1, 3]);
+  assert.equal(single.target.availableAfterRoute, true);
+  const route = simulateRoute({ ...args, routeIds: ["helper", "helper"] });
+  assert.equal(route.target.availabilityUncertain, true);
+  assert.equal(route.target.availabilityReasonAfterRoute, "payout_may_remove_target");
+  assert.equal(route.target.availableAfterRoute, false);
+});
+
+test("an exhausted payout search keeps an unverified route out of guaranteed plans", () => {
+  const args = options({ overkillMultiplier: 1, maxVictories: 1000 });
+  args.state.playerStats = args.baseStats = { ...playerStats, critChance: 50, critDmg: 300 };
+  args.sketches.helper = sketch("helper", 10, 0, 0);
+  const route = simulateRoute({ ...args, trials: 300, routeIds: Array(6).fill("helper") });
+  assert.equal(route.target.availableAfterRoute, false);
+  assert.equal(route.target.availabilityReasonAfterRoute, "payout_search_limit");
+});
+
 test("board batches report the whole range and probability of reaching the credit limit", () => {
   const args = options({ maxVictories: 4 });
   args.sketches.helper = sketch("helper", 1, 1, 0);

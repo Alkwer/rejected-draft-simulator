@@ -4,13 +4,13 @@ Priority 26 is a parity backlog for moving the simulator closer to the current g
 
 ## Full Steam edition
 
-The catalog shipped here covers build 26933131, game v0.9773 and save schema 87. The 236 sketch records, 53 shop upgrades and modeled universe parameters match the previous reference build 26885190. The next verification task is to capture observed Hyena Hulk fights using the [Steam fight log](../README.md#compare-a-steam-fight). Each completed entry pairs a pre-fight save with its target, catalog metadata, universe, seed, trial count, horizon and observed result. The archive groups repeated attempts with matching setups and shows the expected and observed counts. Keep exports and local observations private unless deliberately prepared for sharing.
+The catalog shipped here covers build 26933131, game v0.9773 and save schema 87. The 236 sketch records, 53 shop upgrades and modeled universe parameters match the previous reference build 26885190. Five prospective fights are recorded below. Use the [Steam fight log](../README.md#compare-a-steam-fight) to extend this sample to other setups. Each completed entry pairs a pre-fight save with its target, catalog metadata, universe, seed, trial count, horizon and observed result. The archive groups repeated attempts with matching setups and shows the expected and observed counts. Keep exports and local observations private unless deliberately prepared for sharing.
 
 The build's combat store resolves a pending Counter as a full attack, permits one queued counter per turn and prevents a counter from triggering another. Targeted traces cover these rules, the per-effect tick order across both fighters, Disease Spread, Energy Wave with Varnish and intercepted Inspiration. These comparisons use synthetic fights and the installed build's code.
 
 ### Hyena Hulk observations checked on 2026-11-30
 
-The local archive has three saved Hyena Hulk forecasts awaiting an outcome. The current v0.9773 Steam slot has no Hyena Hulk on the board or in its retained notifications. There are zero verified repeated observations for build 26933131 in these sources.
+On November 30 the local archive held three pending forecasts, and the inspected v0.9773 slot had no Hyena Hulk on its board or in its retained notifications. These sources contained zero verified repetitions at that time.
 
 | Reference and inputs | Observed wins | Forecast wins | Observed durations | Forecast median | Forecast p10–p90 | Durations within range |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
@@ -182,13 +182,27 @@ The 2026-12-01 check found 41 exported schema-52 saves and five relevant game mo
 
 The original main and store modules reproduced all seven extracted sections. The extraction is sufficient for static checks. Running the exact old browser renderer requires missing dependencies, including the skill tree, sketch and locale modules. Git history did not have these bundle files. The official asset URLs returned 404 for the pinned main, store and sketch modules. Wayback has a nearby HTML capture and some vendor files, with no successful capture found for the pinned sketch or skill-tree modules. Local Chrome, Edge and Firefox cache reads returned `EPERM` while checking asset keys.
 
+### Controlled execution of the archived web resolver
+
+Run the check with local copies of the pinned game store and vendor assets.
+
+```powershell
+node scripts/check-archived-web-combat.js --store C:\path\to\game-store-fxPIKm8H.js --vendor C:\path\to\vendor-CVzstabW.js
+```
+
+The script verifies both decoded SHA-256 digests before execution and accepts gzip copies of the inputs. It uses no game saves, makes no downloads and writes no files. The report lists each target and the six assertions, and the command exits nonzero if an asset or assertion fails. The game assets are supplied separately from the repository and CI. Add `--trace` to print the original events for all eight targets, grouped by the supplied frame timestamp, with HP after each frame. The report totals effective HP lost when a single game-labeled damage event explains the change to that fighter. It excludes overkill and leaves mixed frames and individual multipliers of a direct hit unattributed.
+
+The original store's `consolidateCombatTick` and 34 dependent declarations were extracted by JavaScript scope. The test used the original Decimal export from the archived vendor asset, the repository's later `main-Dmswlyp_.js` catalog as the encounter input and a getter for controlled state. The original resolver, attack functions and tick functions ran unchanged. The runner supplies frame timestamps and a fixed processing clock so delays on the host do not trip the game's CPU budget. The RNG probe recorded call sites and forwarded every draw to native `Math.random`. [Archived vendor asset](https://web.archive.org/web/20260522221241id_/https://kuzzigames.com/rejected_draft/assets/vendor-CVzstabW.js)
+
+All eight named targets produced events under the original resolver with a controlled player and 20 ms frames, up to 15 simulated seconds. Event counts and encounter durations vary with native RNG. These are execution checks of the archived combat code with supplied inputs. The game UI, original sketch catalog, final outcome handler and verified historical starting states remain outside their scope.
+
 | Mechanic | Static or observed evidence | Pending |
 | --- | --- | --- |
-| Catch-up after a delayed frame | The archived loop processes due attacks, then speed-scaled 1001 ms regeneration and 1002 ms status batches. The simulator schedules individual deadlines. | Measure the effect of delayed frames with timestamps from an exact-build run. |
-| RNG consumption | The resolver gives the order for Remedy, skip checks, Multistrike and Hot Potato. Duct's modal independently records Banana Peel slips in the later build. | Compare the complete game RNG sequence, including rolls outside those branches. |
-| Simultaneous hits | The archived loop prefers the player attack on an exact tie and resolves a due Counter before attacks at the same deadline. | Verify actual concurrent events with a timestamped trace. |
-| Lethal periodic effects | The archived loop checks HP around attack and tick batches. Duct, Mobius, Rose and Vinchy show named periodic or recoil damage. | Match the terminal tick, remaining effects and final HP in the same encounter. |
-| Counter and Thorns | The archived resolver schedules Counter 200 ms divided by combat speed later, uses a flagged normal attack and prevents a Counter from scheduling another Counter. Later modals show Thorns-related events. | Compare actual Counter dispatch and lethal reflection with matched starting stats. |
-| Side-specific caps | The source and simulator agree on the checked Inspiration branches and separate player and enemy cap handling. | Verify caps and the player fundamentals bonus against observed stack changes. |
+| Catch-up after a delayed frame | A frame at 3006 ms ran six due attacks before three regeneration ticks per side, then set the regeneration and status deadlines to 3003 and 3006 ms. The simulator schedules individual deadlines. | Measure the effect of real delayed frames in a timestamped game trace. |
+| RNG consumption | The probe recorded both Multistrike draws before the Hot Potato draw in a controlled turn. The archived renderer also draws random presentation event IDs from the same stream. Duct's modal independently records Banana Peel slips in the later build. | Compare the complete game RNG sequence across branches and states, including presentation draws that the simulator omits. |
+| Simultaneous hits | Controlled exact ties ran the player attack first and a due Counter before a scheduled attack. | Verify real concurrent events with a timestamped game trace. |
+| Lethal periodic effects | A single original status tick ran both sides' lethal Burn and skipped their later Plague damage, leaving both raw HP values below zero. Duct, Mobius, Rose and Vinchy have named periodic or recoil damage in their later logs. | Observe final outcome selection and the last effects in full game traces. |
+| Counter and Thorns | A controlled hit applied Bleed and triggered Thorns. Counter fired 200 ms later at 1× speed, applied its attack and recoil, and queued no further Counter. | Compare dispatch and lethal reflection with matched starting stats in full game traces. |
+| Side-specific caps | With 119 Inspiration and three stacks added on each side, a player cap bonus of 20 yielded player 120 and enemy 122. The checked simulator rules agree. | Verify caps and the player fundamentals bonus against observed stack changes. |
 
 The generated map marked two static checks as gaps. Direct source inspection found the two scaled periodic constants and BananaSlip's doubled delay and removal before the next attack in both implementations. The event scheduling distinction under delayed frames still applies. The recorded modals expose damage for named applications such as Burn and Bleed Recoil. Exact allocations among stacked direct-hit multipliers require finer game telemetry.

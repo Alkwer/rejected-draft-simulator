@@ -1063,6 +1063,8 @@ function printRouteResult({
 }
 
 function routeForecastLabel(route) {
+  if (route.target?.availabilityReasonAfterRoute === "payout_search_limit") return " (target availability unverified within payout search budget)";
+  if (route.target?.availabilityUncertain) return " (some victory payouts remove the target)";
   if (route.target?.availableAfterRoute === false) return " (target unavailable after route)";
   return route.conditional ? " (conditional forecast)" : "";
 }

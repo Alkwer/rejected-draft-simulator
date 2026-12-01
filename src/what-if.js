@@ -197,7 +197,8 @@ function currentBoardFight({ loadout, save, state, sketches, targetId, trials, m
       victoryCredits: step.victoryCredits, victoryCreditOptions: step.victoryCreditOptions, availabilityChanges: step.availabilityChanges }));
     if (firstSkipped) return { status: "unavailable", reason: `No verified win for ${firstSkipped.name} at its route step.`, steps };
     if (!route.target.availableAfterRoute) return { status: "unavailable",
-      reason: route.target.availabilityUncertain ? "An observed payout can make the target unavailable." : "The route makes the target unavailable.", steps };
+      reason: route.target.availabilityReasonAfterRoute === "payout_search_limit" ? "The payout search budget could not verify target availability." :
+        route.target.availabilityUncertain ? "An observed payout can make the target unavailable." : "The route makes the target unavailable.", steps };
     const fight = fightSummary(route.target.simulation, attemptGoal);
     const player = route.projectedStats;
     const sensitivity = [];

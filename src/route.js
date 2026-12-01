@@ -278,7 +278,50 @@ export function projectRouteEconomy({ state, baseStats, waitSeconds = 0, buyUpgr
   return { state: { ...rewardLedgerState(ledger), shopLevels: shop.levels }, stats, generatedCurrencies };
 }
 
-export function simulateRoute({
+export function simulateRoute(options = {}) {
+  const route = simulateRoutePath(options);
+  const target = route.target;
+  const firstVariable = route.steps.findIndex(step => step.victoryCreditOptions?.length > 1);
+  if (!target?.availableNow || target.availabilityUncertain || firstVariable < 0 || firstVariable === route.steps.length - 1) return route;
+  if (options.state?.gameMode !== "madman" && options.state?.multiverse?.currentUniverseId !== "mv-medium-2" &&
+      !route.steps.some(step => step.id === target.id)) return route;
+
+  // A second variable win can cross the cap even if neither win does on the
+  // minimum-payout path. Recompute the downstream stats and board for each prefix.
+  const queue = [];
+  const budget = Math.max(1, Math.min(16, Math.floor(12000 / (Math.max(1, options.trials) * route.steps.length))));
+  let truncated = false;
+  function enqueue(path, prefixLength) {
+    const prefix = path.steps.map(step => step.victoryCredits ?? 0);
+    for (let i = prefixLength; i < path.steps.length; i++) {
+      for (const option of (path.steps[i].victoryCreditOptions ?? []).slice(1).reverse()) {
+        if (queue.length >= budget) { truncated = true; return; }
+        queue.push([...prefix.slice(0, i), option.credits]);
+      }
+    }
+  }
+  enqueue(route, 0);
+  for (let checked = 0; checked < budget && queue.length; checked++) {
+    const prefix = queue.shift();
+    const alternate = simulateRoutePath({ ...options, includeStepForecasts: false, includeStepCombat: false,
+      includeProjectedState: false }, prefix);
+    if (alternate.target.availableAfterRoute !== target.availableAfterRoute) {
+      target.availableAfterRoute = false;
+      target.availabilityUncertain = true;
+      target.availabilityReasonAfterRoute = "payout_may_remove_target";
+      return route;
+    }
+    enqueue(alternate, prefix.length);
+  }
+  if (queue.length || truncated) {
+    target.availableAfterRoute = false;
+    target.availabilityUncertain = true;
+    target.availabilityReasonAfterRoute = "payout_search_limit";
+  }
+  return route;
+}
+
+function simulateRoutePath({
   sketches = {},
   state = {},
   assumptions = combatAssumptionsFromSave(state),
@@ -301,7 +344,7 @@ export function simulateRoute({
   includeProjectedState = false,
   routeUnit = "fight",
   requireAvailability = false,
-} = {}) {
+} = {}, payoutPrefix = null) {
   const fundamentals = numericObject(state.fundamentals ?? {});
   const savedStats = assumptions.steam ? state.playerStats : state.runStats ?? state.battleStats ?? state.playerStats;
   const ledger = createRewardLedger(state, baseStats ?? savedStats);
@@ -387,8 +430,8 @@ export function simulateRoute({
       player: stats, enemy: fightTarget.stats, trials, maxSeconds, seed: `${seed}:step:${id}:${ledger.victories[id] ?? 0}`, assumptions,
     });
     const payouts = usesFightPayout ? victoryPayouts(ledger.fightState, id, fightSimulation?.winCreditCounts, assumptions.victoryCredits) : [];
-    const victoryCount = payouts[0]?.credits ?? 1;
-    const alternateRemovesTarget = extraCreditsMayCullTarget({ ledger, sketches, id, targetId, availability, payouts });
+    const victoryCount = payoutPrefix?.[steps.length] || payouts[0]?.credits || 1;
+    const alternateRemovesTarget = !payoutPrefix && extraCreditsMayCullTarget({ ledger, sketches, id, targetId, availability, payouts });
     const step = sketch
       ? { originalId, id, name: sketch.name ?? id, swapped,
         ...creditVictory({ ledger, state, sketches, id, boosted: boostedSet.has(id), availability, hypothetical, victoryCount }) }
@@ -416,7 +459,7 @@ export function simulateRoute({
     steps.push(step);
   }
 
-  if (target && trials > 0) {
+  if (target && trials > 0 && !payoutPrefix) {
     target.simulation = lastForecast ?? forecast();
   }
   if (target) {
