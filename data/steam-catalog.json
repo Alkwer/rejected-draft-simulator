@@ -10319,6 +10319,12 @@
           "statusTickAtDoubleSpeedMilliseconds": 501
         }
       }
+    },
+    "fundamentals": {
+      "maxBattleSpeedup": {
+        "base": 15,
+        "unit": "minutes"
+      }
     }
   }
 }

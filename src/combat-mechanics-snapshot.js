@@ -78,6 +78,10 @@ export function captureSteamCombatMechanics({ storeSource = "", sketchSource = "
     /\b(\w+):\{key:"\1",label:"[^"]*",baseValue:new [$\w]+\(([^)]+)\)[^{}]*format:\{decimals:(\d+),suffix:"([^"]*)"\}/g,
   )].map(([, field, base, decimals, suffix]) => [field, { base: Number.isFinite(Number(base)) ? Number(base) : base,
     decimals: Number(decimals), suffix }]).sort(([a], [b]) => a.localeCompare(b, "en")));
+  const rawCapacity = uniqueMatch(skillSource, /[{,]\s*maxBattleSpeedup\s*:\s*([^,}]+)/g)?.trim();
+  const base = rawCapacity && new RegExp("^" + NUMBER + "$", "i").test(rawCapacity) ? Number(rawCapacity) : null;
+  const unit = uniqueMatch(skillSource, /\bkey\s*:\s*"maxBattleSpeedup"\s*,\s*format\s*:\s*"([^"]+)"/g);
+  const fundamentals = { maxBattleSpeedup: { base: Number.isFinite(base) ? base : null, unit } };
   const functions = {
     consolidateCombatTick: hashSource(loop),
     resolveAttack: hashSource(attack),
@@ -97,7 +101,7 @@ export function captureSteamCombatMechanics({ storeSource = "", sketchSource = "
       statusTickAtDoubleSpeedMilliseconds: constants.statusTickMilliseconds == null ? null : constants.statusTickMilliseconds / 2,
     } }];
   }));
-  return { schemaVersion: SCHEMA_VERSION, constants, fields, functions, fixtures };
+  return { schemaVersion: SCHEMA_VERSION, constants, fields, functions, fixtures, fundamentals };
 }
 
 export function diffSteamCombatMechanics(before, after) {
@@ -118,5 +122,7 @@ export function diffSteamCombatMechanics(before, after) {
     }
   }
   for (const key of ["constants", "fields", "functions", "fixtures"]) compare(key, before[key], after[key]);
+  // Earlier schema-1 snapshots predate the extraction of fundamental settings.
+  compare("fundamentals", before.fundamentals ?? {}, after.fundamentals ?? {});
   return { status: "compared", changes };
 }

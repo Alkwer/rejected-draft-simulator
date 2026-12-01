@@ -60,7 +60,7 @@ The Steam catalog import records a versioned mechanics snapshot under `combatMec
 
 Run `npm run update-data -- --history` to list previous catalog revisions and `npm run update-data -- --mechanics-diff <revision>` to compare a previous snapshot with the current one. Use the same `--data <catalog.json>` for each command if the update uses a separate catalog file.
 
-The build 26933131 import found 61 stat field definitions, four function fingerprints and six constants including 1001 ms regeneration, 1002 ms status updates, 200 ms Counter delay and the 2× BananaSlip attack delay. A second import reproduced the baseline. A controlled candidate changed the status interval from 1002 to 1010 ms and the Slow scale from 0.001 to 0.002 per stack. The comparison reported both changes, the affected derived timing fixtures and changes to a displayed unit and selected function fingerprints. A second historical Steam renderer with its verified assets is still needed for a real two-build comparison.
+The build 26933131 import found 61 stat field definitions, four function fingerprints and six constants including 1001 ms regeneration, 1002 ms status updates, 200 ms Counter delay and the 2× BananaSlip attack delay. A second import reproduced the baseline. A controlled candidate changed the status interval from 1002 to 1010 ms and the Slow scale from 0.001 to 0.002 per stack. The comparison reported both changes, the affected derived timing fixtures and changes to a displayed unit and selected function fingerprints. Imports of the verified v0.9772 and v0.9773 renderers also detected a change in the base Battle Speedup capacity from 10 to 15 minutes. [Build comparison and paired fights](steam-build-comparison-2026-12-01.md)
 
 ### Steam archive scaling
 
@@ -195,6 +195,8 @@ Markdown traces include `Damage Events`, `Mechanics` and `RNG` columns, limited 
 - Each landed direct or Counter damage event carries ordered simulator stages with before, after and delta values. The effective split is marked unresolved after overkill or Varnish, where clipping or healing changes the applied amount. Sequential deltas reflect the simulator's order of operations. The game telemetry can use different source labels.
 
 ## Legacy web verification tasks
+
+This section preserves the findings and open questions from the original audit. Active combat verification covers the Steam edition.
 
 The 2026-12-01 check found 41 exported schema-52 saves and five relevant game modal captures from the later `main-Dmswlyp_.js` build. The saves contain zero matching structured combat logs. The modals preserve reverse event indices and some damage labels, with no verified pre-fight setup or individual event timestamps. Four exports attributed to the pinned `main-B8xwsW5G.js` build lack completed fight evidence. Outcome and event evidence from the later assets stays separate from the pinned engine reference.
 
