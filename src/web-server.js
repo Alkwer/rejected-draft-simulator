@@ -8,7 +8,10 @@ import { serializeSave, createBoardRoster, createTargetOptions, summarizeGameBun
 import { createAnalysisRunner } from "./analysis-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
-import { readGameBundle } from "./sketch-data.js";
+import { catalogRevisions, resolveCatalogFile, diffCatalogs } from "./catalog-history.js";
+import { TARGET_ALIASES } from "./cli-convenience.js";
+import { targetProfile } from "./target-profile.js";
+import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { decodeSaveText, findActiveSteamSave, isFullSteamSave, isSteamSave, readSaveFile, sketchIds, toNumber } from "./save.js";
 import { validateSteamFightForecastInput } from "./steam-fight-forecast.js";
 import { createSteamFightMonitor, handleSteamFightRequest } from "./steam-fight-log.js";
@@ -19,6 +22,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
+const APP_VERSION = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8")).version;
 
 export function createWebServer({
   publicDir = path.join(PROJECT_ROOT, "web"),
@@ -57,7 +61,7 @@ export function createWebServer({
         return;
       }
       if (url.pathname === "/api/health") {
-        return sendJson(res, { ok: true });
+        return sendJson(res, { ok: true, service: "rejected-draft-simulator", protocol: 1, modelVersion: ANALYSIS_MODEL_VERSION, appVersion: APP_VERSION, runtime: process.platform + " / Node " + process.versions.node });
       }
       if (url.pathname === "/api/steam-board" && req.method === "GET") {
         res.setHeader("cache-control", "no-store");
@@ -108,6 +112,7 @@ export function createWebServer({
         const pinned = readFarmCheckpoint(checkpointPath);
         if ((body.checkpointId ?? null) !== (pinned?.id ?? null)) throw requestError("The pinned save changed. Reopen the checkpoint to refresh.", 409);
         const compare = url.pathname.endsWith("/compare");
+        if (compare && pinned?.damaged) throw requestError("Replace the damaged checkpoint before comparing.", 422);
         if (compare && !pinned) throw requestError("Pin a save before comparing.", 404);
         const file = findActiveSteamSave(steamSaveDir);
         if (!file) throw requestError("No active Steam slot found.", 404);
@@ -138,7 +143,7 @@ export function createWebServer({
           body.projectedWinRate >= 0 && body.projectedWinRate <= 1 ? body.projectedWinRate : null;
         const settings = { seed: body.seed, targetId: body.targetId, maxSeconds: body.maxSeconds, trials: body.trials, freshManual: body.freshManual === true };
         const checkpoint = writeFarmCheckpoint(checkpointPath, { slotName, save, settings, projection,
-          modelVersion: ANALYSIS_MODEL_VERSION, targetName: sketches[body.targetId].name ?? body.targetId });
+          modelVersion: ANALYSIS_MODEL_VERSION, targetName: sketches[body.targetId].name ?? body.targetId }, pinned);
         return sendJson(res, { ok: true, checkpoint });
       }
       if (url.pathname === "/api/import-bundle" && req.method === "POST") {
@@ -149,6 +154,31 @@ export function createWebServer({
         const { sketches, dataMetadata } = readGameBundle(dataPath);
         return sendJson(res, { ok: true, update, bundle: summarizeGameBundle({ sketches, dataMetadata }) });
       }
+      if (url.pathname === "/api/sketch-library" && req.method === "GET") {
+        const legacy = url.searchParams.get("edition") === "web";
+        const base = legacy ? legacyDataPath : dataPath;
+        const id = url.searchParams.get("revision") ?? "current";
+        const catalog = readGameBundle(resolveCatalogFile(base, id));
+        const revisions = legacy ? [] : catalogRevisions(base);
+        const previousNames = Object.create(null);
+        for (const version of revisions) {
+          const old = readGameBundle(resolveCatalogFile(base, version.id));
+          for (const [key, sketch] of Object.entries(old.sketches)) {
+            if (catalog.sketches[key] && catalog.sketches[key].name !== sketch.name) {
+              const names = previousNames[key] ??= [];
+              if (!names.includes(sketch.name)) names.push(sketch.name);
+            }
+          }
+        }
+        const sketches = Object.values(catalog.sketches).map(sketch => {
+          const profile = targetProfile(sketch);
+          const aliases = Object.keys(TARGET_ALIASES).filter(alias => TARGET_ALIASES[alias] === sketch.id);
+          return { ...sketch, aliases, tags: profile.id === sketch.id ? profile.tags : [],
+            advice: profile.id === sketch.id ? profile.strategy : null };
+        });
+        return sendJson(res, { ok: true, sketches, metadata: catalog.dataMetadata, revisions, previousNames,
+          changes: id === "current" ? [] : diffCatalogs(catalog, readGameBundle(base)) });
+      }
       if (url.pathname === "/api/targets") {
         const { sketches, dataMetadata } = readGameBundle(url.searchParams.get("edition") === "web" ? legacyDataPath : dataPath);
         return sendJson(res, {
@@ -157,9 +187,10 @@ export function createWebServer({
           targets: createTargetOptions({ sketches }),
           modelVersion: ANALYSIS_MODEL_VERSION,
           assumedWinLimit: limits.assumedWins,
+          routeStepLimit: limits.routeSteps,
         });
       }
-      if (["/api/analyze", "/api/long-farm", "/api/meditation", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/analyze", "/api/what-if", "/api/long-farm", "/api/meditation", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.jsonBytes);
         const { maxSeconds = 300 } = body;
         validateFightSettings(body, { minSeconds: 5, step: 5 });
@@ -188,6 +219,11 @@ export function createWebServer({
         const catalogPath = isSteamSave(save) ? dataPath : legacyDataPath;
         if (url.pathname !== "/api/analyze" && resetScenario) {
           return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
+        }
+        if (url.pathname === "/api/what-if") {
+          validateTrials(body.trials ?? 100, 512);
+          const comparison = await analysisRunner.runWhatIf(catalogPath, { ...body, save, maxSeconds, trials: body.trials ?? 100 }, signal);
+          return sendJson(res, { ok: true, comparison });
         }
         if (url.pathname === "/api/meditation") {
           const plan = await analysisRunner.runMeditation(catalogPath, {
@@ -298,7 +334,7 @@ export function createWebServer({
         validateFightSettings(body);
         validateRequestIdentity(body);
         const save = decodeRequestSave(body.saveText);
-        const fixtureCapture = await analysisRunner.runCompanionFixture(isSteamSave(save) ? dataPath : legacyDataPath, {
+        const fixtureCapture = await analysisRunner.runCompanionFixture(resolveCatalogFile(isSteamSave(save) ? dataPath : legacyDataPath, body.catalogRevision), {
           save,
           targetId: body.targetId,
           observed: body.observed,

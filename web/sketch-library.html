@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sketch encyclopedia · Rejected Draft Simulator</title>
+  <link rel="icon" href="data:,"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/steam-fights.css">
+</head>
+<body>
+  <main class="fight-log">
+    <header class="log-heading"><a href="/">← Rejected Draft Simulator</a><h1>Sketch encyclopedia</h1></header>
+    <div class="log-columns">
+      <section class="panel log-panel" aria-label="Find a sketch">
+        <label>Edition<select id="edition"><option value="steam">Full Steam</option><option value="web">Legacy web</option></select></label>
+        <label>Catalog<select id="revision"><option value="current">Current</option></select></label>
+        <label>Search name, alias, reward or mechanic<input id="search" type="search" autocomplete="off"></label>
+        <label>Sketch<select id="sketch"></select></label><p id="libraryStatus" role="status">Loading catalog…</p>
+        <button id="reload" type="button" class="mini-button" hidden>Retry</button>
+      </section>
+      <section class="panel log-panel" aria-labelledby="sketchName"><h2 id="sketchName">Sketch details</h2><div id="sketchFacts"></div>
+        <details><summary>Mechanics glossary</summary><dl id="glossary"></dl></details>
+        <details id="patchDiff" hidden><summary>Changes since this catalog</summary><div id="changes"></div></details>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="/sketch-library.js"></script>
+</body></html>

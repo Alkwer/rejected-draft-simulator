@@ -17,7 +17,33 @@ The local archive has three saved Hyena Hulk forecasts awaiting an outcome. The 
 | Build 26885190, model 22 replay of a shared **post-fight** snapshot, original universe, 300 s limit | 0/2 | 0/1,000 | 6.303 s and 6.928 s | 6.280 s | 5.649–6.913 s | 1/2 (50%) |
 | Build 26885190, archived model 8 forecast made 6.002 s **before** a separate fight | 0/1 | 0/1,000 | 12.410 s | 13.627 s | 12.382–14.874 s | 1/1 (100%) |
 
-The two retrospective losses share an unverified starting setup. The separate prospective observation has a verified start and retains only the forecast summary. Keep the groups separate. Calibration for build 26933131 still requires pre-fight captures and completed results for the same setup.
+The two retrospective losses share an unverified starting setup. The separate prospective observation has a verified start and retains only the forecast summary. These form separate groups from the current build.
+
+### Hyena Hulk prospective run on 2026-12-01
+
+The copied Windows executable ran the original build 26933131 Electron game and its unmodified renderer with a separate user data and session directory. The test bootstrap disabled Steamworks initialization and the Steam overlay before loading the game. A copy of the active slot supplied the initial state. Game UI actions took place in the isolated process. The live game process continued its own session independently.
+
+The archive linked five native game defeat notifications to forecasts captured before pressing Challenge. Each forecast used model 26, original universe, 2,000 trials and a 300 s horizon. The encounter setup was identical across the five accepted observations. These observations exercise the game combat engine and the monitor in an isolated Electron run. Steam client, cloud and overlay behavior remain outside the experiment.
+
+| Attempts | Observed win / loss / timeout | Expected wins / losses / timeouts | Observed times (s) | Observed median (s) | Forecast median (s) | Inside individual forecast p10–p90 |
+| ---: | --- | --- | --- | ---: | --- | ---: |
+| 5 | 0 / 5 / 0 | 0 / 5 / 0 | 7.057, 7.370, 7.405, 8.599, 8.614 | 7.405 | 8.587–8.588 | 4/5 |
+
+The forecasts' p10 values ranged from 7.359 to 7.362 s and their p90 values ranged from 9.664 to 9.789 s. The sixth defeat took 9.841 s and stayed outside the group because the slot showed a shop purchase and an attack stat change. The observed median was about 1.18 s faster than the forecast medians in this setup. Five losses cover one setup and contain no censored observations. A larger sample is needed before changing combat timing.
+
+The notification monitor validates result-time setup, documented victory rewards and continuous notification coverage before including an observation. Historical automatic imports lacking the current setup verification remain available in the archive and are excluded from grouped calibration. Current Steam result templates and names were verified against the installed renderer's manifest for 11 sketches across 17 locales. Other encounters can still be recorded manually.
+
+### Steam archive scaling
+
+Run `node scripts/benchmark-steam-fight-archive.js` to build disposable synthetic archives and time a cold list, warm list, comparisons and monitor refresh. The Windows runs below used archives with one completed forecast and one result per entry. Times are milliseconds and vary with background I/O.
+
+| Entries | Previous warm list | Indexed warm list | Previous comparisons | Indexed comparisons | Previous monitor refresh | Indexed monitor refresh |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 94.2 | 0.3 | 101.1 | 1.6 | 90.4 | 0.6 |
+| 1,000 | 881.6 | 0.5 | 899.6 | 5.9 | 1,165 | 1.0 |
+| 10,000 | 8,627.2 | 2.5 | 12,789.2 | 57.2 | 7,869.3 | 8.7 |
+
+Publishing captures and result revisions through the running server updates the affected index entry. Direct detail reads verify the saved files and cause repairs or unreadable entries to surface in the list. A background recheck starts after one minute and reads external file changes and corruption in batches. A cold scan still opens each entry. At 10,000 entries the observed cold reads took 8.3–15.3 s across the two runs.
 
 ## Archived web reference
 
@@ -141,8 +167,28 @@ Markdown traces include `Damage Events`, `Mechanics` and `RNG` columns, limited 
 
 ## Legacy web verification tasks
 
-1. Capture real observed fight fixtures through the companion with `Combat Logging` enabled for Duct, Rose, Mobius, Abe Linkin, Vinchy, Joan of Art, Kahlo and Transcendent Paragon.
-2. Compare fixed tick timestamps, simultaneous attacks and delayed Counter actions against those real fixtures.
-3. Compare detailed damage event tags and overkill numbers against real combat logs, then add exact per-modifier contribution accounting if the game exposes it.
-4. Compare lethal periodic interactions and Counter/Thorns turn details against traced fights.
-5. Verify side-specific caps during real fights, including the player Inspiration fundamentals bonus and uncapped enemy Inspiration.
+The 2026-12-01 check found 41 exported schema-52 saves and five relevant game modal captures from the later `main-Dmswlyp_.js` build. The saves contain zero matching structured combat logs. The modals preserve reverse event indices and some damage labels, with no verified pre-fight setup or individual event timestamps. Four exports attributed to the pinned `main-B8xwsW5G.js` build lack completed fight evidence. Outcome and event evidence from the later assets stays separate from the pinned engine reference.
+
+| Target | Observed in the later web build | Remaining evidence for the pinned build |
+| --- | --- | --- |
+| Duct-Taped Banana | One loss in 22 s, 256/256 event indices, including six Banana Peel slips | Pre-fight setup, RNG and post-slip timing |
+| Rose Window | One loss in 81.7 s, 394/500 event indices retained | Complete sequence and pre-fight setup |
+| Mobius Strip | Two losses in 2.9 and 39.1 s, 56/56 and 418/500 event indices | Complete sequences and pre-fight setups |
+| Abe Linkin | No local observation found | Completed fight with pre-fight setup |
+| Vinchy | One loss in 16.8 s, 193/193 event indices | Pre-fight setup and event timing |
+| Joan of Art | No local observation found | Completed fight with pre-fight setup |
+| Freedraw Kahlo | No local observation found | Completed fight with pre-fight setup |
+| Transcendent Paragon | No local observation found | Completed fight with pre-fight setup |
+
+The original main and store modules reproduced all seven extracted sections. The extraction is sufficient for static checks. Running the exact old browser renderer requires missing dependencies, including the skill tree, sketch and locale modules. Git history did not have these bundle files. The official asset URLs returned 404 for the pinned main, store and sketch modules. Wayback has a nearby HTML capture and some vendor files, with no successful capture found for the pinned sketch or skill-tree modules. Local Chrome, Edge and Firefox cache reads returned `EPERM` while checking asset keys.
+
+| Mechanic | Static or observed evidence | Pending |
+| --- | --- | --- |
+| Catch-up after a delayed frame | The archived loop processes due attacks, then speed-scaled 1001 ms regeneration and 1002 ms status batches. The simulator schedules individual deadlines. | Measure the effect of delayed frames with timestamps from an exact-build run. |
+| RNG consumption | The resolver gives the order for Remedy, skip checks, Multistrike and Hot Potato. Duct's modal independently records Banana Peel slips in the later build. | Compare the complete game RNG sequence, including rolls outside those branches. |
+| Simultaneous hits | The archived loop prefers the player attack on an exact tie and resolves a due Counter before attacks at the same deadline. | Verify actual concurrent events with a timestamped trace. |
+| Lethal periodic effects | The archived loop checks HP around attack and tick batches. Duct, Mobius, Rose and Vinchy show named periodic or recoil damage. | Match the terminal tick, remaining effects and final HP in the same encounter. |
+| Counter and Thorns | The archived resolver schedules Counter 200 ms divided by combat speed later, uses a flagged normal attack and prevents a Counter from scheduling another Counter. Later modals show Thorns-related events. | Compare actual Counter dispatch and lethal reflection with matched starting stats. |
+| Side-specific caps | The source and simulator agree on the checked Inspiration branches and separate player and enemy cap handling. | Verify caps and the player fundamentals bonus against observed stack changes. |
+
+The generated map marked two static checks as gaps. Direct source inspection found the two scaled periodic constants and BananaSlip's doubled delay and removal before the next attack in both implementations. The event scheduling distinction under delayed frames still applies. The recorded modals expose damage for named applications such as Burn and Bleed Recoil. Exact allocations among stacked direct-hit multipliers require finer game telemetry.

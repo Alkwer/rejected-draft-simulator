@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rejected Draft Simulator Companion
 // @namespace    local.rejected-draft-simulator
-// @version      0.1.10
+// @version      0.1.11
 // @description  Read-only bridge from Rejected Draft to the local strategy simulator.
 // @match        https://kuzzigames.com/rejected_draft
 // @match        https://kuzzigames.com/rejected_draft/*
@@ -17,7 +17,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.1.10";
+  const VERSION = "0.1.11";
   const HOST_ID = "rd-simulator-companion-host";
   const SAVE_KEY = "unnamed-battler-save";
   const PORTS = Array.from({ length: 21 }, function (_, index) { return 5173 + index; });
@@ -54,7 +54,7 @@
 
   function boot() {
     try {
-      mountCompanion(true);
+      mountCompanion();
       installMountGuard();
       installDiagnostics();
       installSaveHistorySampler();
@@ -65,7 +65,7 @@
     }
   }
 
-  function mountCompanion(force) {
+  function mountCompanion() {
     const host = getOrCreateHost();
     applyHostStyle(host);
 
@@ -73,11 +73,14 @@
     if (host.parentNode !== target) target.appendChild(host);
 
     const shadow = host.shadowRoot || host.attachShadow({ mode: "open" });
-    if (force || !state.panel || shadow.childNodes.length === 0) {
+    if (state.panel && !shadow.contains(state.panel.root)) {
+      shadow.replaceChildren(state.panel.style, state.panel.root);
+    } else if (!state.panel) {
       shadow.innerHTML = "";
       const style = document.createElement("style");
       style.textContent = panelCss();
       state.panel = createPanel();
+      state.panel.style = style;
       shadow.append(style, state.panel.root);
       wirePanelActions(state.panel);
       updateBody({
@@ -131,7 +134,7 @@
     }
 
     document.addEventListener("fullscreenchange", function () {
-      mountCompanion(true);
+      mountCompanion();
     });
     window.setInterval(ensurePanelMounted, 2000);
   }
@@ -139,8 +142,8 @@
   function ensurePanelMounted() {
     const host = document.getElementById(HOST_ID);
     const target = getMountTarget();
-    if (!host || host.parentNode !== target || !host.shadowRoot) {
-      mountCompanion(true);
+    if (!host || host.parentNode !== target || !host.shadowRoot?.contains(state.panel?.root)) {
+      mountCompanion();
       return;
     }
     applyHostStyle(host);
@@ -151,7 +154,7 @@
       version: VERSION,
       hostId: HOST_ID,
       inspect: inspectCompanion,
-      remount: function () { return mountCompanion(true); },
+      remount: function () { return mountCompanion(); },
       analyze: analyzeCurrentRun,
       captureFixture: captureFightFixture,
     };
@@ -181,7 +184,7 @@
       window.open(state.lastBaseUrl, "_blank", "noopener,noreferrer");
     });
     panel.remountButton.addEventListener("click", function () {
-      mountCompanion(true);
+      mountCompanion();
     });
   }
 
@@ -209,16 +212,15 @@
       seed: "companion-" + Date.now(),
     }).then(function (payload) {
       if (!payload.ok) throw new Error(payload.error || "Local simulator returned an error.");
+      if (!payload.companion?.summary) throw new Error("Missing analysis in simulator response.");
       renderCompanion(payload.companion);
-      finishAnalysis();
-    }, function (error) {
+    }).catch(function (error) {
       updateBody({
-        status: "Offline",
-        message: error.message + " Keep the simulator server running with npm.cmd run dev.",
+        status: error.offline ? "Offline" : "Simulator error",
+        message: error.message,
         kind: "error",
       });
-      finishAnalysis();
-    });
+    }).finally(finishAnalysis);
   }
 
   function finishAnalysis() {
@@ -250,16 +252,15 @@
       seed: "companion-fixture-" + Date.now(),
     }).then(function (payload) {
       if (!payload.ok) throw new Error(payload.error || "Local simulator returned an error.");
+      if (!payload.fixtureCapture?.fixture) throw new Error("Missing fight fixture in simulator response.");
       renderFightFixture(payload.fixtureCapture);
-      finishAnalysis();
-    }, function (error) {
+    }).catch(function (error) {
       updateBody({
-        status: "Offline",
-        message: error.message + " Keep the simulator server running with npm.cmd run dev.",
+        status: error.offline ? "Offline" : "Simulator error",
+        message: error.message,
         kind: "error",
       });
-      finishAnalysis();
-    });
+    }).finally(finishAnalysis);
   }
 
   function setBusy(isBusy) {
@@ -328,25 +329,27 @@
   }
 
   function postToFirstAvailableEndpoint(endpoints, body) {
-    return postToEndpointIndex(endpoints, 0, body, null);
-  }
-
-  function postToEndpointIndex(endpoints, index, body, lastError) {
-    if (index >= endpoints.length) {
-      return Promise.reject(lastError || new Error("Could not reach the local simulator."));
+    const preferred = OPEN_URLS.indexOf(state.lastBaseUrl);
+    const order = [preferred].concat(PORTS.map(function (_, i) { return i; }).filter(function (i) { return i !== preferred; }));
+    function discover(position) {
+      if (position === order.length) {
+        const error = new Error("Start or update the local simulator with npm.cmd run dev, then try again.");
+        error.offline = true;
+        return Promise.reject(error);
+      }
+      const index = order[position];
+      return gmRequest({ method: "GET", url: OPEN_URLS[index] + "api/health", timeout: 1200 })
+        .then(function (response) {
+          const health = JSON.parse(response.responseText);
+          if (health.service !== "rejected-draft-simulator" || health.protocol !== 1) throw new Error("Unknown service");
+          return index;
+        }).catch(function () { return discover(position + 1); });
     }
-    return gmRequest({
-      method: "POST",
-      url: endpoints[index],
-      headers: { "content-type": "application/json" },
-      data: JSON.stringify(body),
-      timeout: 12000,
-    }).then(function (response) {
+    return discover(0).then(function (index) {
       state.lastBaseUrl = OPEN_URLS[index];
-      return JSON.parse(response.responseText || "{}");
-    }, function (error) {
-      return postToEndpointIndex(endpoints, index + 1, body, error);
-    });
+      return gmRequest({ method: "POST", url: endpoints[index], headers: { "content-type": "application/json" },
+        data: JSON.stringify(body), timeout: 12000 });
+    }).then(function (response) { return JSON.parse(response.responseText); });
   }
 
   function gmRequest(options) {
@@ -354,7 +357,12 @@
       GM_xmlhttpRequest(Object.assign({}, options, {
         onload: function (response) {
           if (response.status >= 200 && response.status < 300) resolve(response);
-          else reject(new Error("HTTP " + response.status));
+          else {
+            let detail;
+            try { detail = JSON.parse(response.responseText).error; } catch { /* Non-JSON response. */ }
+            const retry = String(response.responseHeaders || "").match(/^retry-after:\s*([^\r\n]+)/im);
+            reject(new Error("HTTP " + response.status + (detail ? ": " + detail : "") + (retry ? " (Retry-After: " + retry[1] + ")" : "")));
+          }
         },
         onerror: function () { reject(new Error("Network error")); },
         ontimeout: function () { reject(new Error("Local simulator timeout")); },

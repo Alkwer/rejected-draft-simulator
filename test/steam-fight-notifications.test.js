@@ -64,6 +64,15 @@ test("missing timing, disabled notifications and rotated histories never invent 
   assert.equal(inspect(full, { checkedThrough: since + 100 }).outcome, "loss");
 });
 
+test("matches additional sketches using the installed renderer's localized result templates", () => {
+  assert.equal(inspect([{ ...win, message: "Pokonano Różowe okno!" }], { targetId: "rose_window" }).outcome, "win");
+  assert.equal(inspect([{ ...loss, message: "小订书机 已被击败！", type: "VICTORY" }],
+    { targetId: "little_stapler" }).outcome, "win");
+  assert.equal(inspect([{ ...loss, message: "メビウスの帯に倒された！ 復活まで：7 秒" }],
+    { targetId: "mobius_strip" }).outcome, "loss");
+  assert.equal(inspect([{ ...win, message: "Rose Window defeated!" }], { targetId: "mobius_strip" }).status, "waiting");
+});
+
 test("a matching notice cannot establish the first result when either outcome may be missing", () => {
   for (const [notice, state] of [
     [loss, { notificationSettings: { VICTORY: { inGame: false } } }],

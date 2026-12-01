@@ -3,14 +3,20 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { decodeSaveText, defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile } from "./save.js";
+import { decodeSaveText, defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile, toNumber } from "./save.js";
+import { projectVictories } from "./route.js";
 import { readGameBundle } from "./sketch-data.js";
 import { createSteamFightForecast, compareSteamFightObservation, steamFightSetup, validateSteamFightForecastInput } from "./steam-fight-forecast.js";
 import { fightNotificationsEnabled, hasSteamFightNotifications, inspectSteamFightHistory, notificationHistoryPolicy } from "./steam-fight-notifications.js";
+import { creditsForVictory, remainingSketchVictories } from "./victory-limit.js";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
-const NOTIFICATION_COVERAGE_VERSION = 1;
+const NOTIFICATION_COVERAGE_VERSION = 2;
+const NOTIFICATION_SETUP_VERSION = 1;
 const SPEEDUP_TOLERANCE_SECONDS = 0.001;
+const ARCHIVE_RECHECK_MS = 60_000;
+const ARCHIVE_RECHECK_BATCH = 32;
+const archiveIndexes = new Map();
 const TERMINAL_WATCH_STATUSES = new Set([
   "history-gap", "missing-timing", "settings", "setup-changed", "setup-unverified", "superseded",
 ]);
@@ -52,6 +58,12 @@ function publish(parent, name, files) {
   } finally {
     fs.rmSync(pending, { recursive: true, force: true });
   }
+}
+
+function publishArchiveEntry(root, id, parent, name, files) {
+  const published = publish(parent, name, files);
+  if (published) archiveIndexes.get(path.resolve(root))?.dirty.add(id);
+  return published;
 }
 
 function fightDir(root, id) {
@@ -187,10 +199,19 @@ function readFight(root, id, metadata) {
 }
 
 function getFight(root, id, includePending = false) {
-  const metadata = readFightMetadata(root, id);
-  if (!metadata) throw problem(404, "Saved fight not found.");
-  if (!metadata.forecast && !includePending) throw problem(409, "The forecast is pending. Open this saved fight to resume it.");
-  return readFight(root, id, metadata);
+  const index = archiveIndexes.get(path.resolve(root));
+  const cached = index?.entries.get(id);
+  try {
+    const metadata = readFightMetadata(root, id);
+    if (!metadata) throw problem(404, "Saved fight not found.");
+    if (!metadata.forecast && !includePending) throw problem(409, "The forecast is pending. Open this saved fight to resume it.");
+    const fight = readFight(root, id, metadata);
+    if (cached && !isDeepStrictEqual(fight, cached.fight)) index.dirty.add(id);
+    return fight;
+  } catch (error) {
+    if (cached && error.status !== 409) index.dirty.add(id);
+    throw error;
+  }
 }
 
 function savedInput(body, steamSaveDir) {
@@ -232,7 +253,7 @@ async function capture({ root, dataPath, steamSaveDir, calculateForecast, pendin
       record,
       target: { id: targetId, name: sketch.name ?? targetId }, trials, maxSeconds, sketch, dataMetadata,
     };
-    if (publish(root, id, { "save.json": raw, "capture.json": JSON.stringify(snapshot) })) onCapture();
+    if (publishArchiveEntry(root, id, root, id, { "save.json": raw, "capture.json": JSON.stringify(snapshot) })) onCapture();
   }
 
   // A retry always uses the published save and catalog entry for this ID.
@@ -257,7 +278,7 @@ async function finishCapture({ root, calculateForecast, pendingCaptures }, { id 
       const forecast = await calculateForecast({ save, sketches: { [target.id]: sketch },
         dataMetadata, targetId: target.id, trials, maxSeconds, seed: id });
       const completed = validateReadyFight({ ...record, forecast }, id);
-      publish(dir, "forecast", { "forecast.json": JSON.stringify(completed) });
+      publishArchiveEntry(root, id, dir, "forecast", { "forecast.json": JSON.stringify(completed) });
     }).finally(() => pendingCaptures.delete(id));
     pendingCaptures.set(id, pending);
   }
@@ -278,7 +299,8 @@ function recordObservation(root, id, body, evidence = {}) {
   const conflict = "This result changed in another window. Reload the saved fight before editing it.";
   if (body.revision !== fight.revision) throw problem(409, conflict);
   const observation = { ...comparison, ...evidence, recordedAt: new Date().toISOString() };
-  const won = publish(fightDir(root, id), `result-${fight.revision + 1}`, { "observation.json": JSON.stringify(observation) });
+  const won = publishArchiveEntry(root, id, fightDir(root, id),
+    `result-${fight.revision + 1}`, { "observation.json": JSON.stringify(observation) });
   if (!won) throw problem(409, conflict);
   return { ...fight, revision: fight.revision + 1, observation };
 }
@@ -287,46 +309,111 @@ function summarizeFight({ id, capturedAt, source, forecast, target, automaticRes
   return { id, capturedAt, source, target: forecast?.target ?? target, automaticResult };
 }
 
-function archiveEntries(root, visit) {
-  if (!fs.existsSync(root)) return [];
-  return fs.readdirSync(root, { withFileTypes: true })
-    .filter((item) => item.isDirectory() && UUID.test(item.name))
-    .map(({ name: id }) => {
-      let summary = { id };
+function readArchiveEntry(root, id) {
+  let summary = { id };
+  try {
+    const metadata = readFightMetadata(root, id);
+    if (!metadata) return { summary: { id, unreadable: true } };
+    summary = summarizeFight(metadata);
+    const fight = readFight(root, id, metadata);
+    return { fight, summary: { ...summary, outcome: fight.observation?.outcome ?? null,
+      ...(!metadata.forecast && { pending: true }) } };
+  } catch (error) {
+    if (error.status !== 422) throw error;
+    if (!summary.target) {
       try {
-        const metadata = readFightMetadata(root, id);
-        if (!metadata) return { id, unreadable: true };
-        summary = summarizeFight(metadata);
-        const fight = readFight(root, id, metadata);
-        visit?.(fight);
-        const { observation } = fight;
-        return { ...summary, outcome: observation?.outcome ?? null, ...(!metadata.forecast && { pending: true }) };
-      } catch (error) {
-        if (error.status !== 422) throw error;
-        if (!summary.target) {
-          try {
-            const capture = readCaptureMetadata(fightDir(root, id), id);
-            if (capture) summary = summarizeFight(capture);
-          } catch {
-            // The unreadable entry may have no usable timestamp or slot to delimit earlier captures.
-          }
-        }
-        return { ...summary, unreadable: true };
+        const capture = readCaptureMetadata(fightDir(root, id), id);
+        if (capture) summary = summarizeFight(capture);
+      } catch {
+        // The unreadable entry may have no timestamp or slot to delimit earlier captures.
       }
-    })
-    .sort((a, b) => (b.capturedAt ?? "").localeCompare(a.capturedAt ?? "") || b.id.localeCompare(a.id));
+    }
+    return { summary: { ...summary, unreadable: true } };
+  }
+}
+
+function directoryStamp(dir) {
+  const stat = fs.statSync(dir, { bigint: true, throwIfNoEntry: false });
+  return stat && `${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+function getArchiveIndex(root) {
+  const key = path.resolve(root);
+  let index = archiveIndexes.get(key);
+  if (!index) index = { entries: new Map(), dirty: new Set(), ordered: [], checkedAt: 0 };
+  archiveIndexes.delete(key);
+  archiveIndexes.set(key, index);
+  if (archiveIndexes.size > 4) archiveIndexes.delete(archiveIndexes.keys().next().value);
+  return index;
+}
+
+function readArchiveIndex(root) {
+  const index = getArchiveIndex(root);
+  const stamp = directoryStamp(root);
+  const now = performance.now();
+  if (!index.checkedAt) index.checkedAt = now;
+  else if (stamp && now - index.checkedAt >= ARCHIVE_RECHECK_MS && !index.rechecking) recheckArchive(root, index);
+  if (stamp === index.stamp && index.dirty.size === 0) return index.ordered;
+  if (!stamp) {
+    index.entries.clear();
+  } else if (stamp !== index.stamp) {
+    const ids = new Set(fs.readdirSync(root, { withFileTypes: true })
+      .filter(item => item.isDirectory() && UUID.test(item.name)).map(item => item.name));
+    for (const id of index.entries.keys()) if (!ids.has(id)) index.entries.delete(id);
+    for (const id of ids) {
+      if (index.dirty.has(id) || !index.entries.has(id)) index.entries.set(id, readArchiveEntry(root, id));
+    }
+  } else {
+    for (const id of index.dirty) {
+      const currentStamp = directoryStamp(fightDir(root, id));
+      if (currentStamp) index.entries.set(id, readArchiveEntry(root, id));
+      else index.entries.delete(id);
+    }
+  }
+  index.stamp = stamp;
+  index.dirty.clear();
+  return orderArchiveIndex(index);
+}
+
+function orderArchiveIndex(index) {
+  index.ordered = [...index.entries.values()].sort(({ summary: a }, { summary: b }) =>
+    (b.capturedAt ?? "").localeCompare(a.capturedAt ?? "") || b.id.localeCompare(a.id));
+  return index.ordered;
+}
+
+function recheckArchive(root, index) {
+  index.rechecking = true;
+  const key = path.resolve(root);
+  const ids = [...index.entries.keys()];
+  let next = 0;
+  function verifyBatch() {
+    if (archiveIndexes.get(key) !== index) return;
+    for (const id of ids.slice(next, next + ARCHIVE_RECHECK_BATCH)) {
+      if (index.entries.has(id)) index.entries.set(id, readArchiveEntry(root, id));
+    }
+    next += ARCHIVE_RECHECK_BATCH;
+    if (next < ids.length) {
+      setImmediate(verifyBatch).unref();
+      return;
+    }
+    index.checkedAt = performance.now();
+    index.rechecking = false;
+    orderArchiveIndex(index);
+  }
+  setImmediate(verifyBatch).unref();
 }
 
 export function listSteamFights(root) {
-  return archiveEntries(root).map(({ automaticResult, ...fight }) =>
+  return readArchiveIndex(root).map(({ summary: { automaticResult, ...fight } }) =>
     fight.unreadable ? { id: fight.id, unreadable: true } : fight);
 }
 
 function compareSavedFights(root) {
   const groups = new Map();
   let excluded = 0;
-  archiveEntries(root, ({ id, capturedAt, gameSavedAt, gameVersion, forecast, observation }) => {
-    if (!forecast || !observation) return;
+  for (const { fight } of readArchiveIndex(root)) {
+    if (!fight?.forecast || !fight.observation) continue;
+    const { id, capturedAt, gameSavedAt, gameVersion, forecast, observation } = fight;
     const { target, player, enemy, assumptions, maxSeconds, dataMetadata, modelVersion } = forecast;
     const build = dataMetadata?.buildId;
     let speedupChanged = false;
@@ -339,15 +426,16 @@ function compareSavedFights(root) {
         speedupChanged = speedupChangedAtStart(assumptions.battleSpeedup, savedAt, observation.startedAt, maxSeconds);
       } catch {
         excluded++;
-        return;
+        continue;
       }
     }
     // An observation stopped before the horizon cannot establish its outcome there.
-    if (!gameVersion || !build || !modelVersion ||
+    if (!gameVersion || !build || !modelVersion || (dataMetadata.gameVersion && dataMetadata.gameVersion !== gameVersion) ||
+        (observation.source === "steam-notification" && observation.setupEvidenceVersion !== NOTIFICATION_SETUP_VERSION) ||
         speedupChanged ||
         (observation.outcome === "timeout" && observation.elapsedSeconds < maxSeconds)) {
       excluded++;
-      return;
+      continue;
     }
     const combatAssumptions = { ...assumptions };
     delete combatAssumptions.victoryCredits;
@@ -373,7 +461,7 @@ function compareSavedFights(root) {
     group.observed[outcome]++;
     group.fights++;
     for (const name of Object.keys(group.expected)) group.expected[name] += forecast.probabilities[name];
-  });
+  }
   return { groups: [...groups.values()].sort((a, b) => b.fights - a.fights || a.target.name.localeCompare(b.target.name)), excluded };
 }
 
@@ -407,6 +495,70 @@ function speedupChangedAtStart(speedup, savedAt, startedAt, maxSeconds) {
   return remaining <= 0 || (elapsed > SPEEDUP_TOLERANCE_SECONDS && remaining < maxSeconds);
 }
 
+function sameCombatConfiguration(before, after) {
+  const keys = ["gameMode", "redrawCount", "lastRedrawTime", "fundamentals", "skillLevels", "shopLevels",
+    "activeMeditationBuffs", "victoryLapActive", "autoRetryActive", "autoRetryUnlocked",
+    "autoChallengeActive", "autoChallengeUnlocked", "randomizerActive", "randomizerUnlocked"];
+  return keys.every(key => isDeepStrictEqual(before[key], after[key]));
+}
+
+function countersMatch(before, after, targetId, credits) {
+  return ["sketchVictories", "sketchRunVictories"].every(key => {
+    if (before[key] == null && after[key] == null) return true;
+    const ids = new Set([...Object.keys(before[key] ?? {}), ...Object.keys(after[key] ?? {})]);
+    return [...ids, targetId].every(id => toNumber(after[key]?.[id]) - toNumber(before[key]?.[id]) ===
+      (id === targetId ? credits : 0));
+  });
+}
+
+function samePlayerStats(expected, observed) {
+  return [...new Set([...Object.keys(expected), ...Object.keys(observed)])].every(key => {
+    const before = expected[key];
+    const after = observed[key];
+    if (typeof before === "number" && typeof after === "number") {
+      return Math.abs(before - after) <= Math.max(1e-8, Math.abs(before) * 1e-12);
+    }
+    return isDeepStrictEqual(before, after);
+  });
+}
+
+function verifyResultSetup(original, current, state, match, targetId) {
+  const { setup: before, state: beforeState, sketch } = original;
+  const { player, assumptions } = current.setup;
+  if (!sameCombatConfiguration(beforeState, state)) return "setup-changed";
+  if (match.outcome !== "win") {
+    return isDeepStrictEqual(before, current.setup) && countersMatch(beforeState, state, targetId, 0)
+      ? null : "setup-changed";
+  }
+
+  // A completed victory can activate Flow State for the next encounter.
+  const { flowStateActive, flowStateKnownTargetIds } = assumptions;
+  if (!isDeepStrictEqual({ ...before.assumptions, flowStateActive, flowStateKnownTargetIds }, assumptions)) return "setup-changed";
+  const lastVictory = beforeState.combatState?.lastVictory;
+  if (before.assumptions.flowStateActive && !beforeState.combatState?.isFighting &&
+      (!Number.isFinite(lastVictory?.time) || match.evidence.startedAt - lastVictory.time >= 5000)) return "setup-changed";
+
+  const countsPresent = beforeState.sketchVictories != null || state.sketchVictories != null ||
+    beforeState.sketchRunVictories != null || state.sketchRunVictories != null;
+  if (!countsPresent && isDeepStrictEqual(before.player, player)) return null;
+  const credits = toNumber(state.sketchVictories?.[targetId] ?? state.sketchRunVictories?.[targetId]) -
+    toNumber(beforeState.sketchVictories?.[targetId] ?? beforeState.sketchRunVictories?.[targetId]);
+  const remaining = remainingSketchVictories(beforeState, targetId);
+  const rules = before.assumptions.victoryCredits;
+  if (!Number.isSafeInteger(credits) || credits < Math.min(remaining, creditsForVictory(0, rules)) ||
+      credits > Math.min(remaining, creditsForVictory(Infinity, rules)) ||
+      !countersMatch(beforeState, state, targetId, credits)) return "setup-changed";
+  if (!credits || !sketch) return samePlayerStats(before.player, player) ? null : "setup-unverified";
+  try {
+    const projection = projectVictories({ state: beforeState, baseStats: before.player, sketches: { [targetId]: sketch },
+      ids: [targetId], steamVictoriesPerFight: credits });
+    if (projection.appliedIds.length === 1 && samePlayerStats(projection.stats, player)) return null;
+  } catch {
+    return "setup-unverified";
+  }
+  return "setup-changed";
+}
+
 function inspectWatch(root, id, slot, watch) {
   const match = inspectSteamFightHistory(slot, watch);
   if (match.status !== "imported" && match.checkedThrough === undefined) return match;
@@ -416,10 +568,12 @@ function inspectWatch(root, id, slot, watch) {
       const dir = fightDir(root, id);
       const captured = readSaveFile(path.join(dir, "save.json"));
       if (!isFullSteamSave(captured)) return { status: "setup-unverified" };
-      const maxSeconds = readFightMetadata(root, id)?.forecast?.maxSeconds
-        ?? readJson(path.join(dir, "capture.json")).maxSeconds;
+      const capture = readOptionalJson(path.join(dir, "capture.json"));
+      const maxSeconds = readFightMetadata(root, id)?.forecast?.maxSeconds ?? capture?.maxSeconds;
       watch.original = {
         ...watchedSetup(captured, watch.targetId),
+        state: captured.state,
+        sketch: capture?.sketch,
         maxSeconds,
         savedAt: captured.meta?.savedAt,
         gameVersion: captured.meta?.gameVersion ?? null,
@@ -451,8 +605,9 @@ function inspectWatch(root, id, slot, watch) {
         !speedupMatches(previous, current, previousSavedAt, slot.meta.savedAt)) {
       return { status: "setup-changed" };
     }
-    // A victory can grant stats and other bonuses before the result is saved.
-    return { ...match, evidence: { ...match.evidence, gameVersion, saveVersion } };
+    const rejected = verifyResultSetup(watch.original, current, slot.state, match, watch.targetId);
+    if (rejected) return { status: rejected };
+    return { ...match, evidence: { ...match.evidence, gameVersion, saveVersion, setupEvidenceVersion: NOTIFICATION_SETUP_VERSION } };
   }
   if (!isDeepStrictEqual(watch.original.setup, current.setup) ||
       !speedupMatches(previous, current, previousSavedAt, match.checkedThrough)) {
@@ -463,15 +618,15 @@ function inspectWatch(root, id, slot, watch) {
 
 export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveDir() }) {
   const watches = new Map();
-  let directoryStamp;
+  let previousIndex;
   let timer;
 
   function refresh() {
-    const stamp = fs.statSync(root, { throwIfNoEntry: false })?.mtimeMs;
-    if (stamp === directoryStamp) return;
+    const index = readArchiveIndex(root);
+    if (index === previousIndex) return;
     const nextCapture = new Map();
     const pending = new Set();
-    for (const fight of archiveEntries(root)) {
+    for (const { summary: fight } of index) {
       const targetId = fight.target?.id;
       if (!hasSteamFightNotifications(targetId) || !/^slot-[1-6]\.json$/.test(fight.source)) continue;
       // Hyena Hulk was already monitored before captures recorded this setting.
@@ -487,7 +642,7 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
       pending.add(fight.id);
     }
     for (const id of watches.keys()) if (!pending.has(id)) watches.delete(id);
-    directoryStamp = stamp;
+    previousIndex = index;
   }
 
   function tick() {
@@ -553,7 +708,7 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
         } else {
           // The forecast can still be running when Steam saves the result.
           const observation = { ...result, ...match.evidence, recordedAt: new Date().toISOString() };
-          publish(fightDir(root, id), "result-1", { "steam-observation.json": JSON.stringify(observation) });
+          publishArchiveEntry(root, id, fightDir(root, id), "result-1", { "steam-observation.json": JSON.stringify(observation) });
         }
       } catch (error) {
         if (error.status !== 409) {
@@ -583,7 +738,7 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
       timer.unref();
     },
     stop() { clearInterval(timer); timer = undefined; },
-    captured() { directoryStamp = null; poll(); },
+    captured() { poll(); },
     recorded(id) { watches.delete(id); },
     status(id) { return watches.get(id)?.status ?? null; },
   };

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { STEAM_APP_ID, findSteamInstall, withGameArchive } from "./steam-install.js";
+import { archiveCatalog, diffCatalogs } from "./catalog-history.js";
 import { parseSketches } from "./sketch-data.js";
 import { parseSteamShop } from "./steam-shop-catalog.js";
 import { isRecord } from "../web/save-format.js";
@@ -97,7 +98,9 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
     const warnings = stale ? [{ code: "steam_build_changed", message: "The local catalog differs from the installed Steam build." }] : [];
     return { stale, warnings, remote };
   }
+  let previous;
   if (stale) {
+    if (usableSteamCache(cached)) previous = { ...archiveCatalog(dataPath, cached), changes: diffCatalogs(cached, catalog) };
     fs.mkdirSync(path.dirname(dataPath), { recursive: true });
     const tmp = `${dataPath}.${randomUUID()}.tmp`;
     try {
@@ -107,7 +110,7 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
       fs.rmSync(tmp, { force: true });
     }
   }
-  return { updated: stale, offline: false, metadata: stale ? remote : local, dataPath };
+  return { updated: stale, offline: false, metadata: stale ? remote : local, dataPath, ...(previous && { previous }) };
 }
 
 function usableSteamCache(catalog) {

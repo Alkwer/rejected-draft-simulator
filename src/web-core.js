@@ -147,7 +147,7 @@ export function createWebAnalysis({
       throw Object.assign(new Error("The save has changed. Load the original save to repeat this analysis."), { status: 409 });
     }
     // Sketch order determines redraw odds, so keep it in the catalog fingerprint.
-    const catalogHash = hash(JSON.stringify({ sketches: Object.entries(sketches), dataMetadata, shopUpgrades }, sortedJsonKeys));
+    const catalogHash = hash(JSON.stringify({ sketches: Object.entries(sketches), dataMetadata, shopUpgrades: shopUpgrades && Object.entries(shopUpgrades) }, sortedJsonKeys));
     if (expectedCatalogHash && catalogHash !== expectedCatalogHash) {
       throw Object.assign(new Error("The catalog has changed since this analysis. Run a new analysis instead."), { status: 409 });
     }
@@ -327,12 +327,7 @@ export function createWebAnalysis({
   }
   const rewardComparison = compareSketchRewards({ state: rewardState, stats: finalStats, sketches, pairedOptions, optionalProjection });
   const route = normalizeIds(routeIds);
-  const projectedRoute = optionalProjection("Route", () => projectVictories({ baseStats: finalStats, sketches, state: rewardState, ids: route }));
-  const routeComparison = route.length && projectedRoute ? compareSketchRewards({
-    state: projectedRoute.state, sketches, pairedOptions, stats: projectedRoute.stats, optionalProjection,
-  }) : rewardComparison;
-  const activeDeltas = projectedRoute ? createActiveDeltas({ activeSketches, state: projectedRoute.state, ...routeComparison }) : {};
-  const routePreview = projectedRoute && optionalProjection("Route", () => createRoutePreview({
+  const projection = optionalProjection("Route", () => createRoutePreview({
     sketches,
     state: rewardState,
     baseStats: finalStats,
@@ -343,6 +338,12 @@ export function createWebAnalysis({
     seed,
     assumptions: combatAssumptions,
   }));
+  const { projectedState = rewardState, projectedStats = finalStats, ...preview } = projection ?? {};
+  const routePreview = projection ? preview : null;
+  const routeComparison = route.length && projection ? compareSketchRewards({
+    state: projectedState, sketches, pairedOptions, stats: projectedStats, optionalProjection,
+  }) : rewardComparison;
+  const activeDeltas = projection ? createActiveDeltas({ activeSketches, state: projectedState, ...routeComparison }) : {};
   const rollWishlist = createRollWishlist({
     sketches,
     state: rewardState,
@@ -863,13 +864,14 @@ function createRoutePreview({ sketches, state, baseStats, routeIds, targetId, tr
   }
 
   const route = simulateRoute({ sketches, state, assumptions, baseStats, routeIds: ids, targetId,
-    trials: fixedStrategyTrials(trialsSetting), maxSeconds, seed: `${seed}:route-preview`, includeStepForecasts: true });
+    trials: fixedStrategyTrials(trialsSetting), maxSeconds, seed: `${seed}:route-preview`, includeStepForecasts: true, includeProjectedState: true });
   const steps = route.steps.map((step, index) => ({
     index: index + 1,
     id: step.id,
     name: step.name ?? step.id,
     status: step.status,
     availabilityReason: step.availabilityReason,
+    victoryCredits: step.victoryCredits, victoryCreditOptions: step.victoryCreditOptions, targetMayBeRemoved: step.targetMayBeRemoved,
     ...(step.availabilityChanges && { availabilityChanges: step.availabilityChanges }),
     targetWinRate: round(step.forecast.winRate ?? 0),
     p90Seconds: round(step.forecast.p90Seconds ?? 0),
@@ -880,6 +882,8 @@ function createRoutePreview({ sketches, state, baseStats, routeIds, targetId, tr
 
   return {
     routeIds: ids,
+    projectedState: route.projectedState, projectedStats: route.projectedStats,
+    targetAvailabilityUncertain: route.target.availabilityUncertain,
     targetAvailableNow: route.target.availableNow,
     targetAvailableAfterRoute: route.target.availableAfterRoute,
     targetAvailabilityReasonAfterRoute: route.target.availabilityReasonAfterRoute,
@@ -907,10 +911,10 @@ function inferCompanionTargetId({ save, sketches, targetId }) {
   if (requested) return requested;
 
   const state = save?.state ?? {};
-  const hidden = new Set(state.hiddenSketches ?? []);
+  const hidden = new Set(normalizeIds(state.hiddenSketches));
   const candidates = [
     state.lastEnemyId,
-    ...(state.availableSketches ?? []),
+    ...normalizeIds(state.availableSketches),
     ...IMPORTANT_TARGET_IDS,
     ...Object.keys(sketches),
   ];

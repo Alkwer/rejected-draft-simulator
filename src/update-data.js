@@ -1,4 +1,6 @@
 import path from "node:path";
+import { catalogRevisions, resolveCatalogFile, diffCatalogs } from "./catalog-history.js";
+import { readGameBundle } from "./sketch-data.js";
 
 import {
   checkGameDataFreshness,
@@ -21,7 +23,13 @@ try {
   if (args["fail-if-stale"] !== undefined && args["fail-if-stale"] !== true) {
     throw new Error("--fail-if-stale does not take a value.");
   }
-  if (args.check || args["fail-if-stale"]) {
+  if (args.history || args.diff) {
+    if (args.diff === true) throw new Error("--diff requires a catalog revision from --history.");
+    const result = args.diff
+      ? diffCatalogs(readGameBundle(resolveCatalogFile(dataPath, args.diff)), readGameBundle(dataPath))
+      : catalogRevisions(dataPath).map(v => ({ ...v, path: resolveCatalogFile(dataPath, v.id) }));
+    console.log(JSON.stringify(result, null, 2));
+  } else if (args.check || args["fail-if-stale"]) {
     const freshness = await checkGameDataFreshness({ gameUrl, steamDir, dataPath });
     const failedCheck = Boolean(args["fail-if-stale"] && freshness.stale);
     printResult(freshness, jsonOutput, !failedCheck);
@@ -62,6 +70,7 @@ function printResult(result, json, ok = true) {
   }
 
   console.log(`${result.updated ? "Updated" : "Already current"}: ${result.dataPath}`);
+  if (result.previous) console.log("Archived previous catalog: " + result.previous.path + " (" + result.previous.changes.length + " changes)");
   if (result.metadata.buildId) console.log(`Steam build: ${result.metadata.buildId}`);
   console.log(`Game version: ${result.metadata.gameVersion ?? "unknown"}`);
   console.log(`Save version: ${result.metadata.saveVersion ?? "unknown"}`);

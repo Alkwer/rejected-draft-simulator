@@ -12,9 +12,9 @@ export function initFarmCheckpoint({ api, getPinSettings }) {
 
   function update() {
     pin.disabled = busy || !loaded || !getPinSettings();
-    compare.disabled = busy || !checkpoint || !loaded;
-    pin.textContent = checkpoint ? "Replace pinned save" : "Pin active Steam save";
-    summary.textContent = checkpoint
+    compare.disabled = busy || !checkpoint || checkpoint.damaged || !loaded;
+    pin.textContent = checkpoint?.damaged ? "Back up and replace damaged checkpoint" : checkpoint ? "Replace pinned save" : "Pin active Steam save";
+    summary.textContent = checkpoint?.damaged ? "The pinned file is unreadable. Replacing it keeps a backup of the damaged file." : checkpoint
       ? checkpoint.slotName + " · " + checkpoint.targetName + " · pinned " + new Date(checkpoint.pinnedAt).toLocaleString()
       : "Load an active Steam slot to keep a local copy before farming.";
   }

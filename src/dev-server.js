@@ -19,7 +19,7 @@ function listen(port) {
     process.exit(1);
   });
   server.listen(port, host, () => {
-    const url = formatDevServerUrl({ host, port });
+    const url = formatDevServerUrl({ host, port: server.address().port });
     console.log(`Rejected Draft Simulator UI: ${url}`);
     maybeOpenBrowser(url, options).catch((error) => {
       console.warn(`Could not open browser automatically: ${error.message}`);

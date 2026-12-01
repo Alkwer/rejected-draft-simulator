@@ -6,7 +6,8 @@ import { projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
-import { remainingSketchVictories } from "./victory-limit.js";
+import { creditsForVictory, remainingSketchVictories } from "./victory-limit.js";
+import { victoryPayouts } from "./victory-payout.js";
 
 const MIN_HELPER_WIN_RATE = 0.5;
 const SCREEN_TRIALS = 6;
@@ -96,9 +97,9 @@ export function findRedrawFarmRoutes({
   function addPlan(node) {
     const candidate = forecast(node.stats, targetId, SCREEN_TRIALS, "screen");
     if (!candidate || candidate.winRateCi95.upper < goal) return false;
-    const key = JSON.stringify([...node.helperIds].sort());
-    const existing = plans.get(key);
-    if (existing && existing.routeIds.length <= node.steps.length) return true;
+    const roster = [...node.helperIds].sort();
+    const offered = plans.get(JSON.stringify([roster, conditionalPayouts(node.steps)]));
+    if (offered && offered.routeIds.length <= node.steps.length) return true;
     let confirmation = forecast(node.stats, targetId, targetTrials, "confirm");
     if (!confirmation || !meetsGoal(confirmation, goal)) return false;
 
@@ -116,6 +117,10 @@ export function findRedrawFarmRoutes({
       } else low = mid + 1;
     }
     const steps = node.steps.slice(0, wins);
+    const payoutRequirements = conditionalPayouts(steps);
+    const key = JSON.stringify([roster, payoutRequirements]);
+    const existing = plans.get(key);
+    if (existing && existing.routeIds.length <= wins) return true;
     let minHelperWinRate = null;
     for (const { before, id } of steps) {
       const helper = forecast(before, id, HELPER_CHECK_TRIALS, "confirm");
@@ -129,6 +134,9 @@ export function findRedrawFarmRoutes({
       targetWinRateLower95: confirmation.winRateCi95.lower,
       minHelperWinRate,
       sampledBoardHits: node.boards.length,
+      victoryCredits: steps.reduce((sum, step) => sum + step.credits, 0),
+      ...(payoutRequirements.length && { payoutRequirements,
+        payoutChance: payoutRequirements.reduce((chance, requirement) => chance * requirement.probability, 1) }),
     });
     return true;
   }
@@ -172,48 +180,57 @@ export function findRedrawFarmRoutes({
 
   function advance(node, helper) {
     const key = `${node.key}${JSON.stringify(helper.id)}`;
-    if (!transitions.has(key)) transitions.set(key, projectStep(node, helper, key));
+    if (!transitions.has(key)) transitions.set(key, projectSteps(node, helper, key));
     return transitions.get(key);
   }
 
-  function projectStep(node, helper, key) {
+  function projectSteps(node, helper, key) {
     const { id, samples } = helper;
     const repeated = node.helperIds.includes(id);
     const availableBoards = repeated ? node.boards : node.boards.filter((board) => samples.has(board));
-    if (!availableBoards.length) return null;
+    if (!availableBoards.length) return [];
     const currentState = { ...node.state, availableSketches: availableBoards[0] };
-    if (!getSketchFightEligibility(sketches[id], currentState).eligible) return null;
+    if (!getSketchFightEligibility(sketches[id], currentState).eligible) return [];
     // Medium 2 can remove an unbeaten draft of equal or lower rarity on
     // the first win. Only certify orders safe for every future removal seed.
     if (steam && universe === "mv-medium-2" && !repeated) {
       const rank = RARITIES.indexOf(sketches[id].rarity);
       if (rank >= RARITIES.indexOf(target.rarity) || node.helperIds.some((prior) => RARITIES.indexOf(sketches[prior].rarity) >= rank)) {
         result.skippedCulling = true;
-        return null;
+        return [];
       }
     }
-    if (steam && state.gameMode === "madman" && remainingSketchVictories(currentState, id) <= 1) {
-      result.skippedCulling = true;
-      return null;
+    const variable = steam && assumptions.victoryCredits?.overkillMultiplier > 0;
+    const battle = forecast(node.stats, id, variable ? HELPER_CHECK_TRIALS : SCREEN_TRIALS, variable ? "confirm" : "screen");
+    if (!battle || battle.winRate < MIN_HELPER_WIN_RATE) return [];
+    const remaining = remainingSketchVictories(currentState, id);
+    const children = [];
+    for (const { credits, probability } of victoryPayouts(currentState, id, battle.winCreditCounts)) {
+      if (steam && state.gameMode === "madman" && credits === remaining) {
+        result.skippedCulling = true;
+        continue;
+      }
+      try {
+        const projected = projectVictories({
+          state: currentState, baseStats: node.stats, sketches, ids: [id], requireAvailability: true,
+          steamVictoriesPerFight: credits,
+        });
+        if (!projected.appliedIds.length || !getSketchFightEligibility(target, projected.state).eligible) continue;
+        if (!Object.keys(projected.stats).some((stat) => !Object.is(projected.stats[stat], node.stats[stat]))) continue;
+        children.push({
+          state: projected.state, stats: projected.stats, boards: availableBoards,
+          helperIds: repeated ? node.helperIds : [...node.helperIds, id],
+          steps: [...node.steps, { id, before: node.stats, credits, probability,
+            canCull: variable && state.gameMode === "madman" && creditsForVictory(Infinity, assumptions.victoryCredits) >= remaining }],
+          score: 0,
+          key: `${key}:${credits}`,
+        });
+      } catch (error) {
+        if (!(error instanceof RewardProjectionError)) throw error;
+        result.skippedRewardProjection = true;
+      }
     }
-    const battle = forecast(node.stats, id, SCREEN_TRIALS, "screen");
-    if (!battle || battle.winRate < MIN_HELPER_WIN_RATE) return null;
-    try {
-      const projected = projectVictories({
-        state: currentState, baseStats: node.stats, sketches, ids: [id], requireAvailability: true,
-      });
-      if (!projected.appliedIds.length || !getSketchFightEligibility(target, projected.state).eligible) return null;
-      if (!Object.keys(projected.stats).some((stat) => !Object.is(projected.stats[stat], node.stats[stat]))) return null;
-      return {
-        state: projected.state, stats: projected.stats, boards: availableBoards,
-        helperIds: repeated ? node.helperIds : [...node.helperIds, id],
-        steps: [...node.steps, { id, before: node.stats }], score: 0, key,
-      };
-    } catch (error) {
-      if (!(error instanceof RewardProjectionError)) throw error;
-      result.skippedRewardProjection = true;
-      return null;
-    }
+    return children;
   }
 
   function explore(node, next) {
@@ -240,8 +257,10 @@ export function findRedrawFarmRoutes({
       if (node.steps.length >= MAX_WINS) continue;
       const branches = [];
       for (const helper of helpers) {
-        const child = advance(node, helper);
-        if (child && !explore(child, next)) branches.push({ child, helper });
+        for (const child of advance(node, helper)) {
+          if (!explore(child, next)) branches.push({ child, helper });
+          if (plans.size >= MAX_PLANS) break;
+        }
         if (plans.size >= MAX_PLANS || result.combatTrials + targetTrials > MAX_COMBAT_TRIALS) break;
       }
       // Explore long stretches of the most promising repeated wins, while the
@@ -252,7 +271,17 @@ export function findRedrawFarmRoutes({
         // Keep budget for multi-sketch branches before committing to a long farm.
         const repeatLimit = round === 0 && branches.length > 1 ? 16 : MAX_WINS;
         for (let repeat = 2; repeat <= repeatLimit && child.steps.length < MAX_WINS && plans.size < MAX_PLANS; repeat += 1) {
-          child = advance(child, branch.helper);
+          const children = advance(child, branch.helper);
+          // Repeated deterministic wins can jump to milestones. Keep payout
+          // branches distinct so a later cap cannot borrow the lower payout.
+          if (children.length > 1) {
+            for (const alternate of children) {
+              explore(alternate, next);
+              if (plans.size >= MAX_PLANS) break;
+            }
+            break;
+          }
+          [child] = children;
           if (!child) break;
           if ((REPEAT_MILESTONES.has(repeat) || child.steps.length === MAX_WINS
                 || remainingSketchVictories(child.state, branch.helper.id) <= 0) && explore(child, next)) break;
@@ -269,6 +298,7 @@ export function findRedrawFarmRoutes({
     }
   }
   result.plans = [...plans.values()].sort((a, b) => b.sampledBoardHits - a.sampledBoardHits
+    || (b.payoutChance ?? 1) - (a.payoutChance ?? 1)
     || a.routeIds.length - b.routeIds.length || b.targetWinRate - a.targetWinRate);
   if (result.plans.length) result.status = "found";
   else if (result.skippedCulling) result.status = "unsupported_culling";
@@ -277,6 +307,11 @@ export function findRedrawFarmRoutes({
 
 function meetsGoal(result, goal) {
   return goal < 1 && result.winRate > 0 && result.winRateCi95.lower >= goal;
+}
+
+function conditionalPayouts(steps) {
+  return steps.flatMap(({ id, credits, probability, canCull }, index) =>
+    probability < 1 || canCull ? [{ id, fight: index + 1, credits, probability, ...(canCull && { canCull }) }] : []);
 }
 
 function statImprovement(name, change, baseStats) {

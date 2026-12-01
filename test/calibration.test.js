@@ -7,12 +7,28 @@ import {
   checkPatchSanity,
   createCalibrationReport,
   extractCombatLogs,
+  parseCombatLogImport,
   parseCombatLogText,
   runKnownRegressionScenarios,
   suggestCalibrationTuning,
 } from "../src/calibration.js";
 
 const legacyCombatAssumptions = { combatSpeedMultiplier: 1, flowStateActive: false };
+
+test("combat log import reports malformed and invalid records by their original line", () => {
+  const imported = parseCombatLogImport('\n{"targetId":"dummy","outcome":"win"}\n{bad\n\n42\n');
+  assert.equal(imported.logs.length, 1);
+  assert.deepEqual(imported.diagnostics, { format: "jsonl", accepted: 1, rejected: 2, issues: [
+    { line: 3, code: "invalid_combat_log_json" }, { line: 5, code: "invalid_combat_log_record" },
+  ] });
+  assert.equal(parseCombatLogImport(" \n ").diagnostics.format, "empty");
+  assert.equal(parseCombatLogImport("not json").diagnostics.format, "invalid");
+  assert.deepEqual(parseCombatLogImport('[{"targetId":"dummy"},null]').diagnostics.issues,
+    [{ record: 2, code: "invalid_combat_log_record" }]);
+  const report = createCalibrationReport({ externalLogs: imported.logs, externalLogDiagnostics: imported.diagnostics });
+  assert.deepEqual(report.logs.import, imported.diagnostics);
+  assert.match(report.warnings.find(({ code }) => code === "combat_log_import_rejected").message, /Invalid lines: 3, 5/);
+});
 
 test("calibration counts one encounter across save and export without merging anonymous fights", () => {
   const log = { encounterId: "fight-1", targetId: "dummy", patchVersion: "v0.874", outcome: "win", seconds: 1,
@@ -105,6 +121,9 @@ test("parseCombatLogText classifies terminal HP codes and preserves legacy outco
     { result: "Victory" },
     { status: "player_pending" },
     { status: "window_open" },
+    { won: false, outcome: "timeout" },
+    { won: false, reason: "timeout_armor_wall" },
+    { won: false, outcome: "win" },
   ];
   const logs = parseCombatLogText(JSON.stringify(entries.map((entry) => ({
     targetId: "training_target",
@@ -113,7 +132,8 @@ test("parseCombatLogText classifies terminal HP codes and preserves legacy outco
 
   assert.deepEqual(logs.map(({ outcome }) => outcome), [
     "loss", "win", "loss", "win", "timeout", "timeout",
-    "win", "loss", "loss", "win", "unknown", "unknown",
+    "unknown", "loss", "loss", "win", "unknown", "unknown",
+    "timeout", "timeout", "unknown",
   ]);
 });
 

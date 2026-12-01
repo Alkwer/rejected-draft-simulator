@@ -7,7 +7,7 @@ export function parseDevServerArgs(args = []) {
 }
 
 export function formatDevServerUrl({ host, port }) {
-  const displayHost = host === "0.0.0.0" ? "127.0.0.1" : host;
+  const displayHost = host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "[::1]" : host.includes(":") ? `[${host}]` : host;
   return `http://${displayHost}:${port}`;
 }
 

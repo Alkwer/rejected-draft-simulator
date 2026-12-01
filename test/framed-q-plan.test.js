@@ -67,6 +67,15 @@ test("a payout outside the window appears only in the instant-clear scenario", (
   assert.ok(Number(plan.allFramedNow.projectedPendingQuintessence) > 0);
 });
 
+test("the zero-window strategy excludes combat payouts and passive synthesis", () => {
+  const plan = compare(save, { farmSeconds: 0 });
+  assert.equal(plan.status, "ok");
+  assert.equal(Number(plan.direct.projectedPendingQuintessence), 0);
+  assert.equal(Number(plan.framed.projectedPendingQuintessence), 0);
+  assert.equal(plan.route[0].fights, 0);
+  assert.equal(plan.allFramedNow, null);
+});
+
 test("a failed fight contributes no battle earnings while existing concepts keep producing", () => {
   const state = { ...save, playerStats: { ...player, attack: 0 }, concepts: { Graphite: 1000 }, conceptMilestones: { Graphite: 1 } };
   const plan = compare(state);
@@ -131,6 +140,25 @@ test("Auto Retry preserves Flow State across repeat batches against a known Fram
   assert.equal(repeat.route[0].fights, 16);
   const manual = compare({ ...state, autoRetryActive: false }, options);
   assert.equal(manual.route[0].victories, 1);
+});
+
+test("retry recovers Flow after a quick loss only within five seconds of the last win", () => {
+  const opponent = { ...sketch, stats: { maxHp: 20, attack: 1e5, attackSpeed: 800, minDamage: 100, maxDamage: 100, accuracy: 100 },
+    currencyRewards: [{ name: "Graphite", amount: 900 }] };
+  const state = { ...save, playerStats: { ...player, attack: 10, attackSpeed: 1000, critChance: 50, critDmg: 250, accuracy: 100 },
+    autoRetryActive: true, autoRetryUnlocked: true, combatState: { isFighting: true, isInFlowState: true, enemyId: sketch.id } };
+  const options = { sketches: { helper: opponent }, farmSeconds: 60, trials: 24, maxSeconds: 5, seed: "flow-after-death" };
+  function board(deathRecovery) {
+    const fundamentals = { maxVictories: 4, flowStateLevel: 40, deathRecovery };
+    return compareBoardQ({ ...options, state: { ...state, fundamentals } }).rows[0];
+  }
+  const early = board(4.199);
+  const boundary = board(4.2); // 800 ms in combat and 4.2 seconds to recover.
+  const late = board(10);
+  assert.ok(early.wins > boundary.wins);
+  assert.equal(boundary.wins, late.wins);
+  assert.equal(boundary.pendingQ, late.pendingQ);
+  assert.equal(Number(late.pendingQ), 2.425);
 });
 
 test("strategy profile excludes hidden, maxed and non-Framed sketches and handles unsupported saves", () => {

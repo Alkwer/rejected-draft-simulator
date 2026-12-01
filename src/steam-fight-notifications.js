@@ -1,30 +1,12 @@
-// From the full Steam renderer, app 4574820, build 26933131 (v0.9773).
-// dist/assets/locale-*.js supplies SKETCH_*_NAME, NOTIF_VICTORY and NOTIFICATION_DEFEATED_BY.
-// Victory can add reward lines. The defeat prefixes end before the cooldown.
-const resultLocales = [
-  ["Hyena Hulk", "Marie Blurry", "{name} defeated!", "Defeated by {name}!"],
-  ["Hyena Hulk", "Rozmycie Marie", "Pokonano {name}!", "Pokonane przez {name}!"],
-  ["Hyena Hulk", "Marie Blurry", "¡{name} derrotado!", "¡Derrotado por {name}!"],
-  ["鬣狗浩克", "模糊里夫人", "{name} 已被击败！", "被 {name} 击败了！"],
-  ["Hyena Hulk", "Marie Blurry", "{name} besiegt!", "Besiegt durch {name}!"],
-  ["Hyena Hulk", "Marie floue", "{name} vaincu!", "Vaincu par {name} !"],
-  ["Hyena Hulk", "Marie Blurry", "{name} sconfitto!", "Respinto da {name}!"],
-  ["Hyena Hulk", "Marie desfocada", "{name} deriu!", "Derrotado por {name}!"],
-  ["Hyena Hulk", "Мари Блурри", "{name} побежден!", "Поражение от {name}!"],
-  ["Hyena Hulk", "マリー・ブラリー", "{name} を倒した！", "{name}に倒された！"],
-  ["Hyena Hulk", "ماري بلوري", "هزم {name}!", "هزم من قبل {name}!"],
-  ["Hyena Hulk", "Marie Blurrie", "{name} verslagen!", "Verslagen door {name}!"],
-  ["Hyena Hulk", "dna Marie Blurry", "{name} înfrânt!", "Înfrânt de {name}!"],
-  ["Hyena Hulk", "Marie Blurry", "{name} 처치 완료!", "{name}에게 패배했습니다!"],
-  ["Sırtlan Hulk", "Marie Flurie", "{name} yenildi!", "{name} seni yendi!"],
-];
+import { steamResultLocales, steamResultTargets } from "./steam-fight-result-locales.js";
 
-const resultMessages = new Map(["hyena_hulk", "marie_blur_ie"].map((id, index) => [
-  id, {
-    victory: new Set(resultLocales.map((locale) => locale[2].replace("{name}", locale[index]))),
-    defeat: resultLocales.map((locale) => locale[3].replace("{name}", locale[index])),
-  },
-]));
+const resultMessages = new Map(steamResultTargets.map((id, index) => {
+  const localized = steamResultLocales.filter(locale => locale[index + 3]);
+  return [id, {
+    victory: new Set(localized.map((locale) => locale[1].replace("{name}", locale[index + 3]))),
+    defeat: localized.map((locale) => locale[2].replace("{name}", locale[index + 3])),
+  }];
+}));
 const defaultPriorityTypes = new Set(["MILESTONE", "SKILL", "GLOSSARY", "FEATS"]);
 
 export function hasSteamFightNotifications(targetId) {

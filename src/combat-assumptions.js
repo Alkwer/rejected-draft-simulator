@@ -1,4 +1,4 @@
-import { isFullSteamSave, toNumber } from "./save.js";
+import { isFullSteamSave, sketchIds, toNumber } from "./save.js";
 import { steamEncounterContext } from "./combat/steam-encounter.js";
 import { victoryCreditRules } from "./victory-limit.js";
 
@@ -39,7 +39,7 @@ function steamFlowTarget(state, savedAt) {
 export function steamAutoRepeatTarget(state, victoryId, lastEnemyId, playerDefeated = false) {
   const retry = state.autoRetryActive && state.autoRetryUnlocked;
   const challenge = state.autoChallengeActive && state.autoChallengeUnlocked && !playerDefeated
-    && (!Array.isArray(state.availableSketches) || state.availableSketches.includes(victoryId));
+    && (state.availableSketches == null || sketchIds(state.availableSketches)?.includes(victoryId));
   const target = retry ? lastEnemyId : challenge ? victoryId : null;
   if (!target || (retry && state.randomizerActive && state.randomizerUnlocked)) return null;
   const limit = state.reviewAuditUnlocked && state.autoAdvanceActive && state.autoAdvanceUnlocked
@@ -75,11 +75,7 @@ function positiveFiniteOrDefault(value, fallback) {
 }
 
 function normalizeStringList(value) {
-  const items = value instanceof Set
-    ? [...value]
-    : Array.isArray(value)
-      ? value
-      : [];
+  const items = sketchIds(value) ?? [];
   return items
     .map((item) => String(item ?? "").trim())
     .filter(Boolean);

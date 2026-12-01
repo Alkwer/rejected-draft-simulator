@@ -1,3 +1,4 @@
+data/.*.history/
 node_modules/
 .local/
 /Auto-*.json

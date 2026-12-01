@@ -67,6 +67,7 @@ export function planLongFarm({
   const targetSamples = new WeakMap();
   const maxPayout = creditsForVictory(Infinity, creditRules);
   const targetCanBeCulledAtCap = state.gameMode === "madman" && toNumber(state.sketchRunVictories?.[targetId]) <= 0;
+  const canResetRewards = ["mv-hard-2", "mv-medium-4"].includes(state.multiverse?.currentUniverseId);
   const farmedFights = new Map();
   let budgetHit = false;
   let rewardApplications = 0;
@@ -240,8 +241,7 @@ export function planLongFarm({
     }
 
     if (projected.fights > 1 && !budgetHit && !check(1)) {
-      const signedRewards = [...(sketch.rewards ?? []), ...(sketch.currencyRewards ?? [])];
-      if (signedRewards.some(({ amount }) => toNumber(amount) < 0)) {
+      if (canResetRewards || hasDetrimentalRewards(sketch)) {
         // A shorter prefix can pass even when a longer one fails. Test in order
         // and keep the already confirmed endpoint if the budget runs out.
         for (let fights = 2; fights < projected.fights && !budgetHit; fights++) check(fights);
@@ -332,6 +332,17 @@ export function planLongFarm({
         const current = checkpoint(node, { minimumRate: Math.min(goal, Math.max(0.25, best.forecast.winRate)) });
         best = betterCheckpoint(best, current, node, totalWins, result.stages.length);
         if (meetsGoal(best.forecast, goal)) return finish(shortenLastStage(best, lastStage), "found");
+        if (canResetRewards || hasDetrimentalRewards(sketch)) {
+          for (let fights = 1; fights < projected.fights && !budgetHit; fights++) {
+            const prefix = tryFarmStage(lastStage.beforeStage, sketch, fights, opening, stageBudget, stagePosition);
+            if (!prefix) continue;
+            const earlier = checkpoint(prefix, { confirm: true, afterStage: stagePosition.afterStage });
+            if (!meetsGoal(earlier?.forecast, goal)) continue;
+            result.stages[stagePosition.afterStage - 1] = prefix.stage;
+            return finish({ ...earlier, beforeWait: prefix, stageCount: stagePosition.afterStage,
+              totalWins: totalWins - projected.stage.wins + prefix.stage.wins }, "found");
+          }
+        }
       }
     } while (progress && !budgetHit);
     const final = checkpoint(node, { force: true });
@@ -414,6 +425,11 @@ function betterCheckpoint(best, candidate, beforeWait, totalWins, stageCount) {
 function sameStats(a, b) {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+}
+
+function hasDetrimentalRewards(sketch) {
+  return (sketch.rewards ?? []).some(({ statName, amount }) =>
+    statName === "attackSpeed" ? toNumber(amount) > 0 : toNumber(amount) < 0);
 }
 
 function meetsRate(summary, winRate) {

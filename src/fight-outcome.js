@@ -1,19 +1,20 @@
 export function normalizeFightOutcome(raw) {
-  const winner = classifyOutcome(raw.winner);
-  if (winner !== "unknown") return winner;
-  if (raw.won === true || raw.playerWon === true || raw.victory === true) return "win";
-  if (raw.won === false || raw.playerWon === false || raw.loss === true || raw.defeat === true) return "loss";
+  return fightOutcomeEvidence(raw).outcome;
+}
 
-  for (const value of [raw.outcome, raw.result, raw.status]) {
-    const outcome = classifyOutcome(value);
-    if (outcome !== "unknown") return outcome;
-  }
-
+export function fightOutcomeEvidence(raw) {
+  const outcomes = new Set([raw.winner, raw.outcome, raw.result, raw.status].map(classifyOutcome));
   for (const reason of [raw.reason, raw.cause, raw.deathCause, raw.resultReason, raw.outcomeReason]) {
-    const outcome = outcomeFromReason(normalizeLabel(reason));
-    if (outcome !== "unknown") return outcome;
+    outcomes.add(outcomeFromReason(normalizeLabel(reason)));
   }
-  return "unknown";
+  outcomes.delete("unknown");
+  if (raw.won === true || raw.playerWon === true || raw.victory === true) outcomes.add("win");
+  if (raw.loss === true || raw.defeat === true) outcomes.add("loss");
+  const noVictory = raw.won === false || raw.playerWon === false;
+  if (raw.outcomeConflict === true || outcomes.size > 1 || (noVictory && outcomes.has("win"))) {
+    return { outcome: "unknown", outcomeConflict: true };
+  }
+  return { outcome: outcomes.values().next().value ?? (noVictory ? "loss" : "unknown") };
 }
 
 function classifyOutcome(value) {

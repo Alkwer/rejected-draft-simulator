@@ -735,6 +735,7 @@ test("web server companion fixture includes diagnostics when no observed fight i
         localStorageCandidates: [{ value: JSON.stringify({
           enemyName: "Duct-Taped Banana",
           playerStats: { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 },
+          targetStats: { maxHp: 10, attack: 0, attackSpeed: 10000 },
           combatAssumptions: { flowStateActive: false, combatSpeedMultiplier: 1 },
           result: { outcome: "win", seconds: 1.001 },
         }) }],
@@ -762,7 +763,7 @@ test("Companion accepts Steam logs only with complete recorded Steam encounter s
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/companion/fight-fixture`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ targetId, saveText: JSON.stringify(save), maxSeconds: 2,
-        browserSnapshot: { lastFight: { targetId, outcome: "loss", playerStats, combatAssumptions } } }),
+        browserSnapshot: { lastFight: { targetId, outcome: "loss", playerStats, combatAssumptions, gameVersion: "v0.9773" } } }),
     });
     const data = await response.json();
     assert.equal(response.status, 200, data.error);

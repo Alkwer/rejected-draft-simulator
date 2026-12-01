@@ -191,7 +191,7 @@
                   </label>
                   <label>
                     Farm window (s)
-                    <input id="strategyFarmSecondsInput" type="number" min="60" step="60" value="3600">
+                    <input id="strategyFarmSecondsInput" type="number" min="0" max="86400" step="1" value="3600">
                   </label>
                   <label>
                     Target win chance
@@ -241,6 +241,7 @@
                 <h2>Route planner</h2>
                 <button id="clearRouteButton" type="button" class="mini-button" data-tooltip="Clear planned route">Clear</button>
               </div>
+              <p id="routeBudget" aria-live="polite" hidden></p>
               <div id="routePlannerList" class="breakdown-list empty-state">No route</div>
               <p id="routePreviewSummary" class="route-summary" hidden></p>
             </section>
@@ -407,11 +408,15 @@
               <button id="analyzeButton" class="mini-button" type="button">Run simulation</button>
               <button id="newSampleButton" class="mini-button" type="button">Draw new sample</button>
               <button id="importBundleButton" class="mini-button" type="button">Refresh Steam data</button>
+              <a href="/sketch-library.html">Sketch encyclopedia</a>
               <a id="steamFightLogLink" href="/steam-fights.html">Steam fight log</a>
             </div>
             <p id="bundleStatus">Bundle: loading</p>
+            <details id="whatIf"><summary>Compare loadouts</summary><div id="whatIfContent" class="tool-content"></div></details>
             <details id="diagnosticsDetails">
               <summary>Diagnostics</summary>
+              <button id="copyDiagnostics" type="button" class="mini-button">Copy local diagnostics</button>
+              <span id="copyStatus" role="status"></span>
               <div class="tool-content">
                 <section class="control-section current-specs">
                   <div class="section-head">

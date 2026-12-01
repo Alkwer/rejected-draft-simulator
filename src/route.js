@@ -14,6 +14,7 @@ import {
 import { applySteamVictoryStatChanges, createSteamStatProjection, isSteamRawStats } from "./steam-stat-projection.js";
 import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
+import { victoryPayouts } from "./victory-payout.js";
 
 export { currencyFundamentalKey, SECRET_STASH_COST, upgradeCost };
 
@@ -209,6 +210,21 @@ function creditVictory({ ledger, state, sketches, id, boosted, availability, hyp
     ...(availabilityChanges.length && { availabilityChanges }) };
 }
 
+function extraCreditsMayCullTarget({ ledger, sketches, id, targetId, availability, payouts }) {
+  const max = payouts.at(-1)?.credits;
+  const state = ledger.fightState;
+  if (payouts.length < 2 || !availability.eligible ||
+      max < remainingSketchVictories(state, id) || !getSketchFightEligibility(sketches[targetId], state).eligible) return false;
+  if (id === targetId) return true;
+  if (state.gameMode !== "madman") return false;
+  const victoriesBefore = toNumber(ledger.victories[id]);
+  const runVictoriesBefore = toNumber(ledger.runVictories[id]);
+  const snapshot = { ...state, sketchVictories: { ...ledger.victories, [id]: victoriesBefore + max },
+    sketchRunVictories: { ...ledger.runVictories, [id]: runVictoriesBefore + max } };
+  return applySteamVictoryAvailability({ state: snapshot, sketches, id, victoriesBefore, runVictoriesBefore, listIds: normalizeList })
+    .some(change => change.id === targetId);
+}
+
 export function projectVictories({ state, baseStats, sketches, ids, boostedIds = [], requireAvailability = false, afterRedraw = false, steamVictoriesPerFight = 1 }) {
   const tools = { boostedApplied: [], boostedSkipped: [] };
   const appliedIds = [];
@@ -282,6 +298,8 @@ export function simulateRoute({
   maxSeconds = 300,
   includeStepForecasts = false,
   includeStepCombat = false,
+  includeProjectedState = false,
+  routeUnit = "fight",
   requireAvailability = false,
 } = {}) {
   const fundamentals = numericObject(state.fundamentals ?? {});
@@ -351,6 +369,7 @@ export function simulateRoute({
   const opening = includeStepCombat ? { stats: roundObject(stats), battleCurrencies: roundObject(totalBattleEarnedCurrencies) } : null;
   const forecast = () => runMonteCarlo({ player: stats, enemy: target.stats, trials, maxSeconds, seed, assumptions });
   let lastForecast;
+  let targetAvailabilityUncertain = false;
 
   for (const originalId of normalizeList(routeIds)) {
     const { id, swapped } = resolveSwap({ originalId, sketches, swapState, tools });
@@ -358,16 +377,21 @@ export function simulateRoute({
     const initialAvailability = getSketchFightEligibility(sketch, state);
     const availability = routeFightEligibility(ledger, sketch, id);
     const hypothetical = allowsHypotheticalVictory({ ledger, id, initialAvailability, requireAvailability });
-    const fightTarget = includeStepCombat && trials > 0 && sketch?.stats
+    const usesFightPayout = routeUnit === "fight" && Boolean(ledger.projection);
+    const samplesPayout = usesFightPayout && assumptions.victoryCredits?.overkillMultiplier > 0;
+    const fightTarget = (includeStepCombat || samplesPayout) && trials > 0 && sketch?.stats
       && (availability.eligible || hypothetical)
       && remainingSketchVictories(state, id, ledger.victories[id]) > 0
       ? buildTarget({ sketches, targetId: id, erasedSet, tools, steam: assumptions.steam }) : null;
     const fightSimulation = fightTarget && runMonteCarlo({
       player: stats, enemy: fightTarget.stats, trials, maxSeconds, seed: `${seed}:step:${id}:${ledger.victories[id] ?? 0}`, assumptions,
     });
+    const payouts = usesFightPayout ? victoryPayouts(ledger.fightState, id, fightSimulation?.winCreditCounts, assumptions.victoryCredits) : [];
+    const victoryCount = payouts[0]?.credits ?? 1;
+    const alternateRemovesTarget = extraCreditsMayCullTarget({ ledger, sketches, id, targetId, availability, payouts });
     const step = sketch
       ? { originalId, id, name: sketch.name ?? id, swapped,
-        ...creditVictory({ ledger, state, sketches, id, boosted: boostedSet.has(id), availability, hypothetical }) }
+        ...creditVictory({ ledger, state, sketches, id, boosted: boostedSet.has(id), availability, hypothetical, victoryCount }) }
       : { originalId, id, status: "missing" };
     step.availableNow = initialAvailability.eligible;
     step.availableAtStep = availability.eligible;
@@ -375,6 +399,12 @@ export function simulateRoute({
     step.conditional = ledger.newWins > 0 || targetAvailability?.eligible === false;
     if (fightSimulation) step.fightSimulation = fightSimulation;
     if (step.status === "defeated") {
+      step.victoryCredits = victoryCount;
+      if (payouts.length > 1) step.victoryCreditOptions = payouts;
+      if (alternateRemovesTarget) {
+        step.targetMayBeRemoved = true;
+        targetAvailabilityUncertain = true;
+      }
       buyAffordableUpgrades({ enabled: buyUpgrades, upgradeIds: normalizeList(buyUpgradeIds),
         stats, projection, currencies, shop, fundamentals, state, secretStash });
     }
@@ -393,13 +423,15 @@ export function simulateRoute({
     const finalAvailability = routeFightEligibility(ledger, sketches[targetId], targetId);
     target.availableNow = targetAvailability.eligible;
     target.availabilityReason = targetAvailability.reason;
-    target.availableAfterRoute = finalAvailability.eligible;
-    target.availabilityReasonAfterRoute = finalAvailability.reason;
+    target.availableAfterRoute = finalAvailability.eligible && !targetAvailabilityUncertain;
+    target.availabilityReasonAfterRoute = finalAvailability.reason ?? (targetAvailabilityUncertain ? "payout_may_remove_target" : null);
+    if (targetAvailabilityUncertain) target.availabilityUncertain = true;
     target.conditional = ledger.newWins > 0 || !target.availableNow;
   }
 
   return {
     routeIds: normalizeList(routeIds),
+    routeUnit,
     conditional: ledger.newWins > 0 || Boolean(target?.conditional),
     ...(opening && { opening }),
     finalStats: roundObject(stats),
@@ -415,6 +447,14 @@ export function simulateRoute({
     secretStash,
     shop,
     target,
+    ...(includeProjectedState && {
+      projectedStats: stats,
+      projectedState: { ...rewardLedgerState(ledger), shopLevels, boostedSketchIds: [...boostedSet],
+        ...(ledger.newWins && steamCurrencyPerkWinsRemaining(state) > 0 && {
+          currentUniverseBoostedCurrencyWins: toNumber(state.currentUniverseBoostedCurrencyWins) +
+            Math.min(ledger.newWins, steamCurrencyPerkWinsRemaining(state)),
+        }) },
+    }),
   };
 }
 

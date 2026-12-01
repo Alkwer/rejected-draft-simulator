@@ -76,7 +76,7 @@ export function planRedrawFarm({ sketches, state, baseStats, targetId, targetWin
   const verify = createRng(seed + ":board-odds");
   const hits = search.plans.map(() => 0);
   const minimumHits = search.plans.map(() => 0);
-  let accepted = 0, anyHits = 0, targetHits = 0;
+  let accepted = 0, anyHits = 0, targetHits = 0, unconditionalHits = 0;
   for (let draw = 0; draw < ODDS_DRAWS; draw++) {
     const board = sampler.sample(verify);
     const meets = sampler.hasMinimums && sampler.meetsMinimums(board);
@@ -84,13 +84,16 @@ export function planRedrawFarm({ sketches, state, baseStats, targetId, targetWin
     if (!board.includes(targetId)) continue;
     targetHits++;
     let matched = false;
+    let unconditional = false;
     for (const [i, plan] of search.plans.entries()) {
       if (!plan.requiredIds.every((id) => board.includes(id))) continue;
       hits[i]++;
       if (meets) minimumHits[i]++;
       matched = true;
+      unconditional ||= !plan.payoutRequirements?.length;
     }
     if (matched) anyHits++;
+    if (unconditional) unconditionalHits++;
   }
   const plans = search.plans.map((plan, i) => {
     const stages = [];
@@ -99,12 +102,15 @@ export function planRedrawFarm({ sketches, state, baseStats, targetId, targetWin
       else stages.push({ id, name: sketches[id].name ?? id, wins: 1 });
     }
     return { required: plan.requiredIds.map((id) => ({ id, name: sketches[id].name ?? id, alwaysDrawn: sampler.alwaysDrawn(id) })), stages,
-      wins: plan.routeIds.length, targetWinRate: plan.targetWinRate, targetLower95: plan.targetWinRateLower95,
+      wins: plan.routeIds.length, victoryCredits: plan.victoryCredits,
+      ...(plan.payoutRequirements?.length && { payoutRequirements: plan.payoutRequirements, payoutChance: plan.payoutChance }),
+      targetWinRate: plan.targetWinRate, targetLower95: plan.targetWinRateLower95,
       minHelperWinRate: plan.minHelperWinRate, boardOdds: odds(hits[i], ODDS_DRAWS),
       minimumOdds: odds(minimumHits[i], accepted) };
   }).sort((a, b) => b.boardOdds.hits - a.boardOdds.hits || a.wins - b.wins || b.targetWinRate - a.targetWinRate);
   return { ...summary, plans, status: search.status, basis: start.basis, limited: search.truncated,
     skippedCulling: search.skippedCulling, skippedProjection: search.skippedRewardProjection,
     routesChecked: search.exploredRoutes, targetTrials: search.targetTrials, hasMinimums: sampler.hasMinimums,
-    accepted, targetOdds: odds(targetHits, ODDS_DRAWS), anyPlanOdds: plans.length ? odds(anyHits, ODDS_DRAWS) : null };
+    accepted, targetOdds: odds(targetHits, ODDS_DRAWS), anyPlanOdds: plans.length ? odds(anyHits, ODDS_DRAWS) : null,
+    ...(plans.some(plan => plan.payoutRequirements?.length) && { unconditionalPlanOdds: odds(unconditionalHits, ODDS_DRAWS) }) };
 }

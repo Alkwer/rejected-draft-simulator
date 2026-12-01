@@ -99,6 +99,18 @@ test("attack sides participate in matching sparse and indexed observations", () 
   }
 });
 
+test("HP-only evidence requires a unique event within the observed order", () => {
+  const compare = events => compareFightParityFixture({
+    fixture: { ...deterministicWinFixture, observed: { events } },
+  });
+  const hp = { playerHp: 1000 };
+  const ambiguous = compare([hp]);
+  assert.equal(ambiguous.status, "ambiguous_observation");
+  assert.equal(ambiguous.comparedFields, 0);
+  const attack = ambiguous.trace.events.find(event => event.event === "attack");
+  assert.equal(compare([hp, { index: attack.index, event: "attack" }]).status, "match");
+});
+
 test("attack sides disambiguate events at the same time", () => {
   const fixture = {
     ...deterministicWinFixture,

@@ -17,6 +17,7 @@ import { applySteamVictoryAvailability } from "./steam-route-availability.js";
 import { applySteamVictoryStatChanges, createSteamStatProjection } from "./steam-stat-projection.js";
 import { boosterRestriction, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
+import { sampleVictoryPayout, victoryPayouts } from "./victory-payout.js";
 
 const DEFAULT_TARGET_WIN_RATE = 0.5;
 const DEFAULT_FARM_SECONDS = 3600;
@@ -844,7 +845,7 @@ function decideStopFarming({
     return {
       decision: "farm_until_step",
       reason: "visible_rewards_project_target_ready",
-      conditional: !targetAvailable,
+      conditional: !targetAvailable || Boolean(crossing.payoutUncertain),
       currentWinRate: roundNumber(current),
       targetWinRate,
       targetStep: crossing.step,
@@ -986,7 +987,8 @@ function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, re
 function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeights, farmSeconds }) {
   const currencies = {};
   const sketchesEV = [];
-  const windowSeconds = Math.max(1, toNumber(farmSeconds, DEFAULT_FARM_SECONDS));
+  const windowSeconds = Math.max(0, toNumber(farmSeconds, DEFAULT_FARM_SECONDS));
+  const steam = isFullSteamSave(state);
   const perkWinsRemaining = steamCurrencyPerkWinsRemaining(state);
   const schedule = sampleCullRoute({ state, sketches, currentRows, perkWinsRemaining, windowSeconds });
   // Track the probability of each prior win count while the perk is still active.
@@ -1006,41 +1008,43 @@ function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeig
     earliestSeconds += seconds ?? 0;
     routeTimed = routeTimed && seconds != null && !row.p90Censored;
     // The route follows input order. Beyond an uncertain duration, only full-route rewards are estimated.
-    const completesInWindow = routeTimed && earliestSeconds <= windowSeconds;
-    if (!routeTimed && earliestSeconds <= windowSeconds) windowTimingIncomplete = true;
+    const completesInWindow = windowSeconds > 0 && routeTimed && earliestSeconds <= windowSeconds;
+    if (windowSeconds > 0 && !routeTimed && earliestSeconds <= windowSeconds) windowTimingIncomplete = true;
     const planned = schedule?.steps.get(row.id);
     const routeWinRate = planned?.win ?? winRate;
     const timelyWinRate = planned?.timelyWin ?? (completesInWindow ? winRate : 0);
     const perkWinRate = planned?.perkWin ?? winRate * priorWinProbabilities.reduce((sum, chance) => sum + chance, 0);
     const timelyPerkWinRate = planned?.timelyPerkWin ?? (completesInWindow ? perkWinRate : 0);
-    const steamRewards = estimateSteamPayout({ sketch, state, baseStats, perkWinsRemaining });
-    if (!schedule && steamRewards && perkWinsRemaining > 0) {
+    if (!schedule && steam && perkWinsRemaining > 0) {
       for (let wins = priorWinProbabilities.length - 1; wins > 0; wins -= 1) {
         priorWinProbabilities[wins] = priorWinProbabilities[wins] * (1 - winRate) + priorWinProbabilities[wins - 1] * winRate;
       }
       priorWinProbabilities[0] *= 1 - winRate;
     }
-    const multiplier = steamRewards ? 1 : rewardMultiplier({ state, id: row.id });
     const expectedCurrencies = {};
-    for (const reward of steamRewards?.currencyRewards ?? sketch.currencyRewards ?? []) {
-      const rewardAmount = steamRewards ? reward.amount : currencyRewardAmount({
-        name: reward.name,
-        amount: toNumber(reward.amount) * multiplier,
-        fundamentals: state.fundamentals ?? {},
+    let expectedStatScore = 0;
+    const payouts = steam ? victoryPayouts(state, row.id, row.winCreditCounts) : [{ credits: 1, probability: 1 }];
+    const multiplier = steam ? 1 : rewardMultiplier({ state, id: row.id });
+    for (const { credits: victoryCount, probability } of payouts) {
+      const steamRewards = steam && estimateSteamPayout({ sketch, state, baseStats, perkWinsRemaining, victoryCount });
+      for (const reward of steamRewards?.currencyRewards ?? sketch.currencyRewards ?? []) {
+        const rewardAmount = steamRewards ? reward.amount : currencyRewardAmount({
+          name: reward.name,
+          amount: toNumber(reward.amount) * multiplier,
+          fundamentals: state.fundamentals ?? {},
+        });
+        const afterPerk = reward.amountWithoutPerk ?? rewardAmount;
+        const expected = probability * (afterPerk * (routeWinRate - perkWinRate) + rewardAmount * perkWinRate);
+        const expectedInWindow = probability * (afterPerk * (timelyWinRate - timelyPerkWinRate) + rewardAmount * timelyPerkWinRate);
+        expectedCurrencies[reward.name] = toNumber(expectedCurrencies[reward.name]) + expected;
+        const item = currencies[reward.name] ??= { battleExpectedPerRun: 0, battleWindowExpected: 0 };
+        item.battleExpectedPerRun += expected;
+        item.battleWindowExpected += expectedInWindow;
+      }
+      expectedStatScore += probability * estimateStatRewardValue({
+        rewards: steamRewards?.statRewards ?? sketch.rewards, targetStatWeights, steam,
       });
-      const afterPerk = reward.amountWithoutPerk ?? rewardAmount;
-      const expected = afterPerk * (routeWinRate - perkWinRate) + rewardAmount * perkWinRate;
-      const expectedInWindow = afterPerk * (timelyWinRate - timelyPerkWinRate) + rewardAmount * timelyPerkWinRate;
-      expectedCurrencies[reward.name] = toNumber(expectedCurrencies[reward.name]) + expected;
-      const item = currencies[reward.name] ??= { battleExpectedPerRun: 0, battleWindowExpected: 0 };
-      item.battleExpectedPerRun += expected;
-      item.battleWindowExpected += expectedInWindow;
     }
-    const expectedStatScore = estimateStatRewardValue({
-      rewards: steamRewards?.statRewards ?? sketch.rewards,
-      targetStatWeights,
-      steam: Boolean(steamRewards),
-    });
     statValuePerRun += expectedStatScore * routeWinRate;
     statValue += expectedStatScore * timelyWinRate;
     sketchesEV.push({
@@ -1083,18 +1087,21 @@ function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeig
 
 function sampleCullRoute({ state, sketches, currentRows, perkWinsRemaining, windowSeconds }) {
   if (!isFullSteamSave(state) || state.availableSketches == null || currentRows.length < 2) return null;
-  const rows = currentRows.map((row) => ({ ...row, winRate: clamp01(toNumber(row.winRate)) }));
+  const rows = currentRows.map((row) => ({
+    ...row, winRate: clamp01(toNumber(row.winRate)), payouts: victoryPayouts(state, row.id, row.winCreditCounts),
+  }));
   const medium = state.multiverse?.currentUniverseId === "mv-medium-2";
   const madman = state.gameMode === "madman";
-  if (!rows.slice(0, -1).some(({ id, winRate }) => winRate > 0 && (
+  if (!rows.slice(0, -1).some(({ id, winRate, payouts }) => winRate > 0 && (
     medium && toNumber(state.sketchRunVictories?.[id]) === 0
-    || madman && remainingSketchVictories(state, id) <= 1
+    || madman && payouts.at(-1)?.credits >= remainingSketchVictories(state, id)
   ))) return null;
 
   const steps = new Map(rows.map(({ id }) => [id, { win: 0, timelyWin: 0, perkWin: 0, timelyPerkWin: 0 }]));
   const available = normalizeList(state.availableSketches);
   const random = createRng("run-availability");
-  const samples = rows.slice(0, -1).some(({ winRate }) => winRate > 0 && winRate < 1) ? CULL_ROUTE_SAMPLES : 1;
+  const samples = rows.slice(0, -1).some(({ winRate, payouts }) =>
+    winRate > 0 && (winRate < 1 || payouts.length > 1)) ? CULL_ROUTE_SAMPLES : 1;
   let totalSeconds = 0;
   let routeTimed = true;
   let windowTimingIncomplete = false;
@@ -1112,9 +1119,9 @@ function sampleCullRoute({ state, sketches, currentRows, perkWinsRemaining, wind
       if (!snapshot.availableSketches.includes(row.id)) continue;
       timed &&= row.p90Seconds != null && !row.p90Censored;
       seconds += row.p90Seconds ?? 0;
-      if (!timed && seconds <= windowSeconds) windowTimingIncomplete = true;
+      if (windowSeconds > 0 && !timed && seconds <= windowSeconds) windowTimingIncomplete = true;
       const step = steps.get(row.id);
-      const timely = timed && seconds <= windowSeconds;
+      const timely = windowSeconds > 0 && timed && seconds <= windowSeconds;
       const perk = wins < perkWinsRemaining;
       // Integrate this fight's own odds and sample its outcome for the remaining route.
       const chance = row.winRate / samples;
@@ -1126,8 +1133,9 @@ function sampleCullRoute({ state, sketches, currentRows, perkWinsRemaining, wind
       wins += 1;
       const victoriesBefore = toNumber(snapshot.sketchVictories[row.id]);
       const runVictoriesBefore = toNumber(snapshot.sketchRunVictories[row.id]);
-      snapshot.sketchVictories[row.id] = victoriesBefore + 1;
-      snapshot.sketchRunVictories[row.id] = runVictoriesBefore + 1;
+      const credits = sampleVictoryPayout(row.payouts, random);
+      snapshot.sketchVictories[row.id] = victoriesBefore + credits;
+      snapshot.sketchRunVictories[row.id] = runVictoriesBefore + credits;
       applySteamVictoryAvailability({
         state: snapshot, sketches, id: row.id, victoriesBefore, runVictoriesBefore, listIds: normalizeList,
       });
@@ -1329,7 +1337,7 @@ function compareBoosterChoices({
       conditional: true,
       targetAvailable: Boolean(targetAvailable),
       targetRemovedDuringRoute: route.target?.availableNow === true
-        && route.steps.some((step) => step.availabilityChanges?.some(({ id }) => id === targetId)),
+        && (route.target.availabilityUncertain || route.steps.some((step) => step.availabilityChanges?.some(({ id }) => id === targetId))),
       routeWinRate: roundNumber(boosted.routeWinRate),
       jointWinRate: targetAvailable ? roundNumber(boosted.jointWinRate) : null,
       steps: route.steps.map(({ id, status, availabilityReason, fightSimulation }) => ({ id, status, availabilityReason,
@@ -1571,6 +1579,7 @@ function createWinRateCurve({
   let projected = current;
   let improvesTarget = false;
   let unverifiedFight = false;
+  let payoutUncertain = false;
   let nextIndex = 0;
   const targetInitiallyAvailable = getSketchFightEligibility(sketches[targetId], state).eligible;
 
@@ -1580,26 +1589,39 @@ function createWinRateCurve({
     const item = queue[nextIndex];
     const farmer = sketches[item.id];
     if (!getSketchFightEligibility(farmer, projectedState).eligible) continue;
-    if (player !== stats && (!farmer.stats || runMonteCarlo({
+    const opening = player === stats;
+    const fight = !opening && farmer.stats ? runMonteCarlo({
       player,
       enemy: enemyFromSketch(farmer, item.id),
       assumptions,
       trials: Math.min(checkTrialBudget, sampleTrials),
       maxSeconds,
       seed: `${seed}:${item.id}:farm-check`,
-    }).wins === 0)) {
+    }) : null;
+    if (!opening && !fight?.wins) {
       unverifiedFight = true;
       continue;
     }
     const previousPlayer = player;
     try {
-      const result = projectVictories({ state: projectedState, baseStats: player, sketches, ids: [item.id], requireAvailability: true });
+      const payouts = victoryPayouts(projectedState, item.id, (opening ? rowsById.get(item.id) : fight)?.winCreditCounts);
+      const credits = payouts[0].credits;
+      const result = projectVictories({ state: projectedState, baseStats: player, sketches, ids: [item.id], requireAvailability: true,
+        steamVictoriesPerFight: credits });
       if (!result.appliedIds.length) continue;
-      if (targetInitiallyAvailable && !getSketchFightEligibility(sketches[targetId], result.state).eligible) {
+      const max = payouts.at(-1).credits;
+      const capPayout = targetInitiallyAvailable && max > credits && projectedState.gameMode === "madman" &&
+        max === remainingSketchVictories(projectedState, item.id)
+        ? projectVictories({ state: projectedState, baseStats: player, sketches, ids: [item.id], requireAvailability: true,
+          steamVictoriesPerFight: max }) : null;
+      if (targetInitiallyAvailable && (!getSketchFightEligibility(sketches[targetId], result.state).eligible ||
+          capPayout && !getSketchFightEligibility(sketches[targetId], capPayout.state).eligible)) {
         // Another fight first can change which zero-victory sketch gets culled.
-        unverifiedFight ||= queue.some(({ id }) => id !== item.id);
+        unverifiedFight ||= Boolean(capPayout) || queue.some(({ id }) => id !== item.id);
         continue;
       }
+      payoutUncertain ||= payouts.length > 1 || (assumptions.victoryCredits?.overkillMultiplier > 0 &&
+        !(opening ? rowsById.get(item.id) : fight)?.winCreditCounts);
       projectedState = result.state;
       if (result.lastReward?.statRewards?.some(({ statName }) =>
         toNumber(result.stats[statName]) !== toNumber(player[statName]))) {
@@ -1612,8 +1634,9 @@ function createWinRateCurve({
       unverifiedFight = true;
       continue;
     }
-    if (item.remaining > 1 && previousPlayer !== player) {
-      queue.push({ ...item, remaining: item.remaining - 1 });
+    const remaining = remainingSketchVictories(projectedState, item.id);
+    if (remaining > 0 && previousPlayer !== player) {
+      queue.push({ ...item, remaining });
     }
 
     // Pair the target trials and anchor their measured difference to the reported win rate.
@@ -1624,6 +1647,7 @@ function createWinRateCurve({
       id: item.id,
       name: item.name,
       victoryNumber: projectedState.sketchVictories[item.id],
+      ...(payoutUncertain && { payoutUncertain: true }),
       projectedWinRate: roundNumber(nextProjected),
       gain: roundNumber(nextProjected - projected),
       reachesTarget: nextProjected >= targetWinRate && winRate > baseline
@@ -1717,6 +1741,7 @@ function normalizeCurrentRow(row, state) {
     hidden: Boolean(row.hidden),
     winRate: toNumber(row.winRate, null),
     winRateCi95: row.winRateCi95,
+    winCreditCounts: row.winCreditCounts,
     trials: row.trials,
     p90Seconds: p90Seconds >= 0 ? p90Seconds : medianSeconds >= 0 ? medianSeconds : null,
     p90Censored: p90Seconds >= 0 ? Boolean(row.p90Censored) : medianSeconds >= 0 && Boolean(row.medianCensored),
@@ -1732,7 +1757,7 @@ function rewardMultiplier({ state, id }) {
   return 1 / (1 + totalVictories * decay) * booster;
 }
 
-function estimateSteamPayout({ sketch, state, baseStats, perkWinsRemaining = 0 }) {
+function estimateSteamPayout({ sketch, state, baseStats, perkWinsRemaining = 0, victoryCount = 1 }) {
   const id = sketch.id;
   const victoriesBefore = toNumber(state.sketchVictories?.[id]);
   const rewardContext = {
@@ -1740,6 +1765,7 @@ function estimateSteamPayout({ sketch, state, baseStats, perkWinsRemaining = 0 }
     id,
     sketch,
     victoriesBefore,
+    victoryCount,
     boosted: normalizeList(state.boostedSketchIds).includes(id),
   };
   const rewards = steamSketchRewards(rewardContext);

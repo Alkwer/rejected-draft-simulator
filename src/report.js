@@ -142,12 +142,21 @@ export function explainTarget({ target = {}, player = {}, maxSeconds = 300 } = {
   };
 }
 
-export function exportMarkdownReport(report) {
+export function exportMarkdownReport(report, settings) {
   const lines = [];
   lines.push(`# Combat Report: ${report.target.name}`);
   if (report.label) lines.push(``);
   if (report.label) lines.push(`Label: ${report.label}`);
   lines.push("");
+  if (settings) {
+    const { seed, maxSeconds, statSource, edition, gameVersion, buildId, modelVersion, appliedIds, options, warnings } = settings;
+    lines.push("## Forecast settings", "", `- Edition: ${edition}, game ${gameVersion ?? "unknown"}, build ${buildId ?? "unknown"}`,
+      `- Model: ${modelVersion}; seed: ${seed}; fight limit: ${maxSeconds} s`, `- Stats source: ${statSource}`,
+      `- Applied steps: ${appliedIds.join(", ") || "none"}`);
+    const publicOptions = Object.fromEntries(Object.entries(options).filter(([key]) => !["save", "data", "downloads-dir", "combat-log", "fight-fixture"].includes(key)));
+    lines.push("- Simulation options: " + JSON.stringify(publicOptions), "");
+    if (warnings.length) lines.push("## Compatibility warnings", "", ...warnings.map(item => "- " + item.message), "");
+  }
   lines.push("## Summary");
   lines.push(`- Trials: ${report.trials}`);
   const interval = { lower: report.winRate.ci95Lower, upper: report.winRate.ci95Upper };

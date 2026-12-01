@@ -3,6 +3,7 @@ import { expectedSecondsPerWin } from "./farm-timing.js";
 import { RewardProjectionError } from "./rewards.js";
 import { toNumber } from "./save.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
+import { victoryPayouts } from "./victory-payout.js";
 
 const SIMILAR_WIN_RATE = 0.05;
 // Fight odds and durations are sampled at the current build. Recheck long runs.
@@ -39,29 +40,23 @@ function estimate(row, context) {
   if (!context?.sketches?.[row.id] || !Number.isFinite(secondsPerWin)) return result;
   const remaining = remainingSketchVictories(context.state, row.id);
   if (remaining <= 0) return result;
-  const distribution = new Map();
-  for (const [credits, count] of Object.entries(row.winCreditCounts ?? { 1: 1 })) {
-    const capped = Math.min(Number(credits), remaining);
-    distribution.set(capped, (distribution.get(capped) ?? 0) + count);
-  }
-  let samples = 0;
+  const distribution = victoryPayouts(context.state, row.id, row.winCreditCounts);
   let totalCredits = 0;
   let totalValue = 0;
   try {
-    for (const [credits, count] of distribution) {
+    for (const { credits, probability } of distribution) {
       const value = payoutValue(context, projectWin(context, row, credits));
       if (value === null) return result;
-      totalValue += count * value;
-      totalCredits += count * credits;
-      samples += count;
+      totalValue += probability * value;
+      totalCredits += probability * credits;
     }
   } catch (error) {
     if (!(error instanceof RewardProjectionError)) throw error;
     return result;
   }
-  if (samples > 0) {
-    result.rate = totalValue / samples / secondsPerWin;
-    result.meanCredits = totalCredits / samples;
+  if (distribution.length) {
+    result.rate = totalValue / secondsPerWin;
+    result.meanCredits = totalCredits;
   }
   return result;
 }
@@ -109,15 +104,42 @@ function planBatch(chosen, rivals, context) {
   return plan.wins ? plan : { wins: 1, reason: "unknown_rewards" };
 }
 
+function victoryLimitOdds(chosen, state, wins) {
+  const remaining = remainingSketchVictories(state, chosen.row.id);
+  const payouts = victoryPayouts(state, chosen.row.id, chosen.row.winCreditCounts);
+  if (payouts.length < 2) return null;
+  const earliestWins = Math.ceil(remaining / payouts.at(-1).credits);
+  const latestWins = Math.ceil(remaining / payouts[0].credits);
+  let chanceByWins = 0;
+  if (wins >= latestWins) chanceByWins = 1;
+  else if (wins >= earliestWins) {
+    let totals = new Map([[0, 1]]);
+    for (let win = 0; win < wins; win++) {
+      const next = new Map();
+      for (const [earned, chance] of totals) {
+        for (const { credits, probability } of payouts) {
+          const total = earned + credits;
+          if (total >= remaining) chanceByWins += chance * probability;
+          else next.set(total, (next.get(total) ?? 0) + chance * probability);
+        }
+      }
+      totals = next;
+    }
+  }
+  return { chanceByWins: Math.min(1, chanceByWins), earliestWins, latestWins, wins };
+}
+
 export function chooseBoardFight(rows, context, { preferred, risky = false } = {}) {
   const highest = Math.max(...rows.map(row => row.winRate));
   const peers = rows.filter(row => row.winRate >= highest - SIMILAR_WIN_RATE);
   const options = peers.map(row => estimate(row, context)).sort(compareOptions);
   const chosen = preferred ? options.find(option => option.row === preferred) ?? estimate(preferred, context) : options[0];
   const rivals = peers.filter(row => row !== chosen.row);
+  const batch = risky ? { wins: 1, reason: "risky_fight" } : planBatch(chosen, rivals, context);
+  const odds = context?.state && victoryLimitOdds(chosen, context.state, batch.wins);
   return {
     row: chosen.row,
-    batch: risky ? { wins: 1, reason: "risky_fight" } : planBatch(chosen, rivals, context),
+    batch: odds ? { ...batch, victoryLimitOdds: odds } : batch,
     rankedByReward: chosen.rate > 0 && rivals.length > 0 && !preferred,
   };
 }
