@@ -1,3 +1,4 @@
+import { invalidCombatStats } from "../web/save-format.js";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,7 +38,11 @@ export function readFarmCheckpoint(file) {
     const bytes = fs.readFileSync(file);
     try {
       const checkpoint = JSON.parse(bytes.toString("utf8"));
-      if (checkpoint?.id && checkpoint.save && checkpoint.settings) return checkpoint;
+      const settings = checkpoint?.settings;
+      if (typeof checkpoint?.id === "string" && typeof checkpoint.slotName === "string" && checkpoint.slotName
+          && invalidCombatStats(checkpoint.save?.state?.playerStats).length === 0 && typeof settings?.targetId === "string" && settings.targetId
+          && typeof settings.seed === "string" && settings.seed && Number.isInteger(settings.trials) && settings.trials > 0
+          && Number.isInteger(settings.maxSeconds) && settings.maxSeconds > 0 && Number.isFinite(Date.parse(checkpoint.pinnedAt))) return checkpoint;
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
     }

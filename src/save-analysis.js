@@ -53,6 +53,16 @@ export function getStatsBySource(state, source) {
   return extractStats(state, rawSource);
 }
 
+export function getPlannerPlayerStats(state, steamSave = isSteamSave({ state })) {
+  if (steamSave) return state.playerStats;
+  const sources = ["currentRunStats", "battleStats", "playerStats"];
+  if (sources.some(source => invalidCombatStats(state[source]).length === 0)) {
+    return getStatsBySource(state, "auto");
+  }
+  // Reward and build previews also accept partial stats outside the save-import path.
+  return state.currentRunStats ?? state.runStats ?? state.battleStats ?? state.playerStats;
+}
+
 function extractRunStats(state) {
   return extractStats(state, "currentRunStats");
 }

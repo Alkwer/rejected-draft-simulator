@@ -366,7 +366,10 @@ export function createCalibrationReport({
     const platform = knownPatch?.platform ?? (log.patchVersion === gameDataVersion ? dataMetadata?.platform : null)
       ?? (knownPatch ? "web" : null);
     const historicalAssumptions = historicalCombatAssumptions(log.combatAssumptions, platform);
-    const patchExclusion = patchTuningExclusion(log.patchVersion, gameDataVersion);
+    const patchExclusion = patchTuningExclusion(log.patchVersion, gameDataVersion)
+      ?? (dataMetadata?.buildId != null && log.buildId != null && String(dataMetadata.buildId) !== log.buildId ? "calibration_build_mismatch" : null)
+      ?? (dataMetadata?.saveVersion != null && log.saveVersion != null && String(dataMetadata.saveVersion) !== log.saveVersion ? "calibration_schema_mismatch" : null)
+      ?? (platform === "steam" && dataMetadata?.buildId != null && log.buildId == null ? "calibration_build_unknown" : null);
     const encounterPlatform = historicalAssumptions?.steam ? "steam" : "web";
     const target = resolveCalibrationEnemy(log, sketches[log.targetId], {
       catalogMatches: patchExclusion === null && (!dataMetadata?.platform || dataMetadata.platform === encounterPlatform),
@@ -374,6 +377,7 @@ export function createCalibrationReport({
     });
     const tuningExclusion = (log.outcomeConflict ? "calibration_encounter_conflict" : patchExclusion)
       ?? (!hasLoggedPlayerStats(log.playerStats) ? "calibration_player_stats_missing" : null)
+      ?? (log.playerStatsInvalid ? "calibration_player_stats_invalid" : null)
       ?? (log.combatAssumptions === undefined ? "calibration_combat_assumptions_missing" : null)
       ?? (!historicalAssumptions ? "calibration_combat_assumptions_invalid" : null)
       ?? target.exclusion;
@@ -400,12 +404,17 @@ export function createCalibrationReport({
     return {
       ...comparison,
       ...(log.encounterId && { encounterId: log.encounterId }),
-      patchVersion: log.patchVersion,
+      patchVersion: log.patchVersion, buildId: log.buildId, saveVersion: log.saveVersion,
+      ...(log.durationInvalid && { durationIssue: "invalid_observed_duration" }),
       tuningExclusion,
     };
   });
   const deviations = comparisons.flatMap((comparison) => comparison.deviations);
   const tuningWarnings = {
+    calibration_build_mismatch: "the logged Steam build differs from the catalog",
+    calibration_build_unknown: "the Steam build of the observation is unknown",
+    calibration_schema_mismatch: "the logged save schema differs from the catalog",
+    calibration_player_stats_invalid: "the recorded player stats contain invalid values",
     calibration_encounter_conflict: "copies of the same encounter contain conflicting evidence",
     calibration_catalog_patch_missing: "the sketch catalog has no game patch metadata",
     calibration_log_patch_missing: "the logs specify no game patch",
@@ -416,6 +425,9 @@ export function createCalibrationReport({
     calibration_target_stats_incomplete: "the recorded target stats are incomplete or invalid and cannot be confirmed against the matching catalog and encounter settings",
     calibration_target_stats_missing: "the logs and catalog lack complete target health, attack, or attack speed",
   };
+  const invalidTimes = comparisons.filter(comparison => comparison.durationIssue).length;
+  if (invalidTimes) warnings.push({ code: "invalid_observed_duration", count: invalidTimes,
+    message: `Ignored invalid observed durations for ${invalidTimes} encounter(s).` });
   for (const [code, reason] of Object.entries(tuningWarnings)) {
     const count = comparisons.filter((comparison) => comparison.tuningExclusion === code).length;
     if (count > 0) {
@@ -468,7 +480,7 @@ function selectEncounterCopy(copies, targetId) {
       }
     }
   }
-  const conflicts = ["targetId", "patchVersion", "outcome", "seconds"].some((key) => {
+  const conflicts = ["targetId", "patchVersion", "buildId", "saveVersion", "outcome", "seconds"].some((key) => {
     const known = copies.map(({ log }) => log[key]).filter((value) =>
       value != null && value !== "unknown" && !Number.isNaN(value));
     return new Set(known).size > 1;
@@ -951,7 +963,7 @@ function normalizeLogCollection(value, sourceKey, onInvalid) {
     ? firstString(value.patchVersion, value.gameVersion, value.metadata?.gameVersion, value.version)
     : null;
   return entries.flatMap((entry, index) => {
-    const log = normalizeLogEntry(entry, sourceKey, index, collectionPatch);
+    const log = normalizeLogEntry(entry, sourceKey, index, collectionPatch, wrappedEntries ? value : null);
     if (log) return [log];
     onInvalid?.(index);
     return [];
@@ -969,7 +981,7 @@ function unwrapLogCollection(value) {
   return [];
 }
 
-function normalizeLogEntry(raw, sourceKey, index, collectionPatch) {
+function normalizeLogEntry(raw, sourceKey, index, collectionPatch, collection) {
   if (!raw || typeof raw !== "object") return null;
   const target = raw.target ?? raw.sketch ?? raw.enemy ?? {};
   const targetId = firstString(
@@ -981,7 +993,11 @@ function normalizeLogEntry(raw, sourceKey, index, collectionPatch) {
   );
   const targetName = firstString(raw.targetName, raw.sketchName, raw.enemyName, target.name);
   const outcomeEvidence = fightOutcomeEvidence(raw);
-  const seconds = normalizeSeconds(raw);
+  const duration = normalizeSeconds(raw);
+  const durationInvalid = raw.durationInvalid === true || duration < 0 || (!Number.isFinite(duration)
+    && ["seconds", "durationSeconds", "fightSeconds", "elapsedSeconds", "timeSeconds", "durationMs", "elapsedMs", "timeMs"]
+      .some(key => raw[key] != null && !(typeof raw[key] === "number" && Number.isNaN(raw[key]))));
+  const seconds = durationInvalid ? NaN : duration;
   const playerStats = raw.playerStats ?? raw.player?.stats ?? raw.attackerStats;
   const targetStats = raw.targetStats ?? raw.enemyStats ?? raw.defenderStats ?? target.stats;
   const { stats: recordedTargetStats, invalid: targetStatsInvalid } = normalizeTargetStats(targetStats);
@@ -1005,7 +1021,9 @@ function normalizeLogEntry(raw, sourceKey, index, collectionPatch) {
     ...outcomeEvidence,
     seconds,
     reason: firstString(raw.reason, raw.cause, raw.deathCause, raw.resultReason, raw.outcomeReason),
+    durationInvalid,
     playerStats: numericObject(playerStats),
+    playerStatsInvalid: raw.playerStatsInvalid === true || normalizeTargetStats(playerStats).invalid,
     targetStats: recordedTargetStats,
     targetStatsInvalid: raw.targetStatsInvalid === true || targetStatsInvalid || invalidModifiers,
     playerImmunities: [raw.playerImmunities, playerStats?.immunities, raw.player?.immunities].find(Array.isArray),
@@ -1015,8 +1033,15 @@ function normalizeLogEntry(raw, sourceKey, index, collectionPatch) {
     combatAssumptions: Object.hasOwn(raw, "combatAssumptions") ? raw.combatAssumptions : raw.assumptions,
     damageBreakdown,
     patchVersion: firstString(raw.patchVersion, raw.gameVersion, raw.version) ?? collectionPatch,
+    buildId: versionId("buildId"),
+    saveVersion: versionId("saveVersion"),
     raw,
   };
+
+  function versionId(key) {
+    const value = raw[key] ?? raw.metadata?.[key] ?? collection?.[key] ?? collection?.metadata?.[key];
+    return value == null ? null : String(value);
+  }
 }
 
 function firstVulnerability(...values) {

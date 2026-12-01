@@ -3,6 +3,7 @@ import { parseIdList } from "./rewards.js";
 export function parseRouteSpecs(value) {
   return String(value ?? "")
     .split(/[|~]/)
+    .filter(raw => raw.trim())
     .map((raw, index) => {
       const trimmed = raw.trim();
       const separator = trimmed.indexOf(":");
@@ -16,8 +17,7 @@ export function parseRouteSpecs(value) {
         name: trimmed || `route_${index + 1}`,
         ids: parseIdList(trimmed),
       };
-    })
-    .filter((route) => route.name || route.ids.length > 0);
+    });
 }
 
 export function parseSwapMap(value) {

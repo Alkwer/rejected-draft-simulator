@@ -4,11 +4,15 @@ Local Monte Carlo combat simulator for the full Steam edition of Rejected Draft.
 
 ## Exploring and comparing a save
 
-Open **Advanced settings and tools → Compare loadouts** on a full Steam save. Compare up to five sets or search pairs from four booster candidates. Set route fights, erasers, guarantees and meditation rolls. The table shows fight odds conditional on winning the specified route, plus the separate chance of drawing the target or its whole set. Open the sample details for confidence intervals, attempt budgets and stat sensitivity, or download the CSV.
+Open **Advanced settings and tools → Compare loadouts** on a full Steam save. Save named presets in this browser or compare up to five sets. Search combinations of Booster, Eraser, Guarantee and Meditation candidates within the displayed branch and trial budgets. Set route fights, erasers, guarantees and meditation rolls. The table shows fight odds conditional on winning the specified route, plus the separate chance of drawing the target or its whole set. Open the sample details for confidence intervals, attempt budgets and stat sensitivity, or download the CSV.
 
 **Sketch encyclopedia** searches by name, alias, reward and mechanic. Each sketch has a linkable page in the current or archived catalog. When Steam data changes, the updater saves a local version alongside the catalog. Run `npm run update-data -- --history` for revision IDs and file paths, `npm run update-data -- --diff <revision>` for changes, or pass an archived path to `npm run simulate -- --data <file>` together with the original save and settings. The encyclopedia shows per-sketch differences in archived revisions.
 
 **Copy local diagnostics** under Advanced settings and tools → Diagnostics copies the server address, application and model versions, runtime, catalog summary and last displayed error. To move the simulator, copy the project including `data` and any private `.local` history you want to retain. Install Node and run `npm ci` in the destination for development tools. Launch with `Start Simulator.cmd` or `npm run dev`. Use the address printed by the launcher if the default port was busy. If an import fails, check the selected Steam slot and read permissions. After changing versions, reload the browser and the matching companion script.
+
+**Save snapshots and fight observations** under Advanced settings and tools keeps private data in `.local/research-library`. Import one or more save files, label the decision, and compare the earlier and later snapshot with an optional target ID. Fight records accept JSON, JSONL or CSV. Profiles separate builds, setups, horizons and forecast models. The same records can be imported with `npm run simulate -- --add-observation fights.csv` and inspected with `npm run simulate -- --observation-report`. Calibration logs carry the Steam build ID and save schema. Missing or conflicting provenance is reported alongside the comparison.
+
+Use `npm run update-data -- --mechanics-diff <revision>` to compare fields, constants, function signatures and reproducible target probes. The [December implementation and verification record](docs/implementation-audit-2026-12-01.md) maps the 42 audit items to their implementation and evidence.
 
 ## Requirements
 
@@ -21,6 +25,8 @@ Run the local web UI on Windows by double-clicking:
 ```text
 Start Simulator.cmd
 ```
+
+The portable Windows x64 ZIP is available in the artifacts of successful Windows CI runs. It includes Node and the runtime catalog. Extract it into a writable directory and run **Start Simulator.cmd**. **Simulator Status.cmd** provides a separate window with the selected address, server output and controls. Closing it stops the process it started. To build the ZIP from source, run `.\\scripts\\package-windows.ps1` in PowerShell. Use `-RuntimeArchive <zip>` for an offline build with the pinned official Node distribution.
 
 The launcher starts the local server and opens the browser automatically. Keep the console window open while using the UI.
 

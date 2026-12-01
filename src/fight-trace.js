@@ -78,6 +78,7 @@ export function exportTraceMarkdown(trace) {
 
 function formatAction(event) {
   if (event.winner) return `${event.winner}:${event.reason}`;
+  if (event.tickType) return event.tickType;
   if (!event.action) return event.attackerSide ? `${event.attackerSide}->${event.defenderSide}` : "";
   return `${event.attackerSide}->${event.defenderSide} ${event.action.type}`;
 }
@@ -121,7 +122,11 @@ function formatDamageEvent(event) {
   const side = event.side === "player" ? "P" : event.side === "enemy" ? "E" : String(event.side ?? "?");
   const tags = Array.isArray(event.tags) && event.tags.length > 0 ? `[${event.tags.join(", ")}]` : "";
   const overkill = Number(event.overkillDamage) > 0 ? ` overkill ${formatNumber(event.overkillDamage)}` : "";
-  return `${side} ${event.source ?? "damage"}${tags} ${formatNumber(event.requestedDamage)}->${formatNumber(event.appliedDamage)}${overkill}`;
+  const stages = event.attribution?.stages?.map(({ modifier, before, after }) =>
+    `${modifier} ${formatNumber(before)}->${formatNumber(after)}`).join(", ");
+  const limitations = event.attribution?.limitations?.join(" and ");
+  return `${side} ${event.source ?? "damage"}${tags} ${formatNumber(event.requestedDamage)}->${formatNumber(event.appliedDamage)}${overkill}` +
+    (stages ? ` (${stages})` : "") + (limitations ? `; applied split unresolved (${limitations})` : "");
 }
 
 function formatMechanic(mechanic) {

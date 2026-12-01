@@ -3,6 +3,11 @@ setlocal
 
 cd /d "%~dp0"
 
+set "RD_NODE=node"
+if exist "%~dp0runtime\node.exe" (
+  set "RD_NODE=%~dp0runtime\node.exe"
+  goto start_server
+)
 where node >nul 2>nul
 if errorlevel 1 (
   echo Node.js was not found. Install Node.js 20+ and run this file again.
@@ -11,11 +16,12 @@ if errorlevel 1 (
   exit /b 1
 )
 
+:start_server
 echo Starting Rejected Draft Simulator...
 echo Keep this window open while using the UI.
 echo.
 
-node "%~dp0src\dev-server.js" --open
+"%RD_NODE%" "%~dp0src\dev-server.js" --open
 set EXIT_CODE=%ERRORLEVEL%
 
 echo.

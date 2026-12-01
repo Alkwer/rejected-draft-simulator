@@ -12,6 +12,7 @@ test("pre-target rewards use the route's booster limits, retroactive credits and
   const sketch = { rarity: "rough", rewards: [{ statName: "attack", amount: 10 }] };
   const sketches = { first: sketch, second: sketch };
   const state = { saveProfile: "steam", playerStats: { attack: 10, attackSpeed: 1000, maxHp: 100 },
+    rewardBoosterUnlocked: true,
     sketchVictories: { first: 1 }, fundamentals: { rewardBoosterRetroactive: 1, rewardBoosterEffect: 100 } };
   const ids = ["first", "second"];
   const boostedIds = ["typo", "first", "first", "second"];
@@ -194,7 +195,12 @@ test("Steam route skips explicitly locked tools and strategy omits locked booste
   assert.deepEqual(route.tools.boostedSkipped, [{ id: "small", reason: "booster_locked" }]);
   assert.deepEqual(route.tools.erasedSkipped, [{ id: "small", reason: "eraser_locked" }]);
   const strategy = createStrategyPlan({ state, sketches, boosterCandidates: [{ ids: ["small"] }] });
-  assert.deepEqual(strategy.boosters, { recommendation: null, choices: [] });
+  assert.deepEqual(strategy.boosters, { recommendation: null, choices: [], availability: "locked" });
+  const { rewardBoosterUnlocked, preciseEraserUnlocked, ...partial } = state;
+  const incomplete = simulateRoute({ state: partial, sketches, boostedIds: ["small"], erasedIds: ["small"] });
+  assert.deepEqual(incomplete.tools.boostedSkipped, [{ id: "small", reason: "booster_unlock_unknown" }]);
+  assert.deepEqual(incomplete.tools.erasedSkipped, [{ id: "small", reason: "eraser_unlock_unknown" }]);
+  assert.equal(createStrategyPlan({ state: partial, sketches, boosterCandidates: [{ ids: ["small"] }] }).boosters.availability, "unknown");
 });
 
 test("Steam booster and eraser recommendations respect the unlocked rarities", () => {
@@ -203,6 +209,7 @@ test("Steam booster and eraser recommendations respect the unlocked rarities", (
   const sketches = Object.fromEntries(rarities.map((id) => [id, { id, name: id, rarity: id, stats,
     rewards: [{ statName: "attack", amount: 10 }] }]));
   const state = { saveProfile: "steam", availableSketches: rarities, playerStats: stats,
+    rewardBoosterUnlocked: true, preciseEraserUnlocked: true,
     fundamentals: { rewardBoosterUses: 4, preciseEraserUses: 4 } };
   for (const unlocked of [false, true]) {
     if (unlocked) Object.assign(state.fundamentals, {

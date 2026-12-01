@@ -5,9 +5,19 @@ import path from "node:path";
 
 import {
   buildCombatParityMap,
+  readCombatParityMap,
   renderCombatParityMapMarkdown,
   writeCombatParityMapDocument,
 } from "../src/combat-parity-map.js";
+
+test("the committed parity map reproduces the current simulator behavior", () => {
+  const markdown = fs.readFileSync(new URL("../docs/combat-engine-parity-map.md", import.meta.url), "utf8");
+  const map = readCombatParityMap();
+  for (const id of ["periodic-tick-cadence", "banana-slip-delay"]) {
+    assert.equal(map.checks.find((check) => check.id === id).status, "matched", id);
+  }
+  assert.equal(renderCombatParityMapMarkdown(map), markdown.replaceAll("\r\n", "\n"));
+});
 
 const syntheticReferenceMarkdown = `# Combat Engine Reference
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { STEAM_APP_ID, findSteamInstall, withGameArchive } from "./steam-install.js";
+import { captureSteamCombatMechanics, diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
 import { archiveCatalog, diffCatalogs } from "./catalog-history.js";
 import { parseSketches } from "./sketch-data.js";
 import { parseSteamShop } from "./steam-shop-catalog.js";
@@ -41,7 +42,8 @@ function readSteamCatalog(install, now) {
     }
     const source = verifiedText(asset);
     const storeSource = verifiedText(store);
-    const shopUpgrades = parseSteamShop(verifiedText(skillTree));
+    const skillSource = verifiedText(skillTree);
+    const shopUpgrades = parseSteamShop(skillSource);
     const gameVersion = [...source.matchAll(/"(v\d+\.\d+(?:\.\d+)*)"/g)].map((match) => match[1])
       .find((v) => pkg.version === v.slice(1) || pkg.version === `${v.slice(1)}.0`) ?? `v${pkg.version}`;
     // The full Steam profile uses the base records. Web/demo overrides live in the same bundle.
@@ -63,7 +65,7 @@ function readSteamCatalog(install, now) {
         shopAsset: path.posix.basename(skillTree),
         sourceUrl: `https://store.steampowered.com/app/${STEAM_APP_ID}/`, capturedAt: now().toISOString().slice(0, 10),
       },
-      sketches, shopUpgrades,
+      sketches, shopUpgrades, combatMechanics: captureSteamCombatMechanics({ storeSource, sketchSource: source, skillSource, sketches }),
     };
   });
 }
@@ -91,6 +93,7 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
   const remote = catalog.metadata;
   const stale = Object.entries(remote).some(([key, value]) =>
     key !== "capturedAt" && !(key === "buildId" && value === null) && local?.[key] !== value) ||
+    !isDeepStrictEqual(cached?.combatMechanics, catalog.combatMechanics) ||
     // Sketch order affects redraws, and shop order can break ties in the planner.
     !isDeepStrictEqual(Object.entries(cached?.sketches ?? {}), Object.entries(catalog.sketches)) ||
     !isDeepStrictEqual(Object.entries(cached?.shopUpgrades ?? {}), Object.entries(catalog.shopUpgrades));
@@ -100,7 +103,8 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
   }
   let previous;
   if (stale) {
-    if (usableSteamCache(cached)) previous = { ...archiveCatalog(dataPath, cached), changes: diffCatalogs(cached, catalog) };
+    if (usableSteamCache(cached)) previous = { ...archiveCatalog(dataPath, cached), changes: diffCatalogs(cached, catalog),
+      mechanicsChanges: diffSteamCombatMechanics(cached.combatMechanics, catalog.combatMechanics) };
     fs.mkdirSync(path.dirname(dataPath), { recursive: true });
     const tmp = `${dataPath}.${randomUUID()}.tmp`;
     try {
@@ -119,6 +123,8 @@ function usableSteamCache(catalog) {
   const entries = Object.entries(sketches);
   if (!entries.length || !entries.every(([id, sketch]) =>
     sketch?.id === id && typeof sketch.name === "string" && typeof sketch.rarity === "string" &&
+    Array.isArray(sketch.rewards) && sketch.rewards.every(r => typeof r?.statName === "string" && Number.isFinite(r.amount)) &&
+    Array.isArray(sketch.currencyRewards) && sketch.currencyRewards.every(r => typeof r?.name === "string" && Number.isFinite(r.amount)) &&
     Number.isFinite(sketch.stats?.maxHp) && sketch.stats.maxHp > 0 &&
     Number.isFinite(sketch.stats.attackSpeed) && sketch.stats.attackSpeed > 0)) return false;
   if (!catalog.metadata.shopAsset && catalog.shopUpgrades === undefined) return true;

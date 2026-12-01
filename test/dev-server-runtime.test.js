@@ -27,7 +27,9 @@ test("maybeOpenBrowser only calls the opener when requested", async () => {
 test("Windows launcher starts the dev server with browser opening enabled", async () => {
   const launcher = await readFile(new URL("../Start Simulator.cmd", import.meta.url), "utf8");
   assert.match(launcher, /where node/);
-  assert.match(launcher, /node "%~dp0src\\dev-server\.js" --open/);
+  assert.match(launcher, /set "RD_NODE=node"/);
+  assert.match(launcher, /set "RD_NODE=%~dp0runtime\\node\.exe"/);
+  assert.match(launcher, /"%RD_NODE%" "%~dp0src\\dev-server\.js" --open/);
   assert.match(launcher, /Starting Rejected Draft Simulator/);
   assert.doesNotMatch(launcher, /Nie znaleziono|Startuje|Serwer zostal|Kod bledu/i);
 });

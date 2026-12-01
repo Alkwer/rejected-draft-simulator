@@ -118,6 +118,44 @@ test("a gold meditation can open a helper that failed the initial board screen",
   assert.deepEqual(direct.stages, []);
 });
 
+test("checks the target after a rare first win even when the helper remains difficult", () => {
+  const playerStats = { maxHp: 50, attack: 10, attackSpeed: 1000, minDamage: 90, maxDamage: 110,
+    critChance: 10, critDmg: 180, accuracy: 90 };
+  const options = settings({
+    helper: { ...sketch("helper", 19.5, { attack: 1000, attackSpeed: 1400,
+      rewards: [{ statName: "armor", amount: 70 }] }),
+    stats: { maxHp: 19.5, attack: 1000, attackSpeed: 1400, critDmg: 150 } },
+    target: sketch("target", 15, { attack: 55, attackSpeed: 800 }),
+  }, { playerStats, battleStats: { critDmg: 30 }, preBattleMeditationUnlocked: false });
+  const plan = planLongFarm({ ...options, seed: "rare", maxSeconds: 5 });
+  assert.equal(plan.status, "found");
+  assert.equal(plan.baseline.winRate, 0);
+  assert.equal(plan.forecast.winRate, 1);
+  assert.equal(plan.totalWins, 1);
+  const [stage] = plan.stages;
+  assert.equal(stage.id, "helper");
+  assert.ok(stage.opening.winRate > 0 && stage.opening.winRate < 0.15);
+  assert.ok(stage.opening.afterFirstWinRate < plan.minHelperWinRate);
+  assert.ok(stage.opening.seconds > 0);
+});
+
+test("retains a stat-only farm when the save has a very large historical currency total", () => {
+  const options = settings({ helper: sketch("helper", 5, { rewards: [{ statName: "attack", amount: 10 }] }),
+    target: sketch("target", 15) });
+  const baseline = planLongFarm(options);
+  const withLargeAmount = planLongFarm({ ...options, state: {
+    ...options.state, totalBattleEarnedCurrencies: { Photon: "1e400" },
+  } });
+  assert.equal(baseline.status, "found");
+  assert.deepEqual(withLargeAmount, baseline);
+  const activeGenerator = planLongFarm({ ...options, waitSeconds: 30, state: {
+    ...options.state, photonOverdriveUnlocked: true, totalBattleEarnedCurrencies: { Photon: "1e400" },
+  } });
+  assert.equal(activeGenerator.status, "found");
+  assert.equal(activeGenerator.waitReason, "generator_range");
+  assert.deepEqual(activeGenerator.stages, baseline.stages);
+});
+
 test("uses only saved generators and carries battle earnings, balances and shop levels between stages", () => {
   const options = settings({
     target: sketch("target", 17),

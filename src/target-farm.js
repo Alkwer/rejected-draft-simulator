@@ -89,8 +89,8 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
     };
   }
 
-  let finalTrials = currentTargetResult?.trials ?? trials;
-  let final = comparison(finalTrials, currentTargetResult?.winRate);
+  const finalTrials = currentTargetResult?.trials ?? trials;
+  const final = comparison(finalTrials, currentTargetResult?.winRate);
   let finalists = candidates;
   if (final.baseline.winRate < 1 && finalTrials > trials && candidates.length > FINALIST_COUNT) {
     const screen = comparison(trials).rank(candidates);
@@ -102,36 +102,36 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
   if (!ranked.length && finalists.length < candidates.length) {
     ranked = final.rank(candidates.filter(row => !finalists.includes(row)));
   }
-  const winnerRow = candidates.find(row => row.id === ranked[0]?.id);
-  if (winnerRow?.winRate <= MAX_RARE_HELPER_RATE && sketches[winnerRow.id]?.stats) {
-    const { variants } = screenRareHelperOpenings({ rows: [winnerRow], state, sketches, baseStats, targetId,
-      maxSeconds: helperMaxSeconds, boardSeed, assumptions });
-    const measured = final.rank(variants, true);
-    if (measured.length) ranked = [...measured, ...ranked.slice(1)].sort(comparePlans);
-    // Keep an observed route when the independent rare sample misses its wins.
-    // A reranked runner-up may also be rare and need the opening details.
-    const savedWinner = candidates.find(row => row.id === ranked[0].id);
-    if (!ranked[0].opening && savedWinner?.winRate <= MAX_RARE_HELPER_RATE) {
-      ranked[0] = final.rank([savedWinner], false, true)[0] ?? ranked[0];
-    }
-  }
-  if (!ranked.length && final.baseline.winRate < 1) {
-    const { variants } = screenRareHelperOpenings({ rows, state, sketches, baseStats, targetId,
-      maxSeconds: helperMaxSeconds, boardSeed, assumptions });
+  let rareSearch;
+  if (final.baseline.winRate < 1) {
+    const { variants, ...coverage } = screenRareHelperOpenings({ rows, state, sketches, baseStats, targetId,
+      maxSeconds: helperMaxSeconds, boardSeed, assumptions, reportCoverage: true });
+    if (coverage.candidates) rareSearch = coverage;
     if (variants.length) {
       const sampleSize = Math.min(finalTrials, MAX_RARE_TARGET_TRIALS);
-      const rare = sampleSize === finalTrials ? final : comparison(sampleSize);
-      ranked = rare.rank(variants, true);
-      if (ranked.length) {
-        final = rare;
-        finalTrials = sampleSize;
+      const screenedIds = sampleSize === finalTrials ? null
+        : new Set(comparison(sampleSize).rank(variants, true).slice(0, FINALIST_COUNT).map(plan => plan.id));
+      const rareFinalists = screenedIds?.size
+        ? variants.filter(variant => screenedIds.has(variant.row.id))
+        : variants;
+      if (rareFinalists.length < variants.length) rareSearch.limited = true;
+      const measured = final.rank(rareFinalists, true);
+      if (measured.length) {
+        const measuredIds = new Set(measured.map(plan => plan.id));
+        ranked = [...measured, ...ranked.filter(plan => !measuredIds.has(plan.id))].sort(comparePlans);
       }
+    }
+    // Keep an observed route when the independent rare sample misses its wins.
+    const savedWinner = candidates.find(row => row.id === ranked[0]?.id);
+    if (!ranked[0]?.opening && savedWinner?.winRate <= MAX_RARE_HELPER_RATE) {
+      ranked[0] = final.rank([savedWinner], false, true)[0] ?? ranked[0];
     }
   }
   return { targetId, targetName: target.name ?? targetId, trials: finalTrials, maxBatchWins: MAX_BATCH_WINS, currentWinRate: final.currentWinRate,
     baseline: final.baseline, best: ranked[0] ?? null,
     runnerUp: ranked[1] ? { id: ranked[1].id, name: ranked[1].name, pointsPerMinute: ranked[1].pointsPerMinute,
       afterWinRate: ranked[1].afterWinRate } : null, rankedHelperIds: ranked.map(plan => plan.id), skipped: [...skipped],
+    ...(rareSearch && { rareSearch }),
     ...(final.costRangeLimited && final.baseline.winRate < 1 && { shopCoverage: "cost_range" }) };
 }
 

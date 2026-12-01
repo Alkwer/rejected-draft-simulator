@@ -31,14 +31,42 @@ export function resolveCatalogFile(file, id) {
   return archived;
 }
 
-export function catalogRevisions(file) {
+const historyIndexes = new Map();
+
+// Keep compact names and metadata. A changed file is indexed again on its next read.
+export function catalogRevisions(file, { previousNames, warnings = [] } = {}) {
   const folder = historyFolder(file);
   if (!fs.existsSync(folder)) return [];
-  return fs.readdirSync(folder).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => {
+  let index = historyIndexes.get(folder);
+  if (!index) {
+    if (historyIndexes.size >= 4) historyIndexes.delete(historyIndexes.keys().next().value);
+    historyIndexes.set(folder, index = new Map());
+  }
+  const names = new Set(fs.readdirSync(folder).filter(name => /^[a-f0-9]{64}\.json$/.test(name)));
+  for (const name of index.keys()) if (!names.has(name)) index.delete(name);
+  const revisions = [];
+  for (const name of names) {
     const id = name.slice(0, -5);
-    const { metadata } = JSON.parse(fs.readFileSync(resolveCatalogFile(file, id), "utf8"));
-    return { id, gameVersion: metadata.gameVersion, buildId: metadata.buildId, capturedAt: metadata.capturedAt };
-  }).sort((a, b) => String(b.capturedAt).localeCompare(String(a.capturedAt)) || b.id.localeCompare(a.id));
+    const archived = path.join(folder, name);
+    try {
+      const stat = fs.statSync(archived, { bigint: true });
+      const stamp = [stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join(":");
+      let entry = index.get(name);
+      if (entry?.stamp !== stamp) {
+        const { metadata, sketches } = JSON.parse(fs.readFileSync(archived, "utf8"));
+        if (!metadata || !sketches || Array.isArray(sketches)) throw new Error("Missing catalog records");
+        entry = { stamp, revision: { id, gameVersion: metadata.gameVersion, buildId: metadata.buildId, capturedAt: metadata.capturedAt },
+          names: Object.entries(sketches).map(([key, sketch]) => [key, sketch.name]) };
+        index.set(name, entry);
+      }
+      revisions.push(entry.revision);
+      if (previousNames) for (const [key, label] of entry.names) previousNames(key, label);
+    } catch (error) {
+      index.delete(name);
+      warnings.push(`Unreadable catalog revision ${id}: ${error.message}`);
+    }
+  }
+  return revisions.sort((a, b) => String(b.capturedAt).localeCompare(String(a.capturedAt)) || b.id.localeCompare(a.id));
 }
 
 export function diffCatalogs(before, after) {

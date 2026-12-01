@@ -1,4 +1,5 @@
 import path from "node:path";
+import { diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
 import { catalogRevisions, resolveCatalogFile, diffCatalogs } from "./catalog-history.js";
 import { readGameBundle } from "./sketch-data.js";
 
@@ -23,11 +24,16 @@ try {
   if (args["fail-if-stale"] !== undefined && args["fail-if-stale"] !== true) {
     throw new Error("--fail-if-stale does not take a value.");
   }
-  if (args.history || args.diff) {
+  if (args["mechanics-diff"]) {
+    const old = readGameBundle(resolveCatalogFile(dataPath, args["mechanics-diff"]));
+    console.log(JSON.stringify(diffSteamCombatMechanics(old.combatMechanics, readGameBundle(dataPath).combatMechanics), null, 2));
+  } else if (args.history || args.diff) {
     if (args.diff === true) throw new Error("--diff requires a catalog revision from --history.");
+    const warnings = [];
     const result = args.diff
       ? diffCatalogs(readGameBundle(resolveCatalogFile(dataPath, args.diff)), readGameBundle(dataPath))
-      : catalogRevisions(dataPath).map(v => ({ ...v, path: resolveCatalogFile(dataPath, v.id) }));
+      : catalogRevisions(dataPath, { warnings }).map(v => ({ ...v, path: resolveCatalogFile(dataPath, v.id) }));
+    for (const warning of warnings) console.warn(warning);
     console.log(JSON.stringify(result, null, 2));
   } else if (args.check || args["fail-if-stale"]) {
     const freshness = await checkGameDataFreshness({ gameUrl, steamDir, dataPath });

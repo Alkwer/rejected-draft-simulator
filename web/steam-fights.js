@@ -24,6 +24,8 @@ let current = null;
 let captureId = null;
 let targetsReady = false;
 let resultEdited = false;
+let working = false;
+let selectionVersion = 0;
 
 function status(id, message, error = false) {
   const el = byId(id);
@@ -43,6 +45,7 @@ async function api(url, method = "GET", body) {
 }
 
 function busy(active) {
+  working = active;
   byId("captureFields").disabled = active || !targetsReady;
   byId("fightPicker").disabled = active;
   byId("resultFields").disabled = active || !current;
@@ -231,12 +234,14 @@ byId("archiveComparison").addEventListener("toggle", (event) => {
 });
 
 async function loadFight(id, preserveDraft = false) {
+  const version = ++selectionVersion;
   const retry = byId("retryForecast");
   const pending = [...byId("fightPicker").options].some((option) => option.value === id && option.dataset.pending);
   retry.hidden = true;
   if (pending) status("resultStatus", "Finishing the forecast from your saved pre-fight state…");
   try {
     const { fight, monitorStatus } = await api(`${endpoint}/${id}`);
+    if (version !== selectionVersion) return;
     showFight(fight, monitorStatus, preserveDraft);
     status("resultStatus", "");
   } catch (error) {
@@ -279,7 +284,17 @@ async function loadTargets() {
 }
 
 async function loadSaved() {
-  const { fights } = await api(endpoint);
+  const version = selectionVersion;
+  const preview = await api(endpoint + "?preview=1");
+  const picker = byId("fightPicker");
+  if (preview.indexing && version === selectionVersion) {
+    const options = preview.fights.filter(fight => !fight.unreadable).map(pickerOption);
+    picker.replaceChildren(new Option("Choose a saved fight", ""), ...options);
+    byId("fightPickerLabel").hidden = !options.length;
+    byId("emptyFights").textContent = "Indexing saved fights. More entries will appear shortly.";
+  }
+  const { fights } = preview.indexing ? await api(endpoint) : preview;
+  const selected = picker.value;
   const readable = fights.filter((fight) => !fight.unreadable);
   const unreadable = fights.filter((fight) => fight.unreadable);
   byId("unreadableFightIds").replaceChildren(...unreadable.map(({ id }) => {
@@ -288,8 +303,14 @@ async function loadSaved() {
     return item;
   }));
   byId("unreadableFights").hidden = unreadable.length === 0;
-  const picker = byId("fightPicker");
   picker.replaceChildren(...readable.map(pickerOption));
+  if (version !== selectionVersion) {
+    if (current && !readable.some(f => f.id === current.id)) picker.prepend(pickerOption(current));
+    picker.value = current?.id ?? selected;
+    byId("fightPickerLabel").hidden = !picker.options.length;
+    byId("emptyFights").hidden = Boolean(picker.options.length);
+    return;
+  }
   byId("fightPickerLabel").hidden = !readable.length;
   const linked = new URL(location.href).searchParams.get("fight");
   if (linked !== null && !readable.some((fight) => fight.id === linked)) {
@@ -335,6 +356,7 @@ byId("captureForm").addEventListener("submit", async (event) => {
       payload.saveText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     }
     const { fight, monitorStatus } = await api(endpoint, "POST", payload);
+    selectionVersion++;
     showFight(fight, monitorStatus);
     captureId = null;
     status("captureStatus", "Pre-fight state saved.");
@@ -389,13 +411,23 @@ byId("resultForm").addEventListener("submit", async (event) => {
   }
 });
 
-busy(true);
-const [catalog, saved] = await Promise.allSettled([loadTargets(), loadSaved()]);
-if (catalog.status === "rejected") status("captureStatus", catalog.reason.message, true);
-if (saved.status === "rejected") {
-  byId("emptyFights").textContent = "Could not load saved fights.";
-  status("resultStatus", saved.reason.message, true);
+async function initializeSection(load, retryId, statusId) {
+  const retry = byId(retryId);
+  retry.hidden = true;
+  status(statusId, "");
+  try { await load(); }
+  catch (error) {
+    retry.hidden = false;
+    status(statusId, error.message, true);
+    if (retryId === "retryArchive") byId("emptyFights").textContent = "Could not load saved fights.";
+  } finally { busy(working); }
 }
+function reloadTargets() { return initializeSection(loadTargets, "retryTargets", "captureStatus"); }
+function reloadArchive() { return initializeSection(loadSaved, "retryArchive", "resultStatus"); }
+byId("retryTargets").onclick = reloadTargets;
+byId("retryArchive").onclick = reloadArchive;
 busy(false);
+void reloadTargets();
+void reloadArchive();
 setInterval(refreshObservation, 2500);
 document.addEventListener("visibilitychange", refreshObservation);

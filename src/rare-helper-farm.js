@@ -15,16 +15,17 @@ const REFINE_TRIALS = 512;
 const TRIAL_BUDGET = MAX_PROBES * SCREEN_TRIALS + MAX_FINALISTS * REFINE_TRIALS;
 
 export function screenRareHelperOpenings({
-  rows, state, sketches, baseStats, targetId, maxSeconds, boardSeed, assumptions, maxTrials = TRIAL_BUDGET,
+  rows, state, sketches, baseStats, targetId, maxSeconds, boardSeed, assumptions, maxTrials = TRIAL_BUDGET, reportCoverage = false,
 }) {
   const budget = Math.min(TRIAL_BUDGET, Math.floor(maxTrials));
   const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds) ?? []);
-  const helpers = rows.filter(row => row.id !== targetId && !row.hidden && row.remainingToMax !== 0 &&
+  const candidates = rows.filter(row => row.id !== targetId && !row.hidden && row.remainingToMax !== 0 &&
     row.winRate <= MAX_RARE_HELPER_RATE && !retired.has(row.id) && sketches[row.id]?.stats &&
     getSketchFightEligibility({ ...sketches[row.id], id: row.id }, state).eligible)
-    .sort((a, b) => b.winRate - a.winRate || (b.avgSeconds ?? 0) - (a.avgSeconds ?? 0) || a.id.localeCompare(b.id))
-    .slice(0, MAX_HELPERS);
-  if (!helpers.length || budget < 2) return { variants: [], trialsUsed: 0 };
+    .sort((a, b) => b.winRate - a.winRate || (b.avgSeconds ?? 0) - (a.avgSeconds ?? 0) || a.id.localeCompare(b.id));
+  const helpers = candidates.slice(0, MAX_HELPERS);
+  if (!helpers.length || budget < 2) return { variants: [], trialsUsed: 0,
+    ...(reportCoverage && { candidates: candidates.length, trialBudget: budget, limited: candidates.length > 0 }) };
 
   const saved = { state, stats: baseStats };
   const setups = meditationSetups(state, baseStats, sketches, helpers);
@@ -59,7 +60,9 @@ export function screenRareHelperOpenings({
   const variants = finalists.map(pair => ({ ...pair, sample: simulate(pair, refineTrials, "refine") }))
     .filter(({ sample }) => sample.wins > 0).sort(compareOpenings)
     .map(({ row, state, stats, meditation, sample }) => ({ row: { ...row, ...sample }, state, stats, meditation }));
-  return { variants, trialsUsed };
+  const limited = candidates.length > helpers.length || pairs.length < pairsByHelper.reduce((sum, choices) => sum + choices.length, 0)
+    || finalists.length < pairs.length || refineTrials < REFINE_TRIALS;
+  return { variants, trialsUsed, ...(reportCoverage && { candidates: candidates.length, trialBudget: budget, limited }) };
 }
 
 function meditationSetups(state, baseStats, sketches, helpers) {

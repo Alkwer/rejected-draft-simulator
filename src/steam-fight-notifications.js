@@ -1,10 +1,28 @@
 import { steamResultLocales, steamResultTargets } from "./steam-fight-result-locales.js";
 
+const cooldownNumber = String.raw`\p{Decimal_Number}+(?:[.,٫]\p{Decimal_Number}+)?`;
+
+function splitDefeatTemplate(template) {
+  const endOfResult = Math.max(template.lastIndexOf("!"), template.lastIndexOf("！")) + 1;
+  const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const suffix = template.slice(endOfResult).split("{cooldown}").map(escape).join(cooldownNumber);
+  return { prefix: template.slice(0, endOfResult), suffix: new RegExp(`^${suffix}$`, "u") };
+}
+
+const defeatTemplates = steamResultLocales.map(locale => splitDefeatTemplate(locale[2]));
 const resultMessages = new Map(steamResultTargets.map((id, index) => {
-  const localized = steamResultLocales.filter(locale => locale[index + 3]);
+  const localized = steamResultLocales.map((locale, language) => {
+    const name = locale[index + 3];
+    if (!name) return null;
+    const { prefix, suffix } = defeatTemplates[language];
+    return {
+      victory: locale[1].replace("{name}", () => name),
+      defeat: { prefix: prefix.replace("{name}", () => name), suffix },
+    };
+  }).filter(Boolean);
   return [id, {
-    victory: new Set(localized.map((locale) => locale[1].replace("{name}", locale[index + 3]))),
-    defeat: localized.map((locale) => locale[2].replace("{name}", locale[index + 3])),
+    victory: new Set(localized.map(({ victory }) => victory)),
+    defeat: localized.map(({ defeat }) => defeat),
   }];
 }));
 const defaultPriorityTypes = new Set(["MILESTONE", "SKILL", "GLOSSARY", "FEATS"]);
@@ -22,12 +40,15 @@ export function notificationHistoryPolicy(state) {
   };
 }
 
-function fightOutcome(notice, { victory, defeat }) {
+function fightOutcome(notice, messages) {
   const line = typeof notice?.message === "string" && notice.message.split(/\r?\n/, 1)[0].trim();
   if (!line) return null;
-  if (notice.type === "VICTORY" && victory.has(line)) return "win";
-  if (notice.type === "DEFEAT" && defeat.some((prefix) => line === prefix || line.startsWith(`${prefix} `))) return "loss";
-  return null;
+  const matches = (entry) => (notice.type === "VICTORY" && entry.victory.has(line)) ||
+    (notice.type === "DEFEAT" && entry.defeat.some(({ prefix, suffix }) =>
+      line === prefix || (line.startsWith(prefix) && suffix.test(line.slice(prefix.length)))));
+  if (!matches(messages)) return null;
+  for (const other of resultMessages.values()) if (other !== messages && matches(other)) return null;
+  return notice.type === "VICTORY" ? "win" : "loss";
 }
 
 export function fightNotificationsEnabled({ state }) {

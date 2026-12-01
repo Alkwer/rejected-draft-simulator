@@ -1,6 +1,6 @@
 # Combat Engine Parity Map
 
-Static checks against the reference assets listed below. Each match covers its named code path for that edition.
+Static and controlled simulator checks against the reference assets listed below. Each match covers its named behavior for that edition.
 
 ## Version
 
@@ -9,7 +9,6 @@ Static checks against the reference assets listed below. Each match covers its n
 - Main asset: main-B8xwsW5G.js
 - Store asset: game-store-fxPIKm8H.js
 - Captured: 2026-05-23
-- Generated: 2026-11-26T07:36:03.800Z
 
 ## Summary
 
@@ -31,10 +30,10 @@ Static checks against the reference assets listed below. Each match covers its n
 | Bleed, Curse and Lifesteal order | matched | medium | Simulator applies Bleed recoil, then Curse reflection, then Lifesteal. | Keep end-of-turn ordering covered by regression tests. |
 | Varnish survival | matched | low | `applyDamageToSide` uses `VarnishTriggers` for both chance penalty and restore percent. | Keep Varnish fixtures around lethal direct and status damage. |
 | Delayed Counter scheduling and attack turn | matched | low | The speed-scaled queue dispatches a flagged attack turn. That turn resolves effects and cannot queue another Counter. | Keep the traced Counter, Multistrike and skip checks. Compare dispatch timing with observed web fights. |
-| Periodic tick intervals | matched | medium | The simulator starts and advances the web regen and status deadlines at the extracted intervals. | Compare wall-clock catch-up and simultaneous events with observed web fights. |
+| Periodic tick intervals | matched | medium | A half-speed fight traces three regen and status deadlines at the extracted intervals. | Compare wall-clock catch-up and simultaneous events with observed web fights. |
 | Inspiration tick eligibility and caps | matched | medium | The simulator checks for active status maps and applies separate player and enemy cap rules. | Keep the traced empty-status and cap regression test. |
 | Periodic status effect order | matched | medium | Each web tick effect runs for the player and then the enemy before the next effect. | Keep the two-sided trace regression and compare lethal interactions with observed web fights. |
-| BananaSlip next attack delay | matched | medium | The delay formula and both attack branches apply and clear BananaSlip. | Keep the traced skip and next attack timestamps covered. |
+| BananaSlip next attack delay | matched | medium | Controlled fights trace the doubled interval after BananaPeel and a return to the normal interval on each side. | Keep the traced skip and next attack timestamps covered. |
 
 ## Details
 
@@ -145,7 +144,7 @@ Static checks against the reference assets listed below. Each match covers its n
 - Severity: medium
 - Confidence: high
 - Game reference: The bundle uses 1001ms for regen and 1002ms for status ticks, each divided by combat speed.
-- Simulator evidence: The simulator starts and advances the web regen and status deadlines at the extracted intervals.
+- Simulator evidence: A half-speed fight traces three regen and status deadlines at the extracted intervals.
 - Next action: Compare wall-clock catch-up and simultaneous events with observed web fights.
 
 ### Inspiration tick eligibility and caps
@@ -175,5 +174,5 @@ Static checks against the reference assets listed below. Each match covers its n
 - Severity: medium
 - Confidence: high
 - Game reference: BananaPeel skips a turn. BananaSlip doubles the following attack interval and is cleared when that attack is processed.
-- Simulator evidence: The delay formula and both attack branches apply and clear BananaSlip.
+- Simulator evidence: Controlled fights trace the doubled interval after BananaPeel and a return to the normal interval on each side.
 - Next action: Keep the traced skip and next attack timestamps covered.

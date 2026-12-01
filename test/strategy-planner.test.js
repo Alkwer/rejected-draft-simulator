@@ -935,7 +935,7 @@ test("Steam strategy avoids booster routes with a culled fight and farm paths th
   const victim = { ...sketches.opus_currency, rarity: "rough" };
   const baseStats = { maxHp: 1000, attack: 1000, attackSpeed: 1000, accuracy: 90, minDamage: 100, maxDamage: 100 };
   const saveState = state({ saveProfile: "steam", availableSketches: [farmer.id, victim.id],
-    playerStats: baseStats, battleStats: {}, multiverse: { currentUniverseId: "mv-medium-2" } });
+    playerStats: baseStats, battleStats: {}, rewardBoosterUnlocked: true, multiverse: { currentUniverseId: "mv-medium-2" } });
   const params = { sketches: { ...sketches, [farmer.id]: farmer, [victim.id]: victim }, state: saveState,
     baseStats, targetId: victim.id, targetSimulation: { winRate: 0.1 }, trials: 5, maxSeconds: 10,
     currentRun: { targets: [{ id: farmer.id, winRate: 1 }, { id: victim.id, winRate: 0.1 }] },
@@ -1346,4 +1346,127 @@ test("strategy planner detects wasted rewards and purchase delays", () => {
   assert.ok(plan.economy.purchasePlan.delay.some((item) => item.id === "upgrade_atk_graphite" && item.currency === "Graphite"));
   assert.ok(plan.economy.wastedRewards.some((item) => item.id === "opus_hp" && item.reason === "zero_or_negative_reward"));
   assert.ok(plan.economy.bottlenecks.some((item) => item.currency === "Photon" && item.reason === "goal_currency_missing"));
+});
+
+function deterministicStrategyFixture() {
+  const playerStats = { attack: 10, maxHp: 100, attackSpeed: 1000, minDamage: 100, maxDamage: 100, accuracy: 100 };
+  const draft = (id, maxHp, rewards = [], currencyRewards = []) => ({ id, rarity: "rough", rewards, currencyRewards,
+    stats: { attack: 0, maxHp, attackSpeed: 100000, minDamage: 100, maxDamage: 100 } });
+  const sketches = { target: draft("target", 15), helper: draft("helper", 5, [{ statName: "attack", amount: 10 }]) };
+  return {
+    draft,
+    sketches, targetId: "target", maxSeconds: 1.5, trials: 96, targetSimulation: { winRate: 0, trials: 96 },
+    state: { saveProfile: "steam", playerStats, battleStats: {}, sketchVictories: {},
+      availableSketches: Object.keys(sketches), fundamentals: { maxVictories: 2, rewardDecay: 0 } },
+    currentRun: { targets: [{ id: "helper", winRate: 1, p90Seconds: 1, trials: 96 }] },
+  };
+}
+
+test("a completed target cannot get a farm curve while currency goals and off-board forecasts still work", () => {
+  const options = deterministicStrategyFixture();
+  const { state, draft } = options;
+  options.sketches.helper = draft("helper", 5, [{ statName: "attack", amount: 10 }], [{ name: "Photon", amount: 10 }]);
+  const complete = createStrategyPlan({ ...options, state: { ...state, sketchVictories: { target: 2 } } });
+  assert.equal(complete.target.availabilityReason, "max_victories");
+  assert.equal(complete.farmPlan.decision, "target_complete");
+  assert.equal(complete.stopFarming.decision, "target_complete");
+  assert.deepEqual(complete.stopFarming.curve, []);
+  const economic = createStrategyPlan({ ...options, state: { ...state, sketchVictories: { target: 2 } },
+    profile: "farm-photon", goalCurrencies: { Photon: 50 } });
+  assert.equal(economic.profileProgress.decision, "farm_current_run");
+  assert.equal(economic.farmPlan.goal.currency, "Photon");
+  assert.equal(economic.stopFarming.decision, "target_complete");
+  const offBoard = createStrategyPlan({ ...options, state: { ...state, availableSketches: ["helper"] } });
+  assert.equal(offBoard.target.availabilityReason, "sketch_not_available");
+  assert.equal(offBoard.stopFarming.decision, "farm_until_step");
+  assert.equal(offBoard.stopFarming.conditional, true);
+});
+
+test("currency rankings and the comparison use the active profile's currency goals and mode", () => {
+  const options = deterministicStrategyFixture();
+  const { state, draft } = options;
+  const sketches = { target: options.sketches.target, photon: draft("photon", 5, [], [{ name: "Photon", amount: 10 }]),
+    graphite: draft("graphite", 5, [], [{ name: "Graphite", amount: 1e6 }]) };
+  const settings = { ...options, sketches, state: { ...state, availableSketches: Object.keys(sketches), currencies: { Photon: 10 } },
+    profile: "farm-photon", mode: "safe-farm", currentRun: { targets: ["photon", "graphite"].map(id =>
+      ({ id, winRate: 1, trials: 96, p90Seconds: 1 })) } };
+  const photon = createStrategyPlan({ ...settings, goalCurrencies: { Photon: 30 } });
+  const comparison = photon.profileComparison.find(row => row.id === "farm-photon");
+  assert.equal(photon.profileModes.safeFarm.recommendation.id, "photon");
+  assert.equal(photon.profileModes.greedyFarm.recommendation.id, "photon");
+  assert.equal(photon.profileProgress.averageRuns, 2);
+  assert.equal(comparison.estimatedRuns, 2);
+  assert.equal(comparison.bestSketchId, "photon");
+  assert.equal(comparison.mode, "safe-farm");
+  assert.deepEqual(comparison.goal, photon.profile.goal);
+  const multiple = createStrategyPlan({ ...settings, goalCurrencies: { Photon: 30, Graphite: 1e6 } });
+  assert.equal(multiple.profileModes.greedyFarm.recommendation.id, "graphite");
+  const reached = createStrategyPlan({ ...settings, goalCurrencies: { Photon: 10 } });
+  assert.equal(reached.profileProgress.decision, "goal_reached");
+  assert.equal(reached.profileModes.greedyFarm.decision, "goal_reached");
+  assert.equal(reached.profileModes.greedyFarm.recommendation, null);
+});
+
+test("strategy reports the measured absence of target progress from a rewardless fight", () => {
+  const options = deterministicStrategyFixture();
+  const targetId = "transcendent_paragon";
+  const sketches = { [targetId]: options.draft(targetId, 100), helper: options.draft("helper", 5) };
+  const plan = createStrategyPlan({ ...options, targetId, sketches, profile: "transcendent-paragon",
+    state: { ...options.state, availableSketches: Object.keys(sketches), glossaryUnlocks: Object.keys(sketches) } });
+  assert.equal(plan.stopFarming.curve[0].gain, 0);
+  assert.equal(plan.stopFarming.decision, "redraw");
+  assert.equal(plan.profileProgress.expectedPerRun, 0);
+  assert.equal(plan.profileProgress.averageRuns, null);
+});
+
+test("the farm curve reports insufficient confirmation trials rather than more farming", () => {
+  const options = deterministicStrategyFixture();
+  const plan = createStrategyPlan({ ...options, trials: 200, targetWinRate: 0.99 });
+  assert.equal(plan.stopFarming.decision, "increase_trials");
+  assert.equal(plan.stopFarming.reason, "farm_confirmation_trials_insufficient");
+  assert.equal(plan.stopFarming.curve[0].projectedWinRate, 1);
+  assert.equal(plan.stopFarming.curve[0].reachesTarget, false);
+  const confirmed = createStrategyPlan({ ...options, trials: 1000, targetWinRate: 0.99 });
+  assert.equal(confirmed.stopFarming.decision, "farm_until_step");
+  assert.equal(confirmed.stopFarming.curve[0].confirmationTrials, 1000);
+  assert.equal(confirmed.stopFarming.curve[0].reachesTarget, true);
+});
+
+test("booster comparisons independently evaluate target availability for both routes", () => {
+  const options = deterministicStrategyFixture();
+  for (const [hp, reward, boostedAvailable] of [[5, -3, true], [8, 14, false]]) {
+    const sketches = { target: options.draft("target", 1),
+      helper: options.draft("helper", hp, [{ statName: "attack", amount: reward }]) };
+    const plan = createStrategyPlan({ ...options, sketches, state: { ...options.state, gameMode: "madman",
+      rewardBoosterUnlocked: true, sketchVictories: { helper: 1 }, sketchRunVictories: { helper: 1 },
+      fundamentals: { maxVictories: 3, rewardDecay: 0, overkillMultiplier: 1, rewardBoosterRetroactive: 1,
+        rewardBoosterEffect: 50 } }, boosterCandidates: [{ name: "helper", ids: ["helper"] }] });
+    const [choice] = plan.boosters.choices;
+    assert.equal(choice.targetAvailable, boostedAvailable);
+    assert.equal(choice.baselineTargetAvailable, !boostedAvailable);
+    assert.equal(choice.jointWinRate, boostedAvailable ? 1 : null);
+    assert.equal(choice.baselineJointWinRate, boostedAvailable ? null : 1);
+  }
+});
+
+test("risk tolerance chooses between nearby estimates without changing the target threshold", () => {
+  const options = deterministicStrategyFixture();
+  const sketches = { ...options.sketches, cautious: options.draft("cautious", 5), uncertain: options.draft("uncertain", 5) };
+  const settings = { ...options, sketches, state: { ...options.state, availableSketches: Object.keys(sketches) },
+    currentRun: { targets: [{ id: "cautious", winRate: 0.90, trials: 1000, p90Seconds: 1 },
+      { id: "uncertain", winRate: 0.94, trials: 20, p90Seconds: 1 }] } };
+  const conservative = createStrategyPlan({ ...settings, riskTolerance: 0 });
+  const permissive = createStrategyPlan({ ...settings, riskTolerance: 1 });
+  assert.equal(conservative.profileModes.safeFarm.recommendation.id, "cautious");
+  assert.equal(permissive.profileModes.safeFarm.recommendation.id, "uncertain");
+  assert.equal(conservative.assumptions.riskTolerance, 0);
+  assert.equal(permissive.assumptions.riskTolerance, 1);
+  assert.equal(permissive.profileModes.safeFarm.failureCostComparison.recoverySeconds, 0);
+  const slower = structuredClone(settings.currentRun);
+  slower.targets[1].p90Seconds = 2;
+  const priced = createStrategyPlan({ ...settings, currentRun: slower, riskTolerance: 1 });
+  const price = priced.profileModes.safeFarm.failureCostComparison;
+  assert.equal(price.saferId, "uncertain");
+  assert.ok(Math.abs(price.recoverySeconds - 21.5) < 0.01);
+  assert.deepEqual(conservative.stopFarming, permissive.stopFarming);
 });

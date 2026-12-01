@@ -175,6 +175,7 @@ test("analyzeBuildAdvice reserves remaining booster uses for new assignments", (
   const advice = analyzeBuildAdvice({
     sketches,
     targetId: "duct_taped_banana",
+    currentRows: [{ id: "sustain_route", winRate: 0.9 }, { id: "freeze_route", winRate: 0.9 }],
     state: {
       availableSketches: ["bleed_route", "sustain_route", "freeze_route"],
       boostedSketchIds: ["bleed_route"],
@@ -187,6 +188,31 @@ test("analyzeBuildAdvice reserves remaining booster uses for new assignments", (
     ["sustain_route", "boost"],
     ["freeze_route", "save_for_later"],
   ]);
+});
+
+test("booster advice does not reserve a use for an unmeasured fight", () => {
+  const targetId = "duct_taped_banana";
+  const options = {
+    sketches: { ...sketches, measured: { ...sketches.bleed_route, id: "measured" } },
+    targetId,
+    state: { availableSketches: ["bleed_route", "measured"] },
+  };
+  const { booster } = analyzeBuildAdvice({ ...options,
+    currentRows: [{ id: "bleed_route", winRate: null }, { id: "measured", winRate: 0.9 }] }).tools;
+  assert.deepEqual(booster.map(({ id, action }) => [id, action]),
+    [["measured", "boost"], ["bleed_route", "save_for_later"]]);
+  assert.equal(analyzeBuildAdvice(options).tools.booster[0].action, "verify_win_rate");
+});
+
+test("the advisor uses legacy current-run stats and honors an explicit override", () => {
+  const playerStats = { maxHp: 1000, attack: 10, attackSpeed: 1000 };
+  const options = { sketches, targetId: "sustain_route", state: {
+    playerStats, battleStats: playerStats, currentRunStats: { ...playerStats, attack: 200 },
+    availableSketches: ["sustain_route"],
+  } };
+  const attack = advice => advice.targetPlan.priorityStats.find(row => row.stat === "attack").current;
+  assert.equal(attack(analyzeBuildAdvice(options)), 200);
+  assert.equal(attack(analyzeBuildAdvice({ ...options, baseStats: { attack: 77 } })), 77);
 });
 
 test("Steam advisor observes the locked eraser and booster on an otherwise eligible run", () => {

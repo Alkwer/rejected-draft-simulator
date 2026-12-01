@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 import { Linter } from "eslint";
 import { LEGACY_DATA_PATH } from "../src/game-data-update.js";
+import { createRng } from "../src/rng.js";
 import { readGameBundle } from "../src/sketch-data.js";
 
 const REFERENCE = "main-B8xwsW5G.js";
@@ -15,16 +16,19 @@ const TARGETS = ["duct_taped_banana", "rose_window", "mobius_strip", "abe_linkin
   "free_draw_kahlo", "transcendent_paragon"];
 const CONTROLLED_TARGET = "controlled_input";
 const CONTROLLED_STATS = { maxHp: 1000, attack: 10, attackSpeed: 1000, regen: 5, minDamage: 100, maxDamage: 100, accuracy: 100 };
-const USAGE = "Usage: node scripts/check-archived-web-combat.js --store <game-store-fxPIKm8H.js> --vendor <vendor-CVzstabW.js> [--trace]";
+const USAGE = "Usage: node scripts/check-archived-web-combat.js --store <game-store-fxPIKm8H.js> --vendor <vendor-CVzstabW.js> [--seed <seed>] [--trace]";
 
 try {
-  const { values } = parseArgs({ options: { store: { type: "string" }, vendor: { type: "string" }, trace: { type: "boolean" }, help: { type: "boolean" } } });
+  const { values } = parseArgs({ options: {
+    store: { type: "string" }, vendor: { type: "string" }, seed: { type: "string", default: "legacy-combat" },
+    trace: { type: "boolean" }, help: { type: "boolean" },
+  } });
   if (values.help) console.log(USAGE);
   else {
     if (!values.store || !values.vendor) throw new Error(USAGE);
     const store = verifiedAsset(values.store, STORE_SHA256, "archived game store");
     const vendor = verifiedAsset(values.vendor, VENDOR_SHA256, "archived vendor bundle");
-    const result = await checkCombat(store.toString("utf8"), vendor, values.trace);
+    const result = await checkCombat(store.toString("utf8"), vendor, values.seed, values.trace);
     console.log(JSON.stringify(result, null, 2));
   }
 } catch (error) {
@@ -105,7 +109,7 @@ function extractCombat(source) {
   return `${declarationSource}\nconst originalTick = ${source.slice(...tick.range)};\n({ tick: originalTick, attack: pt });`;
 }
 
-async function checkCombat(source, vendor, includeTrace) {
+async function checkCombat(source, vendor, seed, includeTrace) {
   const extract = extractCombat(source);
   const { a: Decimal } = await import("data:text/javascript;base64," + vendor.toString("base64"));
   assert.equal(new Decimal("1e1000").exponent, 1000);
@@ -121,6 +125,7 @@ async function checkCombat(source, vendor, includeTrace) {
   let state;
   let recordDraws = false;
   const calls = [];
+  const rng = createRng(seed);
   const generatedLines = extract.split("\n");
   const instrumentedMath = Object.create(Math);
   instrumentedMath.random = () => {
@@ -131,7 +136,7 @@ async function checkCombat(source, vendor, includeTrace) {
         calls.push(generatedLines[line - 1].slice(Math.max(0, column - 54), column - 1));
       }
     }
-    return Math.random();
+    return rng();
   };
   // Use only supplied frame timestamps. Host scheduling cannot consume the game's CPU budget during a check.
   const performance = { now: () => 0 };
@@ -173,11 +178,15 @@ async function checkCombat(source, vendor, includeTrace) {
 
   // The modal formats large numbers. Use the actual HP delta only when a
   // single damage event explains the change and nothing else targets that side.
-  function attributeDamage(batch, before, totals) {
+  function attributeDamage(batch, before, totals, ambiguous = { p: 0, e: 0 }) {
     const after = health();
     for (const side of ["p", "e"]) {
       const events = batch.filter(event => event.tgt === side);
-      if (events.length !== 1 || events[0].type !== "dmg") continue;
+      if (!events.some(event => event.type === "dmg")) continue;
+      if (events.length !== 1) {
+        ambiguous[side] += 1;
+        continue;
+      }
       const applied = Decimal.max(0, before[side]).minus(Decimal.max(0, after[side]));
       if (applied.lte(0)) continue;
       const name = events[0].sub || "direct hit";
@@ -190,12 +199,13 @@ async function checkCombat(source, vendor, includeTrace) {
     let events = 0;
     let frame = 0;
     const totals = { p: new Map(), e: new Map() };
+    const ambiguous = { p: 0, e: 0 };
     const frames = [];
     for (; frame <= 15_000; frame += 20) {
       const before = health();
       const batch = step(frame);
       events += batch.length;
-      attributeDamage(batch, before, totals);
+      attributeDamage(batch, before, totals, ambiguous);
       if (includeTrace && batch.length) frames.push({ frameMs: frame, events: batch, hpAfter: health() });
       if (state.combatState.currentPlayerHp.lte(0) || state.combatState.currentEnemyHp.lte(0)) break;
     }
@@ -203,7 +213,9 @@ async function checkCombat(source, vendor, includeTrace) {
     const damage = Object.fromEntries(Object.entries(totals).map(([side, bySource]) =>
       [side, Object.fromEntries([...bySource].map(([name, value]) => [name, value.toString()]))]));
     return { id, events, elapsedMilliseconds: Math.min(frame, 15_000),
-      isolatedAppliedDamageReceived: { player: damage.p, enemy: damage.e }, ...(includeTrace && { frames }) };
+      finalHp: { player: health().p.toString(), enemy: health().e.toString() },
+      isolatedAppliedDamageReceived: { player: damage.p, enemy: damage.e },
+      unattributedDamageFrames: { player: ambiguous.p, enemy: ambiguous.e }, ...(includeTrace && { frames }) };
   });
 
   setupControlled();
@@ -216,6 +228,10 @@ async function checkCombat(source, vendor, includeTrace) {
 
   setupControlled();
   assert.deepEqual(step(1000).map(event => event.s), ["p", "e"]);
+  setupControlled({ maxHp: 1 }, { maxHp: 1 });
+  assert.deepEqual(step(1000).map(event => event.s), ["p"]);
+  assert.equal(health().p.toString(), "1");
+  assert.ok(health().e.lt(0));
   setupControlled({ attackSpeed: 5000 });
   state.combatState.pendingCombatEffects = [{ id: "controlled-tie", time: 1000, type: "counter", target: "player", amount: decimal(10) }];
   assert.deepEqual(step(1000).map(event => [event.s, event.sub]), [["e", "counter"], ["p", undefined]]);
@@ -258,6 +274,11 @@ async function checkCombat(source, vendor, includeTrace) {
   assert.ok(calls[0]?.endsWith("Math.floor(Math."), "Expected Multistrike count draw first.");
   assert.ok(calls[1]?.includes("O-I+1"), "Expected Multistrike fractional draw second.");
   assert.ok(calls[2]?.includes("f.HotPotato") && calls[2]?.endsWith("const H=Math."), "Expected Hot Potato draw third.");
-  return { reference: REFERENCE, inputCatalog: dataMetadata.gameVersion, targets,
-    checks: ["delayed_frame", "rng_order", "simultaneous_events", "lethal_periodic", "counter_thorns", "inspiration_caps"] };
+  const presentationDraw = calls.findIndex(site => site.endsWith("{id:Math."));
+  const counterDraw = calls.findIndex(site => site.includes("s.counter"));
+  assert.ok(presentationDraw > 2 && counterDraw > presentationDraw, "The damage presentation ID consumes RNG before Counter.");
+  assert.ok(calls.filter(site => site.endsWith("{id:Math.")).length >= 2, "Multistrike emits multiple random presentation IDs.");
+  return { reference: REFERENCE, inputCatalog: dataMetadata.gameVersion, seed, targets,
+    checks: ["delayed_frame", "rng_order", "presentation_rng", "simultaneous_events", "lethal_attack_tie",
+      "lethal_periodic", "counter_thorns", "inspiration_caps"], ...(includeTrace && { rngCallSites: calls }) };
 }

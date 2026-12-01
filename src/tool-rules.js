@@ -5,6 +5,9 @@ export function getSketchFightEligibility(sketch, state = {}) {
   if (!sketch?.id) {
     return { eligible: false, reason: "unknown_sketch", message: "The sketch is missing from the catalog." };
   }
+  if (containsSketch(state.multiverse?.retiredSketchIds, sketch.id)) {
+    return { eligible: false, reason: "retired_sketch", message: "The sketch is retired in this universe." };
+  }
   if (containsSketch(state.hiddenSketches, sketch.id)) {
     return { eligible: false, reason: "hidden_sketch", message: "The sketch is hidden in this run." };
   }
@@ -25,14 +28,20 @@ function containsSketch(value, id) {
 }
 
 export function isSketchToolUnlocked(state, tool) {
+  return sketchToolUnlockState(state, tool) === "unlocked";
+}
+
+export function sketchToolUnlockState(state, tool) {
+  if (!isFullSteamSave(state)) return "unlocked";
   const key = tool === "eraser" ? "preciseEraserUnlocked" : "rewardBoosterUnlocked";
-  return !isFullSteamSave(state) || state[key] !== false;
+  return state[key] === true ? "unlocked" : state[key] === false ? "locked" : "unknown";
 }
 
 const boosterTalents = new Map([["framed", "boosterFramed"], ["opus", "boosterOpus"], ["masterpiece", "boosterMasterpiece"]]);
 
 export function boosterRestriction(sketch, state) {
-  if (!isSketchToolUnlocked(state, "booster")) return "booster_locked";
+  const unlockState = sketchToolUnlockState(state, "booster");
+  if (unlockState !== "unlocked") return unlockState === "unknown" ? "booster_unlock_unknown" : "booster_locked";
   if (!isFullSteamSave(state) || ["scrap", "rough"].includes(sketch?.rarity)) return null;
   const talent = boosterTalents.get(sketch?.rarity);
   return talent && toNumber(state.fundamentals?.[talent]) > 0 ? null : "booster_rarity_locked";
@@ -42,7 +51,11 @@ export function getPreciseEraserEligibility(sketch, state = {}) {
   if (!sketch?.id) {
     return { eligible: false, reason: "unknown_sketch", message: "The sketch is missing from the catalog." };
   }
-  if (!isSketchToolUnlocked(state, "eraser")) {
+  const unlockState = sketchToolUnlockState(state, "eraser");
+  if (unlockState === "unknown") {
+    return { eligible: false, reason: "eraser_unlock_unknown", message: "The save does not report whether Precise Eraser is unlocked." };
+  }
+  if (unlockState === "locked") {
     return { eligible: false, reason: "eraser_locked", message: "Precise Eraser is still locked in this save." };
   }
   const rarity = String(sketch?.rarity ?? "").toLowerCase();

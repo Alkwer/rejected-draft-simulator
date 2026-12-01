@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { createSteamFightMonitor, handleSteamFightRequest, listSteamFights } from "../src/steam-fight-log.js";
+import { createSteamFightMonitor, handleSteamFightRequest, listSteamFights, prepareSteamArchive, previewSteamArchive } from "../src/steam-fight-log.js";
 
 const sizes = process.argv.length > 2 ? process.argv.slice(2).map(Number) : [100, 1000, 10000];
 if (sizes.some(size => !Number.isSafeInteger(size) || size < 1)) throw new Error("Provide positive archive sizes.");
@@ -33,7 +33,16 @@ try {
 
     const comparisons = () => handleSteamFightRequest({ root, pathname: "/api/steam-fights/comparisons", method: "GET" });
     const monitor = createSteamFightMonitor({ root, steamSaveDir: path.join(dir, "no-slots") });
-    console.log(JSON.stringify({ size, coldListMs: measure(() => listSteamFights(root)),
+    const started = performance.now();
+    const ready = prepareSteamArchive(root);
+    const firstTimerMs = await new Promise(resolve => setTimeout(() => resolve(performance.now()-started), 0));
+    const preview = await previewSteamArchive(root);
+    const firstPageMs = +(performance.now()-started).toFixed(1);
+    if (!preview.fights.length) throw new Error("Missing first page");
+    await ready;
+    const listed = listSteamFights(root);
+    if (listed.length !== size) throw new Error("Incomplete cold archive");
+    console.log(JSON.stringify({ size, firstPageMs, firstTimerMs: +firstTimerMs.toFixed(1), coldListMs: +(performance.now()-started).toFixed(1),
       warmListMs: measure(() => listSteamFights(root)), comparisonsMs: measure(comparisons),
       monitorRefreshMs: measure(() => monitor.captured()) }));
   }

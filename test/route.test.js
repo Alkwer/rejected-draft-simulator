@@ -505,3 +505,27 @@ test("simulateRoute uses the legacy save's time acceleration and Flow State", ()
   assert.equal(known.avgSeconds, 0.25);
   assert.equal(known.avgSeconds * 2, normalSpeed.avgSeconds);
 });
+
+test("route projections never award a retired sketch even when the board is missing", () => {
+  const options = { sketches, state: state({ saveProfile: "steam",
+    multiverse: { currentUniverseId: "mv-brutal-1", retiredSketchIds: { first: "warmup" } } }),
+  baseStats: { maxHp: 1000, attack: 100, attackSpeed: 1000 } };
+  const route = simulateRoute({ ...options, targetId: "warmup", routeIds: ["warmup"], trials: 8 });
+  assert.equal(route.target.availableNow, false);
+  assert.equal(route.target.availabilityReason, "retired_sketch");
+  assert.equal(route.target.simulation, undefined);
+  assert.equal(route.steps[0].status, "skipped_unavailable");
+  assert.equal(route.finalStats.attack, 100);
+  for (const flags of [{}, { requireAvailability: true }, { afterRedraw: true }]) {
+    const projected = projectVictories({ ...options, ids: ["warmup"], ...flags });
+    assert.deepEqual(projected.appliedIds, []);
+    assert.deepEqual(projected.skippedVictories, [{ id: "warmup", reason: "retired_sketch" }]);
+  }
+});
+
+test("route previews use the shared legacy stats source and retain explicit overrides", () => {
+  const options = { sketches, state: state({ currentRunStats: { maxHp: 1000, attack: 200, attackSpeed: 1000 },
+    availableSketches: ["warmup"] }) };
+  assert.equal(simulateRoute(options).finalStats.attack, 200);
+  assert.equal(simulateRoute({ ...options, baseStats: { attack: 77 } }).finalStats.attack, 77);
+});

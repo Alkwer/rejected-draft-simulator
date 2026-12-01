@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { simulateFight } from "./combat.js";
 
-const DEFAULT_GENERATED_AT = () => new Date().toISOString();
 const DEFAULT_SIMULATOR_PATHS = [
   path.join("src", "combat.js"),
   path.join("src", "combat", "statuses.js"),
@@ -13,12 +13,12 @@ const DEFAULT_SIMULATOR_PATHS = [
 export function buildCombatParityMap({
   referenceMarkdown = "",
   simulatorSources = [],
-  generatedAt = DEFAULT_GENERATED_AT(),
+  simulatorBehavior = {},
+  generatedAt,
 } = {}) {
   const sources = normalizeSources(simulatorSources);
   const combatSource = findSource(sources, "combat.js") ?? "";
   const statusSource = findSource(sources, path.join("combat", "statuses.js")) ?? "";
-  const timingSource = findSource(sources, path.join("combat", "timing.js")) ?? "";
   const performAttackSource = extractFunctionWindow(combatSource, "performAttack") ?? "";
   const mitigationSource = extractFunctionWindow(combatSource, "applyDefensiveMitigation") ?? "";
   const damageToSideSource = extractFunctionWindow(combatSource, "applyDamageToSide") ?? "";
@@ -29,12 +29,12 @@ export function buildCombatParityMap({
   const context = {
     combatSource,
     statusSource,
-    timingSource,
     statusTicks,
     performAttackSource,
     mitigationSource,
     damageToSideSource,
     skipTurnSource,
+    simulatorBehavior,
   };
 
   const checks = [
@@ -67,7 +67,7 @@ export function renderCombatParityMapMarkdown(map) {
   const lines = [];
   lines.push("# Combat Engine Parity Map");
   lines.push("");
-  lines.push("Static checks against the reference assets listed below. Each match covers its named code path for that edition.");
+  lines.push("Static and controlled simulator checks against the reference assets listed below. Each match covers its named behavior for that edition.");
   lines.push("");
   lines.push("## Version");
   lines.push("");
@@ -76,7 +76,7 @@ export function renderCombatParityMapMarkdown(map) {
   lines.push(`- Main asset: ${formatValue(map.version?.mainAsset)}`);
   lines.push(`- Store asset: ${formatValue(map.version?.storeAsset)}`);
   lines.push(`- Captured: ${formatValue(map.version?.captured)}`);
-  lines.push(`- Generated: ${formatValue(map.generatedAt)}`);
+  if (map.generatedAt) lines.push(`- Generated: ${formatValue(map.generatedAt)}`);
   lines.push("");
   lines.push("## Summary");
   lines.push("");
@@ -110,11 +110,10 @@ export function renderCombatParityMapMarkdown(map) {
   return `${lines.join("\n").trim()}\n`;
 }
 
-export async function writeCombatParityMapDocument({
+export function readCombatParityMap({
   referencePath = path.join("docs", "combat-engine-reference.md"),
   simulatorPaths = DEFAULT_SIMULATOR_PATHS,
-  outputPath = path.join("docs", "combat-engine-parity-map.md"),
-  now = DEFAULT_GENERATED_AT,
+  now,
 } = {}) {
   const referenceMarkdown = fs.existsSync(referencePath) ? fs.readFileSync(referencePath, "utf8") : "";
   const simulatorSources = simulatorPaths
@@ -123,17 +122,64 @@ export async function writeCombatParityMapDocument({
       path: filePath,
       source: fs.readFileSync(filePath, "utf8"),
     }));
-  const map = buildCombatParityMap({
+  return buildCombatParityMap({
     referenceMarkdown,
     simulatorSources,
+    simulatorBehavior: simulatorPaths === DEFAULT_SIMULATOR_PATHS ? probeWebCombat() : undefined,
     generatedAt: typeof now === "function" ? now() : now,
   });
+}
+
+export async function writeCombatParityMapDocument({
+  outputPath = path.join("docs", "combat-engine-parity-map.md"),
+  ...options
+} = {}) {
+  const map = readCombatParityMap(options);
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, renderCombatParityMapMarkdown(map));
   return {
     outputPath,
     map,
   };
+}
+
+function probeWebCombat() {
+  const fighter = { maxHp: 1_000, attack: 1, attackSpeed: 10_000 };
+  const sameTimes = (events, expected) => events.length === expected.length &&
+    events.every(({ time }, index) => Math.abs(time - expected[index]) < 0.000001);
+  const periodicFighter = { ...fighter, attack: 4, attackSpeed: 100, regen: 5, burnChance: 100, burnDamage: 10 };
+  const periodicTicks = simulateFight({
+    rng: () => 0.5,
+    player: periodicFighter,
+    enemy: periodicFighter,
+    maxSeconds: 6.1,
+    assumptions: { combatSpeedMultiplier: 0.5 },
+    trace: { seconds: 6.1 },
+  }).trace.filter(({ event }) => event === "tick");
+  const periodicTickCadence = sameTimes(periodicTicks.filter(({ healing }) => healing.player.regen > 0), [2.002, 4.004, 6.006]) &&
+    sameTimes(periodicTicks.filter(({ damage }) => damage.player.status > 0), [2.004, 4.008, 6.012]);
+
+  const slipFor = (affectedSide) => {
+    let applications = 0;
+    const applier = { ...fighter, attackSpeed: 1_000, bananaPeelChance: 50 };
+    const affected = { ...fighter, attackSpeed: 2_000 };
+    const { trace } = simulateFight({
+      rng: (label) => {
+        if (label === "skip.BananaPeel") return 0;
+        if (label === "status.BananaPeel.apply.fractional" && applications++ === 0) return 0;
+        return 0.5;
+      },
+      player: affectedSide === "player" ? affected : applier,
+      enemy: affectedSide === "enemy" ? affected : applier,
+      maxSeconds: 8.1,
+      trace: { seconds: 8.1 },
+    });
+    const attacks = trace.filter(({ event, attackerSide }) => event === "attack" && attackerSide === affectedSide);
+    return sameTimes(attacks, [2, 6, 8]) &&
+      attacks[0].action.type === "skip_turn" && attacks[0].statuses[affectedSide].BananaSlip === 1 &&
+      attacks.slice(1).every(({ statuses }) => !statuses[affectedSide].BananaSlip);
+  };
+  return { periodicTickCadence, bananaSlipDelay: slipFor("player") && slipFor("enemy") };
 }
 
 function statusCapsCheck({ statusSource }) {
@@ -369,14 +415,8 @@ function counterDelayedEffectCheck({ combatSource, performAttackSource }) {
   });
 }
 
-function tickCadenceCheck({ combatSource }) {
-  const matched = [
-    ["REGEN", "Regen", "1.001"],
-    ["STATUS", "Status", "1.002"],
-  ].every(([key, name, seconds]) =>
-    combatSource.includes(`const ${key}_TICK_SECONDS = ${seconds};`)
-    && combatSource.includes(`next${name}Tick: ${key}_TICK_SECONDS / initialSpeed`)
-    && combatSource.includes(`combat.next${name}Tick += ${key}_TICK_SECONDS / initialSpeed`));
+function tickCadenceCheck({ simulatorBehavior }) {
+  const matched = simulatorBehavior.periodicTickCadence;
   return createCheck({
     id: "periodic-tick-cadence",
     title: "Periodic tick intervals",
@@ -385,8 +425,8 @@ function tickCadenceCheck({ combatSource }) {
     confidence: "high",
     gameReference: "The bundle uses 1001ms for regen and 1002ms for status ticks, each divided by combat speed.",
     simulatorEvidence: matched
-      ? "The simulator starts and advances the web regen and status deadlines at the extracted intervals."
-      : "The expected speed-scaled values or deadline updates were not detected.",
+      ? "A half-speed fight traces three regen and status deadlines at the extracted intervals."
+      : "The expected speed-scaled deadlines were not established by a simulator run.",
     nextAction: matched
       ? "Compare wall-clock catch-up and simultaneous events with observed web fights."
       : "Check the web regen and status deadlines against the two extracted intervals.",
@@ -449,16 +489,8 @@ function periodicStatusOrderCheck({ combatSource, statusTicks }) {
   });
 }
 
-function bananaSlipCheck({ combatSource, timingSource, skipTurnSource }) {
-  const fight = extractFunctionWindow(combatSource, "simulateFight") ?? "";
-  const delay = extractFunctionWindow(timingSource, "attackDelay") ?? "";
-  const matched = tokensAppearInOrder(skipTurnSource, [".BananaPeel", "statuses.BananaSlip = 1"])
-    && delay.includes("if (statuses.BananaSlip > 0) delayMs *= 2;")
-    && ["player", "enemy"].every((side) => tokensAppearInOrder(fight, [
-      `delete combat.${side}Statuses.BananaSlip;`,
-      "performAttack(",
-      `attackerSide: "${side}"`,
-    ]));
+function bananaSlipCheck({ simulatorBehavior }) {
+  const matched = simulatorBehavior.bananaSlipDelay;
   return createCheck({
     id: "banana-slip-delay",
     title: "BananaSlip next attack delay",
@@ -467,8 +499,8 @@ function bananaSlipCheck({ combatSource, timingSource, skipTurnSource }) {
     confidence: "high",
     gameReference: "BananaPeel skips a turn. BananaSlip doubles the following attack interval and is cleared when that attack is processed.",
     simulatorEvidence: matched
-      ? "The delay formula and both attack branches apply and clear BananaSlip."
-      : "The web delay formula or turn cleanup could not be established.",
+      ? "Controlled fights trace the doubled interval after BananaPeel and a return to the normal interval on each side."
+      : "The next attack interval and turn cleanup were not established by a simulator run.",
     nextAction: matched
       ? "Keep the traced skip and next attack timestamps covered."
       : "Check BananaSlip handling in the shared attack delay and the web loop.",

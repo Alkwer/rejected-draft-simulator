@@ -178,6 +178,10 @@
                     </select>
                   </label>
                   <label>
+                    Risk preference
+                    <select id="riskTolerance"><option value="">Profile default</option><option value="0">Cautious</option><option value="0.5">Balanced</option><option value="1">Point estimate</option></select>
+                  </label>
+                  <label>
                     Q goal
                     <input id="strategyGoalQInput" type="text" inputmode="decimal" placeholder="e.g. 1e230">
                   </label>
@@ -326,6 +330,7 @@
                   <button type="button" class="mini-button" id="pinCheckpoint" disabled>Pin active Steam save</button>
                   <button type="button" class="mini-button" id="compareCheckpoint" disabled>Compare with active slot</button>
                 </div>
+                <button id="retryCheckpoint" type="button" class="mini-button" hidden>Reload checkpoint</button>
                 <p id="checkpointStatus" role="status"></p>
                 <div id="checkpointResult"></div>
               </div>
@@ -409,6 +414,7 @@
               <button id="newSampleButton" class="mini-button" type="button">Draw new sample</button>
               <button id="importBundleButton" class="mini-button" type="button">Refresh Steam data</button>
               <a href="/sketch-library.html">Sketch encyclopedia</a>
+              <a href="/research-library.html">Save snapshots and fight observations</a>
               <a id="steamFightLogLink" href="/steam-fights.html">Steam fight log</a>
             </div>
             <p id="bundleStatus">Bundle: loading</p>

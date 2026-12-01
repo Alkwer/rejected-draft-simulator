@@ -1,8 +1,9 @@
 import { targetProfile } from "./target-profile.js";
 import { toNumber } from "./save.js";
+import { getPlannerPlayerStats } from "./save-analysis.js";
 import { sketchForEncounter } from "./combat/steam-encounter.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
-import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
+import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, sketchToolUnlockState } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 
 const MEDITATION_EXCLUDED_STATS = new Set(["maxHp", "attack", "attackSpeed", "minDamage", "maxDamage"]);
@@ -25,10 +26,14 @@ export function analyzeBuildAdvice({
 } = {}) {
   const target = sketchForEncounter(sketches[targetId], assumptions) ?? { id: targetId, name: targetId, stats: {} };
   const profile = targetProfile(target, targetId);
-  const savedStats = assumptions.steam ? state.playerStats : state.runStats ?? state.battleStats ?? state.playerStats;
-  const stats = numericObject(baseStats ?? savedStats);
+  const savedStats = baseStats ?? getPlannerPlayerStats(state, Boolean(assumptions.steam));
+  const stats = numericObject(savedStats);
   const activeIds = state.availableSketches == null ? Object.keys(sketches) : normalizeList(state.availableSketches);
   const activeItems = getActiveRunItems({ sketches, state, targetId, profile, activeIds });
+  const toolAvailability = {
+    booster: sketchToolUnlockState(state, "booster"),
+    eraser: sketchToolUnlockState(state, "eraser"),
+  };
   const allRanked = rankSketches({
     sketches: Object.fromEntries(Object.entries(sketches).filter(([id]) => id !== targetId)),
     profile,
@@ -38,6 +43,7 @@ export function analyzeBuildAdvice({
   return {
     targetPlan: createTargetPlan({ target, profile, stats }),
     biggestProblems: detectBuildProblems({ stats, target, profile }),
+    toolAvailability,
     tools: {
       guarantee: createGuaranteeAdvice({ ranked: allRanked, state, limit }),
       booster: createBoosterAdvice({ activeItems, state, currentRows, limit }),
@@ -127,7 +133,7 @@ function getActiveRunItems({ sketches, state, targetId, profile, activeIds }) {
 function rankSketches({ sketches, profile, state }) {
   const hidden = new Set(normalizeList(state.hiddenSketches));
   return Object.values(sketches)
-    .filter((sketch) => sketch && !hidden.has(sketch.id))
+    .filter((sketch) => sketch && !hidden.has(sketch.id) && getSketchFightEligibility(sketch, state).reason !== "retired_sketch")
     .map((sketch) => scoreSketch({ sketch, profile, state }))
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
@@ -183,19 +189,22 @@ function createGuaranteeAdvice({ ranked, state, limit }) {
 }
 
 function createBoosterAdvice({ activeItems, state, currentRows, limit }) {
-  if (!isSketchToolUnlocked(state, "booster")) return [];
   const boosted = new Set(normalizeList(state.boostedSketchIds));
   const maxUses = 1 + toNumber(state.fundamentals?.rewardBoosterUses);
   let remainingUses = Math.max(0, maxUses - boosted.size);
-  const winRates = new Map(currentRows.filter((row) => row.winRate != null).map((row) => [row.id, row.winRate]));
+  const winRates = new Map(currentRows.filter((row) => !row.hidden && row.winRate != null)
+    .map((row) => [row.id, toNumber(row.winRate, null)]));
   return activeItems
     .filter((item) => item.score > 0 && (boosted.has(item.id) || !boosterRestriction(item, state)))
-    .sort((a, b) => b.score * (winRates.get(b.id) ?? 1) - a.score * (winRates.get(a.id) ?? 1))
+    .sort((a, b) => Number(boosted.has(b.id)) - Number(boosted.has(a.id))
+      || b.score * (winRates.get(b.id) ?? 0) - a.score * (winRates.get(a.id) ?? 0)
+      || b.score - a.score)
     .slice(0, limit)
     .map((item) => {
       if (boosted.has(item.id)) return { ...item, action: "already_boosted" };
       const winRate = winRates.get(item.id) ?? null;
       if (remainingUses <= 0 || winRate === 0) return { ...item, action: "save_for_later", winRate, conditional: true };
+      if (winRate == null) return { ...item, action: "verify_win_rate", winRate, conditional: true };
       remainingUses -= 1;
       return { ...item, action: "boost", winRate, conditional: true };
     });
@@ -238,6 +247,7 @@ function createMeditationAdvice({ sketches, state, targetId, profile, limit, act
   const hidden = new Set(normalizeList(state.hiddenSketches));
   return activeIds
     .filter((id) => id !== targetId && !hidden.has(id))
+    .filter((id) => getSketchFightEligibility(sketches[id], state).reason !== "retired_sketch")
     .filter((id) => remainingSketchVictories(state, id) > 0 || toNumber(state.fundamentals?.beyondMaxVictories) > 0)
     .map((id) => meditationScore({ sketch: sketches[id], profile }))
     .filter((item) => item.score > 0)

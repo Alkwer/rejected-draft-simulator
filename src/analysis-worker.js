@@ -1,4 +1,6 @@
+import { compareSnapshots } from "./research-library.js";
 import { compareWhatIf } from "./what-if.js";
+import { createHash } from "node:crypto";
 import { Worker, parentPort, workerData } from "node:worker_threads";
 import { compareFarmCheckpoint } from "./farm-checkpoint.js";
 import { createCompanionFightFixture } from "./companion-fight-fixture.js";
@@ -10,13 +12,42 @@ const workerName = "simulator-analysis";
 
 if (workerData === workerName && parentPort) {
   const catalogAnalyses = {
-    whatIf: compareWhatIf, checkpoint: compareFarmCheckpoint, dashboard: createWebAnalysis, companion: createCompanionAnalysis, companionFixture: createCompanionFightFixture,
+    snapshots: compareSnapshots, whatIf: compareWhatIf, checkpoint: compareFarmCheckpoint, dashboard: createWebAnalysis, companion: createCompanionAnalysis, companionFixture: createCompanionFightFixture,
     longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, farmProgress: createWebFarmProgress,
   };
+  // A worker's model is fixed. The catalog cache returns a new immutable object
+  // after a file changes. Cache only deterministic loadout comparisons.
+  const comparisons = new Map();
+  let comparisonCatalog;
+  let cacheBytes = 0;
+  function cachedComparison(bundle, options) {
+    if (comparisonCatalog !== bundle) {
+      comparisons.clear(); cacheBytes = 0; comparisonCatalog = bundle;
+    }
+    const key = createHash("sha256").update(JSON.stringify(options)).digest("hex");
+    const hit = comparisons.get(key);
+    if (hit) { comparisons.delete(key); comparisons.set(key, hit); return { analysis: hit.value, cacheHit: true }; }
+    const value = compareWhatIf({ ...options, ...bundle });
+    const bytes = Buffer.byteLength(JSON.stringify(value));
+    const maxBytes = 2 * 1024 * 1024;
+    if (bytes <= maxBytes && value.status === "ok") {
+      while (comparisons.size >= 8 || cacheBytes + bytes > maxBytes) {
+        const oldest = comparisons.keys().next().value;
+        cacheBytes -= comparisons.get(oldest).bytes;
+        comparisons.delete(oldest);
+      }
+      comparisons.set(key, { value, bytes }); cacheBytes += bytes;
+    }
+    return { analysis: value, cacheHit: false };
+  }
   parentPort.on("message", ({ id, mode, dataPath, options, progressive, streamBoard }) => {
     try {
       const onPrimary = progressive ? (primary) => parentPort.postMessage({ id, primary }) : undefined;
       const onBoard = streamBoard ? (board, boardDecision) => parentPort.postMessage({ id, board, boardDecision }) : undefined;
+      if (mode === "whatIf") {
+        parentPort.postMessage({ id, ...cachedComparison(readGameBundle(dataPath), options) });
+        return;
+      }
       const analysis = mode === "steamForecast" ? createSteamFightForecast(options)
         : catalogAnalyses[mode]({ ...options, ...readGameBundle(dataPath) }, onPrimary, onBoard);
       parentPort.postMessage({ id, analysis });
@@ -34,6 +65,7 @@ export function createAnalysisRunner({ maxQueued = 2 } = {}) {
   let stopping = false;
   let closed = false;
   let nextId = 0;
+  const cacheStats = { comparisons: 0, reused: 0 };
   const pending = new Map();
 
   function finish(request, error, analysis) {
@@ -54,7 +86,7 @@ export function createAnalysisRunner({ maxQueued = 2 } = {}) {
       if (!worker) {
         const instance = new Worker(new URL(import.meta.url), { workerData: workerName, execArgv: [] });
         worker = instance;
-        instance.on("message", ({ id, board, boardDecision, primary, analysis, error, status }) => {
+        instance.on("message", ({ id, board, boardDecision, primary, analysis, error, status, cacheHit }) => {
           if (worker !== instance || id !== active?.id) return;
           if (board) {
             active.onBoard(board, boardDecision);
@@ -63,6 +95,10 @@ export function createAnalysisRunner({ maxQueued = 2 } = {}) {
           if (primary) {
             active.onPrimary(primary);
             return;
+          }
+          if (typeof cacheHit === "boolean") {
+            cacheStats.comparisons++;
+            if (cacheHit) cacheStats.reused++;
           }
           finish(active, error === undefined ? null : Object.assign(new Error(error), { status }), analysis);
           dispatch();
@@ -110,8 +146,12 @@ export function createAnalysisRunner({ maxQueued = 2 } = {}) {
     });
   }
   return {
+    comparisonCacheStats() { return { ...cacheStats }; },
     run(dataPath, options, companion = false, onPrimary, signal, progress) {
       return runRequest({ dataPath, options, mode: companion ? "companion" : "dashboard" }, onPrimary, signal, progress);
+    },
+    compareSnapshots(dataPath, options, signal) {
+      return runRequest({ dataPath, options, mode: "snapshots" }, undefined, signal);
     },
     runWhatIf(dataPath, options, signal) {
       return runRequest({ dataPath, options, mode: "whatIf" }, undefined, signal);

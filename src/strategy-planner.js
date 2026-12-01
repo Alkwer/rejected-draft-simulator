@@ -12,10 +12,11 @@ import { RewardProjectionError, steamCurrencyPerkWinsRemaining, steamSketchRewar
 import { createRng } from "./rng.js";
 import { currencyRewardAmount, projectVictories, simulateRoute } from "./route.js";
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
+import { getPlannerPlayerStats } from "./save-analysis.js";
 import { isDecimalAmountText } from "./steam-quintessence.js";
 import { applySteamVictoryAvailability } from "./steam-route-availability.js";
 import { applySteamVictoryStatChanges, createSteamStatProjection } from "./steam-stat-projection.js";
-import { boosterRestriction, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
+import { boosterRestriction, getSketchFightEligibility, sketchToolUnlockState } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 import { sampleVictoryPayout, victoryPayouts } from "./victory-payout.js";
 
@@ -26,6 +27,7 @@ const DEFAULT_COMPARE_PROFILE_IDS = ["farm-q", "3-masterpiece", "transcendent-pa
 const MAX_FARM_STEPS = 8;
 const MAX_FARM_TRIALS = 200;
 const MAX_FARM_CHECK_TRIALS = 20;
+const MAX_FARM_CONFIRM_TRIALS = 2000;
 const CULL_ROUTE_SAMPLES = 256;
 const MIN_OPUS_FARM_VALUE_PER_MINUTE = 10;
 
@@ -150,20 +152,25 @@ export function createStrategyPlan({
   profile = null,
   strategyMode = null,
   mode = null,
+  riskTolerance = null,
   profileIds = [],
   compareProfiles = [],
   trials = 1000,
   maxSeconds = 300,
   seed = "strategy-plan",
 } = {}) {
-  const savedStats = assumptions.steam ? state.playerStats : state.currentRunStats ?? state.battleStats ?? state.playerStats;
-  const stats = normalizeStats(baseStats ?? savedStats);
+  const savedStats = baseStats ?? getPlannerPlayerStats(state, Boolean(assumptions.steam));
+  const stats = normalizeStats(savedStats);
   const target = sketches[targetId] ?? { id: targetId, name: targetId, stats: {} };
   const currentRows = normalizeCurrentRows({ currentRun, state, sketches });
+  const targetEligibility = getSketchFightEligibility(sketches[targetId], state);
+  const targetBlock = permanentTargetBlock(targetId, state);
   const targetAvailable = currentRows.some((row) => row.id === targetId);
   const profileConfig = resolveStrategyProfile(profile ?? strategyProfile, { targetId });
   const modeConfig = resolveStrategyMode(mode ?? strategyMode ?? profileConfig.defaultMode);
   const rewardWeights = resolveRewardWeights({ profile: profileConfig, mode: modeConfig });
+  const toleranceValue = toNumber(riskTolerance, null);
+  const tolerance = toleranceValue == null ? null : clamp01(toleranceValue);
   const profileDefaults = createProfileGoalDefaults({ profile: profileConfig, state });
   const effectiveGoalQuintessence = goalQuintessence ?? profileDefaults.goalQuintessence;
   const normalizedGoalCurrencies = {
@@ -209,6 +216,7 @@ export function createStrategyPlan({
     requireQuintessenceGoal: profileConfig.goal?.type === "quintessence",
     goalCurrencies: normalizedGoalCurrencies,
     targetAvailable,
+    targetBlock,
   });
   const opusValues = rankOpusStrategicValue({
     sketches,
@@ -230,18 +238,26 @@ export function createStrategyPlan({
     targetStatWeights,
     farmSeconds,
   });
+  const farmProjections = new Map();
+  function getFarmProjection(id, winRate) {
+    const key = `${id}:${winRate}`;
+    if (!farmProjections.has(key)) {
+      const estimate = id === targetId && winRate === effectiveTargetWinRate
+        ? targetEstimate : assessWinRate(getProfileResult(id), winRate);
+      farmProjections.set(key, decideStopFarming({
+        sketches, state, assumptions, stats, targetEstimate: estimate, currentRows, runEV, opusFarm,
+        targetId: id, targetAvailable: currentRows.some(row => row.id === id),
+        targetBlock: permanentTargetBlock(id, state), trials, maxSeconds, seed,
+      }));
+    }
+    return farmProjections.get(key);
+  }
   const softcap = decideSoftcapOrRedraw({
     state,
     seconds: resolveSoftcapSeconds(state, softcapSeconds, referenceTimeMs),
     maxSoftcapWaitSeconds,
     currentRows,
     runEV,
-  });
-  const farmPlan = createFarmPlan({
-    approach,
-    runEV,
-    opusFarm,
-    state,
   });
   const profileGoal = createProfileGoal({
     profile: profileConfig,
@@ -259,15 +275,8 @@ export function createStrategyPlan({
     opusValues,
     targetId: profileConfig.targetId ?? targetId,
     profile: profileConfig,
-    rewardWeights,
-  });
-  const profileProgress = estimateProfileProgress({
-    profileGoal,
-    approach,
-    runEV,
-    currentRows,
-    sketches,
-    defeatedMasterpieces,
+    currencyGaps: approach.resources.currencies,
+    riskTolerance: tolerance,
   });
   const boosters = compareBoosterChoices({
     sketches,
@@ -304,33 +313,32 @@ export function createStrategyPlan({
     mode: modeConfig,
     rewardWeights,
   });
-  const stopFarming = decideStopFarming({
-    sketches,
-    state,
-    assumptions,
-    stats,
-    targetEstimate,
-    currentRows,
-    runEV,
-    opusFarm,
-    targetId,
-    targetAvailable,
-    trials,
-    maxSeconds,
-    seed,
+  const stopFarming = getFarmProjection(targetId, effectiveTargetWinRate);
+  const farmPlan = createFarmPlan({ approach, runEV, opusFarm, state, stopFarming });
+  const profileProgress = estimateProfileProgress({
+    profileGoal, approach, runEV, currentRows, sketches, defeatedMasterpieces,
+    stopFarming, getFarmProjection,
   });
   const profileComparison = createProfileComparison({
     requestedProfileIds: normalizeList(compareProfiles).length > 0 ? compareProfiles : profileIds,
     selectedProfile: profileConfig,
+    selectedMode: modeConfig,
+    selectedGoal: profileGoal,
+    selectedProgress: profileProgress,
+    selectedModes: profileModes,
     state,
     sketches,
     approach,
     runEV,
     currentRows,
+    opusValues,
+    stopFarming,
+    getFarmProjection,
     targetId,
     targetWinRate,
     getProfileResult,
     defeatedMasterpieces,
+    riskTolerance: tolerance,
   });
   const economy = createEconomyPlan({
     state,
@@ -355,6 +363,7 @@ export function createStrategyPlan({
       name: target.name ?? targetId,
       rarity: target.rarity ?? "unknown",
       availableNow: targetAvailable,
+      availabilityReason: targetBlock ?? targetEligibility.reason ?? (targetAvailable ? null : "target_not_in_report"),
     },
     profile: {
       id: profileConfig.id,
@@ -385,6 +394,7 @@ export function createStrategyPlan({
       farmSeconds,
       maxSoftcapWaitSeconds,
       trials,
+      ...(tolerance != null && { riskTolerance: tolerance }),
       combatModel: "approximate",
     },
   };
@@ -406,7 +416,7 @@ export function rankOpusStrategicValue({
   const rowsById = new Map(normalizeCurrentRows({ currentRun: { targets: currentRows }, state, sketches })
     .map((row) => [row.id, row]));
   return Object.values(sketches)
-    .filter((sketch) => sketch?.rarity === "opus" && !hiddenIds.has(sketch.id) && remainingSketchVictories(state, sketch.id) > 0)
+    .filter((sketch) => sketch?.rarity === "opus" && !hiddenIds.has(sketch.id) && !permanentTargetBlock(sketch.id, state))
     .map((sketch) => {
       const steamRewards = estimateSteamPayout({ sketch, state, baseStats });
       const statRewards = steamRewards?.statRewards ?? sketch.rewards;
@@ -574,6 +584,7 @@ function createProfileGoal({
   }
   if (goal.type === "target_win_rate") {
     const goalTargetId = profile.targetId ?? targetId;
+    const targetBlock = permanentTargetBlock(goalTargetId, state);
     const result = getProfileResult(goalTargetId);
     const estimate = result ? assessWinRate(result, targetWinRate) : null;
     const current = estimate?.current ?? null;
@@ -584,6 +595,7 @@ function createProfileGoal({
       missing: current == null ? null : Math.max(0, targetWinRate - current),
       targetId: goalTargetId ?? null,
       needsMoreTrials: estimate?.decision === "increase_trials",
+      ...(targetBlock && { targetBlock }),
     };
   }
   return {
@@ -594,11 +606,13 @@ function createProfileGoal({
   };
 }
 
-function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sketches, defeatedMasterpieces }) {
+function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sketches, defeatedMasterpieces,
+  stopFarming, getFarmProjection }) {
   const type = profileGoal.type;
   let missing = toNumber(profileGoal.missing);
   let expectedPerRun = 0;
   let unit = type;
+  let farmProjection = stopFarming;
 
   if ((type === "quintessence" && profileGoal.ready == null) ||
       (type === "custom" && approach.resources.quintessence.ready == null)) {
@@ -623,20 +637,23 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
     expectedPerRun = estimateMasterpieceKillsPerRun({ currentRows, sketches, defeatedMasterpieces, runEV });
     unit = "masterpiece";
   } else if (type === "target_win_rate") {
-    expectedPerRun = estimateWinRateGainPerRun({ currentRows, runEV });
     unit = "win_rate";
+    if (profileGoal.targetBlock) return unavailableTargetProgress(profileGoal.targetBlock, profileGoal.missing);
     if (profileGoal.current == null) {
       return {
         decision: "target_win_rate_unknown",
         unit,
         missing: null,
-        expectedPerRun: roundNumber(expectedPerRun),
+        expectedPerRun: null,
         averageRuns: null,
         averageRedraws: null,
       };
     }
+    farmProjection = getFarmProjection(profileGoal.targetId, profileGoal.goal);
+    expectedPerRun = estimateWinRateGainPerRun(farmProjection);
   } else {
-    const limiting = limitingCustomGoal(approach, runEV, currentRows);
+    const limiting = limitingCustomGoal(approach, runEV, stopFarming);
+    if (limiting == null) return unavailableTargetProgress(approach.targetBlock, approach.winRate.missing);
     ({ missing, expectedPerRun, unit } = limiting);
   }
 
@@ -650,9 +667,10 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
       expectedPerRun: null, averageRuns: null, averageRedraws: null };
   }
   const reportedMissing = qGoal || currencyGoal ? missing : roundNumber(missing);
-  const reportedIncome = qGoal || currencyGoal ? expectedPerRun : roundNumber(expectedPerRun);
+  const reportedIncome = qGoal || currencyGoal || expectedPerRun == null ? expectedPerRun : roundNumber(expectedPerRun);
 
-  if (profileGoal.needsMoreTrials || type === "custom" && approach.winRate.decision === "increase_trials") {
+  if (profileGoal.needsMoreTrials || unit === "win_rate" &&
+      (type === "custom" && approach.winRate.decision === "increase_trials" || farmProjection?.decision === "increase_trials")) {
     return {
       decision: "increase_trials",
       unit,
@@ -661,6 +679,11 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
       averageRuns: null,
       averageRedraws: null,
     };
+  }
+
+  if (unit === "win_rate" && expectedPerRun == null) {
+    return { decision: "target_progress_unknown", unit, missing: reportedMissing,
+      expectedPerRun: null, averageRuns: null, averageRedraws: null };
   }
 
   if (missing === 0) {
@@ -688,10 +711,15 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
   };
 }
 
-function limitingCustomGoal({ winRate, resources }, runEV, currentRows) {
+function unavailableTargetProgress(reason, missing) {
+  return { decision: blockedTargetDecision(reason),
+    reason, unit: "win_rate", missing, expectedPerRun: null, averageRuns: null, averageRedraws: null };
+}
+
+function limitingCustomGoal({ winRate, resources, targetBlock }, runEV, stopFarming) {
   // All goals progress during the same run. The last one reached sets the ETA.
   const goals = [{ unit: "win_rate", missing: winRate.missing,
-    expectedPerRun: estimateWinRateGainPerRun({ currentRows, runEV }) },
+    expectedPerRun: estimateWinRateGainPerRun(stopFarming) },
     { unit: "Q", missing: resources.quintessence.missing, expectedPerRun: runEV.quintessence.expectedPerRun }];
   for (const [unit, gap] of Object.entries(resources.currencies)) {
     const income = runEV.currencies[unit];
@@ -699,10 +727,11 @@ function limitingCustomGoal({ winRate, resources }, runEV, currentRows) {
       expectedPerRun: income?.passiveExpectedPerRun === null ? null : income?.expectedPerRun ?? 0 });
   }
   const runsNeeded = ({ missing, expectedPerRun }) => amountRatio(missing, expectedPerRun) ?? Infinity;
-  return goals.reduce((slowest, goal) => runsNeeded(goal) > runsNeeded(slowest) ? goal : slowest);
+  const activeGoals = targetBlock ? goals.filter(goal => goal.unit !== "win_rate" && goal.missing !== 0) : goals;
+  return activeGoals.reduce((slowest, goal) => !slowest || runsNeeded(goal) > runsNeeded(slowest) ? goal : slowest, null);
 }
 
-function createProfileModes({ currentRows, runEV, opusValues, targetId, profile, rewardWeights }) {
+function createProfileModes({ currentRows, runEV, opusValues, targetId, profile, currencyGaps = {}, riskTolerance }) {
   const modes = {};
   for (const mode of STRATEGY_MODES) {
     const weights = resolveRewardWeights({ profile, mode });
@@ -713,25 +742,44 @@ function createProfileModes({ currentRows, runEV, opusValues, targetId, profile,
       opusValues,
       targetId,
       rewardWeights: weights,
+      currencyGaps: profile.goal.type === "currency" || profile.goal.type === "custom" ? currencyGaps : {},
+      riskTolerance,
     });
-    const recommendation = candidates[0] ?? null;
+    const namedCurrencyFarm = profile.goal.type === "currency" && ["safe-farm", "greedy-farm"].includes(mode.id);
+    const goalReached = namedCurrencyFarm && Object.values(currencyGaps).every(gap => gap.ready === true);
+    const best = candidates[0];
+    const recommendation = goalReached || namedCurrencyFarm && best?.goalCurrencyProgress === 0 ? null : best ?? null;
     const key = toCamelModeId(mode.id);
     modes[key] = {
       id: mode.id,
       label: mode.label,
       decision: mode.id === "redraw-fishing"
         ? decideRedrawFishing(candidates)
-        : recommendation ? "finish_candidate" : "redraw",
+        : goalReached ? "goal_reached" : recommendation ? "finish_candidate" : "redraw",
       recommendation,
+      ...(riskTolerance != null && recommendation && { failureCostComparison: failureCostComparison(candidates) }),
       candidates: candidates.slice(0, 8),
     };
   }
   return modes;
 }
 
-function rankModeCandidates({ mode, currentRows, runEV, opusValues, targetId, rewardWeights }) {
+// Compare the cost of obtaining one win with each of the two ranked opponents.
+function failureCostComparison(candidates) {
+  const pair = candidates.slice(0,2);
+  if (pair.length < 2 || pair.some(row => !(row.decisionWinRate > 0) || row.p90Seconds == null || row.p90Censored)) return null;
+  const [safer, faster] = pair.sort((a,b) => b.decisionWinRate - a.decisionWinRate);
+  if (safer.decisionWinRate === faster.decisionWinRate) return null;
+  const baselineGap = safer.p90Seconds / safer.decisionWinRate - faster.p90Seconds / faster.decisionWinRate;
+  const retriesSaved = 1 / faster.decisionWinRate - 1 / safer.decisionWinRate;
+  return { saferId: safer.id, otherId: faster.id, recoverySeconds: roundNumber(Math.max(0, baselineGap / retriesSaved)) };
+}
+
+function rankModeCandidates({ mode, currentRows, runEV, opusValues, targetId, rewardWeights, currencyGaps, riskTolerance }) {
   const evById = new Map((runEV.sketches ?? []).map((item) => [item.id, item]));
   const opusById = new Map((opusValues ?? []).map((item) => [item.id, item]));
+  const activeGoals = ["safe-farm", "greedy-farm"].includes(mode.id)
+    ? Object.entries(currencyGaps).filter(([, gap]) => gap.ready === false) : [];
   return [...currentRows]
     .filter((row) => row.winRate > 0)
     .map((row) => {
@@ -739,7 +787,15 @@ function rankModeCandidates({ mode, currentRows, runEV, opusValues, targetId, re
       const opus = opusById.get(row.id) ?? {};
       const currencyValue = estimateCurrencyBagValue(ev.expectedCurrencies ?? {});
       const statValue = toNumber(ev.expectedStatScore);
-      const safety = normalizedSafety(row);
+      const decisionWinRate = cautiousWinRate(row, riskTolerance);
+      const safety = normalizedSafety(row, decisionWinRate);
+      const goalCurrencyProgress = activeGoals.reduce((sum, [name, gap]) => {
+        const payout = readAmount(ev.expectedCurrencies?.[name]);
+        const missing = readAmount(gap.missing);
+        if (!payout?.m || !missing?.m) return sum;
+        const progress = payout.compare(missing) >= 0 ? 1 : amountRatio(payout, missing) ?? 0;
+        return sum + progress * (decisionWinRate / row.winRate);
+      }, 0);
       const rarity = rarityProfileScore(row.rarity);
       const isTarget = row.id === targetId ? 1 : 0;
       const isOpus = row.rarity === "opus" ? 1 : 0;
@@ -753,15 +809,15 @@ function rankModeCandidates({ mode, currentRows, runEV, opusValues, targetId, re
       if (mode.id === "safe-farm") {
         score += safety * 60 - toNumber(row.p90Seconds, 60) * 0.2 * toNumber(rewardWeights.p90, 1);
       } else if (mode.id === "greedy-farm") {
-        score += currencyValue * 15 + statValue * 4 - (1 - clamp01(toNumber(row.winRate))) * 5;
+        score += currencyValue * 15 + statValue * 4 - (1 - decisionWinRate) * 5;
       } else if (mode.id === "boss-approach") {
-        score += statValue * 20 + isTarget * 100 + toNumber(row.winRate) * 20 - currencyValue * 4;
+        score += statValue * 20 + isTarget * 100 + decisionWinRate * 20 - currencyValue * 4;
       } else if (mode.id === "redraw-fishing") {
         score = rarity * 12 * toNumber(rewardWeights.redraw, 1)
           + isTarget * 60
           + isMasterpiece * 30
           + isOpus * 12
-          + toNumber(row.winRate) * 5
+          + decisionWinRate * 5
           + toNumber(opus.score) * 0.25;
       }
 
@@ -770,6 +826,8 @@ function rankModeCandidates({ mode, currentRows, runEV, opusValues, targetId, re
         name: row.name,
         rarity: row.rarity,
         winRate: roundNumber(toNumber(row.winRate)),
+        ...(riskTolerance != null && { decisionWinRate: roundNumber(decisionWinRate) }),
+        ...(activeGoals.length && { goalCurrencyProgress }),
         p90Seconds: row.p90Seconds == null ? null : roundNumber(row.p90Seconds),
         p90Censored: row.p90Censored,
         score: roundNumber(score),
@@ -777,7 +835,8 @@ function rankModeCandidates({ mode, currentRows, runEV, opusValues, targetId, re
         statValue: roundNumber(statValue),
       };
     })
-    .sort((a, b) => b.score - a.score || b.winRate - a.winRate || toNumber(a.p90Seconds, 60) - toNumber(b.p90Seconds, 60));
+    .sort((a, b) => (b.goalCurrencyProgress ?? 0) - (a.goalCurrencyProgress ?? 0)
+      || b.score - a.score || b.winRate - a.winRate || toNumber(a.p90Seconds, 60) - toNumber(b.p90Seconds, 60));
 }
 
 function createProfileRecommendations({ buildAdvice, currentRows, profile, mode, rewardWeights }) {
@@ -814,9 +873,19 @@ function rankToolAdvice(items = [], { currentRows, rewardWeights, tool }) {
 
 function decideStopFarming({
   sketches, state, assumptions, stats, targetEstimate, currentRows, runEV, opusFarm,
-  targetId, targetAvailable, trials, maxSeconds, seed,
+  targetId, targetAvailable, targetBlock, trials, maxSeconds, seed,
 }) {
   const { current, target: targetWinRate, decision } = targetEstimate;
+  if (targetBlock) {
+    return {
+      decision: blockedTargetDecision(targetBlock),
+      reason: targetBlock,
+      currentWinRate: roundNumber(current),
+      targetWinRate,
+      curve: [],
+      hasUnverifiedCandidates: false,
+    };
+  }
   if (!targetAvailable && decision !== "below_target") {
     return {
       decision: "redraw",
@@ -837,7 +906,7 @@ function decideStopFarming({
       hasUnverifiedCandidates: false,
     };
   }
-  const { curve, improvesTarget, hasUnverifiedCandidates } = createWinRateCurve({
+  const { curve, improvesTarget, hasUnverifiedCandidates, confirmationLimited } = createWinRateCurve({
     sketches, state, assumptions, stats, current, currentRows, runEV, targetId, targetWinRate, trials, maxSeconds, seed,
   });
   const crossing = curve.find((step) => step.reachesTarget);
@@ -850,6 +919,16 @@ function decideStopFarming({
       targetWinRate,
       targetStep: crossing.step,
       targetSketchId: crossing.id,
+      curve,
+      hasUnverifiedCandidates,
+    };
+  }
+  if (confirmationLimited) {
+    return {
+      decision: "increase_trials",
+      reason: "farm_confirmation_trials_insufficient",
+      currentWinRate: roundNumber(current),
+      targetWinRate,
       curve,
       hasUnverifiedCandidates,
     };
@@ -879,15 +958,23 @@ function decideStopFarming({
 function createProfileComparison({
   requestedProfileIds,
   selectedProfile,
+  selectedMode,
+  selectedGoal,
+  selectedProgress,
+  selectedModes,
   state,
   sketches,
   approach,
   runEV,
   currentRows,
+  opusValues,
+  stopFarming,
+  getFarmProjection,
   targetId,
   targetWinRate,
   getProfileResult,
   defeatedMasterpieces,
+  riskTolerance,
 }) {
   const ids = normalizeList(requestedProfileIds);
   const selected = selectedProfile.id !== "custom" ? [selectedProfile.id] : [];
@@ -896,10 +983,10 @@ function createProfileComparison({
     .map((id) => id === selectedProfile.id ? selectedProfile : resolveStrategyProfile(id, { targetId }))
     .filter((item) => item.id !== "custom")
     .map((profile) => {
-      const mode = resolveStrategyMode(profile.defaultMode);
-      const weights = resolveRewardWeights({ profile, mode });
+      const active = profile.id === selectedProfile.id;
+      const mode = active ? selectedMode : resolveStrategyMode(profile.defaultMode);
       const defaults = createProfileGoalDefaults({ profile, state });
-      const goal = createProfileGoal({
+      const goal = active ? selectedGoal : createProfileGoal({
         profile,
         state,
         defeatedMasterpieces,
@@ -909,22 +996,26 @@ function createProfileComparison({
         targetWinRate: resolveTargetWinRate(profile, targetWinRate),
         getProfileResult,
       });
-      const progress = estimateProfileProgress({
+      const progress = active ? selectedProgress : estimateProfileProgress({
         profileGoal: goal,
         approach,
         runEV,
         currentRows,
         sketches,
         defeatedMasterpieces,
+        stopFarming,
+        getFarmProjection,
       });
-      const modePlan = createProfileModes({
+      const modePlans = active ? selectedModes : createProfileModes({
         currentRows,
         runEV,
-        opusValues: [],
+        opusValues,
         targetId: profile.targetId ?? targetId,
         profile,
-        rewardWeights: weights,
-      })[toCamelModeId(mode.id)];
+        currencyGaps: goal.type === "currency" ? { [goal.currency]: goal } : {},
+        riskTolerance,
+      });
+      const modePlan = modePlans[toCamelModeId(mode.id)];
       return {
         id: profile.id,
         label: profile.label,
@@ -934,6 +1025,7 @@ function createProfileComparison({
         estimatedRuns: progress.averageRuns,
         estimatedRedraws: progress.averageRedraws,
         bestSketchId: modePlan?.recommendation?.id ?? null,
+        ...(modePlan?.failureCostComparison && { failureCostComparison: modePlan.failureCostComparison }),
         score: roundNumber(toNumber(modePlan?.recommendation?.score)),
       };
     });
@@ -960,7 +1052,7 @@ function assessWinRate(result, target) {
 }
 
 function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, requireQuintessenceGoal,
-  goalCurrencies, targetAvailable }) {
+  goalCurrencies, targetAvailable, targetBlock }) {
   const resources = {
     quintessence: quintessenceGap(state.quintessence, goalQuintessence, roundNumber, requireQuintessenceGoal),
     currencies: {},
@@ -975,13 +1067,25 @@ function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, re
   return {
     decision: ready ? "ready_to_attempt" : resources.quintessence.ready == null ? "quintessence_unknown"
       : Object.values(resources.currencies).some(gap => gap.ready == null) ? "currency_unknown"
+      : targetBlock ? resourceReady ? blockedTargetDecision(targetBlock) : "farm_more"
       : !targetAvailable && targetEstimate.decision !== "below_target" ? "target_unavailable"
       : targetEstimate.decision === "increase_trials" ? "increase_trials" : "farm_more",
+    ...(targetBlock && { targetBlock }),
     conditional: !targetAvailable,
     winRate: { ...targetEstimate, current: roundNumber(targetEstimate.current) },
     resources,
     ready,
   };
+}
+
+function permanentTargetBlock(id, state) {
+  if (!id) return null;
+  if (getSketchFightEligibility({ id }, state).reason === "retired_sketch") return "retired_sketch";
+  return remainingSketchVictories(state, id) <= 0 ? "max_victories" : null;
+}
+
+function blockedTargetDecision(reason) {
+  return reason === "max_victories" ? "target_complete" : "target_unavailable";
 }
 
 function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeights, farmSeconds }) {
@@ -1223,7 +1327,7 @@ function assessOpusFarm({ opusValues, currentRows, rewardWeights }) {
   };
 }
 
-function createFarmPlan({ approach, runEV, opusFarm, state }) {
+function createFarmPlan({ approach, runEV, opusFarm, state, stopFarming }) {
   const qGap = approach.resources.quintessence;
   const missingCurrency = Object.entries(approach.resources.currencies)
     .find(([, gap]) => gap.ready !== true);
@@ -1259,8 +1363,10 @@ function createFarmPlan({ approach, runEV, opusFarm, state }) {
     decision: qGap.ready == null ? "quintessence_unknown"
       : goal.type === "currency" && goal.missing == null ? "currency_unknown"
       : goal.type === "quintessence" && goal.perSecond == null ? "quintessence_income_unknown"
+      : goal.type === "win_rate" && approach.targetBlock ? approach.decision
       : approach.conditional && goal.type === "win_rate" && goal.missing <= 0 ? "target_unavailable"
-      : goal.type === "win_rate" && approach.decision === "increase_trials" ? "increase_trials"
+      : goal.type === "win_rate" && (approach.decision === "increase_trials"
+        || stopFarming.reason === "farm_confirmation_trials_insufficient") ? "increase_trials"
       : goal.type !== "quintessence" && goal.missing <= 0 ? "goal_reached" : goal.estimatedSeconds != null ? "farm_until_goal"
       : runEV.sketches.some((item) => item.expectedStatScore > 0 || Object.values(item.expectedCurrencies).some((amount) => amount > 0))
         ? "farm_best_active_rewards" : opusFarm.uncertain ? "increase_trials" : "redraw",
@@ -1287,7 +1393,8 @@ function compareBoosterChoices({
   maxSeconds,
   seed,
 }) {
-  if (!isSketchToolUnlocked(state, "booster")) return { recommendation: null, choices: [] };
+  const availability = sketchToolUnlockState(state, "booster");
+  if (availability !== "unlocked") return { recommendation: null, choices: [], availability };
   const unavailable = new Set((currentRun?.targets ?? [])
     .filter((row) => row.hidden || row.remainingToMax <= 0).map((row) => row.id));
   const existing = new Set(normalizeList(state.boostedSketchIds));
@@ -1317,9 +1424,11 @@ function compareBoosterChoices({
     const route = simulateRoute({ ...options, boostedIds: candidate.ids });
     const baseline = simulateRoute(options);
     const simulation = route.target?.simulation ?? {};
-    const targetAvailable = route.target?.availableAfterRoute && !unavailable.has(targetId);
+    const targetAvailable = Boolean(route.target?.availableAfterRoute && !unavailable.has(targetId));
+    const baselineTargetAvailable = Boolean(baseline.target?.availableAfterRoute && !unavailable.has(targetId));
     const boosted = estimateBoosterRoute({ route, targetAvailable, targetStatWeights, steam: isFullSteamSave(state) });
-    const unboosted = estimateBoosterRoute({ route: baseline, targetAvailable, targetStatWeights, steam: isFullSteamSave(state) });
+    const unboosted = estimateBoosterRoute({ route: baseline, targetAvailable: baselineTargetAvailable,
+      targetStatWeights, steam: isFullSteamSave(state) });
     const retroactiveStats = Object.entries(targetStatWeights).map(([statName]) => ({
       statName, amount: toNumber(route.opening.stats[statName]) - toNumber(baseline.opening.stats[statName]),
     }));
@@ -1340,6 +1449,8 @@ function compareBoosterChoices({
         && (route.target.availabilityUncertain || route.steps.some((step) => step.availabilityChanges?.some(({ id }) => id === targetId))),
       routeWinRate: roundNumber(boosted.routeWinRate),
       jointWinRate: targetAvailable ? roundNumber(boosted.jointWinRate) : null,
+      baselineTargetAvailable,
+      baselineJointWinRate: baselineTargetAvailable ? roundNumber(unboosted.jointWinRate) : null,
       steps: route.steps.map(({ id, status, availabilityReason, fightSimulation }) => ({ id, status, availabilityReason,
         fightSimulation: fightSimulation && { winRate: fightSimulation.winRate, winRateCi95: fightSimulation.winRateCi95,
           trials: fightSimulation.trials, p90Seconds: fightSimulation.p90Seconds, p90Censored: fightSimulation.p90Censored } })),
@@ -1486,8 +1597,14 @@ function estimateSafetyScore(row, rewardWeights = DEFAULT_REWARD_WEIGHTS) {
     - (1 - winRate) * 4 * toNumber(rewardWeights.risk, 1);
 }
 
-function normalizedSafety(row) {
+function cautiousWinRate(row, riskTolerance) {
   const winRate = clamp01(toNumber(row?.winRate));
+  if (riskTolerance == null || riskTolerance === 1) return winRate;
+  const lower = assessWinRate(row, 0).ci95Lower;
+  return lower == null ? winRate : lower + (winRate - lower) * riskTolerance;
+}
+
+function normalizedSafety(row, winRate = clamp01(toNumber(row?.winRate))) {
   const p90 = Math.max(1, toNumber(row?.p90Seconds, row?.medianSeconds ?? 60));
   return winRate * 2 - Math.log10(1 + p90) / 3 - (1 - winRate);
 }
@@ -1516,16 +1633,11 @@ function estimateMasterpieceKillsPerRun({ currentRows, sketches, defeatedMasterp
   return roundNumber([...firstWinRates.values()].reduce((sum, winRate) => sum + winRate, 0));
 }
 
-function estimateWinRateGainPerRun({ currentRows, runEV }) {
-  const bestRewardGain = Math.max(
-    0,
-    ...(runEV.sketches ?? []).map((item) => Math.min(0.15, Math.max(0, toNumber(item.expectedStatScore)) * 0.02)),
-  );
-  const bestVisibleGain = Math.max(
-    0,
-    ...currentRows.map((row) => clamp01(toNumber(row.winRate)) * 0.015),
-  );
-  return roundNumber(Math.max(bestRewardGain, bestVisibleGain));
+function estimateWinRateGainPerRun(stopFarming) {
+  if (!stopFarming) return null;
+  const gain = Math.max(0, ...stopFarming.curve.map(step =>
+    (step.projectedWinRate - stopFarming.currentWinRate) * step.routeWinRate));
+  return gain > 0 ? roundNumber(gain) : stopFarming.hasUnverifiedCandidates ? null : 0;
 }
 
 function estimateUsefulRunRate(currentRows) {
@@ -1569,9 +1681,12 @@ function createWinRateCurve({
   const needsFarmChecks = rewardingCandidates.some((item) => queue.length > 1 || item.remaining > 1);
   const checkTrialBudget = needsFarmChecks ? MAX_FARM_CHECK_TRIALS : 0;
   const sampleTrials = Math.min(boundedFarmTrials(trials), MAX_FARM_TRIALS - checkTrialBudget);
-  const simulate = (player) => runMonteCarlo({
-    player, enemy, assumptions, trials: sampleTrials, maxSeconds, seed: `${seed}:farm-curve`,
+  const simulate = (player, count = sampleTrials) => runMonteCarlo({
+    player, enemy, assumptions, trials: count, maxSeconds, seed: `${seed}:farm-curve`,
   }).winRate;
+  const confirmationTrials = Math.min(MAX_FARM_CONFIRM_TRIALS, Math.floor(toNumber(trials, MAX_FARM_TRIALS)));
+  const minimumPerfectTrials = Math.ceil(1.96 ** 2 * targetWinRate / (1 - targetWinRate));
+  let usedConfirmation = false;
   let projectedState = state;
   let player = stats;
   let baseline;
@@ -1580,6 +1695,8 @@ function createWinRateCurve({
   let improvesTarget = false;
   let unverifiedFight = false;
   let payoutUncertain = false;
+  let confirmationLimited = false;
+  let routeWinRate = 1;
   let nextIndex = 0;
   const targetInitiallyAvailable = getSketchFightEligibility(sketches[targetId], state).eligible;
 
@@ -1640,8 +1757,24 @@ function createWinRateCurve({
     }
 
     // Pair the target trials and anchor their measured difference to the reported win rate.
-    const nextProjected = baseline == null ? current : clamp01(current + (winRate - baseline));
+    let nextProjected = baseline == null ? current : clamp01(current + (winRate - baseline));
+    let pointRate = winRate;
+    let pairedBaseline = baseline;
+    let measuredTrials = sampleTrials;
+    const screeningCrosses = nextProjected >= targetWinRate && winRate > baseline && winRate >= targetWinRate;
+    if (screeningCrosses && !usedConfirmation && sampleTrials < minimumPerfectTrials
+        && confirmationTrials >= minimumPerfectTrials) {
+      usedConfirmation = true;
+      measuredTrials = confirmationTrials;
+      pairedBaseline = simulate(stats, confirmationTrials);
+      pointRate = simulate(player, confirmationTrials);
+      nextProjected = clamp01(current + (pointRate - pairedBaseline));
+    }
     improvesTarget ||= nextProjected > current;
+    routeWinRate *= fight?.winRate ?? item.winRate;
+    const crossing = nextProjected >= targetWinRate && pointRate > pairedBaseline && pointRate >= targetWinRate;
+    const reachesTarget = crossing && confidenceInterval95(pointRate, measuredTrials).lower >= targetWinRate;
+    confirmationLimited ||= crossing && !reachesTarget;
     curve.push({
       step: curve.length + 1,
       id: item.id,
@@ -1650,8 +1783,9 @@ function createWinRateCurve({
       ...(payoutUncertain && { payoutUncertain: true }),
       projectedWinRate: roundNumber(nextProjected),
       gain: roundNumber(nextProjected - projected),
-      reachesTarget: nextProjected >= targetWinRate && winRate > baseline
-        && confidenceInterval95(winRate, sampleTrials).lower >= targetWinRate,
+      routeWinRate: roundNumber(routeWinRate),
+      ...(measuredTrials > sampleTrials || crossing && !reachesTarget ? { confirmationTrials: measuredTrials } : {}),
+      reachesTarget,
     });
     projected = nextProjected;
     if (curve.at(-1).reachesTarget) {
@@ -1663,7 +1797,7 @@ function createWinRateCurve({
     || queue.slice(nextIndex).some((item) => item.changesPlayer)
     || rewardingCandidates.length > 1
     || (player !== stats && [...optionsById.values()].some((item) => item.winRate <= 0 && item.changesPlayer));
-  return { curve, improvesTarget, hasUnverifiedCandidates };
+  return { curve, improvesTarget, hasUnverifiedCandidates, confirmationLimited };
 }
 
 function rarityProfileScore(rarity) {

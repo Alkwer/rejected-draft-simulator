@@ -761,6 +761,12 @@ test("fight trace records detailed damage events with modifier tags and overkill
   assert.equal(modifiedHit.appliedDamage, 103.99);
   assert.equal(modifiedHit.overkillDamage, 0);
   assert.deepEqual(modifiedHit.tags, ["direct", "frailty", "brittle", "electrocute"]);
+  const { stages, appliedDamageAttribution } = modifiedHit.attribution;
+  assert.equal(appliedDamageAttribution, "same-as-requested");
+  assert.deepEqual(stages.map(({ modifier }) => modifier), ["damageRoll", "frailty", "brittle", "electrocute"]);
+  assert.ok(stages.every(({ before, after, delta }, index) =>
+    (!index || stages[index - 1].after === before) && after - before === delta));
+  assert.ok(Math.abs(stages.at(-1).after - modifiedHit.requestedDamage) < 1e-10);
 
   const overkill = simulateFight({
     rng: rngByLabel(),
@@ -793,6 +799,8 @@ test("fight trace records detailed damage events with modifier tags and overkill
   assert.equal(lethalHit.appliedDamage, 1000);
   assert.equal(lethalHit.overkillDamage, 500);
   assert.deepEqual(lethalHit.tags, ["direct", "overkill"]);
+  assert.equal(lethalHit.attribution.appliedDamageAttribution, "unresolved");
+  assert.deepEqual(lethalHit.attribution.limitations, ["overkill"]);
 
   const periodic = simulateFight({
     rng: rngByLabel(),
@@ -1023,6 +1031,9 @@ test("fight trace records Varnish survival rolls", () => {
   assert.equal(varnish.triggersAfter, 1);
   assert.equal(varnish.restorePercent, 50);
   assert.equal(varnish.afterHp, 500);
+  const hit = result.trace.flatMap(event => event.damageEvents).find(entry => entry.source === "direct");
+  assert.deepEqual(hit.attribution.limitations, ["overkill", "survival"]);
+  assert.equal(hit.attribution.appliedDamageAttribution, "unresolved");
 });
 
 test("fight trace records Counter and Thorns reactive damage", () => {
