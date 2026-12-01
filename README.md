@@ -26,7 +26,7 @@ Run the local web UI on Windows by double-clicking:
 Start Simulator.cmd
 ```
 
-The portable Windows x64 ZIP includes Node and the runtime catalog. Extract it into a writable directory and run **Start Simulator.cmd**. **Simulator Status.cmd** provides a separate window with the selected address, server output and controls. Closing it stops the process it started. To build the ZIP from source, run `.\\scripts\\package-windows.ps1` in PowerShell. Use `-RuntimeArchive <zip>` for an offline build with the pinned official Node distribution.
+The portable Windows x64 ZIP is available in the artifacts of successful Windows CI runs. It includes Node and the runtime catalog. Extract it into a writable directory and run **Start Simulator.cmd**. **Simulator Status.cmd** provides a separate window with the selected address, server output and controls. Closing it stops the process it started. To build the ZIP from source, run `.\\scripts\\package-windows.ps1` in PowerShell. Use `-RuntimeArchive <zip>` for an offline build with the pinned official Node distribution.
 
 The launcher starts the local server and opens the browser automatically. Keep the console window open while using the UI.
 

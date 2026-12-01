@@ -87,7 +87,12 @@ test("snapshot library deduplicates, preserves decisions, compares builds and se
   assert.equal(imp(csv.replaceAll("123,28","321,29").replace("a,321","c,321").replace("b,321","d,321")).created,2);
   assert.equal(imp(JSON.stringify({targetId:"a",outcome:"timeout",seconds:3})).created,1);
   assert.equal(imp(JSON.stringify({targetId:"a",outcome:"loss",seconds:-1})).issues.length,1);
+  assert.equal(imp(JSON.stringify({targetId:"a",outcome:"win",seconds:3,maxSeconds:"invalid"})).issues[0].code,"invalid_setup_model_or_horizon");
+  const damaged = path.join(dir,"snapshots","f".repeat(64));
+  fs.mkdirSync(damaged); fs.writeFileSync(path.join(damaged,"entry.json"),"null");
   const overview=libraryOverview(dir);
+  assert.equal(overview.warnings.length,1);
+  assert.equal(overview.snapshots.find(s=>s.id===second.id).metrics["Stat · attack"],300);
   assert.deepEqual(overview.profiles.map(g=>g.count),[2,2]); assert.equal(overview.ungrouped,1);
   assert.equal(overview.snapshots[0].decision,"Fight");
 });

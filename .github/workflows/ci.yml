@@ -31,6 +31,14 @@ jobs:
         run: |
           ./scripts/package-windows.ps1 -OutputPath "$env:RUNNER_TEMP/Rejected-Draft-Simulator-win-x64.zip"
           ./scripts/test-windows-package.ps1 -Archive "$env:RUNNER_TEMP/Rejected-Draft-Simulator-win-x64.zip"
+      - name: Upload the tested Windows package
+        if: matrix.node == 24 && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Rejected-Draft-Simulator-win-x64
+          path: ${{ runner.temp }}/Rejected-Draft-Simulator-win-x64.zip
+          archive: false
+          if-no-files-found: error
       - run: npx playwright-core install --with-deps firefox
         if: matrix.node == 24 && runner.os == 'Linux'
       - run: npm run test:browser
