@@ -906,7 +906,7 @@ function renderActiveSketches(items) {
         <button class="mini-button target-button" type="button" title="Simulate as target" data-tooltip="Simulate this sketch as target">Target</button>
         <button class="mini-button hide-button" type="button" title="Hide in UI" data-tooltip="Hide from this UI session">Hide</button>
       </span>
-      <span class="sketch-rate">${percent(item.winRate)}</span>
+      <span class="sketch-rate">${boardWinChance(item)}</span>
     `;
     const toggle = row.querySelector(".assumed-toggle");
     const countInput = row.querySelector(".kill-count");
@@ -975,12 +975,14 @@ function renderBoard(items, recommendation, preview = false) {
   els.boardEmpty.textContent = loaded ? "No available opponents in this scenario." : "Load a save to see available opponents.";
   els.boardTable.hidden = !items.length;
   const preferred = ["fight_target", "finish_first", "farm_current_run", "farm_for_q"].includes(recommendation?.action) ? recommendation.targetId : null;
+  const pick = recommendation?.action === "finish_first" && recommendation.farm?.best?.opening?.meditation
+    ? "Farm after meditation" : "Recommended fight";
   els.boardInspector.closest("tr")?.remove();
   els.boardRows.innerHTML = items.map((item) => `
     <tr><th scope="row">${preview ? escapeHtml(item.name) : `<button type="button" data-opponent="${escapeHtml(item.id)}"
       aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`}
-      ${item.id === preferred ? '<small class="board-pick">Recommended fight</small>' : ""}</th>
-    <td>${item.winRate == null ? "—" : percent(item.winRate)}</td><td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td></tr>
+      ${item.id === preferred ? `<small class="board-pick">${pick}</small>` : ""}</th>
+    <td>${boardWinChance(item)}</td><td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td></tr>
   `).join("");
   if (preview) els.boardInspector.hidden = true;
   else renderBoardInspector();
@@ -2062,6 +2064,12 @@ function percent(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return "--";
   return `${(number * 100).toFixed(1)}%`;
+}
+
+function boardWinChance({ winRate, trials }) {
+  if (winRate == null) return "—";
+  if (winRate === 0 && Number.isSafeInteger(trials) && trials > 0) return `0 wins in ${trials} trials`;
+  return winRate > 0 && winRate < 0.0005 ? "<0.1%" : percent(winRate);
 }
 
 function confidenceRange(interval) {

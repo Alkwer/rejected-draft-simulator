@@ -31,7 +31,12 @@ export function initFarmProgress(api) {
       const summary = done + " of " + plan.totalWins + " planned credits · " + (forecast.winRate * 100).toFixed(1) + "% target win chance. ";
       if (forecast.lower >= plan.requestedTargetWinRate) status.textContent = summary + "Try the target now.";
       else if (next && !progress.availableIds.includes(next.id)) return finish(summary + next.name + " is unavailable. Find a new route.");
-      else if (next) status.textContent = summary + "Farm " + next.name + " for " + (next.to - count(next.id)) + " more credits.";
+      else if (next) {
+        const gold = next.opening?.meditation;
+        const ready = gold?.stats.every(stat => progress.meditationBuffs?.some(buff => buff.stat === stat && Number(buff.multiplier) >= gold.multiplier));
+        const meditate = gold && !ready ? "Hit gold on " + gold.name + ". " : "";
+        status.textContent = summary + meditate + "Farm " + next.name + " for " + (next.to - count(next.id)) + " more credits.";
+      }
       else status.textContent = summary + "Farm stages complete. Check planned purchases, booster and generator time before fighting.";
     } catch (error) {
       if (signal.aborted) return;

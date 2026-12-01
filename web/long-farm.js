@@ -1,5 +1,6 @@
 import { initFirstWin } from "./first-win.js";
 import { initFarmProgress } from "./farm-progress.js";
+import { describeFarmOpening } from "./target-farm-summary.js";
 
 const reasons = {
   steam_only: "Load a full Steam save.",
@@ -127,18 +128,27 @@ export function initLongFarm({ api, requestSettings }) {
           maxSeconds: settings.maxSeconds, seed: settings.seed + ":long-farm:" + plan.targetId, projectedWinRate: win.winRate };
         const stages = plan.stages;
         const odds = [`Now ${rate(plan.baseline.winRate)}`];
-        if (stages.length) odds.push(`after ${count(plan.totalWins)} credited victories ${rate(plan.beforeWait.winRate)}`);
+        if (stages.length || plan.finalMeditation) {
+          const actions = [];
+          if (stages.length) actions.push(count(plan.totalWins) + " credited victories");
+          if (plan.finalMeditation) actions.push("gold meditation on " + plan.finalMeditation.name);
+          odds.push(`after ${actions.join(" and ")} ${rate(plan.beforeWait.winRate)}`);
+        }
         else if (plan.baseline.winRate !== plan.beforeWait.winRate) odds.push(`after purchases and tools ${rate(plan.beforeWait.winRate)}`);
         if (plan.waitSeconds) odds.push(`after ${plan.waitSeconds / 60} min and purchases ${rate(win.winRate)}`);
         output.append(element("p", odds.join(" → ") + ` (${count(win.wins)}/${count(win.trials)} final trials).`));
         output.append(element("p", `Lower 95% bound ${rate(win.winRateLower95)} · win goal ${rate(plan.requestedTargetWinRate)}.`));
         if (stages.length) {
           const first = stages[0];
+          if (first.opening) output.append(element("p", describeFarmOpening(first.name, first.opening)));
           output.append(element("strong", `Farm ${first.name} first · reach ${count(first.to)} credited victories (+${count(first.wins)}).`));
           const details = document.createElement("details");
           const list = document.createElement("ol");
-          for (const step of stages) list.append(element("li",
-            `${step.name} · ${count(step.from)} → ${count(step.to)} (+${count(step.wins)}) · ${rate(step.winRate)} helper win chance`));
+          for (const step of stages) {
+            const text = `${step.name} · ${count(step.from)} → ${count(step.to)} (+${count(step.wins)})`;
+            const detail = step.opening ? describeFarmOpening(step.name, step.opening) : rate(step.winRate) + " helper win chance";
+            list.append(element("li", text + " · " + detail));
+          }
           details.append(element("summary", `Farm order (${stages.length} stages)`), list);
           output.append(details);
         }

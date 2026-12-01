@@ -38,10 +38,9 @@ function drawStats({ stats, drawCount }, rng) {
   return chosen.sort();
 }
 
-export function planMeditation({ save, sketches, targetId, seed = "meditation", maxSeconds = 300, trials = 2048 }) {
-  const state = { ...save.state, saveProfile: "steam" };
+function meditationOptions(state, sketches, savedAt) {
   const unavailable = reason => ({ status: "unavailable", reason });
-  if (!isFullSteamSave(save)) return unavailable("steam_demo");
+  if (!isFullSteamSave(state)) return unavailable("steam_demo");
   if (hasPermanentMeditation(state)) return unavailable("permanent");
   if (state.preBattleMeditationUnlocked === false) return unavailable("locked");
   if (state.isMeditationModalOpen || state.pendingMeditationChoice) return unavailable("in_progress");
@@ -53,13 +52,40 @@ export function planMeditation({ save, sketches, targetId, seed = "meditation", 
       || !Object.hasOwn(state.battleStats ?? {}, buff.stat))) return unavailable("incomplete");
   const candidates = boardCandidates(state, sketches, board);
   if (!candidates.length) return unavailable("no_candidates");
+  const readyAt = toNumber(state.meditationCooldownStart) + toNumber(state.fundamentals.meditationCooldownMax) * 1000;
+  const cooldownSeconds = state.meditationCooldownStart && savedAt ? Math.max(0, Math.ceil((readyAt - savedAt) / 1000)) : 0;
+  return { status: "ranked", candidates, multiplier: goldMeditationMultiplier(state), cooldownSeconds };
+}
+
+export function guaranteedGoldMeditations(state, sketches) {
+  const options = meditationOptions(state, sketches, toNumber(state.lastSaveTime));
+  if (options.status !== "ranked") return [];
+  const { candidates, multiplier, cooldownSeconds } = options;
+  return candidates.filter(({ stats, drawCount }) => stats.length === drawCount)
+    .map(({ id, name, stats }) => ({ id, name, stats, multiplier, cooldownSeconds }));
+}
+
+export function projectGoldMeditation({ state, baseStats, meditation }) {
+  const stats = { ...baseStats };
+  const projection = createSteamStatProjection(state, stats);
+  projection.clearMeditation();
+  for (const stat of meditation.stats) projection.addMeditation(stat, meditation.multiplier);
+  const activeMeditationBuffs = meditation.stats.map(stat => ({ stat, multiplier: meditation.multiplier }));
+  return { state: { ...state, ...projection.statePatch(), activeMeditationBuffs }, stats };
+}
+
+export function planMeditation({ save, sketches, targetId, seed = "meditation", maxSeconds = 300, trials = 2048 }) {
+  const state = { ...save.state, saveProfile: isFullSteamSave(save) ? "steam" : "steam-demo" };
+  const options = meditationOptions(state, sketches, toNumber(save.meta?.savedAt ?? state.lastSaveTime));
+  if (options.status !== "ranked") return options;
+  const { candidates, multiplier, cooldownSeconds } = options;
+  const buffs = state.activeMeditationBuffs ?? [];
   const count = Math.max(1, Math.min(Math.floor(trials), 2048, Math.floor(TOTAL_FIGHT_BUDGET / (1 + candidates.length))));
   const current = normalizeStats(state.playerStats);
   const clean = { ...current };
   createSteamStatProjection(state, clean).clearMeditation();
   const boosted = { ...clean };
   const projection = createSteamStatProjection({ ...state, activeMeditationBuffs: [] }, boosted);
-  const multiplier = goldMeditationMultiplier(state);
   for (const stat of new Set(candidates.flatMap(item => item.stats))) projection.addMeditation(stat, multiplier);
 
   const settings = { enemy: enemyFromSketch(sketches[targetId]), assumptions: combatAssumptionsFromSave(save), seed, maxSeconds };
@@ -90,8 +116,5 @@ export function planMeditation({ save, sketches, targetId, seed = "meditation", 
     candidate.clearGain = gains - losses > Math.sqrt(2 * (gains + losses) * Math.log(candidates.length / 0.05));
   }
   candidates.sort((a, b) => b.winRate - a.winRate || a.name.localeCompare(b.name));
-  const savedAt = toNumber(save.meta?.savedAt ?? state.lastSaveTime);
-  const readyAt = toNumber(state.meditationCooldownStart) + toNumber(state.fundamentals.meditationCooldownMax) * 1000;
-  const cooldownSeconds = state.meditationCooldownStart && savedAt ? Math.max(0, Math.ceil((readyAt - savedAt) / 1000)) : 0;
   return { status: "ranked", candidates, baselineWinRate: baselineWins / count, trials: count, multiplier, cooldownSeconds };
 }

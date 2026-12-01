@@ -481,8 +481,12 @@ async function checkLongFarm(browser, dir) {
     assert.ok(await shortcut.isHidden());
     const retargeted = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
     await page.locator("#nextMoveGoal").selectOption("target");
-    await completedAnalysis(retargeted);
+    const { analysis } = await completedAnalysis(retargeted);
     await page.getByRole("heading", { name: "No gain found in short farms" }).waitFor();
+    const zero = analysis.activeSketches.find(row => row.id !== targetId && row.winRate === 0);
+    assert.ok(zero);
+    await page.locator("#boardRows tr").filter({ has: page.getByRole("button", { name: "Inspect " + zero.name, exact: true }) })
+      .getByRole("cell", { name: `0 wins in ${zero.trials} trials`, exact: true }).waitFor();
     await page.getByText(/up to 25 winning fights against one helper at a time/).waitFor();
     const panel = page.locator("#longFarmPanel");
     const button = panel.getByRole("button", { name: "Find farm route" });
