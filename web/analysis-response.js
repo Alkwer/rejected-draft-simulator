@@ -1,5 +1,5 @@
 // A streamed report can include the roster and fight odds before the recommendation.
-export async function readAnalysisResponse(response, onPrimary, onBoard) {
+export async function readAnalysisResponse(response, onPrimary, onBoard, resultKey = "analysis") {
   if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error ?? "Analysis failed.");
@@ -14,7 +14,7 @@ export async function readAnalysisResponse(response, onPrimary, onBoard) {
       buffer = "";
       if (record.roster || record.board) onBoard?.(record);
       else if (record.primary) onPrimary?.(record.primary, record);
-      else if (record.ok && record.analysis) complete = record;
+      else if (record.ok && record[resultKey]) complete = record;
       else throw new Error(record.error ?? "Invalid analysis response.");
     }
     buffer += lines.at(-1);

@@ -41,6 +41,12 @@ test("compares shortlisted helpers with the same direct and shopping routes", ()
   assert.deepEqual(plan.rows[0], planFirstWin(options).rows[0]);
 });
 
+test("first-win sessions only start fights visible at the saved lookahead", () => {
+  const limited = { ...state, fundamentals: { ...state.fundamentals, lookahead: 1 } };
+  assert.equal(planFirstWin({ ...options, state: limited }).rows[2].reason, "helper_unavailable");
+  assert.equal(planFirstWin({ ...options, targetId: "helper", state: limited }).reason, "target_outside_lookahead");
+});
+
 test("a session without sampled wins reports an uncertain estimate and no recommendation", () => {
   const result = planFirstWin({ ...options, helperId: null });
   const direct = result.rows[0];
