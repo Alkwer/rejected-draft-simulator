@@ -29,9 +29,11 @@ export function describeVerifiedFarm(plan, name, shortFarm) {
   if (best) {
     const first = best.stages[0];
     const setup = best.meditation || best.purchases?.length || best.waitSeconds;
+    const buyFirst = first && best.purchaseSteps?.some(step => step.afterStage === 0 && !step.waited);
     return { title: first ? `Farm ${first.name} for ${name}` : setup ? `Prepare for ${name}` : `Try ${name} now`,
-      detail: (first?.opening?.meditation ? `Hit gold on ${first.opening.meditation.name}, then take ${first.name} to ${first.to} credited victories. `
-        : first ? `Start by taking ${first.name} to ${first.to} credited victories. ` : "")
+      detail: (buyFirst ? "Buy the starting upgrades listed in farm details. " : "")
+        + (first?.opening?.meditation ? `Hit gold on ${first.opening.meditation.name}, then take ${first.name} to ${first.to} credited victories. `
+          : first ? `Take ${first.name} to ${first.to} credited victories. ` : "")
         + `The tested setup won ${score(best)} fights against ${name} (${percent(best.winRate)}).`
         + (best.winRateLower95 < plan.requestedTargetWinRate ? ` This falls short of a confirmed ${percent(plan.requestedTargetWinRate)} win chance.` : "")
         + " See farm details for the steps." };
@@ -87,7 +89,8 @@ export function renderFarmVerification(output, verification) {
     buyAfter(0, false);
     for (const [index, stage] of sample.stages.entries()) {
       if (stage.opening?.meditation) add(steps, "li", `Hit gold on ${stage.opening.meditation.name}.`);
-      add(steps, "li", `${stage.name} · ${stage.from} → ${stage.to} credited victories`);
+      add(steps, "li", `${stage.name} · ${stage.from} → ${stage.to} credited victories`
+        + (stage.opening ? ` · ${percent(stage.opening.winRate)} chance on the opening fight` : ""));
       buyAfter(index + 1, false);
     }
     if (sample.waitSeconds) add(steps, "li", `Allow ${sample.waitSeconds / 60} min for generators.`);

@@ -8,8 +8,9 @@ import { remainingSketchVictories } from "./victory-limit.js";
 
 const HELPER_TRIALS = 32;
 const MIN_HELPER_WIN_RATE = 0.25;
+const OPENING_TRIALS = 512;
 const PROBE_TRIALS = 16;
-export const DEEP_FARM_SEARCH_TRIALS = 12000;
+export const DEEP_FARM_SEARCH_TRIALS = 24000;
 const MAX_STAGE_FIGHTS = 250;
 const MAX_RESERVES = 3;
 const MAX_MEDITATIONS = 24;
@@ -246,14 +247,28 @@ export function exploreLongFarmRoutes({
     return top;
   }
 
-  function checkMeditatedOpenings(node) {
+  function checkDifficultOpenings(node) {
     const visible = visibleIds(node.state);
     const meditations = guaranteedGoldMeditations(node.state, sketches).filter(item => visible.has(item.id));
-    if (!meditations.length) return;
     const difficult = helpers.filter(helper => visible.has(helper.id) && !sketchAvailabilityReason(helper, node.state))
       .map(helper => ({ helper, before: safely(() => sample(node.stats, helper, HELPER_TRIALS)) }))
       .filter(({ before }) => before && before.winRate < MIN_HELPER_WIN_RATE);
     if (!difficult.length) return;
+    function tryOpening(ready, helper, opening, meditation) {
+      if (!opening?.wins) return;
+      const projected = safely(() => tryFarmStage(ready, helper, 1, opening, maxCredits - node.totalWins,
+        { afterStage: node.stages.length + 1, previousHelperFights: node.helperFights.get(helper.id) ?? 0,
+          minimumRate: opening.winRate }));
+      if (!projected) return;
+      projected.stage.opening = { meditation, winRate: opening.winRate, trials: opening.trials };
+      const paid = addStage(ready, projected);
+      examine(paid);
+      setups(walk(paid, { allowRisky: true }));
+    }
+    for (const { helper, before } of difficult) {
+      if (getLimits().budgetHit || searchLimited) return;
+      tryOpening(node, helper, before.wins ? before : safely(() => sample(node.stats, helper, OPENING_TRIALS)), null);
+    }
     const seen = new Set([statsKey(node.stats)]);
     for (const meditation of meditations) {
       if (getLimits().budgetHit || searchLimited) return;
@@ -264,14 +279,7 @@ export function exploreLongFarmRoutes({
       for (const { helper, before } of difficult) {
         const opening = safely(() => sample(ready.stats, helper, HELPER_TRIALS));
         if (!opening || opening.wins <= before.wins) continue;
-        const projected = safely(() => tryFarmStage(ready, helper, 1, opening, maxCredits - node.totalWins,
-          { afterStage: node.stages.length + 1, previousHelperFights: node.helperFights.get(helper.id) ?? 0,
-            minimumRate: opening.winRate }));
-        if (!projected) continue;
-        projected.stage.opening = { meditation, winRate: opening.winRate, trials: opening.trials };
-        const paid = addStage(ready, projected);
-        examine(paid);
-        setups(walk(paid, { allowRisky: true }));
+        tryOpening(ready, helper, opening, meditation);
       }
     }
   }
@@ -303,7 +311,7 @@ export function exploreLongFarmRoutes({
     if (boosted) startBuild = { ...startBuild, ...boosted };
   }
   examine(startBuild);
-  const prepared = safely(() => economyChoices(startBuild)[0]) ?? startBuild;
+  const [prepared = startBuild, ...otherCarts] = safely(() => economyChoices(startBuild)) ?? [];
   const farm = walk(prepared, { collectReserves: true });
   const farmSetup = setups(farm);
   const openedFarm = farmSetup?.node ?? (targetAvailable(farm) ? farm : null);
@@ -314,8 +322,16 @@ export function exploreLongFarmRoutes({
     if (risky.riskyRewards) riskySetup = setups(risky);
   }
   for (const { id, node } of reserves) setups(walk(node, { reserve: id }));
-  checkMeditatedOpenings(prepared);
-  if (farm !== prepared) checkMeditatedOpenings(farm);
+  checkDifficultOpenings(prepared);
+  if (farm !== prepared) checkDifficultOpenings(farm);
+  for (const cart of otherCarts) {
+    if (getLimits().budgetHit || searchLimited) break;
+    examine(cart);
+    const after = walk(cart, { allowRisky: true });
+    setups(after);
+    checkDifficultOpenings(cart);
+    if (cart !== after) checkDifficultOpenings(after);
+  }
   report("farm", openedFarm, FARM_TRIALS, farmSetup?.screen);
   if (riskySetup) report("risky_rewards", riskySetup.node, FARM_TRIALS, riskySetup.screen);
   let best;

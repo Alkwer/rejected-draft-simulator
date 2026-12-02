@@ -51,6 +51,7 @@ test("the extended check gives the first farm step or a shorter first-win route"
   assert.match(route.detail, /150 credited victories.*3072\/4096/);
   const assisted = { ...farm, stages: [{ ...farm.stages[0], opening: { meditation: { name: "Wally" } } }] };
   assert.match(verified({ samples: [assisted] }).detail, /Hit gold on Wally, then take Blunt Pencil to 150/);
+  assert.match(verified({ samples: [{ ...farm, purchaseSteps: [{ afterStage: 0 }] }] }).detail, /^Buy the starting upgrades/);
   for (const [id, title] of [["direct", "Try Crate Toss now"], ["shop", "Buy upgrades, then fight"],
     ["farm", "Win once against Wally, then fight"]]) {
     const helperId = id === "farm" ? "wolly" : undefined;
