@@ -233,7 +233,7 @@ test("Steam board watch follows redraws and slot changes without treating unread
   const response = await fetch(url);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), { ok: true, slotName: "slot-1.json", redrawCount: 17,
-    board: ["a", "boss"], beatenThisRun: ["boss"], framed: { selected: 2, present: 1 } });
+    runKey: JSON.stringify([null, 17, null, null]), board: ["a", "boss"], beatenThisRun: ["boss"], framed: { selected: 2, present: 1 } });
   save(1, { redrawCount: 18, availableSketches: { 0: "other" } });
   assert.deepEqual((await fetch(url).then(r => r.json())).board, ["other"]);
   save(2, {});
@@ -241,7 +241,8 @@ test("Steam board watch follows redraws and slot changes without treating unread
   assert.equal((await fetch(url)).status, 422);
   save(2, { availableSketches: ["boss"] });
   assert.deepEqual(await fetch(url).then(r => r.json()), {
-    ok: true, slotName: "slot-2.json", redrawCount: null, board: ["boss"], beatenThisRun: [], framed: null,
+    ok: true, slotName: "slot-2.json", redrawCount: null, runKey: JSON.stringify([null, null, null, ["boss"]]),
+    board: ["boss"], beatenThisRun: [], framed: null,
   });
 });
 

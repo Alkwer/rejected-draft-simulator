@@ -164,9 +164,10 @@ export function initLongFarm({ api, requestSettings }) {
       if (signal.aborted) return;
       const sameSave = !slotName || saveHash === analysis.replayIdentity?.saveHash;
       const { title, detail } = describeBoardDecision(plan, analysis.target.name, sameSave && analysis.recommendation?.farm);
-      status.textContent = (redrawCount == null ? "" : `Board #${redrawCount} · `)
-        + title + ". " + detail;
-      if (!shortcut.hidden) showDecision(title, detail);
+      const source = [slotName, redrawCount == null ? null : `Board #${redrawCount}`].filter(Boolean).join(" · ");
+      const boardLabel = source ? source + " · " : "";
+      status.textContent = boardLabel + title + ". " + detail;
+      if (!shortcut.hidden) showDecision(title, boardLabel + detail);
       if (plan.baseline && plan.forecast) {
         const win = plan.forecast;
         if (slotName && saveHash) checkpointForecast = { saveHash, freshManual: true, trials: win.trials,

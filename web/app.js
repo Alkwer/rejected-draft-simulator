@@ -188,8 +188,8 @@ const emptyResultFields = [
   els.failureBreakdown, els.thresholds, els.confidenceBadge,
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
-const redrawWatch = initRedrawWatch({ storage, api, planInSteamSlot: (id) =>
-  analyze({ loadSlot: !state.slotName, planningTarget: id }) });
+const redrawWatch = initRedrawWatch({ storage, api, loadedRun: () => ({ slotName: state.slotName, runKey: state.runKey }),
+  planInSteamSlot: (id) => analyze({ loadSlot: !state.slotName, planningTarget: id }) });
 const boardPlanSettings = () => ({
   saveSource: state.slotName ? "steam" : "export",
   saveText: state.slotName ? undefined : els.saveInput.value,

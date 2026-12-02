@@ -642,6 +642,10 @@ async function checkLongFarm(browser, dir) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "target-redraw-" + width + ".png") });
     }
+    save.state.redrawCount++;
+    await writeFile(slot, JSON.stringify(save));
+    await page.locator("#watchStatus").getByText(/#1338 .*Reload Steam slot to evaluate this board/).waitFor();
+    await decision.getByText(/slot-1.json · Board #1337/).waitFor();
     await page.locator("#nextMoveGoal").selectOption("board");
     await decision.waitFor({ state: "hidden" });
   } finally {
