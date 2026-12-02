@@ -35,6 +35,25 @@ test("combines helpers that individually cannot reach the target and can unlock 
   assert.deepEqual(result, findRedrawFarmRoutes(settings));
 });
 
+test("finds a route financed entirely by a currency reward and reports where to shop", () => {
+  const helper = { ...sketch("first", 5), currencyRewards: [{ name: "Graphite", amount: 5 }] };
+  const settings = options({
+    sketches: { first: helper, target: sketch("target", 10.4) },
+    boards: [["target", "first"]],
+  });
+  const result = findRedrawFarmRoutes(settings);
+  assert.equal(result.status, "found");
+  assert.deepEqual(result.plans[0].routeIds, ["first"]);
+  assert.deepEqual(result.plans[0].purchases, [{ afterFight: 1, upgrades: [
+    { id: "upgrade_atk_graphite", level: 1, currency: "Graphite", cost: 5, spent: 5 },
+  ] }]);
+  assert.ok(result.searchLimits.shopProjections > 0);
+  assert.deepEqual(result, findRedrawFarmRoutes(settings));
+  assert.equal(findRedrawFarmRoutes({ ...settings,
+    sketches: { ...settings.sketches, first: { ...helper, currencyRewards: [{ name: "Graphite", amount: 4 }] } },
+  }).status, "not_found");
+});
+
 test("does not combine helpers from different boards, and counts repeated sampled boards", () => {
   const firstBoard = ["target", "first"];
   const boardWithBoth = ["target", "first", "second"];

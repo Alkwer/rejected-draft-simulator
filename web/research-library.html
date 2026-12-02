@@ -7,7 +7,8 @@
 <div class="log-columns">
 <section class="panel log-panel"><h2>Import snapshots</h2>
 <form id="snapshotForm" class="log-fields"><label>Save exports<input id="files" type="file" accept=".txt,.json" multiple required></label>
-<label>Name or group<input id="label" maxlength="80"></label><label>Tags<input id="tags" maxlength="120" placeholder="farm, before redraw"></label>
+<label>Name<input id="label" maxlength="80"></label><label>Slot or run label<input id="snapshotGroup" maxlength="120"></label>
+<label>Tags<input id="tags" maxlength="120" placeholder="farm, before redraw"></label>
 <label>Decision taken<input id="decision" maxlength="500"></label><label>Notes<input id="note" maxlength="1000"></label>
 <button class="mini-button" type="submit">Save snapshots</button></form>
 <h2>Import observations</h2><form id="observationForm" class="log-fields">
@@ -15,10 +16,33 @@
 <label>Associated snapshot<select id="associated"></select></label>
 <button class="mini-button" type="submit">Import fights</button></form>
 <details><summary>Observation fields</summary><p>Include targetId, outcome (win, loss or timeout) and seconds. Use encounterId to identify repeats. For profiles, include buildId, modelVersion, maxSeconds, forecastWinRate (0–1), playerStats, targetStats and combatAssumptions. Include each side’s immunities and vulnerability when known. CSV accepts JSON values for stats, assumptions and modifiers.</p></details>
-<p id="message" role="status" class="log-status"></p><p id="libraryWarnings" role="status" class="log-status"></p>
+<p id="message" role="status" class="log-status"></p>
+<details id="importIssues" hidden><summary>Rejected records</summary><ul id="importIssueList"></ul></details>
+<p id="libraryWarnings" role="status" class="log-status"></p>
 <button id="refresh" class="mini-button" type="button">Refresh library</button></section>
-<section class="panel log-panel"><h2>Progress history</h2><div id="history"></div>
-<details><summary>Progress over time</summary><label for="trendMetric">Metric</label><select id="trendMetric"></select><div id="trend"></div></details>
+<section class="panel log-panel"><h2>Progress history</h2>
+<form id="historyFilter" class="log-fields"><label>Filter by slot or run<input id="groupFilter" type="search" maxlength="120"></label>
+<button class="mini-button" type="submit">Filter history</button></form>
+<div id="history"></div><div class="library-page" id="historyPage" hidden>
+<button class="mini-button" type="button" aria-label="Previous history page">Previous</button><span role="status"></span>
+<button class="mini-button" type="button" aria-label="Next history page">Next</button></div>
+<details id="decisionEditor" hidden><summary>Decision and follow-up</summary>
+<form id="decisionForm" class="log-fields" aria-describedby="decisionSnapshot">
+<p id="decisionSnapshot"></p>
+<label>Slot or run<input id="decisionGroup" maxlength="120"></label>
+<label>Decision<input id="decisionText" maxlength="500"></label>
+<label>Decision notes<textarea id="decisionNote" maxlength="1000" rows="2"></textarea></label>
+<label>Observed outcome<textarea id="decisionOutcome" maxlength="1000" rows="2"></textarea></label>
+<label>Follow-up snapshot<select id="followUp"></select></label>
+<p>Browse history to make more follow-up snapshots available here.</p>
+<p id="decisionForecast"></p><button id="removeForecast" class="mini-button" type="button" hidden>Remove forecast</button>
+<button class="mini-button" type="submit">Save decision notes</button>
+<p id="decisionStatus" role="status" class="log-status"></p>
+<a id="downloadDecision" download>Download comparison as Markdown</a></form></details>
+<details id="trendDetails"><summary>Progress over time</summary><label for="trendMetric">Metric</label><select id="trendMetric"></select>
+<div id="trend"></div><div class="library-page" id="trendPage" hidden>
+<button class="mini-button" type="button" aria-label="Previous trend page">Previous</button><span role="status"></span>
+<button class="mini-button" type="button" aria-label="Next trend page">Next</button></div></details>
 <h2>Compare snapshots</h2><form id="compareForm" class="log-fields">
 <div><label>First snapshot<select id="left" aria-describedby="leftDate" required></select></label><p class="snapshot-date" id="leftDate"></p></div>
 <div><label>Second snapshot<select id="right" aria-describedby="rightDate" required></select></label><p class="snapshot-date" id="rightDate"></p></div>
@@ -29,4 +53,8 @@
 <p id="targetStatus" role="status" class="log-status"></p></div></details>
 <button class="mini-button" type="submit">Compare snapshots</button></form>
 <p id="comparisonStatus" role="status" class="log-status"></p><div id="comparison"></div><h2>Observation profiles</h2><div id="profiles"></div>
+<details id="excludedDetails" hidden><summary>Excluded observations</summary>
+<div id="excluded"></div><div class="library-page" id="excludedPage" hidden>
+<button class="mini-button" type="button" aria-label="Previous exclusions page">Previous</button><span role="status"></span>
+<button class="mini-button" type="button" aria-label="Next exclusions page">Next</button></div></details>
 </section></div></main><script type="module" src="/research-library.js"></script></body></html>

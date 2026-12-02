@@ -23,7 +23,7 @@ function selectMatches(preferred = $("sketch").value, keepRequested = false) {
     ...Object.keys(s.stats), ...(s.vulnerability ?? []), ...(s.immunities ?? []), ...s.rewards.map(r => r.statName), ...s.currencyRewards.map(r => r.name)].join(" ")).includes(query));
   $("sketch").replaceChildren(...matches.map(s => new Option(s.name + " · " + s.rarity, s.id)));
   if (matches.some(s => s.id === preferred)) $("sketch").value = preferred;
-  $("libraryStatus").textContent = matches.length + " sketches · " + (catalog.metadata?.gameVersion ?? "unknown patch") + (catalog.metadata?.buildId ? " · build " + catalog.metadata.buildId : "");
+  $("libraryStatus").textContent = matches.length + (matches.length === 1 ? " sketch · " : " sketches · ") + (catalog.metadata?.gameVersion ?? "unknown patch") + (catalog.metadata?.buildId ? " · build " + catalog.metadata.buildId : "");
   if (keepRequested && preferred && !matches.some(s => s.id === preferred)) {
     $("sketch").selectedIndex = -1;
     $("libraryStatus").textContent = "The linked sketch is unavailable in this catalog. Choose another sketch.";
@@ -65,6 +65,8 @@ async function load(preferred) {
   requestedId = preferred;
   catalog = null;
   const run = ++generation;
+  $("sketch").replaceChildren(); $("sketchName").textContent = "Loading sketch…";
+  $("sketchFacts").replaceChildren(); $("patchDiff").hidden = true;
   $("libraryStatus").textContent = "Loading catalog…"; $("reload").hidden = true; $("sketch").disabled = true;
   try {
     const revision = $("revision").value;

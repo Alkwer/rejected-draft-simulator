@@ -12,7 +12,9 @@ import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { parseSaveEnvelope } from "../web/save-format.js";
 import { decodeSaveText } from "../src/save.js";
 import { parseRouteSpecs } from "../src/route-options.js";
-import { compareSnapshots, importObservations, indexedLibraryOverview, libraryOverview, readSnapshot, snapshotDifferences, storeSnapshot } from "../src/research-library.js";
+import { compareSnapshots, importObservations, indexedLibraryOverview, libraryExclusions, libraryOverview, libraryTrend,
+  readObservation, readSnapshot, snapshotDecisionMarkdown, snapshotDifferences, storeSnapshot, updateSnapshotAnnotation } from "../src/research-library.js";
+import { createWebServer } from "../src/web-server.js";
 import { catalogCountermeasures } from "../src/target-profile.js";
 
 const playerStats = { maxHp: 100, attack: 20, attackSpeed: 1000 };
@@ -145,4 +147,124 @@ test("snapshot differences capture combat unlocks and board state and history so
   storeSnapshot(dir, { name: "Earlier", saveText: JSON.stringify(earlier) });
   const { snapshots } = await indexedLibraryOverview(dir);
   assert.deepEqual(snapshots.map(snapshot => [snapshot.name, snapshot.gameVersion]), [["Earlier", "v0.9773"], ["Later", "v0.9773"]]);
+});
+
+test("library and calibration exclude the same incomplete Steam settings and retain the source", async t => {
+  const dir = temp(t);
+  const incomplete = { targetId: "a", outcome: "loss", seconds: 2, maxSeconds: 30,
+    buildId: "27080706", patchVersion: "v0.978", modelVersion: 30, forecastWinRate: 0.4,
+    playerStats, targetStats: playerStats, combatAssumptions: { combatSpeedMultiplier: 1, flowStateActive: false } };
+  const complete = { ...incomplete, combatAssumptions: combatAssumptionsFromSave(save) };
+  const batch = [incomplete, { ...incomplete, patchVersion: undefined }, complete];
+  assert.equal(importObservations(dir, { text: JSON.stringify(batch) }).created, 3);
+  const { entries } = await libraryExclusions(dir);
+  const dataMetadata = { gameVersion: "v0.978", buildId: "27080706", platform: "steam" };
+  const report = createCalibrationReport({ externalLogs: [incomplete, complete], dataMetadata, trials: 2 });
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].exclusion, report.comparisons[0].tuningExclusion);
+  const first = entries.find(record => record.patch === "v0.978");
+  assert.deepEqual(readObservation(dir, first.id).source, incomplete);
+  assert.equal((await indexedLibraryOverview(dir)).profiles[0].count, 1);
+});
+
+test("CSV import reports physical lines and recovers around field and column errors", t => {
+  const dir = temp(t);
+  const text = '\ufefftargetId,outcome,seconds,note\r\n'
+    + 'a,win,2,"first line\r\nsecond line"\r\n\r\n'
+    + 'b,loss,2,too,many\r\n'
+    + 'c,loss,2,stray"quote\r\n'
+    + 'd,timeout,5,good\r\n'
+    + 'e,win,9,"unfinished\r\nf,win,9,ambiguous';
+  assert.deepEqual(importObservations(dir, { filename: "fights.csv", text }), {
+    created: 2, duplicates: 0, issues: [
+      { line: 5, code: "unexpected_csv_column_count" },
+      { line: 6, code: "invalid_quoted_csv_cell" },
+      { line: 8, code: "unclosed_csv_field_remaining_rows_ambiguous" },
+    ],
+  });
+});
+
+test("snapshot deltas preserve separate Quintessence balances and exact values", () => {
+  const left = { state: { ...save.state, quintessence: "1e300", pendingQuintessence: "1e90" } };
+  const right = { state: { ...save.state, currencies: { Quintessence: "2e400" }, pendingQuintessence: 0 } };
+  assert.deepEqual(snapshotDifferences(left, right), [
+    { section: "currencies", key: "Quintessence", before: "1e300", after: "2e400" },
+    { section: "quintessence", key: "pendingQuintessence", before: "1e90", after: 0 },
+  ]);
+  delete left.state.pendingQuintessence;
+  assert.equal(snapshotDifferences(left, right)[1].before, null);
+});
+
+test("a same-save reimport recovers damaged content and retains its previous files and annotations", async t => {
+  const dir = temp(t);
+  const input = { name: "Original", decision: "Fight", saveText: JSON.stringify(save) };
+  const { id } = storeSnapshot(dir, input);
+  updateSnapshotAnnotation(dir, { id, decision: "Updated decision", outcome: "Fight won" });
+  assert.equal((await indexedLibraryOverview(dir, {})).warnings.length, 0);
+  const location = path.join(dir, "snapshots", id);
+  const damaged = JSON.stringify({ ...save, state: { ...save.state, redrawCount: 123 } });
+  fs.writeFileSync(path.join(location, "save.json"), damaged);
+  assert.throws(() => readSnapshot(dir, id), /damaged/);
+  assert.match((await indexedLibraryOverview(dir, {})).warnings[0], /Unreadable snapshot Original/);
+  assert.deepEqual(storeSnapshot(dir, input), { id, created: false, recovered: true });
+  const backup = fs.readdirSync(location).find(name => name.startsWith(".recovery-"));
+  assert.equal(fs.readFileSync(path.join(location, backup, "save.json"), "utf8"), damaged);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(location, backup, "entry.json"), "utf8")).decision, "Fight");
+  assert.equal(readSnapshot(dir, id).state.redrawCount, undefined);
+  assert.match(snapshotDecisionMarkdown(dir, id), /Updated decision/);
+  assert.equal((await indexedLibraryOverview(dir, {})).warnings.length, 0);
+  fs.writeFileSync(path.join(location, "save.json"), JSON.stringify({ state: {} }));
+  assert.throws(() => readSnapshot(dir, id), /damaged/);
+  assert.equal(storeSnapshot(dir, input).recovered, true);
+});
+
+test("snapshot history pages, filtered trends and editable Markdown decisions use immutable save identities", async t => {
+  const dir = temp(t);
+  const ids = Array.from({ length: 28 }, (_, index) => storeSnapshot(dir, {
+    name: "Board " + index, group: index % 2 ? "slot A" : "slot B",
+    saveText: JSON.stringify({ ...save, meta: { ...save.meta, savedAt: 1_000 + index },
+      state: { ...save.state, quintessence: String(index), redrawCount: index } }),
+  }).id);
+  const second = await indexedLibraryOverview(dir, { page: "2" });
+  assert.deepEqual(second.history, { page: 2, pages: 2, total: 28 });
+  assert.deepEqual(second.snapshots.map(snapshot => snapshot.id), ids.slice(25));
+  assert.ok(second.snapshots.every(snapshot => !Object.hasOwn(snapshot, "metrics")));
+  const forecast = { targetId: "a", model: "30", catalog: "2026", seed: "before", maxSeconds: 300, wins: 75, trials: 100 };
+  updateSnapshotAnnotation(dir, { id: ids[0], group: "slot A", decision: "Try **before**", outcome: "Won later", forecast, followUpId: ids[1] });
+  assert.throws(() => updateSnapshotAnnotation(dir, { id: ids[1], followUpId: ids[0] }), /same time or later/);
+  const filtered = await indexedLibraryOverview(dir, { group: "slot a" });
+  assert.equal(filtered.history.total, 15);
+  assert.equal(filtered.snapshots[0].decision, "Try **before**");
+  assert.equal(serializeSave(readSnapshot(dir, ids[0])).saveHash, ids[0]);
+  assert.deepEqual((await libraryTrend(dir, { group: "slot a", metric: "Quintessence" })).entries.map(entry => entry.value),
+    ["0", ...Array.from({ length: 14 }, (_, i) => String(i * 2 + 1))]);
+  const markdown = snapshotDecisionMarkdown(dir, ids[0]);
+  assert.match(markdown, /Wins 75\/100 \(75.0%\)/);
+  assert.match(markdown, /Won later/);
+  assert.match(markdown, /\| progress \| redrawCount \| 0 \| 1 \|/);
+});
+
+test("an HTTP health check completes while a large observations import continues", { timeout: 15_000 }, async t => {
+  const libraryDir = temp(t);
+  const server = createWebServer({ libraryDir });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = "http://127.0.0.1:" + server.address().port;
+  const logs = Array.from({ length: 300 }, (_, index) => ({ targetId: "a", outcome: "loss", seconds: 3, encounterId: String(index) }));
+  let finished = false;
+  const importing = fetch(base + "/api/library/observations", { method: "POST",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ text: JSON.stringify(logs) }),
+  }).then(response => response.json()).finally(() => { finished = true; });
+  const observationsDir = path.join(libraryDir, "observations");
+  let published = false;
+  try {
+    while (!finished && !published) {
+      published = fs.existsSync(observationsDir) && fs.readdirSync(observationsDir).some(name => /^[a-f0-9]{64}$/.test(name));
+      if (!published) await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    assert.ok(published);
+    const health = await fetch(base + "/api/health").then(response => response.json());
+    assert.equal(health.ok, true);
+    assert.equal(finished, false);
+  } finally { assert.equal((await importing).created, logs.length); }
 });

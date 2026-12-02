@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { compareRoutes, projectVictories, simulateRoute } from "../src/route.js";
+import { summarizeRouteOutcomes } from "../src/route-payout-forecast.js";
 
 const sketches = {
   warmup: {
@@ -355,6 +356,27 @@ test("simulateRoute can pivot route sketches before applying rewards", () => {
   assert.deepEqual(result.tools.swappedApplied, [{ from: "warmup", to: "replacement" }]);
 });
 
+test("the projected route preserves both applied tools and Swapper's board", () => {
+  const options = { sketches, state: state({ availableSketches: ["warmup", "erasable_target", "drain"] }),
+    targetId: "erasable_target", baseStats: { maxHp: 1000, attack: 500, attackSpeed: 1000 },
+    trials: 8, maxSeconds: 1.5, includeProjectedState: true };
+  const route = simulateRoute({ ...options, state: { ...options.state, fundamentals: {
+    ...options.state.fundamentals, opusEraser: 1, swapperUses: 0,
+  } }, routeIds: ["warmup"], swapMap: { warmup: "replacement" }, erasedIds: ["erasable_target"] });
+  assert.deepEqual(route.projectedState.availableSketches, ["replacement", "erasable_target", "drain"]);
+  assert.deepEqual(route.projectedState.swappedSketchIds, ["warmup"]);
+  assert.deepEqual(route.projectedState.erasedSketchIds, ["erasable_target"]);
+  const continuation = simulateRoute({ ...options, state: route.projectedState, baseStats: route.projectedStats,
+    routeIds: ["drain"], swapMap: { drain: "warmup" } });
+  assert.deepEqual(continuation.tools.swappedSkipped, [{ from: "drain", to: "warmup", reason: "no_swapper_uses" }]);
+  const repeated = simulateRoute({ ...options, state: route.projectedState, baseStats: route.projectedStats });
+  assert.equal(repeated.target.stats.maxHp, route.target.stats.maxHp);
+  assert.deepEqual(repeated.target.simulation, route.target.simulation);
+  const board = simulateRoute({ ...options, state: route.projectedState, baseStats: route.projectedStats, targetId: "warmup" });
+  assert.equal(board.target.availableAfterRoute, false);
+  assert.equal(board.target.availabilityReasonAfterRoute, "sketch_not_available");
+});
+
 test("simulateRoute applies deterministic meditation buffs and cooldown", () => {
   const result = simulateRoute({
     sketches,
@@ -545,5 +567,44 @@ test("an unfinished payout search exposes bounds and its unexamined probability"
   assert.equal(partial.unexaminedProbability, 1 - partial.branches[0].probability);
   assert.ok(partial.winRateLower < full.winRate && full.winRate < partial.winRateUpper);
   const compared = compareRoutes({ ...options, routes: [{ ids: ["helper"] }] });
-  assert.equal(compared.routes[0].winRate, full.winRate);
+  const [route] = compared.routes;
+  assert.equal(route.winRate, full.winRate);
+  assert.ok(Math.abs(route.winRate + route.lossRate + route.timeoutRate - 1) < 1e-12);
+  assert.notEqual(route.timeoutRate, route.target.simulation.timeoutRate);
+  const [limited] = compareRoutes({ ...options, payoutBranchLimit: 0, routes: [{ ids: ["helper"] }] }).routes;
+  assert.equal(limited.winRate, null);
+  assert.equal(limited.timeoutRate, null);
+  assert.equal(limited.p90Seconds, null);
+  assert.ok(limited.outcomeBounds.timeoutRate.lower < route.timeoutRate);
+  assert.ok(limited.outcomeBounds.timeoutRate.upper > route.timeoutRate);
+
+  const offBoard = compareRoutes({ ...options, state: { ...state, availableSketches: ["helper"] },
+    routes: [{ ids: [] }, { ids: ["helper"] }] }).routes;
+  for (const candidate of offBoard) {
+    assert.equal(candidate.availabilityProbability, 0);
+    assert.equal(candidate.winRate, null);
+    assert.equal(candidate.target.availabilityReasonAfterRoute, "sketch_not_available");
+    assert.deepEqual(candidate.availabilityReasons, { sketch_not_available: 1 });
+  }
+  const [unexaminedOffBoard] = compareRoutes({ ...options, payoutBranchLimit: 0,
+    state: { ...state, availableSketches: ["helper"] }, routes: [{ ids: ["helper"] }] }).routes;
+  assert.ok(unexaminedOffBoard.unexaminedProbability > 0);
+  assert.equal(unexaminedOffBoard.availabilityProbabilityUpper, 0);
+  assert.equal(unexaminedOffBoard.target.availabilityReasonAfterRoute, "sketch_not_available");
+});
+
+test("p90 comes from probability-weighted durations, with censorship from the same trials", () => {
+  const branches = [
+    { available: true, probability: 0.8, simulation: { trials: 2, winRate: 1, losses: 0, timeoutRate: 0, avgSeconds: 1.5 },
+      durations: [{ seconds: 1, censored: false }, { seconds: 2, censored: false }] },
+    { available: true, probability: 0.2, simulation: { trials: 2, winRate: 0, losses: 1, timeoutRate: 0.5, avgSeconds: 2.5 },
+      durations: [{ seconds: 2, censored: false }, { seconds: 3, censored: true }] },
+  ];
+  const combined = summarizeRouteOutcomes(branches);
+  assert.equal(combined.medianSeconds, 2);
+  assert.equal(combined.p90Seconds, 2);
+  assert.equal(combined.p90Censored, false);
+  const moreTimeouts = summarizeRouteOutcomes([{ ...branches[0], probability: 0.6 }, { ...branches[1], probability: 0.4 }]);
+  assert.equal(moreTimeouts.p90Seconds, 3);
+  assert.equal(moreTimeouts.p90Censored, true);
 });

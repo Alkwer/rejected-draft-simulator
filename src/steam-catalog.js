@@ -132,6 +132,10 @@ function steamCacheIssue(catalog) {
         if (!Number.isFinite(reward.amount)) return field + key + "[" + index + "].amount";
       }
     }
+    if (sketch.immunities !== undefined && (!Array.isArray(sketch.immunities) ||
+        sketch.immunities.some(value => typeof value !== "string" || !value))) return field + "immunities";
+    if (sketch.vulnerability != null && (!Array.isArray(sketch.vulnerability) || sketch.vulnerability.length !== 2 ||
+        typeof sketch.vulnerability[0] !== "string" || !sketch.vulnerability[0] || !Number.isFinite(sketch.vulnerability[1]))) return field + "vulnerability";
     if (!isRecord(sketch.stats)) return field + "stats";
     for (const [key, value] of Object.entries(sketch.stats)) {
       if (!Number.isFinite(value)) return field + "stats." + key;

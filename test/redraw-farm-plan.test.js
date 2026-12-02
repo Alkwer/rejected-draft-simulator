@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { redrawFarmFixture } from "../fixtures/redraw-farm.js";
+import { runMonteCarlo } from "../src/combat.js";
+import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { createRedrawBoardSampler } from "../src/redraw-boards.js";
 import { nextRedrawStart, planRedrawFarm } from "../src/redraw-farm-plan.js";
+import { findRedrawFarmRoutes } from "../src/redraw-farm-routes.js";
+import { projectionStateFromSave } from "../src/save.js";
 import { createWebAnalysis } from "../src/web-core.js";
 
 test("the dashboard finds a repeated two-helper route and measures all three drafts on the same board", () => {
@@ -31,6 +35,20 @@ test("overlapping alternatives are counted once per board", () => {
   assert.ok(Math.abs(result.anyPlanOdds.rate - 0.75) < 0.035);
   const [a, b] = result.plans;
   assert.equal(result.anyPlanOdds.hits, a.boardOdds.hits + b.boardOdds.hits - result.accepted);
+});
+
+test("the dashboard exposes checkout costs on a redraw route financed by helper rewards", () => {
+  const { state, ...options } = redrawFarmFixture();
+  delete options.sketches.second;
+  options.sketches[options.targetId].stats.maxHp = 10.4;
+  options.sketches.first.rewards = [];
+  options.sketches.first.currencyRewards = [{ name: "Graphite", amount: 5 }];
+  const { redrawFarmPlan } = createWebAnalysis({ ...options, save: { state }, referenceTimeMs: 1 });
+  assert.equal(redrawFarmPlan.status, "found");
+  assert.deepEqual(redrawFarmPlan.plans[0].purchases, [{ afterFight: 1, upgrades: [
+    { id: "upgrade_atk_graphite", level: 1, currency: "Graphite", cost: 5, spent: 5 },
+  ] }]);
+  assert.equal(redrawFarmPlan.searchLimits.levelsPerCheckout, 32);
 });
 
 test("a full dashboard analysis accepts Steam retired sketches stored with numeric keys", () => {
@@ -63,6 +81,30 @@ test("Steam restarts with persistent bonuses and drops shop, combat, tool and vi
   assert.equal(start.state.boostedSketchIds, undefined);
   assert.equal(start.state.erasedSketchIds, undefined);
   assert.deepEqual(state, original);
+});
+
+test("redraw combat retains saved and export-metadata Steam patch rules for Parry payouts", () => {
+  const player = { maxHp: 300, attack: 0, attackSpeed: 5000, parry: 100, parryDmg: 100, minDamage: 100, maxDamage: 100 };
+  const enemy = { maxHp: 40, attack: 100, minDamage: 100, maxDamage: 100, attackSpeed: 500 };
+  const sketches = {
+    helper: { id: "helper", rarity: "rough", stats: enemy, rewards: [{ statName: "attack", amount: 12 }] },
+    target: { id: "target", rarity: "masterpiece", stats: { maxHp: 20, attack: 0, attackSpeed: 10000 } },
+  };
+  for (const [gameVersion, credits] of [["v0.9773", 1], ["v0.978", 2]]) {
+    for (const fromMetadata of [true, false]) {
+      const save = { meta: { profile: "steam", ...(fromMetadata && { gameVersion }) },
+        state: { saveProfile: "steam", fundamentals: { overkillMultiplier: 1, maxVictories: 2, rewardDecay: 0 },
+          ...(!fromMetadata && { lastOpenedGameVersion: gameVersion }) } };
+      const { state } = nextRedrawStart(projectionStateFromSave(save));
+      const assumptions = combatAssumptionsFromSave(state);
+      assert.deepEqual(runMonteCarlo({ player, enemy, assumptions, maxSeconds: 3, seed: "redraw-parry", trials: 8 })
+        .winCreditCounts, { [credits]: 8 });
+      const { plans } = findRedrawFarmRoutes({ sketches, state, targetId: "target", baseStats: player,
+        trials: 64, maxSeconds: 6, boards: [["helper", "target"]] });
+      assert.deepEqual(plans[0].routeIds, Array(2 / credits).fill("helper"));
+      assert.equal(plans[0].victoryCredits, 2);
+    }
+  }
 });
 
 test("ordinary draws respect independent Scrap rolls, manual guarantees, retired sketches and banish replacements", () => {

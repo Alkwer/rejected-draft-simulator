@@ -3,6 +3,7 @@ import { DEFAULT_LIBRARY, importObservations, libraryOverview } from "./research
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { describeFramedQ, formatReportedNumber } from "../web/framed-q-summary.js";
+import { parseArgs, wantsJsonOutput, wantsMarkdownOutput, isPositiveIntegerArgument } from "./cli-options.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -57,7 +58,8 @@ import {
 import { readGameBundle } from "./sketch-data.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { enemyFromSketch, sketchForEncounter, sketchWithEnemyStats } from "./combat/steam-encounter.js";
-import { createStrategyPlan, parseStrategyCurrencyGoals } from "./strategy-planner.js";
+import { validateStrategyInputs } from "./strategy-inputs.js";
+import { createStrategyPlan } from "./strategy-planner.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
 
 const args = parseArgs(process.argv.slice(2));
@@ -281,6 +283,13 @@ if (args["strategy-plan"] || args.strategy) {
   }
   const strategyTrials = Number(strategyTrialsArgument ?? Math.min(trials, 1000));
   const strategyTrialsSetting = parseTrialsSetting(strategyTrials);
+  let strategyInputs;
+  try {
+    strategyInputs = validateStrategyInputs({ goalQuintessence: args["goal-q"] ?? args["goal-quintessence"],
+      goalCurrencies: args["goal-currency"], strategyProfile: args["strategy-profile"] ?? args.profile,
+      strategyMode: args["strategy-mode"] ?? args.mode, compareProfiles: args["compare-profiles"], targetWinRate,
+      softcapSeconds: args["softcap-seconds"] });
+  } catch (error) { console.error(error.message); process.exit(1); }
   const strategyCurrentRun = createCurrentRunReport({
     sketches,
     state: save.state,
@@ -307,18 +316,12 @@ if (args["strategy-plan"] || args.strategy) {
     baseStats: player,
     targetSimulation: strategyTargetSimulation,
     currentRun: strategyCurrentRun,
-    goalQuintessence: args["goal-q"] ?? args["goal-quintessence"] ?? null,
-    goalCurrencies: parseStrategyCurrencyGoals(args["goal-currency"]),
-    targetWinRate,
-    softcapSeconds: args["softcap-seconds"] == null ? null : Number(args["softcap-seconds"]),
+    ...strategyInputs,
     maxSoftcapWaitSeconds: Number(args["max-softcap-wait"] ?? 1800),
     farmSeconds: Number(args["farm-seconds"] ?? 3600),
     boosterCandidates: args["booster-candidates"] ? parseRouteSpecs(args["booster-candidates"]) : [],
     masterpieceTargetIds: parseIdList(args["masterpiece-targets"]),
     riskTolerance: args["risk-tolerance"] === undefined ? undefined : Number(args["risk-tolerance"]),
-    strategyProfile: args["strategy-profile"] ?? args.profile,
-    strategyMode: args["strategy-mode"] ?? args.mode,
-    compareProfiles: parseIdList(args["compare-profiles"]),
     trials: strategyTrials,
     maxSeconds,
     seed,
@@ -331,7 +334,7 @@ if (args["strategy-plan"] || args.strategy) {
 
 if (args["redraw-farm"]) {
   const goal = targetWinRate ?? 0.5;
-  const redrawFarmPlan = planRedrawFarm({ sketches, state: save.state, baseStats: player, targetId,
+  const redrawFarmPlan = planRedrawFarm({ sketches, state: projectionStateFromSave(save), baseStats: player, targetId,
     targetWinRate: goal, trials, maxSeconds, seed });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ redrawFarmPlan }, null, 2));
   else {
@@ -340,6 +343,8 @@ if (args["redraw-farm"]) {
     for (const plan of redrawFarmPlan.plans) {
       const { hits, draws, rate } = plan.boardOdds;
       console.log(`  ${plan.required.map((s) => s.name).join(" + ")} | ${(100 * rate).toFixed(3)}% per redraw (${hits}/${draws})`);
+      for (const purchase of plan.purchases ?? []) console.log("    After fight " + purchase.afterFight + ": " +
+        purchase.upgrades.map(upgrade => upgrade.id + " (" + upgrade.spent + " " + upgrade.currency + ")").join(", "));
       const certain = plan.required.filter((s) => s.alwaysDrawn);
       if (plan.payoutRequirements?.length) console.log("    Required payouts on wins: " + plan.payoutRequirements.map(r =>
         r.id + " (fight " + r.fight + "): " + r.credits + " credits").join(", ") + " (" + (plan.payoutChance * 100).toFixed(1) + "% conditional on these wins).");
@@ -350,6 +355,7 @@ if (args["redraw-farm"]) {
     if (redrawFarmPlan.status === "insufficient_confirmation_trials") {
       console.log(`  Even ${redrawFarmPlan.targetTrials} wins in ${redrawFarmPlan.targetTrials} trials cannot confirm this goal at 95% confidence. Choose a lower win goal.`);
     } else if (!redrawFarmPlan.plans.length) console.log("  " + redrawFarmPlan.status.replaceAll("_", " "));
+    if (redrawFarmPlan.searchLimits) console.log("  Search budget: " + JSON.stringify(redrawFarmPlan.searchLimits));
     if (redrawFarmPlan.limited) console.log("  Search limited. Other routes may work.");
   }
   process.exit(0);
@@ -375,6 +381,7 @@ if (args["compare-routes"] || args.compare) {
   });
 
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ target: targetSummary(target), statSource, comparison }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(comparisonMarkdown(target, comparison));
   else printRouteComparison({ target, statSource, comparison });
   process.exit(0);
 }
@@ -672,7 +679,7 @@ Options:
   --unscrambled <ids>    Comma-separated ids forced by Unscrambled Guarantee.
   --json                 Print machine-readable JSON.
   --markdown             Print a Markdown combat report.
-  --export <format>      Export report format: json or markdown.
+  --export <format>      Export report format: text, json or markdown.
 `);
 }
 
@@ -734,7 +741,7 @@ function printResult({
     }
   }
   console.log("");
-  console.log("Note: combat model v3 is approximate. Use it for comparing builds and diagnosing walls, not as a byte-for-byte clone of the game engine.");
+  console.log(`Analysis model ${ANALYSIS_MODEL_VERSION}. Forecasts approximate the game\u0027s combat rules.`);
 }
 
 function printDiagnostics(diagnostics) {
@@ -874,7 +881,7 @@ function printStrategyPlan({ target, statSource, strategicPlan }) {
   console.log("Softcap vs redraw:");
   console.log(`  Decision: ${strategicPlan.softcap.decision}`);
   console.log(`  Reason: ${strategicPlan.softcap.reason}`);
-  if (strategicPlan.softcap.secondsToSoftcap != null) console.log(`  Seconds to softcap: ${formatNumber(strategicPlan.softcap.secondsToSoftcap)}`);
+  if (strategicPlan.softcap.secondsToSoftcap != null) console.log(`  Seconds to softcap: ${formatNumber(strategicPlan.softcap.secondsToSoftcap)} (${strategicPlan.softcap.timeSource})`);
   console.log("");
 
   console.log("Farm plan:");
@@ -1104,6 +1111,31 @@ function routeForecastLabel(route) {
   return route.conditional ? " (conditional forecast)" : "";
 }
 
+function chance(rate) {
+  return rate == null ? "unknown" : (100 * rate).toFixed(2) + "%";
+}
+
+function outcomeLabel(route, key) {
+  const bounds = route.outcomeBounds?.[key];
+  if (route[key] == null && bounds) return chance(bounds.lower) + " to " + chance(bounds.upper);
+  return chance(route[key]);
+}
+
+function availabilityLabel(route) {
+  const lower = route.availableProbability, upper = route.availableProbabilityUpper;
+  const reasons = Object.keys(route.availabilityReasons ?? {}).join(", ");
+  return (lower === upper ? chance(lower) : chance(lower) + " to " + chance(upper)) + (reasons ? " (" + reasons + ")" : "");
+}
+
+function comparisonMarkdown(target, comparison) {
+  const cell = value => String(value).replaceAll("|", "\\|").replace(/[\r\n]+/g, " ");
+  return ["# Route comparison · " + cell(target.name), "", "Analysis model " + ANALYSIS_MODEL_VERSION + " · " + comparison.trials + " trials per route", "",
+    "| Route | Availability | Win if available | Loss | Timeout | p90 | Unexamined |", "| --- | --- | --- | --- | --- | --- | --- |",
+    ...comparison.routes.map(r => [r.name, availabilityLabel(r), outcomeLabel(r, "winRate"), outcomeLabel(r, "lossRate"), outcomeLabel(r, "timeoutRate"),
+      r.p90Seconds == null ? "unknown" : formatSeconds(r.p90Seconds, r.p90Censored), chance(r.unexaminedProbability)].map(cell).join(" | "))
+      .map(row => "| " + row + " |")].join("\n");
+}
+
 function printRouteComparison({ target, statSource, comparison }) {
   console.log(`Target: ${target.name} [${target.id}]`);
   console.log(`Stats source: ${statSource}`);
@@ -1113,12 +1145,12 @@ function printRouteComparison({ target, statSource, comparison }) {
   for (const route of comparison.routes) {
     console.log(
       route.name.padEnd(22)
-      + `${route.winRate == null ? "unknown" : (route.winRate * 100).toFixed(2) + "%"} (${formatConfidenceInterval(route.winRateCi95)})`.padEnd(32)
-      + `${(route.timeoutRate * 100).toFixed(1)}%`.padEnd(10)
-      + formatSeconds(route.p90Seconds, route.p90Censored).padEnd(10)
+      + `${outcomeLabel(route, "winRate")} (${formatConfidenceInterval(route.winRateCi95)})`.padEnd(32)
+      + outcomeLabel(route, "timeoutRate").padEnd(10)
+      + (route.p90Seconds == null ? "unknown" : formatSeconds(route.p90Seconds, route.p90Censored)).padEnd(10)
       + formatNumber(route.finalStats.attack).padEnd(14)
       + formatNumber(route.finalStats.maxHp)
-      + routeForecastLabel(route),
+      + " | availability " + availabilityLabel(route) + " | loss " + outcomeLabel(route, "lossRate") + " | unexamined " + chance(route.unexaminedProbability),
     );
   }
 }
@@ -1569,65 +1601,6 @@ function formatSigned(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return String(value);
   return `${number >= 0 ? "+" : ""}${formatNumber(number)}`;
-}
-
-function parseArgs(argv) {
-  const supported = new Set((
-    "help save target data seed stats trials max-seconds list-targets rarity patch-sanity game-version inspect-save downloads-dir " +
-    "add-observation observation-report snapshot-id library-dir calibrate import-combat-logs combat-log current-run remaining recommend build-advice include-hidden explain " +
-    "strategy strategy-plan strategy-profile profile strategy-mode mode compare-profiles strategy-trials target-win-rate risk-tolerance " +
-    "goal-currency goal-q goal-quintessence farm-seconds softcap-seconds max-softcap-wait booster-candidates " +
-    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw farm-keep-threshold find-new-sketches search-new " +
-    "redraw-minimums minimums redraw-total redraw-candidates max-redraws guaranteed unscrambled paragon-weight star-weight targets " +
-    "compare-routes compare route apply boosted booster-effect reward-decay erase erased swap meditate meditation-stats meditation-zone " +
-    "buy-secret-stash buy-upgrades buy-upgrade-ids route-seconds trace-fight trace-seconds trace-rng fight-fixture " +
-    "fail-on-parity-mismatch observed-outcome json markdown export"
-  ).split(" "));
-  const switches = new Set(("help list-targets patch-sanity inspect-save observation-report calibrate import-combat-logs current-run remaining recommend build-advice include-hidden explain strategy strategy-plan include-star-masterpieces redraw-farm plan-redraw find-new-sketches search-new buy-secret-stash buy-upgrades trace-fight trace-rng fail-on-parity-mismatch json markdown").split(" "));
-  const parsed = {};
-  function invalid(message) { console.error(message); process.exit(1); }
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (!token.startsWith("--")) invalid("Unexpected argument " + token);
-    const key = token.slice(2);
-    if (!supported.has(key)) { console.error(`Unknown option --${key}. See --help.`); process.exit(1); }
-    const next = argv[i + 1];
-    if (switches.has(key)) parsed[key] = true;
-    else {
-      if (!next?.trim() || next.startsWith("--")) {
-        if (key === "strategy-trials") invalid("--strategy-trials must be a positive integer.");
-        if (key === "target-win-rate") invalid("--target-win-rate must be a probability between 0 and 1.");
-        if (key === "trace-seconds") invalid("--trace-seconds must be a positive, finite number.");
-        invalid("--" + key + " requires a value.");
-      }
-      parsed[key] = next;
-      i += 1;
-    }
-  }
-  for (const key of ["route-seconds", "reward-decay", "booster-effect", "paragon-weight", "star-weight"]) {
-    if (key in parsed && (!Number.isFinite(Number(parsed[key])) || Number(parsed[key]) < 0))
-      invalid("--" + key + " requires a finite non-negative number.");
-  }
-  for (const key of ["redraw-total", "max-redraws"]) {
-    if (key in parsed && (!Number.isSafeInteger(Number(parsed[key])) || Number(parsed[key]) < (key === "max-redraws" ? 1 : 0)))
-      invalid("--" + key + " has an invalid count.");
-  }
-  if (parsed.export && !["json", "md", "markdown"].includes(parsed.export.toLowerCase())) invalid("--export requires json or markdown.");
-  return parsed;
-}
-
-function wantsJsonOutput(parsedArgs) {
-  return Boolean(parsedArgs.json) || String(parsedArgs.export ?? "").toLowerCase() === "json";
-}
-
-function isPositiveIntegerArgument(value) {
-  const number = Number(value);
-  return value !== true && Number.isSafeInteger(number) && number > 0;
-}
-
-function wantsMarkdownOutput(parsedArgs) {
-  const exportFormat = String(parsedArgs.export ?? "").toLowerCase();
-  return Boolean(parsedArgs.markdown) || exportFormat === "markdown" || exportFormat === "md";
 }
 
 function readJsonFile(filePath) {

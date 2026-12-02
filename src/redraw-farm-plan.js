@@ -5,6 +5,7 @@ import { findRedrawFarmRoutes } from "./redraw-farm-routes.js";
 import { createRng } from "./rng.js";
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
 import { STEAM_PLAYER_BASE_STATS, STEAM_PLAYER_STAT_GROUPS } from "./steam-economy-data.js";
+import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { steamStartingPlayerStats } from "./steam-stat-projection.js";
 import { invalidCombatStats } from "../web/save-format.js";
 
@@ -23,11 +24,14 @@ export function nextRedrawStart(saved, fallbackStats) {
   // current eraser/booster targets, and exhausted victory caps end at prestige.
   const state = {
     saveProfile: saved.saveProfile, gameMode: saved.gameMode, fundamentals: saved.fundamentals,
+    lastOpenedGameVersion: saved.lastOpenedGameVersion,
     multiverse: saved.multiverse, glossaryUnlocks: saved.glossaryUnlocks, seppukuConfig: saved.seppukuConfig,
     skillLevels: saved.skillLevels, conceptVictoryBoostCounts: saved.conceptVictoryBoostCounts,
     currentUniverseConceptVictoryBoostCounts: saved.currentUniverseConceptVictoryBoostCounts,
     redrawCount: toNumber(saved.redrawCount) + 1, streamlinedSearchRetries: saved.streamlinedSearchRetries,
     sketchVictories: {}, sketchRunVictories: {}, activeMeditationBuffs: [],
+    currencies: {}, shopLevels: {},
+    ...(saved[STEAM_SHOP_CATALOG] && { [STEAM_SHOP_CATALOG]: saved[STEAM_SHOP_CATALOG] }),
   };
   if (!isFullSteamSave(saved)) {
     const stats = invalidCombatStats(saved.playerStats).length ? fallbackStats : saved.playerStats;
@@ -103,12 +107,14 @@ export function planRedrawFarm({ sketches, state, baseStats, targetId, targetWin
     }
     return { required: plan.requiredIds.map((id) => ({ id, name: sketches[id].name ?? id, alwaysDrawn: sampler.alwaysDrawn(id) })), stages,
       wins: plan.routeIds.length, victoryCredits: plan.victoryCredits,
+      ...(plan.purchases.length && { purchases: plan.purchases }),
       ...(plan.payoutRequirements?.length && { payoutRequirements: plan.payoutRequirements, payoutChance: plan.payoutChance }),
       targetWinRate: plan.targetWinRate, targetLower95: plan.targetWinRateLower95,
       minHelperWinRate: plan.minHelperWinRate, boardOdds: odds(hits[i], ODDS_DRAWS),
       minimumOdds: odds(minimumHits[i], accepted) };
   }).sort((a, b) => b.boardOdds.hits - a.boardOdds.hits || a.wins - b.wins || b.targetWinRate - a.targetWinRate);
   return { ...summary, plans, status: search.status, basis: start.basis, limited: search.truncated,
+    searchLimits: search.searchLimits,
     skippedCulling: search.skippedCulling, skippedProjection: search.skippedRewardProjection,
     routesChecked: search.exploredRoutes, targetTrials: search.targetTrials, hasMinimums: sampler.hasMinimums,
     accepted, targetOdds: odds(targetHits, ODDS_DRAWS), anyPlanOdds: plans.length ? odds(anyHits, ODDS_DRAWS) : null,

@@ -7,6 +7,24 @@ $originalPath = $env:PATH
 $originalPort = $env:PORT
 $originalHost = $env:HOST
 $listener = $null
+$standalone = $null
+$standaloneStarted = $false
+
+function Wait-ForLauncherAddress([Diagnostics.Process]$Process) {
+  $deadline = [DateTime]::UtcNow.AddSeconds(25)
+  $lines = [Collections.Generic.List[string]]::new()
+  $pending = $Process.StandardOutput.ReadLineAsync()
+  while ([DateTime]::UtcNow -lt $deadline) {
+    if (!$pending.Wait(100)) { continue }
+    $line = $pending.GetAwaiter().GetResult()
+    if ($null -eq $line) { break }
+    $lines.Add($line)
+    if ($line -match '^Rejected Draft Simulator UI: (http://[^ ]+)$') { return $Matches[1] }
+    $pending = $Process.StandardOutput.ReadLineAsync()
+  }
+  throw "Start Simulator did not report an address. $($lines -join ' ')"
+}
+
 try {
   Expand-Archive -LiteralPath $package -DestinationPath $testRoot
   $readme = Get-Content -Raw -LiteralPath (Join-Path $testRoot 'README.md')
@@ -23,8 +41,33 @@ try {
   $listener = New-Object Net.Sockets.TcpListener([net.IPAddress]::Loopback, 0)
   $listener.Start()
   $env:PORT = [string]$listener.LocalEndpoint.Port
-  & (Join-Path $testRoot 'scripts/launcher-status.ps1') -SmokeTest
+  $standalone = New-Object Diagnostics.Process
+  $standalone.StartInfo.FileName = Join-Path $env:SystemRoot 'system32/cmd.exe'
+  $standalone.StartInfo.Arguments = '/d /c "Start Simulator.cmd"'
+  $standalone.StartInfo.WorkingDirectory = $testRoot
+  $standalone.StartInfo.UseShellExecute = $false
+  $standalone.StartInfo.CreateNoWindow = $true
+  $standalone.StartInfo.RedirectStandardInput = $true
+  $standalone.StartInfo.RedirectStandardOutput = $true
+  $standaloneStarted = $standalone.Start()
+  if (!$standaloneStarted) { throw 'Could not start the standalone launcher.' }
+  $standalone.StandardInput.Close()
+  $standaloneAddress = Wait-ForLauncherAddress $standalone
+  & (Join-Path $testRoot 'scripts/launcher-status.ps1') -SmokeTest -StandaloneAddress $standaloneAddress
+  if ($standalone.HasExited) { throw 'Start Simulator exited when the status window closed.' }
 } finally {
+  if ($standalone) {
+    if ($standaloneStarted -and !$standalone.HasExited) {
+      # Stop only the packaged server launched by this command window.
+      $ownedServers = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($standalone.Id) AND Name = 'node.exe'"
+      foreach ($owned in $ownedServers) {
+        $server = Get-Process -Id $owned.ProcessId -ErrorAction SilentlyContinue
+        if ($server) { $server.Kill(); $server.WaitForExit() }
+      }
+      if (!$standalone.WaitForExit(3000)) { $standalone.Kill(); $standalone.WaitForExit() }
+    }
+    $standalone.Dispose()
+  }
   if ($listener) { $listener.Stop() }
   $env:PATH = $originalPath
   $env:PORT = $originalPort

@@ -1,4 +1,16 @@
-# Simulator Improvement Ideas
+# Simulator improvement register
+
+## Open follow-up
+
+| Build and model | Evidence | Completion criterion |
+| --- | --- | --- |
+| Steam 27080706, model 31 | The controlled series covers four loadouts, including one alternate universe. | Before claiming calibration for a different loadout, collect repeated native attempts at the same horizon and compare the outcome counts, timing and damage sources. |
+| Future Steam patches | Encounter rules and catalog identity are versioned. | On each renderer change, check the mechanic fingerprints and rerun the regression and native comparisons for affected opponents. |
+
+## Historical implementation notes and original proposals
+
+The numbered lists below preserve the original proposals and delivery notes. The December 2 audit records its starting conditions. Model 31 results are recorded in [the follow-up measurements](docs/steam-model31-validation.md).
+
 
 The numbered sections record previous work and ideas. See the [December audit delivery record](docs/implementation-audit-2026-12-01.md) for implementation, measured performance and remaining evidence gaps.
 

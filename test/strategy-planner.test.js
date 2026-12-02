@@ -204,7 +204,9 @@ test("strategy carries large currency balances and goals through readiness, farm
   assert.equal(unknown.profileProgress.decision, "currency_unknown");
   assert.equal(unknown.farmPlan.decision, "currency_unknown");
 
-  const outOfRange = parseStrategyCurrencyGoals("Photon=1e9007199254740992, junk, Graphite=not a number");
+  assert.throws(() => parseStrategyCurrencyGoals("Photon=2e400, junk, Graphite=not a number"),
+    /"junk", "Graphite=not a number"/);
+  const outOfRange = parseStrategyCurrencyGoals("Photon=1e9007199254740992");
   assert.deepEqual(outOfRange, { Photon: "1e9007199254740992" });
   const unsupported = createStrategyPlan({ ...options, goalCurrencies: outOfRange });
   assert.equal(unsupported.approach.resources.currencies.Photon.ready, null);
@@ -1483,10 +1485,18 @@ test("strategy forecasts pending Steam Quintessence across the next softcap", ()
   assert.equal(plan.runEV.quintessence.model.projectedPendingQuintessence, "1.45e3");
   assert.equal(plan.softcap.decision, "wait_softcap");
   assert.equal(plan.softcap.secondsToSoftcap, 1);
+  assert.equal(plan.softcap.timeSource, "steam_projection");
   assert.equal(plan.economy.softcapEV.waitQuintessence, 100);
   assert.equal(plan.economy.softcapEV.quintessenceBasis, "pending");
   assert.equal(plan.farmPlan.goal.estimatedSeconds, 5);
   assert.equal(plan.farmPlan.goal.payout, "redraw");
+  for (const softcapSeconds of [0, 60]) {
+    const manual = createStrategyPlan({ state, goalQuintessence: 1200, softcapSeconds });
+    assert.equal(manual.softcap.secondsToSoftcap, softcapSeconds);
+    assert.equal(manual.softcap.timeSource, "manual");
+    assert.equal(manual.economy.softcapEV.secondsToSoftcap, softcapSeconds);
+    assert.equal(manual.economy.softcapEV.timeSource, "manual");
+  }
   const payable = createStrategyPlan({ state, goalQuintessence: 800, farmSeconds: 10 });
   assert.equal(payable.farmPlan.decision, "redraw_to_claim");
   assert.equal(payable.approach.resources.quintessence.ready, false);

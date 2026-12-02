@@ -1,0 +1,58 @@
+export function parseArgs(argv) {
+  const supported = new Set((
+    "help save target data seed stats trials max-seconds list-targets rarity patch-sanity game-version inspect-save downloads-dir " +
+    "add-observation observation-report snapshot-id library-dir calibrate import-combat-logs combat-log current-run remaining recommend build-advice include-hidden explain " +
+    "strategy strategy-plan strategy-profile profile strategy-mode mode compare-profiles strategy-trials target-win-rate risk-tolerance " +
+    "goal-currency goal-q goal-quintessence farm-seconds softcap-seconds max-softcap-wait booster-candidates " +
+    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw farm-keep-threshold find-new-sketches search-new " +
+    "redraw-minimums minimums redraw-total redraw-candidates max-redraws guaranteed unscrambled paragon-weight star-weight targets " +
+    "compare-routes compare route apply boosted booster-effect reward-decay erase erased swap meditate meditation-stats meditation-zone " +
+    "buy-secret-stash buy-upgrades buy-upgrade-ids route-seconds trace-fight trace-seconds trace-rng fight-fixture " +
+    "fail-on-parity-mismatch observed-outcome json markdown export"
+  ).split(" "));
+  const switches = new Set(("help list-targets patch-sanity inspect-save observation-report calibrate import-combat-logs current-run remaining recommend build-advice include-hidden explain strategy strategy-plan include-star-masterpieces redraw-farm plan-redraw find-new-sketches search-new buy-secret-stash buy-upgrades trace-fight trace-rng fail-on-parity-mismatch json markdown").split(" "));
+  const parsed = {};
+  function invalid(message) { console.error(message); process.exit(1); }
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (!token.startsWith("--")) invalid("Unexpected argument " + token);
+    const key = token.slice(2);
+    if (!supported.has(key)) { console.error(`Unknown option --${key}. See --help.`); process.exit(1); }
+    const next = argv[i + 1];
+    if (switches.has(key)) parsed[key] = true;
+    else {
+      if (!next?.trim() || next.startsWith("--")) {
+        if (key === "strategy-trials") invalid("--strategy-trials must be a positive integer.");
+        if (key === "target-win-rate") invalid("--target-win-rate must be a probability between 0 and 1.");
+        if (key === "trace-seconds") invalid("--trace-seconds must be a positive, finite number.");
+        invalid("--" + key + " requires a value.");
+      }
+      parsed[key] = next;
+      i += 1;
+    }
+  }
+  for (const key of ["route-seconds", "reward-decay", "booster-effect", "paragon-weight", "star-weight"]) {
+    if (key in parsed && (!Number.isFinite(Number(parsed[key])) || Number(parsed[key]) < 0))
+      invalid("--" + key + " requires a finite non-negative number.");
+  }
+  for (const key of ["redraw-total", "max-redraws"]) {
+    if (key in parsed && (!Number.isSafeInteger(Number(parsed[key])) || Number(parsed[key]) < (key === "max-redraws" ? 1 : 0)))
+      invalid("--" + key + " has an invalid count.");
+  }
+  if (parsed.export && !["text", "json", "md", "markdown"].includes(parsed.export.toLowerCase())) invalid("--export requires text, json or markdown.");
+  return parsed;
+}
+
+export function wantsJsonOutput(parsedArgs) {
+  return Boolean(parsedArgs.json) || String(parsedArgs.export ?? "").toLowerCase() === "json";
+}
+
+export function isPositiveIntegerArgument(value) {
+  const number = Number(value);
+  return value !== true && Number.isSafeInteger(number) && number > 0;
+}
+
+export function wantsMarkdownOutput(parsedArgs) {
+  const exportFormat = String(parsedArgs.export ?? "").toLowerCase();
+  return Boolean(parsedArgs.markdown) || exportFormat === "markdown" || exportFormat === "md";
+}

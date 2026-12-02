@@ -9,6 +9,8 @@ import { addAmounts, amountLogValue, amountRatio, currencyGap, forecastQuintesse
   scaleAmount, subtractAmounts } from "./quintessence-amount.js";
 import { RewardProjectionError } from "./rewards.js";
 import { isFullSteamSave, toNumber } from "./save.js";
+import { forecastSoftcapTiming } from "./softcap-timing.js";
+export { resolveSoftcapSeconds } from "./softcap-timing.js";
 import {
   areStatUpgradesAvailable, missingUpgradeSkill, SECRET_STASH_ID, shopUpgradesForState, spendUpgradeCurrency, upgradeSpend,
 } from "./shop-upgrades.js";
@@ -65,17 +67,15 @@ export function createEconomyPlan({
   });
   const purchasePlan = createPurchasePlan(shopUpgrades, currencies, state);
   const generatorEV = createGeneratorEV({ state, windowSeconds });
-  const savedSoftcapSeconds = resolveSoftcapSeconds(state, softcapSeconds, referenceTimeMs);
-  const ownSoftcap = !softcap && forecastQuintessence(state, Math.max(windowSeconds, savedSoftcapSeconds ?? 0)).projection;
-  const effectiveSoftcapSeconds = softcap ? softcap.secondsToSoftcap
-    : ownSoftcap && ownSoftcap.status !== "unsupported" ? ownSoftcap.secondsToSoftcap
-      : !ownSoftcap || softcapSeconds != null ? savedSoftcapSeconds : null;
+  const sharedSoftcap = softcapSeconds == null || softcap?.timeSource === "manual" ? softcap : null;
+  const timing = sharedSoftcap ?? forecastSoftcapTiming({ state, override: softcapSeconds, referenceTimeMs, windowSeconds });
   const softcapEV = createSoftcapEV({
     state,
-    seconds: effectiveSoftcapSeconds,
+    seconds: timing.secondsToSoftcap,
+    timeSource: timing.timeSource ?? (timing.secondsToSoftcap == null ? "missing" : "save"),
     runEV,
-    softcap,
-    modelReason: ownSoftcap?.reason,
+    softcap: sharedSoftcap,
+    modelReason: timing.projection?.reason,
   });
   const secretStash = createSecretStashEV({
     state,
@@ -238,12 +238,13 @@ function createGeneratorEV({ state, windowSeconds }) {
   };
 }
 
-function createSoftcapEV({ state, seconds, runEV, softcap, modelReason }) {
+function createSoftcapEV({ state, seconds, timeSource, runEV, softcap, modelReason }) {
   if (seconds == null || !Number.isFinite(toNumber(seconds))) {
     return {
       decision: softcap?.decision ?? "unknown",
       reason: softcap?.reason ?? modelReason ?? "softcap_time_missing",
       secondsToSoftcap: null,
+      timeSource,
       waitQuintessence: null,
       waitCurrencies: {},
       waitValue: softcap?.waitValue ?? null,
@@ -269,6 +270,7 @@ function createSoftcapEV({ state, seconds, runEV, softcap, modelReason }) {
     reason: softcap?.reason ?? (reached ? "softcap_time_elapsed" : waitValue == null ? modelReason ?? "quintessence_income_unknown"
       : waitValue >= runValue ? "wait_value_beats_run" : "run_value_beats_wait"),
     secondsToSoftcap: roundNumber(waitSeconds),
+    timeSource,
     waitQuintessence: reportAmount(waitQuintessence, roundNumber),
     ...(q.projection && { quintessenceBasis: "pending" }),
     waitCurrencies,
@@ -537,18 +539,6 @@ function battleCurrencyPerSecond({ currency, runEV }) {
 function isSecretStashUnlocked(state) {
   const skillLevels = state.skillLevels ?? state.skills ?? {};
   return toNumber(skillLevels["stats-hidden-upgrades"]) > 0 || Boolean(state.secretStashUnlocked);
-}
-
-export function resolveSoftcapSeconds(state, override, referenceTimeMs) {
-  const direct = override ?? state.secondsToSoftcap ?? state.softcapSeconds ?? state.nextSoftcapSeconds;
-  if (direct != null) {
-    const seconds = toNumber(direct, NaN);
-    return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
-  }
-  const timestamp = state.nextSoftcapAt ?? state.softcapAt;
-  const deadlineMs = toNumber(timestamp, NaN);
-  if (!Number.isFinite(deadlineMs) || !Number.isFinite(referenceTimeMs)) return null;
-  return Math.max(0, (deadlineMs - referenceTimeMs) / 1000);
 }
 
 function wastedReward(row, reason, detail) {

@@ -4,7 +4,7 @@ import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { confidenceInterval95 } from "./combat/math.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { generatorRates } from "./currency-generators.js";
-import { createEconomyPlan, resolveSoftcapSeconds } from "./economy.js";
+import { createEconomyPlan } from "./economy.js";
 import { compareFramedQ } from "./framed-q-plan.js";
 import { addAmounts, amountLogValue, amountRatio, currencyGap, forecastQuintessence, quintessenceGap, readAmount, reportAmount,
   scaleAmount, subtractAmounts } from "./quintessence-amount.js";
@@ -13,14 +13,16 @@ import { createRng } from "./rng.js";
 import { currencyRewardAmount, projectVictories, simulateRoute } from "./route.js";
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
 import { getPlannerPlayerStats } from "./save-analysis.js";
-import { isDecimalAmountText } from "./steam-quintessence.js";
+import { forecastSoftcapTiming } from "./softcap-timing.js";
+import { DEFAULT_REWARD_WEIGHTS, parseStrategyCurrencyGoals, resolveStrategyMode, resolveStrategyProfile, resolveTargetWinRate,
+  STRATEGY_MODES } from "./strategy-inputs.js";
+export { parseStrategyCurrencyGoals, resolveTargetWinRate, STRATEGY_MODES, STRATEGY_PROFILES } from "./strategy-inputs.js";
 import { applySteamVictoryAvailability } from "./steam-route-availability.js";
 import { applySteamVictoryStatChanges, createSteamStatProjection } from "./steam-stat-projection.js";
 import { boosterRestriction, getSketchFightEligibility, sketchToolUnlockState } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 import { sampleVictoryPayout, victoryPayouts } from "./victory-payout.js";
 
-const DEFAULT_TARGET_WIN_RATE = 0.5;
 const DEFAULT_FARM_SECONDS = 3600;
 const DEFAULT_MAX_SOFTCAP_WAIT_SECONDS = 30 * 60;
 const DEFAULT_COMPARE_PROFILE_IDS = ["farm-q", "3-masterpiece", "transcendent-paragon"];
@@ -30,104 +32,6 @@ const MAX_FARM_CHECK_TRIALS = 20;
 const MAX_FARM_CONFIRM_TRIALS = 2000;
 const CULL_ROUTE_SAMPLES = 256;
 const MIN_OPUS_FARM_VALUE_PER_MINUTE = 10;
-
-const DEFAULT_REWARD_WEIGHTS = {
-  quintessence: 1,
-  currency: 1,
-  combat: 1,
-  opus: 1,
-  masterpiece: 1,
-  winRate: 1,
-  p90: 1,
-  risk: 1,
-  redraw: 1,
-};
-
-export const STRATEGY_PROFILES = Object.freeze([
-  {
-    id: "farm-q",
-    label: "Farm Q",
-    defaultMode: "safe-farm",
-    targetWinRate: 0.5,
-    goal: { type: "quintessence", multiplier: 10, minimum: 1000 },
-    rewardWeights: { quintessence: 1.8, currency: 0.8, combat: 0.7, opus: 1.2, masterpiece: 0.5, risk: 1.2 },
-  },
-  {
-    id: "farm-photon",
-    label: "Farm Photon",
-    defaultMode: "greedy-farm",
-    targetWinRate: 0.45,
-    goal: { type: "currency", currency: "Photon", multiplier: 10, minimum: 1000 },
-    rewardWeights: { quintessence: 0.7, currency: 1.9, combat: 0.6, opus: 1.3, masterpiece: 0.4, risk: 0.7 },
-  },
-  {
-    id: "farm-gold-leaf",
-    label: "Farm Gold Leaf",
-    defaultMode: "greedy-farm",
-    targetWinRate: 0.45,
-    goal: { type: "currency", currency: "Gold Leaf", multiplier: 10, minimum: 1000 },
-    rewardWeights: { quintessence: 0.7, currency: 1.9, combat: 0.6, opus: 1.3, masterpiece: 0.4, risk: 0.7 },
-  },
-  {
-    id: "farm-acrylic",
-    label: "Farm Acrylic",
-    defaultMode: "greedy-farm",
-    targetWinRate: 0.45,
-    goal: { type: "currency", currency: "Acrylic", multiplier: 10, minimum: 1000 },
-    rewardWeights: { quintessence: 0.7, currency: 1.9, combat: 0.6, opus: 1.3, masterpiece: 0.4, risk: 0.7 },
-  },
-  {
-    id: "3-masterpiece",
-    label: "3 Masterpiece",
-    defaultMode: "redraw-fishing",
-    targetWinRate: 0.5,
-    goal: { type: "masterpiece_count", count: 3 },
-    rewardWeights: { quintessence: 0.5, currency: 0.6, combat: 1.2, opus: 1.1, masterpiece: 1.8, risk: 1, redraw: 1.5 },
-  },
-  {
-    id: "4-masterpiece",
-    label: "4 Masterpiece",
-    defaultMode: "redraw-fishing",
-    targetWinRate: 0.55,
-    goal: { type: "masterpiece_count", count: 4 },
-    rewardWeights: { quintessence: 0.5, currency: 0.5, combat: 1.4, opus: 1.1, masterpiece: 2, risk: 1.1, redraw: 1.7 },
-  },
-  {
-    id: "transcendent-paragon",
-    label: "Transcendent Paragon",
-    defaultMode: "boss-approach",
-    targetWinRate: 0.6,
-    targetId: "transcendent_paragon",
-    goal: { type: "target_win_rate" },
-    rewardWeights: { quintessence: 0.4, currency: 0.2, combat: 2, opus: 0.8, masterpiece: 1.5, risk: 1.2, redraw: 0.8 },
-  },
-]);
-
-export const STRATEGY_MODES = Object.freeze([
-  {
-    id: "safe-farm",
-    label: "Safe farm",
-    rewardMultipliers: { currency: 0.95, combat: 0.9, winRate: 1.6, p90: 1.5, risk: 1.7 },
-  },
-  {
-    id: "greedy-farm",
-    label: "Greedy farm",
-    rewardMultipliers: { currency: 1.6, combat: 1.05, winRate: 0.65, p90: 0.45, risk: 0.35 },
-  },
-  {
-    id: "boss-approach",
-    label: "Boss approach",
-    rewardMultipliers: { currency: 0.15, combat: 2, winRate: 1.1, p90: 0.8, risk: 0.9 },
-  },
-  {
-    id: "redraw-fishing",
-    label: "Redraw fishing",
-    rewardMultipliers: { currency: 0.25, combat: 0.7, winRate: 0.9, p90: 0.7, risk: 0.7, redraw: 2 },
-  },
-]);
-
-const PROFILE_BY_ID = Object.fromEntries(STRATEGY_PROFILES.map((profile) => [profile.id, profile]));
-const MODE_BY_ID = Object.fromEntries(STRATEGY_MODES.map((mode) => [mode.id, mode]));
 
 export function createStrategyPlan({
   sketches = {},
@@ -252,18 +156,18 @@ export function createStrategyPlan({
     }
     return farmProjections.get(key);
   }
-  const savedSoftcapSeconds = resolveSoftcapSeconds(state, softcapSeconds, referenceTimeMs);
-  const waitForecast = forecastQuintessence(state, Math.max(toNumber(farmSeconds), toNumber(maxSoftcapWaitSeconds), savedSoftcapSeconds ?? 0), approach.resources.quintessence.missing);
-  const steamWait = waitForecast.projection;
-  const softcap = decideSoftcapOrRedraw({
+  const timing = forecastSoftcapTiming({ state, override: softcapSeconds, referenceTimeMs,
+    windowSeconds: Math.max(toNumber(farmSeconds), toNumber(maxSoftcapWaitSeconds)),
+    pendingGoal: approach.resources.quintessence.missing });
+  const steamWait = timing.projection;
+  const softcap = { ...decideSoftcapOrRedraw({
     state,
-    seconds: steamWait && steamWait.status !== "unsupported" ? steamWait.secondsToSoftcap
-      : savedSoftcapSeconds,
+    seconds: timing.secondsToSoftcap,
     modelReason: steamWait?.reason,
     maxSoftcapWaitSeconds,
     currentRows,
     runEV,
-  });
+  }), timeSource: timing.timeSource };
   const profileGoal = createProfileGoal({
     profile: profileConfig,
     state,
@@ -451,46 +355,6 @@ export function rankOpusStrategicValue({
     .sort((a, b) => b.score - a.score || b.currencyScore - a.currencyScore || a.id.localeCompare(b.id));
 }
 
-export function parseStrategyCurrencyGoals(value) {
-  if (!value || value === true) return {};
-  const entries = typeof value === "object" && !Array.isArray(value) ? Object.entries(value)
-    : String(value).split(",").flatMap(chunk => {
-      const match = chunk.trim().match(/^(.+?)(?:=|:)(.+)$/);
-      return match ? [[match[1].trim(), match[2].trim()]] : [];
-    });
-  return Object.fromEntries(entries.flatMap(([currency, value]) => {
-    const amount = readAmount(value);
-    if (!currency) return [];
-    if (amount != null) return [[currency, reportAmount(amount)]];
-    return isDecimalAmountText(value) ? [[currency, value.trim()]] : [];
-  }));
-}
-
-function resolveStrategyProfile(value, { targetId } = {}) {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const base = PROFILE_BY_ID[normalizeProfileId(value.id)] ?? createCustomProfile({ targetId });
-    return {
-      ...base,
-      ...value,
-      id: normalizeProfileId(value.id ?? base.id),
-      rewardWeights: { ...base.rewardWeights, ...value.rewardWeights },
-    };
-  }
-  const id = normalizeProfileId(value);
-  if (PROFILE_BY_ID[id]) return PROFILE_BY_ID[id];
-  return createCustomProfile({ targetId });
-}
-
-export function resolveTargetWinRate(profile, override) {
-  if (profile == null || typeof profile !== "object") profile = resolveStrategyProfile(profile);
-  return toNumber(override ?? profile.targetWinRate, DEFAULT_TARGET_WIN_RATE);
-}
-
-function resolveStrategyMode(value) {
-  const id = normalizeProfileId(value);
-  return MODE_BY_ID[id] ?? MODE_BY_ID["greedy-farm"];
-}
-
 function resolveRewardWeights({ profile, mode }) {
   const weights = {
     ...DEFAULT_REWARD_WEIGHTS,
@@ -500,26 +364,6 @@ function resolveRewardWeights({ profile, mode }) {
     weights[key] = toNumber(weights[key], 1) * toNumber(multiplier, 1);
   }
   return Object.fromEntries(Object.entries(weights).map(([key, value]) => [key, roundNumber(toNumber(value, 1))]));
-}
-
-function createCustomProfile({ targetId } = {}) {
-  return {
-    id: "custom",
-    label: targetId ? `Custom: ${targetId}` : "Custom",
-    defaultMode: "greedy-farm",
-    targetWinRate: DEFAULT_TARGET_WIN_RATE,
-    goal: { type: "custom" },
-    rewardWeights: DEFAULT_REWARD_WEIGHTS,
-  };
-}
-
-function normalizeProfileId(value) {
-  if (!value || value === true) return "";
-  return String(value)
-    .trim()
-    .toLowerCase()
-    .replaceAll("_", "-")
-    .replace(/\s+/g, "-");
 }
 
 function createProfileGoalDefaults({ profile, state }) {

@@ -5,16 +5,20 @@ import { createHash } from "node:crypto";
 import { simulateFight } from "../src/combat.js";
 import { createRng } from "../src/rng.js";
 
-const series = new URL("../docs/evidence/steam-model30-v0978.jsonl.gz", import.meta.url);
-const lines = gunzipSync(fs.readFileSync(series)).toString().trimEnd().split("\n");
+const references = JSON.parse(fs.readFileSync(new URL("../fixtures/native-combat-regressions.json", import.meta.url), "utf8"));
+const checked = new Set();
+const lines = ["30", "31"].flatMap(model => {
+  const file = new URL("../docs/evidence/steam-model" + model + "-v0978.jsonl.gz", import.meta.url);
+  return gunzipSync(fs.readFileSync(file)).toString().trimEnd().split("\n").map(line => ({ model, record: JSON.parse(line) }));
+});
 const groups = new Map();
-for (const line of lines) {
-  const { forecast: f, observed: o, trial, setupHash } = JSON.parse(line);
-  assert.equal(f.modelVersion, "30");
+for (const {model, record} of lines) {
+  const { forecast: f, observed: o, trial, setupHash } = record;
+  assert.equal(f.modelVersion, model);
   assert.equal(f.trials, 1000);
   assert.equal(f.seed, "native-validation-" + trial);
   assert.equal(setupHash, createHash("sha256").update(JSON.stringify({ player: f.player, assumptions: f.assumptions })).digest("hex"));
-  assert.ok(f.probabilities.win >= 0.2 && f.probabilities.win <= 0.8);
+  assert.ok(Math.abs(Object.values(f.probabilities).reduce((a,b) => a + b, 0) - 1) < 1e-12);
   assert.ok(["victory", "defeat"].includes(o.outcome));
   assert.equal(o.changes, 0);
   assert.equal(o.events.length, o.eventCount);
@@ -25,7 +29,7 @@ for (const line of lines) {
     assert.equal(e.sequence, index + 1);
     assert.ok(e.elapsedMs >= (o.events[index - 1]?.elapsedMs ?? 0));
   }
-  const key = [f.dataMetadata.buildId, f.target.id, setupHash, f.maxSeconds].join("/");
+  const key = [model, f.dataMetadata.buildId, f.target.id, setupHash, f.maxSeconds].join("/");
   const group = groups.get(key) ?? { trials: new Set(), observed: [0, 0, 0], expected: [0, 0, 0], events: 0, times: [], within: 0, terminal: 0 };
   assert.ok(!group.trials.has(trial));
   group.trials.add(trial);
@@ -39,17 +43,35 @@ for (const line of lines) {
   }
   groups.set(key, group);
 
+  const assumptions = model === "30" ? { ...f.assumptions, steam: { ...f.assumptions.steam, legacyBalloon: true } } : f.assumptions;
+  if (trial === 1) {
+    const reference = references.find(r => r.model === model && r.target === f.target.id && r.build === f.dataMetadata.buildId && r.setupHash === setupHash);
+    assert.ok(reference, "Missing duration and damage reference for " + key);
+    checked.add(reference);
+    const result = simulateFight({ player: f.player, enemy: f.enemy, assumptions, rng: createRng(reference.seed),
+      maxSeconds: f.maxSeconds, trace: { seconds: f.maxSeconds, maxEvents: 10000 } });
+    assert.equal(result.winner, reference.winner);
+    assert.equal(+result.seconds.toPrecision(10), reference.seconds, key);
+    const incoming = result.trace.flatMap(t => t.damageEvents).filter(e => e.side === "player");
+    const amount = hits => +hits.reduce((sum, hit) => sum + hit.requestedDamage, 0).toPrecision(10);
+    assert.deepEqual({
+      enemyAttack: amount(incoming.filter(e => e.source === "direct" && e.attackerSide === "enemy")),
+      selfAttack: amount(incoming.filter(e => e.source === "direct" && e.attackerSide === "player")),
+      balloon: amount(incoming.filter(e => e.tags.includes("Balloon"))),
+    }, reference.incoming, key);
+  }
   if (process.argv.includes("--replay")) {
     const counts = { win: 0, loss: 0, timeout: 0 };
     for (let i = 0; i < f.trials; i++) {
-      const result = simulateFight({ player: f.player, enemy: f.enemy, assumptions: f.assumptions,
+      const result = simulateFight({ player: f.player, enemy: f.enemy, assumptions,
         maxSeconds: f.maxSeconds, rng: createRng(f.seed + ":" + i) });
       counts[result.winner === "player" ? "win" : result.winner === "enemy" ? "loss" : "timeout"]++;
     }
     for (const outcome of Object.keys(counts)) assert.equal(counts[outcome] / f.trials, f.probabilities[outcome]);
   }
 }
-assert.deepEqual([...groups.values()].map(g => g.trials.size).sort((a, b) => a - b), [4, 4, 6, 8, 8]);
+assert.equal(checked.size, references.length);
+assert.deepEqual([...groups.values()].map(g => g.trials.size).sort((a, b) => a - b), [3, 3, 4, 4, 4, 6, 6, 8, 8]);
 for (const [key, g] of groups) {
   const n = g.trials.size;
   console.log(key, JSON.stringify({ n, observed: g.observed, expected: g.expected.map(v => +(v / n).toFixed(4)),

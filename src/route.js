@@ -5,12 +5,13 @@ import { currencyFundamentalKey, generatorRates } from "./currency-generators.js
 import { addAmounts, readAmount, reportAmount, scaleAmount, subtractAmounts } from "./quintessence-amount.js";
 import { applyStatReward, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./reward-amounts.js";
 import { createRng } from "./rng.js";
+import { COMBAT_DURATIONS, routeOutcome, summarizeRouteOutcomes } from "./route-payout-forecast.js";
 import { normalizeStats, toNumber } from "./save.js";
 import { getPlannerPlayerStats } from "./save-analysis.js";
 import { applySteamVictoryAvailability, steamCapRemovesSketch } from "./steam-route-availability.js";
 import {
   areStatUpgradesAvailable, canAffordUpgrade, missingUpgradeSkill, SECRET_STASH_COST, SECRET_STASH_ID, shopUpgradesForState,
-  spendUpgradeCurrency, upgradeCost,
+  spendUpgradeCurrency, upgradeCost, upgradeSpend,
 } from "./shop-upgrades.js";
 import { applySteamVictoryStatChanges, createSteamStatProjection, isSteamRawStats, RewardProjectionError } from "./steam-stat-projection.js";
 import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility } from "./tool-rules.js";
@@ -251,7 +252,7 @@ export function projectVictories({ state, baseStats, sketches, ids, boostedIds =
 }
 
 // Preserve unrounded balances and raw/effective stat projection between checkpoints.
-export function projectRouteEconomy({ state, baseStats, waitSeconds = 0, buyUpgradeIds = [] }) {
+export function projectRouteEconomy({ state, baseStats, waitSeconds = 0, buyUpgradeIds = [], purchaseLimit = Infinity }) {
   const ledger = createRewardLedger(state, baseStats);
   const { stats, projection, currencies, totalEarnedCurrencies } = ledger;
   const generatedCurrencies = {};
@@ -261,14 +262,21 @@ export function projectRouteEconomy({ state, baseStats, waitSeconds = 0, buyUpgr
     addGeneratedCurrencies({ seconds: waitSeconds, state, currencies, totalEarnedCurrencies, generatedCurrencies });
   }
   buyAffordableUpgrades({ enabled: true, upgradeIds: buyUpgradeIds, stats, projection, currencies, shop,
-    fundamentals: state.fundamentals ?? {}, state, secretStash });
-  return { state: { ...rewardLedgerState(ledger), shopLevels: shop.levels }, stats, generatedCurrencies };
+    fundamentals: state.fundamentals ?? {}, state, secretStash, purchaseLimit });
+  const purchases = shop.purchased.map(purchase => ({ ...purchase, spent: upgradeSpend(state, purchase.cost) }));
+  return { state: { ...rewardLedgerState(ledger), shopLevels: shop.levels }, stats, generatedCurrencies, purchases };
 }
 
 export function simulateRoute(options = {}) {
   const route = simulateRoutePath(options);
   const target = route.target;
-  if (!target?.simulation || !route.steps.some(step => step.victoryCreditOptions?.length > 1)) return route;
+  if (!target) return route;
+  if (!target.simulation || !route.steps.some(step => step.victoryCreditOptions?.length > 1)) {
+    const outcome = routeOutcome(route);
+    target.routeForecast = summarizeRouteOutcomes([{ ...outcome, probability: 1 }]);
+    delete target[COMBAT_DURATIONS];
+    return route;
+  }
 
   // Each queued prefix carries its probability before subsequent victories
   // branch again. Reproject the board, rewards and combat for that prefix.
@@ -276,6 +284,7 @@ export function simulateRoute(options = {}) {
     Math.floor(12000 / (Math.max(1, options.trials) * (route.steps.length + 1)))));
   const queue = [];
   const branches = [];
+  const outcomes = [];
   let unexaminedProbability = 0;
   function record(path, prefixLength, probability) {
     const credits = path.steps.map(step => step.victoryCredits ?? null);
@@ -292,11 +301,12 @@ export function simulateRoute(options = {}) {
       }
       probability *= payouts[0].probability;
     }
-    const routeComplete = path.steps.every(step => step.status === "defeated" && step.fightSimulation?.wins !== 0);
-    const available = routeComplete && path.target.availableAfterRoute;
-    branches.push({ credits, probability, available, routeComplete,
-      winRate: available ? path.target.simulation.winRate : null,
-      ...(available && { winRateCi95: path.target.simulation.winRateCi95 }),
+    const outcome = routeOutcome(path);
+    outcomes.push({ ...outcome, probability });
+    const { available, routeComplete, reason, simulation } = outcome;
+    branches.push({ credits, probability, available, routeComplete, reason,
+      winRate: simulation?.winRate ?? null,
+      ...(simulation && { winRateCi95: simulation.winRateCi95 }),
       ...(available && options.includePayoutStats && { stats: path.projectedStats }) });
   }
   record(route, 0, 1);
@@ -308,16 +318,26 @@ export function simulateRoute(options = {}) {
   }
   unexaminedProbability += queue.reduce((total, item) => total + item.probability, 0);
   const complete = unexaminedProbability === 0;
-  const availableProbability = Math.min(1, branches.reduce((total, branch) => total + (branch.available ? branch.probability : 0), 0));
+  const targetCannotBecomeAvailable = ["hidden_sketch", "max_victories"].includes(target.availabilityReason)
+    || target.availabilityReason === "sketch_not_available"
+      && !route.steps.some(({ swapped }) => swapped?.to === target.id);
+  const knownUnavailableReason = targetCannotBecomeAvailable ? target.availabilityReason : null;
+  const forecast = summarizeRouteOutcomes(outcomes, unexaminedProbability, knownUnavailableReason);
+  delete target[COMBAT_DURATIONS];
+  const { availableProbability, availableProbabilityUpper, availabilityReasons } = forecast;
   const winRateLower = Math.min(1, branches.reduce((total, branch) => total + branch.probability * (branch.winRate ?? 0), 0));
-  target.payoutForecast = { branches, complete, unexaminedProbability, availableProbability,
-    availableProbabilityUpper: Math.min(1, availableProbability + unexaminedProbability),
-    winRate: complete ? winRateLower : null, winRateLower, winRateUpper: Math.min(1, winRateLower + unexaminedProbability) };
+  target.routeForecast = forecast;
+  target.payoutForecast = { branches, complete, unexaminedProbability, availableProbability, availableProbabilityUpper,
+    availabilityReasons, conditionalWinRate: forecast.winRate,
+    winRate: complete || knownUnavailableReason ? winRateLower : null, winRateLower,
+    winRateUpper: Math.min(availableProbabilityUpper, winRateLower + unexaminedProbability) };
   const removed = branches.some(branch => !branch.available);
   if (removed || !complete) {
     target.availableAfterRoute = false;
-    target.availabilityUncertain = !complete || availableProbability > 0;
-    target.availabilityReasonAfterRoute = !complete ? "payout_search_limit" : "payout_may_remove_target";
+    target.availabilityUncertain = !knownUnavailableReason && (!complete || availableProbability > 0);
+    const reasons = Object.keys(availabilityReasons);
+    target.availabilityReasonAfterRoute = knownUnavailableReason ?? (!complete ? "payout_search_limit"
+      : availableProbability === 0 && reasons.length === 1 ? reasons[0] : "payout_may_remove_target");
   }
   return route;
 }
@@ -346,6 +366,8 @@ function simulateRoutePath({
   routeUnit = "fight",
   requireAvailability = false,
 } = {}, payoutPrefix = null) {
+  const ids = normalizeList(routeIds);
+  const includeTargetDurations = routeUnit === "fight" && ids.length > 0 && assumptions.victoryCredits?.overkillMultiplier > 0;
   const fundamentals = numericObject(state.fundamentals ?? {});
   const savedStats = baseStats ?? getPlannerPlayerStats(state, Boolean(assumptions.steam));
   const ledger = createRewardLedger(state, savedStats);
@@ -407,16 +429,22 @@ function simulateRoutePath({
     secretStash,
   });
 
-  const swapState = createSwapState({ existingIds: normalizeList(state.swappedSketchIds), swapMap, fundamentals });
+  const swapState = createSwapState({ existingIds: normalizeList(state.swappedSketchIds), swapMap,
+    appliedMap: state.projectedSwapMap, fundamentals });
   const target = targetId ? buildTarget({ sketches, targetId, erasedSet, tools, steam: assumptions.steam }) : null;
   const targetAvailability = target ? getSketchFightEligibility(sketches[targetId], state) : null;
   const canForecastTarget = target && targetAvailability.reason !== "retired_sketch" && trials > 0;
   const opening = includeStepCombat ? { stats: roundObject(stats), battleCurrencies: roundObject(totalBattleEarnedCurrencies) } : null;
-  const forecast = () => runMonteCarlo({ player: stats, enemy: target.stats, trials, maxSeconds, seed, assumptions });
+  const forecast = () => runMonteCarlo({ player: stats, enemy: target.stats, trials, maxSeconds, seed, assumptions,
+    includeDurations: includeTargetDurations });
   let lastForecast;
 
-  for (const originalId of normalizeList(routeIds)) {
+  for (const originalId of ids) {
     const { id, swapped } = resolveSwap({ originalId, sketches, swapState, tools });
+    if (swapped && !swapped.existing && ledger.fightState.availableSketches != null) {
+      ledger.fightState.availableSketches = [...new Set(normalizeList(ledger.fightState.availableSketches)
+        .map(boardId => boardId === originalId ? id : boardId))];
+    }
     const sketch = sketches[id];
     const initialAvailability = getSketchFightEligibility(sketch, state);
     const availability = routeFightEligibility(ledger, sketch, id);
@@ -461,7 +489,9 @@ function simulateRoutePath({
   }
 
   if (canForecastTarget) {
-    target.simulation = lastForecast ?? forecast();
+    const { durations, ...simulation } = lastForecast ?? forecast();
+    target.simulation = simulation;
+    if (durations) target[COMBAT_DURATIONS] = durations;
   }
   if (target) {
     const finalAvailability = routeFightEligibility(ledger, sketches[targetId], targetId);
@@ -473,7 +503,7 @@ function simulateRoutePath({
   }
 
   return {
-    routeIds: normalizeList(routeIds),
+    routeIds: ids,
     routeUnit,
     conditional: ledger.newWins > 0 || Boolean(target?.conditional),
     ...(opening && { opening }),
@@ -493,6 +523,7 @@ function simulateRoutePath({
     ...(includeProjectedState && {
       projectedStats: stats,
       projectedState: { ...rewardLedgerState(ledger), shopLevels, boostedSketchIds: [...boostedSet],
+        erasedSketchIds: [...erasedSet], swappedSketchIds: [...swapState.swappedSet], projectedSwapMap: swapState.appliedMap,
         ...(ledger.newWins && steamCurrencyPerkWinsRemaining(state) > 0 && {
           currentUniverseBoostedCurrencyWins: toNumber(state.currentUniverseBoostedCurrencyWins) +
             Math.min(ledger.newWins, steamCurrencyPerkWinsRemaining(state)),
@@ -529,22 +560,14 @@ export function compareRoutes({
       swapMap: route.swapMap ?? routeOptions.swapMap,
       meditation: route.meditation ?? routeOptions.meditation,
     });
-    const simulation = result.target?.simulation ?? {};
+    const forecast = result.target?.routeForecast ?? summarizeRouteOutcomes([{ ...routeOutcome(result), probability: 1 }]);
     return {
       name,
       ids: route.ids ?? route.routeIds ?? [],
       finalStats: result.finalStats,
-      winRate: result.target?.payoutForecast ? result.target.payoutForecast.winRate : simulation.winRate ?? 0,
-      winRateCi95: result.target?.payoutForecast ? null : simulation.winRateCi95 ?? { halfWidth: 0, lower: 0, upper: 0 },
-      timeoutRate: simulation.timeoutRate ?? 0,
-      avgSeconds: simulation.avgSeconds ?? 0,
-      avgCensored: simulation.avgCensored ?? false,
-      medianSeconds: simulation.medianSeconds ?? 0,
-      medianCensored: simulation.medianCensored ?? false,
-      p10Seconds: simulation.p10Seconds ?? 0,
-      p10Censored: simulation.p10Censored ?? false,
-      p90Seconds: simulation.p90Seconds ?? 0,
-      p90Censored: simulation.p90Censored ?? false,
+      ...forecast,
+      availabilityProbability: forecast.availableProbability,
+      availabilityProbabilityUpper: forecast.availableProbabilityUpper,
       target: result.target,
       conditional: result.conditional,
       steps: result.steps,
@@ -556,8 +579,11 @@ export function compareRoutes({
   compared.sort((a, b) => {
     const reachable = Number(b.target?.availableAfterRoute === true) - Number(a.target?.availableAfterRoute === true);
     if (reachable) return reachable;
-    const rate = (b.winRate ?? b.target?.payoutForecast?.winRateLower ?? 0) - (a.winRate ?? a.target?.payoutForecast?.winRateLower ?? 0);
+    const jointWinRate = route => route.target?.payoutForecast?.winRateLower ?? route.availabilityProbability * (route.winRate ?? 0);
+    const rate = jointWinRate(b) - jointWinRate(a);
     if (rate) return rate;
+    const availability = b.availabilityProbability - a.availabilityProbability;
+    if (availability) return availability;
     const attackDelta = toNumber(b.finalStats.attack) - toNumber(a.finalStats.attack);
     if (attackDelta !== 0) return attackDelta;
     return toNumber(b.finalStats.maxHp) - toNumber(a.finalStats.maxHp);
@@ -672,9 +698,10 @@ function applyRequestedErasers({ requestedIds, existingIds, sketches, state, fun
   return erasedSet;
 }
 
-function createSwapState({ existingIds, swapMap, fundamentals }) {
+function createSwapState({ existingIds, swapMap, appliedMap, fundamentals }) {
   return {
     swapMap: swapMap ?? {},
+    appliedMap: { ...appliedMap },
     swappedSet: new Set(existingIds),
     maxUses: 1 + toNumber(fundamentals.swapperUses),
     uses: existingIds.length,
@@ -682,7 +709,8 @@ function createSwapState({ existingIds, swapMap, fundamentals }) {
 }
 
 function resolveSwap({ originalId, sketches, swapState, tools }) {
-  const replacementId = swapState.swapMap?.[originalId];
+  const replacementId = Object.hasOwn(swapState.appliedMap, originalId) ? swapState.appliedMap[originalId]
+    : Object.hasOwn(swapState.swapMap, originalId) ? swapState.swapMap[originalId] : null;
   if (!replacementId) return { id: originalId, swapped: null };
   if (swapState.swappedSet.has(originalId)) {
     return { id: replacementId, swapped: { from: originalId, to: replacementId, existing: true } };
@@ -697,6 +725,7 @@ function resolveSwap({ originalId, sketches, swapState, tools }) {
   }
 
   swapState.swappedSet.add(originalId);
+  swapState.appliedMap = { ...swapState.appliedMap, [originalId]: replacementId };
   swapState.uses += 1;
   const swapped = { from: originalId, to: replacementId };
   tools.swappedApplied.push(swapped);
@@ -792,7 +821,8 @@ function createSecretStashState({ state, buySecretStash }) {
   };
 }
 
-function buyAffordableUpgrades({ enabled, upgradeIds, stats, projection, currencies, shop, fundamentals, state, secretStash }) {
+function buyAffordableUpgrades({ enabled, upgradeIds, stats, projection, currencies, shop, fundamentals, state, secretStash,
+  purchaseLimit = Infinity }) {
   if (!enabled || upgradeIds.length === 0) return;
 
   for (const id of upgradeIds) {
@@ -814,6 +844,7 @@ function buyAffordableUpgrades({ enabled, upgradeIds, stats, projection, currenc
 
     let level = Math.max(0, Math.floor(toNumber(shop.levels[id])));
     while (upgrade.maxLevel == null || level < upgrade.maxLevel) {
+      if (shop.purchased.length >= purchaseLimit) return;
       const cost = upgradeCost({ upgrade, level, fundamentals, state });
       const current = Object.hasOwn(currencies, upgrade.currency) ? currencies[upgrade.currency] : 0;
       if (level >= Number.MAX_SAFE_INTEGER || !canAffordUpgrade(current, cost)) break;

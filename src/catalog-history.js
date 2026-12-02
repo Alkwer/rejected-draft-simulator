@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { archivedCatalogText, catalogFingerprint, matchesCatalogFingerprint, sha256 } from "./catalog-identity.js";
 
@@ -22,24 +21,44 @@ export function archiveCatalog(file, catalog) {
   const text = archivedCatalogText(catalog);
   const id = sha256(text);
   const folder = historyFolder(file);
-  const target = path.join(folder, id + ".json");
   fs.mkdirSync(folder, { recursive: true });
-  if (!fs.existsSync(target)) {
-    const temporary = path.join(folder, randomUUID() + ".tmp");
-    try {
-      fs.writeFileSync(temporary, text, { flag: "wx" });
-      try { fs.linkSync(temporary, target); } catch (error) { if (error.code !== "EEXIST") throw error; }
-    } finally { fs.rmSync(temporary, { force: true }); }
+  const existing = revisionPath(folder, id);
+  if (existing) {
+    verifiedText(existing, id);
+    return { id, path: existing };
   }
+  // Directory rename publishes a complete file and cannot replace a non-empty
+  // directory, even when two processes publish the same revision concurrently.
+  const destination = path.join(folder, id + ".revision");
+  const temporary = fs.mkdtempSync(path.join(folder, ".publish-"));
+  const target = path.join(destination, "catalog.json");
+  try {
+    fs.writeFileSync(path.join(temporary, "catalog.json"), text, { flag: "wx" });
+    try { fs.renameSync(temporary, destination); }
+    catch (error) {
+      if (!fs.existsSync(target)) throw error;
+      verifiedText(target, id);
+    }
+  } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
   return { id, path: target };
+}
+
+function revisionPath(folder, id) {
+  return [path.join(folder, id + ".json"), path.join(folder, id + ".revision", "catalog.json")].find(file => fs.existsSync(file));
+}
+
+function verifiedText(file, id) {
+  const text = fs.readFileSync(file, "utf8");
+  if (sha256(text) !== id) throw Object.assign(new Error("Catalog revision checksum mismatch: " + id), { status: 409 });
+  return text;
 }
 
 export function resolveCatalogFile(file, id) {
   if (!id || id === "current") return file;
   if (!/^[a-f0-9]{64}$/.test(id)) throw Object.assign(new Error("Unknown catalog revision."), { status: 400 });
   for (const folder of historyFolders(file)) {
-    const archived = path.join(folder, id + ".json");
-    if (fs.existsSync(archived)) return archived;
+    const archived = revisionPath(folder, id);
+    if (archived) { verifiedText(archived, id); return archived; }
   }
   throw Object.assign(new Error("This catalog revision is unavailable."), { status: 404 });
 }
@@ -54,18 +73,18 @@ function indexedRevisions(folder, warnings) {
     if (historyIndexes.size >= 4) historyIndexes.delete(historyIndexes.keys().next().value);
     historyIndexes.set(folder, index = new Map());
   }
-  const names = new Set(fs.readdirSync(folder).filter(name => /^[a-f0-9]{64}\.json$/.test(name)));
+  const names = new Set(fs.readdirSync(folder).filter(name => /^[a-f0-9]{64}\.(?:json|revision)$/.test(name)));
   for (const name of index.keys()) if (!names.has(name)) index.delete(name);
   const revisions = [];
   for (const name of names) {
-    const id = name.slice(0, -5);
-    const archived = path.join(folder, name);
+    const id = name.slice(0, 64);
+    const archived = name.endsWith(".json") ? path.join(folder, name) : path.join(folder, name, "catalog.json");
     try {
       const stat = fs.statSync(archived, { bigint: true });
       const stamp = [stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join(":");
       let entry = index.get(name);
       if (entry?.stamp !== stamp) {
-        const { metadata, sketches, shopUpgrades } = JSON.parse(fs.readFileSync(archived, "utf8"));
+        const { metadata, sketches, shopUpgrades } = JSON.parse(verifiedText(archived, id));
         if (!metadata || !sketches || Array.isArray(sketches)) throw new Error("Missing catalog records");
         const bundle = { dataMetadata: metadata, sketches, shopUpgrades };
         entry = { stamp, revision: { id, gameVersion: metadata.gameVersion, buildId: metadata.buildId, capturedAt: metadata.capturedAt },
@@ -109,7 +128,10 @@ export function findReplayCatalog(file, { catalogRevision, catalogHash, readBund
   if (catalogRevision && path.extname(file) === ".json") {
     for (const folder of historyFolders(file)) {
       try {
-        const archived = readBundle(path.join(folder, catalogRevision + ".json"));
+        const selected = revisionPath(folder, catalogRevision);
+        if (!selected) continue;
+        verifiedText(selected, catalogRevision);
+        const archived = readBundle(selected);
         if (matchesCatalogFingerprint(archived, catalogHash)) return { bundle: archived, archived: true };
       } catch {
         // The saved revision might be absent or damaged. Try the matching catalog by content.

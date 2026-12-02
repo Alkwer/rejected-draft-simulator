@@ -29,6 +29,17 @@ async function checkCompanionAndLibrary(browser, base) {
     await page.getByRole("heading", { name: "Rose Window" }).waitFor();
     await page.getByLabel("Search name, alias, reward or mechanic").fill("moebius");
     await page.getByRole("heading", { name: "Mobius Strip" }).waitFor();
+    assert.match(await page.getByRole("status").innerText(), /^1 sketch ·/);
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    await page.route("**/api/sketch-library?*", async route => { await pending; await route.continue(); }, { times: 1 });
+    await page.locator("#edition").selectOption("web");
+    await page.getByRole("heading", { name: "Loading sketch…" }).waitFor();
+    assert.equal(await page.locator("#sketchFacts").innerText(), "");
+    release();
+    await page.locator("#sketch:not([disabled])").waitFor();
+    await page.locator("#edition").selectOption("steam");
+    await page.getByRole("heading", { name: "Mobius Strip" }).waitFor();
     await page.getByLabel("Search name, alias, reward or mechanic").fill("unmatched sketch example");
     await page.getByText("No matching sketch").waitFor();
     await page.getByLabel("Search name, alias, reward or mechanic").fill("");
@@ -75,6 +86,7 @@ async function checkResearchLibrary(browser, base) {
     await page.getByLabel("Save exports").setInputFiles([
       snapshot("After", 200, "2026-11-30T12:00:00Z"), snapshot("Before", 20, "2026-11-28T12:00:00Z"),
     ]);
+    await page.getByLabel("Slot or run label").fill("Slot A");
     await page.getByLabel("Tags").fill("farm");
     await page.getByLabel("Decision taken").fill("Fight Hyena Hulk");
     await page.getByRole("button",{name:"Save snapshots"}).click();
@@ -92,6 +104,18 @@ async function checkResearchLibrary(browser, base) {
     await page.getByLabel("Target sketch", { exact: true }).selectOption({ label: "Hyena Hulk" });
     await page.getByRole("button",{name:"Compare snapshots"}).click();
     await page.locator("#comparison").getByText(/trials per snapshot/).waitFor();
+    await page.getByRole("button", { name: "Attach first forecast to decision" }).click();
+    await page.getByLabel("Observed outcome").fill("Won on the next board");
+    await page.getByRole("button", { name: "Save decision notes" }).click();
+    await page.getByText("Decision notes saved.").waitFor();
+    const reportUrl = await page.getByRole("link", { name: "Download comparison as Markdown" }).getAttribute("href");
+    assert.match(await (await page.request.get(new URL(reportUrl, base).href)).text(), /Won on the next board/);
+    for (const width of [320, 768, 1250]) {
+      await page.setViewportSize({ width, height: 850 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.ok(await page.getByLabel("Observed outcome").isVisible());
+    }
+    await page.getByText("Decision and follow-up", { exact: true }).click();
     await targetSearch.fill("missing from this sketch catalog");
     assert.equal(await page.locator("#comparison").textContent(), "");
     await page.getByRole("button",{name:"Compare snapshots"}).click();
@@ -103,15 +127,25 @@ async function checkResearchLibrary(browser, base) {
     assert.equal(await page.locator("#comparison").textContent(), "");
     const stats = { maxHp: 100, attack: 20, attackSpeed: 1000 };
     await page.getByLabel("Fight records").setInputFiles({name:"fights.jsonl",mimeType:"application/x-ndjson",buffer:Buffer.from(JSON.stringify({
-      targetId: "hyena_hulk", outcome: "loss", seconds: 10, modelVersion: 28, buildId: "26933131", setupId: "original",
+      targetId: "hyena_hulk", outcome: "loss", seconds: 10, modelVersion: 28, buildId: "synthetic-web", setupId: "original",
       maxSeconds: 300, forecastWinRate: 0.3, playerStats: stats, targetStats: stats,
       combatAssumptions: { combatSpeedMultiplier: 1, flowStateActive: false },
     }))});
     await page.getByRole("button",{name:"Import fights"}).click();
     await page.getByRole("status").filter({hasText:"1 added"}).waitFor();
+    await page.getByLabel("Fight records").setInputFiles({ name: "fights.csv", mimeType: "text/csv", buffer: Buffer.from(
+      ["targetId,outcome,seconds", "a,loss,3", ...Array(12).fill("a,win,3,extra"), "b,win,2"].join("\n"),
+    ) });
+    await page.getByRole("button", { name: "Import fights" }).click();
+    await page.getByRole("status").filter({ hasText: "12 rejected" }).waitFor();
+    await page.getByText("Rejected records", { exact: true }).click();
+    await page.getByText("Line 14 · Unexpected number of CSV columns.", { exact: true }).waitFor();
     await page.reload();
     await page.locator("#profiles").getByText("0/1",{exact:true}).waitFor();
-    for (const width of [320, 1250]) {
+    await page.getByText("Excluded observations", { exact: true }).click();
+    await page.getByText("Source record", { exact: true }).first().click();
+    await page.locator("#excluded pre").first().filter({ hasText: /"targetId"/ }).waitFor();
+    for (const width of [320, 768, 1250]) {
       await page.setViewportSize({width,height:850});
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       if (width === 320) {
@@ -229,12 +263,14 @@ async function checkRedrawWatch(browser, url, dir) {
       return route.fulfill({ json: snapshot });
     });
     await page.clock.install();
+    await page.addInitScript(() => { if (!localStorage.getItem("rd-sim-redraw-watch")) localStorage.setItem("rd-sim-redraw-watch", JSON.stringify({ targets: ["removed_from_catalog"] })); });
     await page.goto(url);
     const settingsSummary = page.locator(".redraw-watch #redrawWatchSettings > summary");
     const bounds = await settingsSummary.boundingBox();
     assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 844);
     assert.equal(await page.locator("#advancedTools #redrawWatchSettings, #advancedTools #watchStatus").count(), 0);
     await openDetails(page, "#redrawWatchSettings");
+    await page.getByText("removed_from_catalog · Unavailable in this catalog").waitFor();
     const picker = page.locator("#watchTarget");
     for (const id of ["awakened_paragon", "art_istotle"]) {
       await picker.selectOption(id);
@@ -771,7 +807,15 @@ async function checkFirstRunAndStorage(browser, url) {
         await openDetails(page, "#advancedTools");
         await page.locator("#densityModeSelect").selectOption("compact");
         assert.equal(await page.locator("body").getAttribute("data-density"), "compact");
-        assert.ok((await page.locator("#uiDiagnosticsList").textContent()).trim());
+        assert.match(await page.locator("#uiDiagnosticsList").textContent(), /No diagnostics yet/);
+        await page.evaluate(() => {
+          const btn = document.createElement("button");
+          btn.dataset.tooltip = "A tooltip alone";
+          document.querySelector("#uiDiagnosticsPanel").append(btn);
+        });
+        await openDetails(page, "#diagnosticsDetails");
+        await page.locator("#uiDiagnosticsList").getByText("Missing accessible labels").waitFor();
+        await page.getByRole("button", { name: "Copy local diagnostics" }).waitFor({ state: "attached" });
         await openDetails(page, "#compareDetails");
         assert.ok(await page.locator("#historyList .history-item").count() > 0);
         await page.locator("#clearHistoryButton").click();
@@ -1377,13 +1421,7 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
   }
 }
 
-const browser = process.env.RD_TEST_BROWSER === "firefox" ? await firefox.launch() : await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chrome", headless: true });
-const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
-const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, libraryDir: path.join(testDir,"research-library") });
-try {
-  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-  await checkAnalysisInputs(browser, server, `http://127.0.0.1:${server.address().port}/`);
-  await checkFirstRunAndStorage(browser, `http://127.0.0.1:${server.address().port}/`);
+async function checkDashboard(browser, server, url, testDir) {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -1674,22 +1712,63 @@ try {
   await journalFrame.locator("#returnToDashboard").press("Escape");
   await page.locator("#fightLogDialog").waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);
-  await checkCompanionAndLibrary(browser, `http://127.0.0.1:${server.address().port}`);
-  await checkResearchLibrary(browser, `http://127.0.0.1:${server.address().port}/`);
-  await checkLoadoutsAndRouteLimit(browser, `http://127.0.0.1:${server.address().port}/`);
-  await checkMobileImport(browser, server, `http://127.0.0.1:${server.address().port}/`);
-  await checkMoreTrials(browser, server, `http://127.0.0.1:${server.address().port}/`);
-  await checkSteamSlotSwitch(browser, `http://127.0.0.1:${server.address().port}/`, testDir, server);
-  await checkRedrawFarmPlans(browser, testDir);
-  await checkLongFarm(browser, testDir);
-  await checkMarieObservation(browser, testDir);
-  await checkMeditation(browser, `http://127.0.0.1:${server.address().port}/`);
-  await checkFramedQ(browser, `http://127.0.0.1:${server.address().port}/`);
-  await checkNextMoveQ(browser, `http://127.0.0.1:${server.address().port}/`);
-  await checkRedrawWatch(browser, `http://127.0.0.1:${server.address().port}/`, testDir);
-  console.log("Passed save imports, responsive layout, queued changes, history replay, censored times, diagnostics, hidden targets and Steam archive checks.");
-} finally {
-  await browser.close();
-  if (server.listening) await new Promise((resolve) => server.close(resolve));
-  await rm(testDir, { recursive: true, force: true });
 }
+
+const browser = process.env.RD_TEST_BROWSER === "firefox" ? await firefox.launch() : await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chrome", headless: true });
+const scenarios = [
+  ["AnalysisInputs", (browser, server, url, testDir) => checkAnalysisInputs(browser, server, url)],
+  ["FirstRunAndStorage", (browser, server, url, testDir) => checkFirstRunAndStorage(browser, url)],
+  ["Dashboard", (browser, server, url, testDir) => checkDashboard(browser, server, url, testDir)],
+  ["CompanionAndLibrary", (browser, server, url, testDir) => checkCompanionAndLibrary(browser, url.slice(0, -1))],
+  ["ResearchLibrary", (browser, server, url, testDir) => checkResearchLibrary(browser, url)],
+  ["LoadoutsAndRouteLimit", (browser, server, url, testDir) => checkLoadoutsAndRouteLimit(browser, url)],
+  ["MobileImport", (browser, server, url, testDir) => checkMobileImport(browser, server, url)],
+  ["MoreTrials", (browser, server, url, testDir) => checkMoreTrials(browser, server, url)],
+  ["SteamSlotSwitch", (browser, server, url, testDir) => checkSteamSlotSwitch(browser, url, testDir, server)],
+  ["RedrawFarmPlans", (browser, server, url, testDir) => checkRedrawFarmPlans(browser, testDir)],
+  ["LongFarm", (browser, server, url, testDir) => checkLongFarm(browser, testDir)],
+  ["MarieObservation", (browser, server, url, testDir) => checkMarieObservation(browser, testDir)],
+  ["Meditation", (browser, server, url, testDir) => checkMeditation(browser, url)],
+  ["FramedQ", (browser, server, url, testDir) => checkFramedQ(browser, url)],
+  ["NextMoveQ", (browser, server, url, testDir) => checkNextMoveQ(browser, url)],
+  ["RedrawWatch", (browser, server, url, testDir) => checkRedrawWatch(browser, url, testDir)],
+];
+const selected = scenarios.filter(([name]) => !process.env.RD_TEST_SCENARIO || name === process.env.RD_TEST_SCENARIO);
+try {
+  assert.ok(selected.length, "Unknown browser scenario: " + process.env.RD_TEST_SCENARIO);
+  for (const [name, run] of selected) {
+    const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
+    const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false,
+      fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, libraryDir: path.join(testDir, "research-library") });
+    let lastScreen = "";
+    const scenarioBrowser = {
+      async newPage(...args) {
+        const page = await browser.newPage(...args);
+        const close = page.close.bind(page);
+        page.close = async (...options) => {
+          lastScreen = page.url() + "\n" + await page.locator("body").ariaSnapshot({ timeout: 2000 }).catch(() => "");
+          await close(...options);
+        };
+        return page;
+      },
+      newContext: (...args) => browser.newContext(...args),
+    };
+    try {
+      await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+      await run(scenarioBrowser, server, "http://127.0.0.1:" + server.address().port + "/", testDir);
+      console.log("PASS " + name);
+    } catch (error) {
+      process.exitCode = 1;
+      const folder = path.resolve("tmp/browser-failures", process.env.RD_TEST_BROWSER || "chrome", name);
+      await mkdir(folder, { recursive: true });
+      const page = browser.contexts().flatMap(c => c.pages()).at(-1);
+      if (page) await page.screenshot({path: path.join(folder, "screen.png"), timeout: 3000}).catch(() => {});
+      await writeFile(path.join(folder, "failure.txt"), error.stack + "\n" + lastScreen);
+      console.error("FAIL " + name, error, folder);
+    } finally {
+      for (const context of browser.contexts()) await context.close();
+      if (server.listening) await new Promise(resolve => server.close(resolve));
+      await rm(testDir, { recursive: true, force: true });
+    }
+  }
+} finally { await browser.close(); }

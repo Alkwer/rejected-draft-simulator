@@ -29,7 +29,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, loadedRun }) {
     try {
       const { board, slotName, redrawCount, runKey, framed, beatenThisRun = [] } = await api("/api/steam-board", { signal });
       if (signal.aborted) return;
-      const hits = [...ids].filter(id => board.includes(id)).map(id =>
+      const hits = [...ids].filter(id => catalog.has(id) && board.includes(id)).map(id =>
         beatenThisRun.includes(id) ? `${catalog.get(id)} (beaten this run)` : catalog.get(id));
       const run = redrawCount == null ? slotName : `${slotName} · #${redrawCount}`;
       const presence = hits.length ? `On board · ${hits.join(", ")}` : "No watched targets on this board";
@@ -50,7 +50,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, loadedRun }) {
     if (!enabled.checked) return message("");
     if (!ids.size) return message("Add a target to start watching.");
     if (!catalog.size) return message("Waiting for the Steam target catalog.");
-    if ([...ids].some(id => !catalog.has(id))) return message("Remove unavailable sketches from your watched targets.");
+    if ([...ids].every(id => !catalog.has(id))) return message("Remove unavailable sketches from your watched targets.");
     controller = new AbortController();
     message("Reading the active Steam slot…");
     void poll(controller.signal);
@@ -79,7 +79,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, loadedRun }) {
       });
       const item = document.createElement("li");
       const label = document.createElement("span");
-      label.textContent = name;
+      label.textContent = catalog.has(id) ? name : name + " · Unavailable in this catalog";
       item.append(label);
       if (catalog.has(id)) {
         const plan = document.createElement("button");
@@ -114,11 +114,10 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, loadedRun }) {
   restart();
 
   return {
-    watches(id) { return enabled.checked && ids.has(id); },
+    watches(id) { return enabled.checked && ids.has(id) && catalog.has(id); },
     soleWatchedTarget() {
-      if (!enabled.checked || ids.size !== 1) return null;
-      const [id] = ids;
-      return catalog.has(id) ? id : null;
+      const available = [...ids].filter(id => catalog.has(id));
+      return enabled.checked && available.length === 1 ? available[0] : null;
     },
     setPlanningBusy(busy) {
       planningBusy = busy;
