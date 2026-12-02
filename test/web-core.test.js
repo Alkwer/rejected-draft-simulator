@@ -9,6 +9,17 @@ import {
   summarizeGameBundle,
 } from "../src/web-core.js";
 
+test("dashboard strategy rejects invalid goals before publishing any combat result", () => {
+  const strategyOptions = {
+    goalCurrency: "Photon=oops,Gold=200", goalQuintessence: "bad",
+    strategyProfile: "unknown-profile", strategyMode: "unknown-mode",
+  };
+  assert.throws(() => createWebAnalysis({ save: { state: {} }, strategyOptions }, () => {
+    assert.fail("Published combat before validating strategy inputs");
+  }), { status: 400, message: /Photon=oops.*bad.*unknown-profile.*unknown-mode/ });
+  assert.equal(strategyOptions.goalCurrency, "Photon=oops,Gold=200");
+});
+
 test("changing only the forecast target preserves the board sample, horizon and farm choice", () => {
   const sketch = (id, hp, amount) => ({ id, name: id, rarity: "rough",
     stats: { maxHp: hp, attack: 0, attackSpeed: 10000 }, rewards: [],
@@ -240,6 +251,10 @@ test("web route previews serialize finite late-game currency balances", () => {
   const analysis = createWebAnalysis({ save: { state }, sketches, targetId: "duct", routeIds: ["farm_a"],
     trials: 1, maxSeconds: 5 });
   assert.equal(JSON.parse(JSON.stringify(analysis.routePreview)).currencies.Photon, 2e307);
+  state.currencies.Photon = "1e400";
+  const huge = createWebAnalysis({ save: { state }, sketches, targetId: "duct", routeIds: ["farm_a"], trials: 1, maxSeconds: 5 });
+  assert.match(String(huge.routePreview.steps[0].currencies.Photon), /^1e\+?400$/i);
+  assert.equal(Object.keys(huge.routePreview.steps[0].currencies)[0], "Photon");
 });
 
 test("web assumptions and routes report Medium 2 removals without crediting the removed sketch", () => {

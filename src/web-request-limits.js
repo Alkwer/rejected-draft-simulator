@@ -1,5 +1,6 @@
 import { readAmount } from "./quintessence-amount.js";
 import { parseRouteSpecs } from "./route-options.js";
+import { validateStrategyInputs } from "./strategy-inputs.js";
 
 const MIB = 1024 * 1024;
 // A local Steam slot measured about 132 KiB. The fixture endpoint also accepts
@@ -122,4 +123,9 @@ function validateStrategyOptions(options, routeSteps) {
   }
   validateIdList(options.compareProfiles ?? options.profileIds, "compareProfiles", 16);
   validateIdList(options.masterpieceTargetIds ?? options.masterpieceTargets, "masterpieceTargetIds", 32);
+  try {
+    validateStrategyInputs(options);
+  } catch (error) {
+    throw requestError(error.message);
+  }
 }

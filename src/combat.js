@@ -109,6 +109,7 @@ export function createMonteCarloAccumulator({
   seed = "default",
   maxSeconds = 300,
   assumptions = {},
+  includeDurations = false,
 }) {
   const summary = {
     trials: 0,
@@ -188,6 +189,7 @@ export function createMonteCarloAccumulator({
       medianCensored: median?.censored ?? false,
       p90Seconds: p90?.seconds ?? 0,
       p90Censored: p90?.censored ?? false,
+      ...(includeDurations && { durations }),
     };
   }
 
@@ -1747,6 +1749,16 @@ function applyBalloonPop({ rng, combat, defender, defenderSide }) {
   const appliedDamage = applyDamageToSide(combat, defenderSide, damage, rng, "status", {
     tags: ["Balloon", "pop"],
   });
+  const before = defenderStatuses.Hypnotize ?? 0;
+  if (combat.assumptions.steam && combat.assumptions.steam.legacyBalloon !== true &&
+      before < STATUS_CAPS.Hypnotize && !defender.immunities.has("hypnotizeChance") && rng("status.Balloon.hypnotize") < 0.25) {
+    const maximum = Math.min(100, Math.floor(Math.cbrt(stacks)));
+    const added = Math.floor(rng("status.Balloon.hypnotizeStacks") * (maximum + 1));
+    if (added > 0) {
+      addStatus(defenderStatuses, "Hypnotize", added);
+      recordMechanic(combat, { type: "balloon_hypnotize", side: defenderSide, before, after: defenderStatuses.Hypnotize });
+    }
+  }
   recordMechanic(combat, {
     type: "balloon_pop",
     side: defenderSide,

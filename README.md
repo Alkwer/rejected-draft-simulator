@@ -408,3 +408,27 @@ For build comparison, run the same target with the same save and different stat 
 The original simulator code is available under the [MIT License](LICENSE).
 Game data and source excerpts from Rejected Draft are excluded from that license;
 see [Third-party notices](THIRD_PARTY_NOTICES.md) for their provenance and scope.
+
+## Batch loadout comparisons
+
+Run longer Steam loadout comparisons outside the dashboard with a wall-clock budget and a worker limit.
+
+```sh
+node scripts/batch-loadouts.js --save steam-save.txt --target duct --loadouts loadouts.json --seconds 90 --workers 4 --replicates 5
+```
+
+The JSON input can be an array of the same loadouts used by What-If, or an object containing explicit `loadouts` and a `matrix` of alternatives. For example, this matrix covers six configurations plus the saved setup. Use sketch IDs from your catalog.
+
+```json
+{
+  "base": { "routeIds": ["rose_window"] },
+  "matrix": {
+    "boostedIds": [[], ["rose_window"]],
+    "erasedIds": [[], ["duct_taped_banana"], ["rose_window"]]
+  }
+}
+```
+
+Matrix fields are `routeIds`, `boostedIds`, `erasedIds`, `guaranteedIds`, `meditation` and `minimums`. Each field lists its alternatives. Omit a tool with an empty list in that alternative, or use `null` for no meditation. A matrix can submit up to 4,096 combinations, including any explicit loadouts. What-If's simulation limits still apply to each sample. Use `--trials` and `--redraw-trials` to change the requested sample size.
+
+The report lists each configuration, the number of completed evaluations, any unexamined payout probability, and rank changes over independent replicates. Each replicate uses the same seed across loadouts. The ranking uses complete replicates when available and labels results provisional when the time budget stops the run before the first full replicate. A stable leader requires at least two complete replicates, the same untied leader in each, and every partial result’s upper bound below that replicate’s leading win rate.

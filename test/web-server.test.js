@@ -83,6 +83,8 @@ test("HTTP rejects simulation settings beyond the configured work limits before 
   await expectError("/api/analyze", { routeIds: "duct,duct,rose" }, /up to 2 entries/);
   await expectError("/api/analyze", { strategyOptions: { boosterCandidates: "first:duct,rose~second:duct" } }, /2 steps in total/);
   await expectError("/api/analyze", { strategyOptions: { farmSeconds: "86401" } }, /farm window/i);
+  await expectError("/api/analyze", { strategyOptions: { goalCurrency: "Photon=oops,Gold=200",
+    strategyProfile: "typo-profile", strategyMode: "typo-mode" } }, /Photon=oops.*typo-profile.*typo-mode/);
   await expectError("/api/companion/analyze", { trials: 4001 }, /trials/i);
   await expectError("/api/companion/analyze", { maxSeconds: 601 }, /fight limit/i);
   await expectError("/api/companion/fight-fixture", { traceSeconds: 121 }, /trace duration/i);
@@ -357,6 +359,14 @@ test("Steam dashboard replays with the original archived catalog and checks mode
   assert.equal(withArchive.analysis.replayCatalogArchived, true);
   assert.deepEqual(withArchive.analysis.result, original.analysis.result);
   assert.deepEqual(withArchive.analysis.replayIdentity, original.analysis.replayIdentity);
+  for (const [endpoint, field] of [["what-if", "comparison"], ["meditation", "plan"], ["long-farm", "plan"]]) {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/${endpoint}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(replay),
+    });
+    const data = await response.json();
+    assert.equal(response.status, 200, endpoint + ": " + data.error);
+    assert.equal(data[field].replayCatalogArchived, true, endpoint);
+  }
   const archivedLibrary = await fetch(`http://127.0.0.1:${server.address().port}/api/sketch-library?revision=${catalogRevision}`)
     .then(response => response.json());
   assert.equal(archivedLibrary.sketches[0].id, "original");

@@ -364,10 +364,7 @@ export function createCalibrationReport({
   const matchingIds = new Set(filteredLogs.map(log => log.encounterId).filter(Boolean));
   for (const log of allLogs) {
     if (targetId && log.targetId !== targetId && !matchingIds.has(log.encounterId)) continue;
-    const knownPatch = Object.hasOwn(GAME_DATA_VERSIONS, log.patchVersion) ? GAME_DATA_VERSIONS[log.patchVersion] : null;
-    const platform = knownPatch?.platform ?? (log.patchVersion === gameDataVersion ? dataMetadata?.platform : null)
-      ?? (knownPatch ? "web" : null);
-    const historicalAssumptions = historicalCombatAssumptions(log.combatAssumptions, platform);
+    const { platform, historicalAssumptions, exclusion } = calibrationObservationContext(log, dataMetadata);
     const patchExclusion = patchTuningExclusion(log.patchVersion, gameDataVersion)
       ?? (dataMetadata?.buildId != null && log.buildId != null && String(dataMetadata.buildId) !== log.buildId ? "calibration_build_mismatch" : null)
       ?? (dataMetadata?.saveVersion != null && log.saveVersion != null && String(dataMetadata.saveVersion) !== log.saveVersion ? "calibration_schema_mismatch" : null)
@@ -378,10 +375,7 @@ export function createCalibrationReport({
       historicalAssumptions,
     });
     const tuningExclusion = (log.outcomeConflict ? "calibration_encounter_conflict" : patchExclusion)
-      ?? (!hasLoggedPlayerStats(log.playerStats) ? "calibration_player_stats_missing" : null)
-      ?? (log.playerStatsInvalid ? "calibration_player_stats_invalid" : null)
-      ?? (log.combatAssumptions === undefined ? "calibration_combat_assumptions_missing" : null)
-      ?? (!historicalAssumptions ? "calibration_combat_assumptions_invalid" : null)
+      ?? exclusion
       ?? target.exclusion;
     const key = log.encounterId ?? log;
     const copies = encounters.get(key) ?? [];
@@ -565,6 +559,24 @@ function patchTuningExclusion(logPatch, catalogPatch) {
   if (!catalogPatch) return "calibration_catalog_patch_missing";
   if (!logPatch) return "calibration_log_patch_missing";
   return logPatch === catalogPatch ? null : "calibration_log_patch_mismatch";
+}
+
+const steamObservationBuilds = new Set(Object.values(GAME_DATA_VERSIONS)
+  .filter(version => version.platform === "steam").map(version => String(version.buildId)));
+
+export function calibrationObservationContext(log, dataMetadata) {
+  const knownPatch = Object.hasOwn(GAME_DATA_VERSIONS, log.patchVersion) ? GAME_DATA_VERSIONS[log.patchVersion] : null;
+  const declaredPlatform = log.platform ?? log.raw?.platform ?? log.raw?.metadata?.platform;
+  const platform = knownPatch ? knownPatch.platform ?? "web"
+    : steamObservationBuilds.has(log.buildId) ? "steam"
+      : log.patchVersion === dataMetadata?.gameVersion && dataMetadata?.platform ? dataMetadata.platform
+        : ["steam", "web"].includes(declaredPlatform) ? declaredPlatform : null;
+  const historicalAssumptions = historicalCombatAssumptions(log.combatAssumptions, platform);
+  const exclusion = !hasLoggedPlayerStats(log.playerStats) ? "calibration_player_stats_missing"
+    : log.playerStatsInvalid ? "calibration_player_stats_invalid"
+      : log.combatAssumptions === undefined ? "calibration_combat_assumptions_missing"
+        : historicalAssumptions ? null : "calibration_combat_assumptions_invalid";
+  return { platform, historicalAssumptions, exclusion };
 }
 
 export function historicalCombatAssumptions(assumptions, platform) {
@@ -1036,6 +1048,7 @@ function normalizeLogEntry(raw, sourceKey, index, collectionPatch, collection) {
     combatAssumptions: Object.hasOwn(raw, "combatAssumptions") ? raw.combatAssumptions : raw.assumptions,
     damageBreakdown,
     patchVersion: firstString(raw.patchVersion, raw.gameVersion, raw.version) ?? collectionPatch,
+    platform: firstString(raw.platform, raw.metadata?.platform, collection?.platform, collection?.metadata?.platform),
     buildId: versionId("buildId"),
     saveVersion: versionId("saveVersion"),
     raw,

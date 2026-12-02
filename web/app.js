@@ -1,3 +1,4 @@
+import { createAnalysisHistory } from "./analysis-history.js";
 import { initWhatIf } from "./what-if.js";
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
@@ -190,7 +191,10 @@ const emptyResultFields = [
 
 const redrawWatch = initRedrawWatch({ storage, api, loadedRun: () => ({ slotName: state.slotName, runKey: state.runKey }),
   planInSteamSlot: (id) => analyze({ loadSlot: !state.slotName, planningTarget: id }) });
+const { renderHistory, pushHistory } = createAnalysisHistory({ storage, state, list: els.historyList, analyze, openTargetForecast, escapeHtml, percent });
 const boardPlanSettings = () => ({
+  expectedCatalogHash: state.lastAnalysis?.replayIdentity?.catalogHash,
+  expectedCatalogRevision: state.lastAnalysis?.replayIdentity?.catalogRevision,
   saveSource: state.slotName ? "steam" : "export",
   saveText: state.slotName ? undefined : els.saveInput.value,
   scenarioSlot: state.slotName, scenarioRunKey: state.runKey, targetId: state.lastAnalysis?.target.id,
@@ -222,6 +226,8 @@ async function init() {
 }
 
 function bindEvents() {
+  document.querySelector("#diagnosticsDetails").addEventListener("toggle", renderUiDiagnostics);
+  document.querySelector("#advancedTools").addEventListener("toggle", renderUiDiagnostics);
   els.startSteamButton.addEventListener("click", () => analyze({ loadSlot: true }));
   els.importBundleButton.addEventListener("click", importBundle);
   els.analyzeButton.addEventListener("click", () => analyze());
@@ -757,7 +763,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     finishImportView();
     const messages = data.analysis.warnings.map((item) => item.message);
     if (replay && data.analysis.replayCatalogArchived) {
-      messages.unshift("Repeated the saved analysis using its archived catalog.");
+      messages.unshift(`Repeated the saved analysis using its archived catalog. Follow-up plans use ${data.analysis.bundle.gameVersion ?? "this version"} (${data.analysis.replayIdentity.catalogHash.slice(0, 8)}).`);
     }
     if (data.slotChanged) messages.unshift(`Switched to Steam ${data.slotName}. Cleared the previous slot's assumed victories, route and hidden sketches.`);
     if (data.runChanged) messages.unshift(`New run in Steam ${data.slotName}. Cleared the previous run's assumed victories, route and hidden sketches.`);
@@ -989,7 +995,7 @@ function renderBoard(items, recommendation, preview = false) {
     <tr><th scope="row">${preview ? escapeHtml(item.name) : `<button type="button" data-opponent="${escapeHtml(item.id)}"
       aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`}
       ${item.id === preferred ? `<small class="board-pick">${pick}</small>` : ""}</th>
-    <td>${boardWinChance(item)}</td><td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td></tr>
+    <td>${item.winRate === 0 && item.trials > 0 ? `<span class="sample-full">${boardWinChance(item)}</span><span class="sample-short" aria-hidden="true">0/${item.trials}</span>` : boardWinChance(item)}</td><td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td></tr>
   `).join("");
   if (preview) els.boardInspector.hidden = true;
   else renderBoardInspector();
@@ -1415,6 +1421,10 @@ function renderRedrawFarmPlans(result, target) {
     if (result.hasMinimums) facts.push(plan.minimumOdds
       ? `Among draws meeting your saved rarity minimums: ${boardChance(plan.minimumOdds)} (${plan.minimumOdds.hits}/${plan.minimumOdds.draws}).`
       : "No sampled draws met your saved rarity minimums.");
+    for (const purchase of plan.purchases ?? []) facts.push("After fight " + purchase.afterFight + ", buy " +
+      purchase.upgrades.map(upgrade => upgrade.id + " (" + upgrade.spent + " " + upgrade.currency + ")").join(", ") + ".");
+    if (plan.purchases?.length && result.searchLimits) facts.push("Search budget: " + result.searchLimits.shopProjections +
+      " shop projections, up to " + result.searchLimits.levelsPerCheckout + " levels per checkout.");
     if (plan.wins) facts.push(`Target odds assume all ${plan.wins} farm ${plan.wins === 1 ? "win" : "wins"}. Lowest estimated farm fight chance: ${percent(plan.minHelperWinRate)}.`);
     else facts.push("No farming needed for this goal.");
     evidence.textContent = facts.join(" ");
@@ -1483,7 +1493,12 @@ function renderRoutePlanner(preview) {
   const payout = preview?.payoutForecast;
   const payoutSummary = payout ? " · Target win across payouts " + (payout.complete ? percent(payout.winRate)
     : percent(payout.winRateLower) + " to " + percent(payout.winRateUpper)) : "";
-  els.routePreviewSummary.textContent = steps.length ? `${steps.length} ${steps.length === 1 ? "step" : "steps"} · assuming victories${targetStatus}${payoutSummary}` : "";
+  const forecast = preview?.routeForecast;
+  const chanceRange = (lower, upper) => lower === upper ? percent(lower) : percent(lower) + " to " + percent(upper);
+  const winBounds = forecast?.outcomeBounds?.winRate;
+  const conditional = forecast ? " · Target available " + chanceRange(forecast.availableProbability, forecast.availableProbabilityUpper)
+    + " · Win if available " + (winBounds ? chanceRange(winBounds.lower, winBounds.upper) : "unavailable") : "";
+  els.routePreviewSummary.textContent = steps.length ? `${steps.length} ${steps.length === 1 ? "step" : "steps"} · assuming victories${targetStatus}${conditional}${payoutSummary}` : "";
   if (!state.routeIds.some((id) => !state.hiddenSketchIds.has(id))) {
     els.routePlannerList.className = "breakdown-list empty-state";
     els.routePlannerList.textContent = "No route";
@@ -1603,7 +1618,7 @@ function renderStrategyPlan(plan) {
   els.strategySoftcap.textContent = compactDecision(plan.softcap?.decision);
   const softcapReason = describeDecisionReason(plan.softcap?.reason);
   els.strategySoftcapReason.textContent = plan.softcap?.secondsToSoftcap == null
-    ? softcapReason : `${seconds(plan.softcap.secondsToSoftcap)} | ${softcapReason}`;
+    ? softcapReason : `${seconds(plan.softcap.secondsToSoftcap)} (${plan.softcap.timeSource ?? "estimate"}) | ${softcapReason}`;
   els.strategyFarmGoal.textContent = farmGoal.type === "currency"
     ? farmGoal.currency
     : farmGoal.basis === "pending" ? "Pending Quintessence before redraw" : compactDecision(farmGoal.type);
@@ -1748,84 +1763,6 @@ function renderSimpleList(container, items) {
   }
 }
 
-function pushHistory(analysis, replay) {
-  const history = readHistory();
-  history.unshift({
-    at: new Date().toLocaleString("en-US"),
-    edition: analysis.bundle.platform === "steam" ? `Steam ${analysis.bundle.gameVersion}` : "Legacy web",
-    target: analysis.target.name,
-    winRate: analysis.result.winRate,
-    decision: analysis.recommendation.action,
-    assumedCount: analysis.assumedVictoryIds.length,
-    replay,
-  });
-  storage.setItem("rd-sim-history", JSON.stringify(history.slice(0, 12)));
-}
-
-function renderHistory(currentReplay) {
-  const history = readHistory();
-  els.historyList.innerHTML = "";
-  if (history.length === 0) {
-    els.historyList.className = "history-list empty-state";
-    els.historyList.textContent = "No history";
-    return;
-  }
-  els.historyList.className = "history-list";
-  for (const item of history) {
-    const row = document.createElement("div");
-    row.className = "history-item";
-    row.innerHTML = `
-      <div>
-        <strong>${escapeHtml(item.target)}</strong>
-        <span>${escapeHtml(item.edition ?? "Legacy web")} | ${escapeHtml(item.at)} | ${escapeHtml(item.decision)} | kills ${escapeHtml(item.assumedCount)}</span>
-      </div>
-      <strong>${percent(item.winRate)}</strong>
-    `;
-    if (item.replay?.settings && item.replay.saveHash && item.replay.catalogHash) {
-      const { settings } = item.replay;
-      const details = document.createElement("span");
-      const version = item.replay.modelVersion;
-      details.textContent = `Seed ${settings.seed} · trials ${settings.trials} · limit ${settings.maxSeconds} s · ${version ? "model " + version : "model version unknown"}`;
-      if (typeof item.replay.catalogRevision === "string") details.textContent += ` · catalog ${item.replay.catalogRevision.slice(0, 8)}`;
-      if (version && state.modelVersion && version !== state.modelVersion) {
-        details.textContent += ` · replay unavailable with model ${state.modelVersion}`;
-      }
-      row.firstElementChild.append(details);
-      if (version && (!state.modelVersion || version === state.modelVersion)) {
-        const repeat = document.createElement("button");
-        repeat.type = "button";
-        repeat.className = "mini-button";
-        repeat.textContent = "Repeat analysis";
-        repeat.disabled = state.isBusy;
-        repeat.addEventListener("click", async () => {
-          if (await analyze({ replay: item.replay }) && document.activeElement === document.body) {
-            els.historyList.querySelector(".history-forecast")?.focus({ preventScroll: true });
-          }
-        });
-        row.append(repeat);
-        if (currentReplay && JSON.stringify(item.replay) === JSON.stringify(currentReplay)) {
-          const view = document.createElement("button");
-          view.type = "button";
-          view.className = "forecast-link history-forecast";
-          view.textContent = "View target forecast";
-          view.addEventListener("click", openTargetForecast);
-          row.append(view);
-        }
-      }
-    }
-    els.historyList.append(row);
-  }
-}
-
-function readHistory() {
-  try {
-    const stored = JSON.parse(storage.getItem("rd-sim-history") ?? "[]");
-    return Array.isArray(stored) ? stored.filter((item) => item && typeof item === "object") : [];
-  } catch {
-    return [];
-  }
-}
-
 function addRouteId(id) {
   if (!id || (state.routeStepLimit != null && state.routeIds.length >= state.routeStepLimit)) return false;
   state.routeIds.push(id);
@@ -1902,7 +1839,7 @@ function applyDensityMode(mode) {
 }
 
 function renderUiDiagnostics() {
-  if (!els.uiDiagnosticsList) return;
+  if (!document.querySelector("#advancedTools").open || !document.querySelector("#diagnosticsDetails").open) return;
   const diagnostics = collectUiDiagnostics();
   const warnings = diagnostics.filter((item) => item.severity !== "ok");
   els.uiDiagnosticsBadge.textContent = warnings.length === 0 ? "OK" : `${warnings.length} warnings`;
@@ -1952,19 +1889,18 @@ function collectUiDiagnostics() {
   const namelessControls = [...document.querySelectorAll("button,input,select,textarea")]
     .filter((control) => !control.closest("[hidden]"))
     .filter((control) => {
-      if (control.id && document.querySelector(`label[for="${control.id}"]`)) return false;
-      if (control.closest("label")) return false;
-      const aria = control.getAttribute("aria-label");
-      const title = control.getAttribute("title");
-      const tooltip = control.dataset.tooltip;
-      const text = control.textContent?.trim();
-      return !aria && !title && !tooltip && !text;
+      if (control.getAttribute("aria-labelledby")?.split(/\s+/).some(id => document.getElementById(id)?.textContent.trim())) return false;
+      if ([...(control.labels ?? [])].some(label => label.textContent.trim())) return false;
+      const aria = control.getAttribute("aria-label")?.trim();
+      const title = control.getAttribute("title")?.trim();
+      const text = control.matches("button") && control.textContent.trim();
+      return !aria && !title && !text;
     });
   if (namelessControls.length > 0) {
     diagnostics.push({
       severity: "warning",
       title: "Missing accessible labels",
-      detail: `${namelessControls.length} controls need visible text, title, aria-label or tooltip.`,
+      detail: `${namelessControls.length} controls need an accessible name.`,
     });
   }
 

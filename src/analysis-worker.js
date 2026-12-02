@@ -45,21 +45,18 @@ if (workerData === workerName && parentPort) {
     try {
       const onPrimary = progressive ? (primary) => parentPort.postMessage({ id, primary }) : undefined;
       const onBoard = streamBoard ? (board, boardDecision) => parentPort.postMessage({ id, board, boardDecision }) : undefined;
+      if (mode === "dashboard" && options.expectedCatalogHash) verifyReplaySave(options);
+      const selection = mode === "steamForecast" ? {} : options.expectedCatalogHash
+        ? findReplayCatalog(dataPath, { catalogRevision: options.expectedCatalogRevision, catalogHash: options.expectedCatalogHash, readBundle: readGameBundle })
+        : { bundle: readGameBundle(dataPath) };
       if (mode === "whatIf") {
-        parentPort.postMessage({ id, ...cachedComparison(readGameBundle(dataPath), options) });
-        return;
-      }
-      if (mode === "dashboard" && options.expectedCatalogHash) {
-        verifyReplaySave(options);
-        const { bundle, archived } = findReplayCatalog(dataPath, { catalogRevision: options.expectedCatalogRevision,
-          catalogHash: options.expectedCatalogHash, readBundle: readGameBundle });
-        const analysis = createWebAnalysis({ ...options, ...bundle }, onPrimary, onBoard);
-        if (archived) analysis.replayCatalogArchived = true;
-        parentPort.postMessage({ id, analysis });
+        const result = cachedComparison(selection.bundle, options);
+        parentPort.postMessage({ id, ...result, analysis: selection.archived ? { ...result.analysis, replayCatalogArchived: true } : result.analysis });
         return;
       }
       const analysis = mode === "steamForecast" ? createSteamFightForecast(options)
-        : catalogAnalyses[mode]({ ...options, ...readGameBundle(dataPath) }, onPrimary, onBoard);
+        : catalogAnalyses[mode]({ ...options, ...selection.bundle }, onPrimary, onBoard);
+      if (selection.archived) analysis.replayCatalogArchived = true;
       parentPort.postMessage({ id, analysis });
     } catch (error) {
       parentPort.postMessage({ id, error: error.message ?? String(error), status: error.status });

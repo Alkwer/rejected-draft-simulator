@@ -27,7 +27,7 @@ export function quintessenceGap(balance, target, round = value => value, require
   const missing = noGoal ? ZERO : subtractAmounts(goal, current);
   return {
     current: reportAmount(current, round),
-    goal: goal?.m ? reportAmount(goal, round) : null,
+    goal: reportAmount(goal, round),
     missing: reportAmount(missing, round),
     ready: missing == null ? null : missing.m === 0,
     progress: goal?.m && missing != null ? (missing.m === 0 ? 1 : round(amountRatio(current, goal) ?? 0)) : null,
@@ -35,8 +35,7 @@ export function quintessenceGap(balance, target, round = value => value, require
 }
 
 export function currencyGap(balance, target, round, required = false) {
-  const gap = quintessenceGap(balance ?? 0, target, round, required);
-  return readAmount(target)?.m === 0 ? { ...gap, goal: 0 } : gap;
+  return quintessenceGap(balance ?? 0, target, round, required);
 }
 
 export function subtractAmounts(left, right) {

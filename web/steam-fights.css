@@ -57,6 +57,11 @@
 .research-library #comparison > p { margin-bottom: 8px; overflow-wrap: anywhere; }
 .research-library .snapshot-date { font-size: 13px; margin-top: 5px; }
 .research-library .snapshot-date:empty { display: none; }
+.research-library .library-page:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 10px; }
+.research-library #historyFilter { margin-bottom: 12px; }
+.research-library #decisionForm { margin-top: 10px; }
+.research-library #decisionForm p { overflow-wrap: anywhere; }
+.research-library #excluded pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 740px) {
   .log-columns { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .log-table th:first-child { width: 30%; }

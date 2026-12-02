@@ -2,9 +2,12 @@ import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { runMonteCarlo } from "./combat.js";
 import { normalizeList } from "./redraw-chances.js";
-import { projectVictories } from "./route.js";
+import { projectRouteEconomy, projectVictories, SHOP_UPGRADES } from "./route.js";
+import { readAmount } from "./quintessence-amount.js";
 import { isFullSteamSave, toNumber } from "./save.js";
+import { canAffordUpgrade, shopUpgradesForState, upgradeCost } from "./shop-upgrades.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
+import { targetPurchaseOrders } from "./target-farm-shop.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories } from "./victory-limit.js";
 import { victoryPayouts } from "./victory-payout.js";
@@ -19,6 +22,9 @@ const MAX_PLANS = 6;
 const MAX_ROUNDS = 6;
 const MAX_WINS = 256;
 const BEAM_WIDTH = 6;
+const MAX_CHECKOUTS_PER_ROUTE = 2;
+const MAX_LEVELS_PER_CHECKOUT = 32;
+const MAX_SHOP_PROJECTIONS = 256;
 const REPEAT_MILESTONES = new Set([2, 4, 8, 16, 32, 64, 128, MAX_WINS]);
 const RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
 
@@ -41,6 +47,10 @@ export function findRedrawFarmRoutes({
     minRequiredHelperWinRate: MIN_HELPER_WIN_RATE, targetBoardHits: boardSamples.length,
     candidateCount: 0, exploredRoutes: 0, combatTrials: 0, skippedCulling: false,
     skippedRewardProjection: false, truncated: false,
+    searchLimits: { combatTrials: MAX_COMBAT_TRIALS, beamWidth: BEAM_WIDTH, rounds: MAX_ROUNDS, wins: MAX_WINS,
+      startingHelpers: MAX_STARTING_HELPERS, unlockableHelpers: MAX_UNLOCKABLE_HELPERS, plans: MAX_PLANS,
+      shopProjections: MAX_SHOP_PROJECTIONS, checkoutsPerRoute: MAX_CHECKOUTS_PER_ROUTE,
+      levelsPerCheckout: MAX_LEVELS_PER_CHECKOUT },
   };
   const retired = new Set(normalizeList(state.multiverse?.retiredSketchIds));
   if (!target?.stats || remainingSketchVictories(state, targetId) <= 0 || retired.has(targetId)) {
@@ -51,7 +61,8 @@ export function findRedrawFarmRoutes({
     result.status = "target_not_sampled";
     return result;
   }
-  const initialState = { ...state, availableSketches: boardSamples[0] };
+  const initialState = { ...state, availableSketches: boardSamples[0], currencies: state.currencies ?? {},
+    shopLevels: state.shopLevels ?? {} };
   if (!getSketchFightEligibility(target, initialState).eligible) {
     result.status = "target_unavailable";
     return result;
@@ -68,7 +79,11 @@ export function findRedrawFarmRoutes({
   const plans = new Map();
   const considered = new Map();
   const transitions = new Map();
-  const root = { state: initialState, stats: baseStats, steps: [], helperIds: [], boards: boardSamples, score: 0, key: "" };
+  const root = { state: initialState, stats: baseStats, steps: [], purchases: [], helperIds: [], boards: boardSamples, score: 0, key: "" };
+  const orders = targetPurchaseOrders(initialState);
+  const catalog = shopUpgradesForState(initialState, SHOP_UPGRADES);
+  const shopCurrencies = new Set(orders.flat().map(id => catalog[id].currency));
+  let shopProjections = 0;
   const freshGlossary = steam && universe !== "mv-easy-2" && Array.isArray(state.glossaryUnlocks)
     ? new Set(state.glossaryUnlocks) : null;
   const canResetStats = steam && ["mv-hard-2", "mv-medium-4"].includes(universe);
@@ -98,7 +113,7 @@ export function findRedrawFarmRoutes({
     const candidate = forecast(node.stats, targetId, SCREEN_TRIALS, "screen");
     if (!candidate || candidate.winRateCi95.upper < goal) return false;
     const roster = [...node.helperIds].sort();
-    const offered = plans.get(JSON.stringify([roster, conditionalPayouts(node.steps)]));
+    const offered = plans.get(JSON.stringify([roster, conditionalPayouts(node.steps), node.purchases]));
     if (offered && offered.routeIds.length <= node.steps.length) return true;
     let confirmation = forecast(node.stats, targetId, targetTrials, "confirm");
     if (!confirmation || !meetsGoal(confirmation, goal)) return false;
@@ -106,7 +121,7 @@ export function findRedrawFarmRoutes({
     // Milestones keep long farms affordable to search. Check earlier wins in
     // the last stretch so the advice can stop between two powers of two.
     let wins = node.steps.length;
-    let low = node.steps.findLastIndex(({ id }) => id !== node.steps.at(-1).id) + 2;
+    let low = node.purchases.length ? wins : node.steps.findLastIndex(({ id }) => id !== node.steps.at(-1).id) + 2;
     while (low < wins && MAX_COMBAT_TRIALS - result.combatTrials >= targetTrials + wins * HELPER_CHECK_TRIALS) {
       const mid = Math.floor((low + wins) / 2);
       const earlier = forecast(node.steps[mid].before, targetId, targetTrials, "confirm");
@@ -118,7 +133,7 @@ export function findRedrawFarmRoutes({
     }
     const steps = node.steps.slice(0, wins);
     const payoutRequirements = conditionalPayouts(steps);
-    const key = JSON.stringify([roster, payoutRequirements]);
+    const key = JSON.stringify([roster, payoutRequirements, node.purchases]);
     const existing = plans.get(key);
     if (existing && existing.routeIds.length <= wins) return true;
     let minHelperWinRate = null;
@@ -135,6 +150,7 @@ export function findRedrawFarmRoutes({
       minHelperWinRate,
       sampledBoardHits: node.boards.length,
       victoryCredits: steps.reduce((sum, step) => sum + step.credits, 0),
+      purchases: node.purchases,
       ...(payoutRequirements.length && { payoutRequirements,
         payoutChance: payoutRequirements.reduce((chance, requirement) => chance * requirement.probability, 1) }),
     });
@@ -160,10 +176,12 @@ export function findRedrawFarmRoutes({
     const rewards = sketch.rewards ?? [];
     const newGlossaryEntry = freshGlossary && !freshGlossary.has(id);
     const affectsStats = rewards.some(({ amount }) => toNumber(amount) !== 0) || newGlossaryEntry || canResetStats;
-    if (!affectsStats) return [];
+    const canFundPurchase = (sketch.currencyRewards ?? []).some(({ name, amount }) =>
+      shopCurrencies.has(name) && readAmount(amount)?.m > 0);
+    if (!affectsStats && !canFundPurchase) return [];
     const score = rewards.reduce((sum, { statName, amount }) =>
       sum + statImprovement(statName, toNumber(amount), baseStats), newGlossaryEntry ? 0.2 : 0);
-    return [{ id, score, samples }];
+    return [{ id, score, samples, canFundPurchase }];
   }).sort((a, b) => b.score - a.score || b.samples.size - a.samples.size || a.id.localeCompare(b.id));
   result.candidateCount = candidates.length;
   for (const { id } of candidates) enemies.set(id, enemyFromSketch(sketches[id]));
@@ -185,7 +203,7 @@ export function findRedrawFarmRoutes({
   }
 
   function projectSteps(node, helper, key) {
-    const { id, samples } = helper;
+    const { id, samples, canFundPurchase } = helper;
     const repeated = node.helperIds.includes(id);
     const availableBoards = repeated ? node.boards : node.boards.filter((board) => samples.has(board));
     if (!availableBoards.length) return [];
@@ -216,21 +234,72 @@ export function findRedrawFarmRoutes({
           steamVictoriesPerFight: credits,
         });
         if (!projected.appliedIds.length || !getSketchFightEligibility(target, projected.state).eligible) continue;
-        if (!Object.keys(projected.stats).some((stat) => !Object.is(projected.stats[stat], node.stats[stat]))) continue;
-        children.push({
+        const walletImproved = canFundPurchase && [...shopCurrencies].some(currency => {
+          const current = readAmount(projected.state.currencies[currency] ?? 0);
+          const previous = readAmount(node.state.currencies[currency] ?? 0);
+          return current && previous && current.compare(previous) > 0;
+        });
+        if (!walletImproved && !statsChanged(projected.stats, node.stats)) continue;
+        const child = {
           state: projected.state, stats: projected.stats, boards: availableBoards,
+          purchases: node.purchases,
           helperIds: repeated ? node.helperIds : [...node.helperIds, id],
           steps: [...node.steps, { id, before: node.stats, credits, probability,
             canCull: variable && state.gameMode === "madman" && creditsForVictory(Infinity, assumptions.victoryCredits) >= remaining }],
           score: 0,
           key: `${key}:${credits}`,
-        });
+        };
+        children.push(child);
+        if (walletImproved) children.push(...purchaseBranches(child));
       } catch (error) {
         if (!(error instanceof RewardProjectionError)) throw error;
         result.skippedRewardProjection = true;
       }
     }
     return children;
+  }
+
+  function purchaseBranches(node) {
+    const affordable = new Set(orders.flat().filter(id => {
+      const upgrade = catalog[id];
+      const price = upgradeCost({ upgrade, state: node.state, level: toNumber(node.state.shopLevels[id]),
+        fundamentals: node.state.fundamentals });
+      return toNumber(node.state.shopLevels[id]) < (upgrade.maxLevel ?? Number.MAX_SAFE_INTEGER)
+        && canAffordUpgrade(node.state.currencies[upgrade.currency], price);
+    }));
+    if (!affordable.size) return [];
+    if (node.purchases.length >= MAX_CHECKOUTS_PER_ROUTE) {
+      result.truncated = true;
+      return [];
+    }
+    const purchased = new Map();
+    const distinctOrders = new Map(orders.map(order => order.filter(id => affordable.has(id)))
+      .filter(order => order.length).map(order => [JSON.stringify(order), order]));
+    for (const order of distinctOrders.values()) {
+      if (shopProjections >= MAX_SHOP_PROJECTIONS) {
+        result.truncated = true;
+        break;
+      }
+      shopProjections++;
+      let projection;
+      try {
+        projection = projectRouteEconomy({ state: node.state, baseStats: node.stats, buyUpgradeIds: order,
+          purchaseLimit: MAX_LEVELS_PER_CHECKOUT });
+      } catch (error) {
+        if (!(error instanceof RewardProjectionError)) throw error;
+        result.skippedRewardProjection = true;
+        continue;
+      }
+      if (projection.purchases.length === MAX_LEVELS_PER_CHECKOUT) result.truncated = true;
+      if (!projection.purchases.length || !statsChanged(projection.stats, node.stats)) continue;
+      const signature = JSON.stringify(projection.state.shopLevels);
+      if (purchased.has(signature)) continue;
+      purchased.set(signature, {
+        ...node, state: projection.state, stats: projection.stats, key: `${node.key}:shop:${signature}`,
+        purchases: [...node.purchases, { afterFight: node.steps.length, upgrades: projection.purchases }],
+      });
+    }
+    return [...purchased.values()];
   }
 
   function explore(node, next) {
@@ -272,8 +341,8 @@ export function findRedrawFarmRoutes({
         const repeatLimit = round === 0 && branches.length > 1 ? 16 : MAX_WINS;
         for (let repeat = 2; repeat <= repeatLimit && child.steps.length < MAX_WINS && plans.size < MAX_PLANS; repeat += 1) {
           const children = advance(child, branch.helper);
-          // Repeated deterministic wins can jump to milestones. Keep payout
-          // branches distinct so a later cap cannot borrow the lower payout.
+          // Repeated deterministic wins can jump to milestones. Keep distinct
+          // payouts and checkout decisions in the regular search frontier.
           if (children.length > 1) {
             for (const alternate of children) {
               explore(alternate, next);
@@ -300,6 +369,7 @@ export function findRedrawFarmRoutes({
   result.plans = [...plans.values()].sort((a, b) => b.sampledBoardHits - a.sampledBoardHits
     || (b.payoutChance ?? 1) - (a.payoutChance ?? 1)
     || a.routeIds.length - b.routeIds.length || b.targetWinRate - a.targetWinRate);
+  if (plans.size >= MAX_PLANS) result.truncated = true;
   if (result.plans.length) result.status = "found";
   else if (result.skippedCulling) result.status = "unsupported_culling";
   return result;
@@ -319,4 +389,8 @@ function statImprovement(name, change, baseStats) {
   const baseline = Math.max(1, Math.abs(toNumber(baseStats[name])));
   const scale = ["attack", "maxHp", "attackSpeed"].includes(name) ? baseline / 3 : Math.max(10, baseline);
   return Math.max(-2, Math.min(2, direction * change / scale));
+}
+
+function statsChanged(projected, previous) {
+  return Object.keys(projected).some(stat => !Object.is(projected[stat], previous[stat]));
 }

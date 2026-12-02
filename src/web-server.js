@@ -3,7 +3,8 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { DEFAULT_LIBRARY, importObservations, indexedLibraryOverview, readSnapshot, storeSnapshot } from "./research-library.js";
+import { DEFAULT_LIBRARY, indexedLibraryOverview, libraryExclusions, libraryTrend, readObservation, readSnapshot, snapshotDecisionMarkdown, storeSnapshot, updateSnapshotAnnotation } from "./research-library.js";
+import { createObservationImporter } from "./research-library-import-worker.js";
 import { checkpointInfo, readFarmCheckpoint, writeFarmCheckpoint } from "./farm-checkpoint.js";
 import { serializeSave, createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
 import { createAnalysisRunner } from "./analysis-worker.js";
@@ -57,6 +58,7 @@ export function createWebServer({
   const analysisRunner = createAnalysisRunner({ maxQueued: maxQueuedAnalyses });
   const forecastRunner = createAnalysisRunner({ maxQueued: maxQueuedAnalyses });
   const pendingCaptures = new Map();
+  const importObservations = createObservationImporter(libraryDir);
   const server = http.createServer(async (req, res) => {
     let url;
     try {
@@ -76,11 +78,26 @@ export function createWebServer({
       if (url.pathname === "/api/library" || url.pathname.startsWith("/api/library/")) {
         if (!isLocalRequest(req)) throw requestError("Open the library on localhost.", 403);
         res.setHeader("cache-control", "no-store");
-        if (req.method === "GET" && url.pathname === "/api/library") return sendJson(res, { ok: true, ...await indexedLibraryOverview(libraryDir) });
+        if (req.method === "GET") {
+          const query = Object.fromEntries(url.searchParams);
+          if (url.pathname === "/api/library") return sendJson(res, { ok: true, ...await indexedLibraryOverview(libraryDir, query) });
+          if (url.pathname === "/api/library/trend") return sendJson(res, { ok: true, ...await libraryTrend(libraryDir, query) });
+          if (url.pathname === "/api/library/exclusions") return sendJson(res, { ok: true, ...await libraryExclusions(libraryDir, query.page) });
+          if (url.pathname === "/api/library/observation") return sendJson(res, { ok: true, ...readObservation(libraryDir, query.id) });
+          if (url.pathname === "/api/library/decision-report") {
+            const markdown = snapshotDecisionMarkdown(libraryDir, query.id);
+            res.writeHead(200, {
+              "content-type": "text/markdown; charset=utf-8",
+              "content-disposition": 'attachment; filename="snapshot-decision.md"',
+            });
+            return res.end(markdown);
+          }
+        }
         if (req.method !== "POST") throw requestError("Unsupported library operation.", 405);
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         if (url.pathname === "/api/library/snapshots") return sendJson(res, { ok: true, ...storeSnapshot(libraryDir, body) });
-        if (url.pathname === "/api/library/observations") return sendJson(res, { ok: true, ...importObservations(libraryDir, body) });
+        if (url.pathname === "/api/library/observations") return sendJson(res, { ok: true, ...await importObservations(body) });
+        if (url.pathname === "/api/library/annotation") return sendJson(res, { ok: true, ...updateSnapshotAnnotation(libraryDir, body) });
         if (url.pathname !== "/api/library/compare") throw requestError("Unknown library operation.", 404);
         const left = readSnapshot(libraryDir, body.left), right = readSnapshot(libraryDir, body.right);
         validateRequestIdentity(body);
@@ -260,6 +277,11 @@ export function createWebServer({
         const source = { slotName, runKey, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) };
         const signal = analysisSignal(res);
         const catalogPath = isSteamSave(save) ? dataPath : legacyDataPath;
+        const catalogIdentity = { expectedCatalogRevision: body.expectedCatalogRevision, expectedCatalogHash: body.expectedCatalogHash };
+        if (body.expectedCatalogRevision != null) {
+          if (typeof body.expectedCatalogRevision !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedCatalogRevision)) throw requestError("Unknown catalog revision.");
+          if (!body.expectedCatalogHash) throw requestError("A catalog revision requires its fingerprint.");
+        }
         if (url.pathname !== "/api/analyze" && resetScenario) {
           return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
         }
@@ -270,7 +292,7 @@ export function createWebServer({
         }
         if (url.pathname === "/api/meditation") {
           const plan = await analysisRunner.runMeditation(catalogPath, {
-            save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "meditation", maxSeconds,
+            ...catalogIdentity, save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "meditation", maxSeconds,
           }, signal);
           return sendJson(res, { ok: true, plan });
         }
@@ -282,7 +304,7 @@ export function createWebServer({
             throw requestError("Choose one helper or a shortlist of up to three.");
           }
           validateIdList(body.helperIds, "helperIds", 3);
-          const plan = await analysisRunner.runFirstWin(catalogPath, { save, targetId: body.targetId, helperId: body.helperId, helperIds: body.helperIds,
+          const plan = await analysisRunner.runFirstWin(catalogPath, { ...catalogIdentity, save, targetId: body.targetId, helperId: body.helperId, helperIds: body.helperIds,
             hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "session", sessionSeconds: body.sessionSeconds, maxSeconds }, signal);
           return sendJson(res, { ok: true, plan });
         }
@@ -291,7 +313,7 @@ export function createWebServer({
           if (!slotName || !body.scenarioSlot || !body.scenarioRunKey) {
             return sendJson(res, { ok: false, error: "Tracking requires the original Steam slot, board and forecast settings." }, 400);
           }
-          const progress = await analysisRunner.runFarmProgress(catalogPath, { save, targetId: body.targetId, trials: body.trials,
+          const progress = await analysisRunner.runFarmProgress(catalogPath, { ...catalogIdentity, save, targetId: body.targetId, trials: body.trials,
             maxSeconds, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "long-farm", forecastKey: body.forecastKey }, signal);
           return sendJson(res, { ok: true, progress });
         }
@@ -301,8 +323,8 @@ export function createWebServer({
               || !Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > 86400) {
             return sendJson(res, { ok: false, error: "Invalid win goal or generator time." }, 400);
           }
-          const plan = await analysisRunner.runLongFarm(dataPath, {
-            save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, boosterId: body.boosterId,
+          const plan = await analysisRunner.runLongFarm(catalogPath, {
+            ...catalogIdentity, save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, boosterId: body.boosterId,
             seed: body.seed ?? "long-farm", targetWinRate, waitSeconds, maxSeconds,
           }, signal);
           return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName, runKey,
@@ -319,12 +341,6 @@ export function createWebServer({
         }
         const hiddenSketchIds = resetScenario ? [] : body.hiddenSketchIds;
         const onPrimary = streaming ? primary => sendProgress({ primary }) : undefined;
-        if (body.expectedCatalogRevision != null) {
-          if (typeof body.expectedCatalogRevision !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedCatalogRevision)) {
-            throw requestError("Unknown catalog revision.");
-          }
-          if (!body.expectedCatalogHash) throw requestError("A catalog revision requires its fingerprint.");
-        }
         const analysis = await analysisRunner.run(catalogPath, {
           identifyInputs: true,
           expectedSaveHash: body.expectedSaveHash,

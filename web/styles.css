@@ -1,3 +1,8 @@
+@media (max-width: 520px) {
+  .sample-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (min-width: 521px) { .sample-short { display: none; } }
+
 :root {
   color-scheme: dark;
   /* Theme token checklist: page paper, paper grid, ink, dark panels, muted text, linework, semantic accents, focus and danger states. */

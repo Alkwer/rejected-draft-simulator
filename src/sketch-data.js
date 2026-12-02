@@ -76,7 +76,7 @@ export function parseSketches(source, { strict = false } = {}) {
       if (strict) throw new Error("Unrecognized Steam sketch fields in " + id);
       continue;
     }
-    const { stats, vulnerability, immunities } = parseStats(statsRaw, strict);
+    const { stats, vulnerability, immunities } = parseStats(statsRaw, strict, id);
     const rewards = parseRewards(rewardsRaw, strict);
     const currencyRewards = parseCurrencyRewards(currencyRaw, strict);
     if (strict && [rewardsRaw, currencyRaw].some(value =>
@@ -127,7 +127,7 @@ function sketchFields(source, start) {
   throw new Error("Incomplete sketch catalog record.");
 }
 
-function parseStats(raw, strict) {
+function parseStats(raw, strict, id) {
   const stats = {};
   const statRe = /([A-Za-z][A-Za-z0-9]*):new [A-Za-z_$][A-Za-z0-9_$]*\(([^)]+)\)|([A-Za-z][A-Za-z0-9]*):(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/g;
   let match;
@@ -138,11 +138,17 @@ function parseStats(raw, strict) {
   }
 
   const vulnerabilityMatch = raw.match(/vulnerability:\["([^"]+)",([^\]]+)\]/);
+  if (strict && raw.includes("vulnerability:") && (!vulnerabilityMatch || !vulnerabilityMatch[2].trim() || !Number.isFinite(Number(vulnerabilityMatch[2].replace(/^"|"$/g, ""))))) {
+    throw new Error("Unrecognized Steam vulnerability in " + id);
+  }
   const vulnerability = vulnerabilityMatch
     ? [vulnerabilityMatch[1], parseAmount(vulnerabilityMatch[2], strict)]
     : null;
 
   const immunitiesMatch = raw.match(/immunities:\[([^\]]*)\]/);
+  if (strict && raw.includes("immunities:") && (!immunitiesMatch || !/^\s*(?:"[^"]+"(?:\s*,\s*"[^"]+")*)?\s*$/.test(immunitiesMatch[1]))) {
+    throw new Error("Unrecognized Steam immunities in " + id);
+  }
   const immunities = immunitiesMatch
     ? [...immunitiesMatch[1].matchAll(/"([^"]+)"/g)].map((item) => item[1])
     : [];

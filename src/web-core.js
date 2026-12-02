@@ -1,3 +1,4 @@
+import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { createHash } from "node:crypto";
 import { createRunRecommendation, parseTrialsSetting, resolveTargetId, runCombatSimulation } from "./cli-convenience.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
@@ -17,7 +18,8 @@ import { parseRouteSpecs } from "./route-options.js";
 import { analyzeActiveSketches, analyzeSave, analyzeStats, validateDataCompatibility } from "./save-analysis.js";
 import { decodeSaveText, isFullSteamSave, isSteamSave, projectionStateFromSave, toNumber } from "./save.js";
 import { enemyFromSketch, sketchForEncounter } from "./combat/steam-encounter.js";
-import { createStrategyPlan, parseStrategyCurrencyGoals, resolveTargetWinRate } from "./strategy-planner.js";
+import { createStrategyPlan, resolveTargetWinRate } from "./strategy-planner.js";
+import { validateStrategyInputs } from "./strategy-inputs.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 import { RewardProjectionError } from "./rewards.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
@@ -160,6 +162,7 @@ export function createWebAnalysis({
   expectedModelVersion,
   catalogRevision,
 } = {}, onPrimary, onBoard) {
+  const strategy = normalizeStrategyOptions(strategyOptions);
   let replayIdentity;
   if (identifyInputs) {
     const { json: canonicalSave, saveHash } = verifyReplaySave({ save, expectedModelVersion, expectedSaveHash, expectedCatalogHash });
@@ -390,14 +393,14 @@ export function createWebAnalysis({
     currentRun: { targets: projectedActive },
     framedQBoard: { state, baseStats, rows: activeSketches },
     targetComparisons: targetMaxSeconds === configuredLimit ? targetComparisons : [],
-    ...normalizeStrategyOptions(strategyOptions),
+    ...strategy,
     trials: auxiliaryTrials,
     maxSeconds: targetMaxSeconds,
     seed,
   }));
   finishStage("strategy");
   const farmWinGoal = strategicPlan?.assumptions.targetWinRate ?? resolveTargetWinRate(
-    strategyOptions.strategyProfile ?? strategyOptions.profile, blankToNull(strategyOptions.targetWinRate));
+    strategy.strategyProfile, strategy.targetWinRate);
   const redrawFarmPlan = includeRedrawFarmPlan ? optionalProjection("Redraw farm plans", () => planRedrawFarm({
     sketches, state, baseStats, targetId: resolvedTargetId,
     targetWinRate: farmWinGoal,
@@ -901,6 +904,7 @@ function createRoutePreview({ sketches, state, baseStats, routeIds, targetId, tr
     routeIds: ids,
     projectedState: route.projectedState, projectedStats: route.projectedStats,
     payoutForecast: route.target.payoutForecast,
+    routeForecast: route.target.routeForecast,
     targetAvailabilityUncertain: route.target.availabilityUncertain,
     targetAvailableNow: route.target.availableNow,
     targetAvailableAfterRoute: route.target.availableAfterRoute,
@@ -918,10 +922,11 @@ function summarizeStats(stats = {}) {
 
 function summarizeCurrencies(currencies = {}) {
   return Object.fromEntries(Object.entries(currencies)
-    .filter(([, value]) => toNumber(value) > 0)
-    .sort((a, b) => toNumber(b[1]) - toNumber(a[1]))
+    .map(([key, value]) => [key, readAmount(value)])
+    .filter(([, amount]) => amount?.m > 0)
+    .sort((a, b) => b[1].compare(a[1]))
     .slice(0, 6)
-    .map(([key, value]) => [key, round(toNumber(value))]));
+    .map(([key, value]) => [key, reportAmount(value, round)]));
 }
 
 function inferCompanionTargetId({ save, sketches, targetId }) {
@@ -1007,7 +1012,8 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
   let detail = describeDecisionReason(recommendation.reason);
   if (recommendation.reason === "all_visible_sketches_have_low_odds" && activeSketches.length) {
     const best = activeSketches[0]; // Active rows are ranked by win rate.
-    detail += ` Best chance: ${best.name} (${percentLabel(best.winRate)}).`;
+    const sample = best.winRate === 0 && best.trials > 0 ? `0 wins in ${best.trials} trials` : percentLabel(best.winRate);
+    detail += ` Best chance: ${best.name} (${sample}).`;
   }
   return { type: "redraw", title: "Consider redraw", detail };
 }
@@ -1173,19 +1179,19 @@ function appendTimeLimitDiagnostics(diagnostics, result) {
 }
 
 function normalizeStrategyOptions(options = {}) {
+  let strategy;
+  try {
+    strategy = validateStrategyInputs(options);
+  } catch (error) {
+    throw Object.assign(error, { status: 400 });
+  }
   return {
-    goalQuintessence: blankToNull(options.goalQuintessence ?? options.goalQ),
-    goalCurrencies: parseStrategyCurrencyGoals(options.goalCurrencies ?? options.goalCurrency),
-    targetWinRate: blankToNull(options.targetWinRate),
+    ...strategy,
     riskTolerance: blankToNull(options.riskTolerance) == null ? undefined : Number(options.riskTolerance),
-    softcapSeconds: blankToNull(options.softcapSeconds),
     maxSoftcapWaitSeconds: toNumber(options.maxSoftcapWaitSeconds, 1800),
     farmSeconds: toNumber(options.farmSeconds, 3600),
     boosterCandidates: parseRouteSpecs(options.boosterCandidates),
     masterpieceTargetIds: normalizeIds(options.masterpieceTargetIds ?? options.masterpieceTargets),
-    strategyProfile: blankToNull(options.strategyProfile ?? options.profile),
-    strategyMode: blankToNull(options.strategyMode ?? options.mode),
-    compareProfiles: normalizeIds(options.compareProfiles ?? options.profileIds),
   };
 }
 

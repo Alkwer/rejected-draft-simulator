@@ -1,6 +1,6 @@
 # Rejected Draft Simulator for Windows
 
-Extract the entire ZIP into a writable folder. Open **Start Simulator.cmd** to start the local dashboard. Use **Simulator Status.cmd** to inspect, reopen or stop the running server. The package includes Node.js.
+Extract the entire ZIP into a writable folder. Choose one launcher. **Start Simulator.cmd** runs the dashboard from a console. Press Ctrl+C in that console to stop it. **Simulator Status.cmd** starts its own server and shows its address, output, restart and stop controls. Closing that window stops its server. If both launchers are open, each owns a separate process and address. The package includes Node.js.
 
 ## Analyze a Steam save
 

@@ -15,7 +15,7 @@ import { withAsarFile } from "../src/steam-install.js";
 import { readGameBundle } from "../src/sketch-data.js";
 import { createSteamFightForecast, steamFightSetup } from "../src/steam-fight-forecast.js";
 
-const [installation, catalogFile, saveFile, targetId, horizon, repetitions, destination] = process.argv.slice(2);
+const [installation, catalogFile, saveFile, targetId, horizon, repetitions, destination, scenarioFile] = process.argv.slice(2);
 const maxSeconds = Number(horizon);
 const count = Number(repetitions);
 if (!destination || !Number.isInteger(maxSeconds) || maxSeconds < 1 || maxSeconds > 1800 ||
@@ -24,6 +24,11 @@ if (!destination || !Number.isInteger(maxSeconds) || maxSeconds < 1 || maxSecond
 }
 const bundle = readGameBundle(catalogFile);
 const original = readSaveFile(saveFile);
+const scenario = scenarioFile ? JSON.parse(fs.readFileSync(scenarioFile, "utf8")) : {};
+if (Object.keys(scenario).some(key => !["playerStats", "universeId"].includes(key)) ||
+    Object.entries(scenario.playerStats ?? {}).some(([key, value]) => !Object.hasOwn(original.state.playerStats, key) || !Number.isFinite(value))) {
+  throw Error("Provide numeric player stat overrides and an optional universeId.");
+}
 const archive = ["app.asar", "game.asar"].map(n => path.join(installation, "resources", n)).find(f => fs.existsSync(f));
 if (!archive) throw Error("Missing renderer archive.");
 const assets = withAsarFile(archive, read => {
@@ -90,8 +95,12 @@ async function measure(exe, trial) {
     const context = browser.contexts()[0];
     const page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 20000 });
     await page.waitForURL(/\/resources\/game\.asar\/dist\//);
-    await page.getByRole("button", { name: /click anywhere to continue/i }).click({ timeout: 20000, force: true });
-    const capture = await page.evaluate(async ({ assets, archivedStats }) => {
+    const intro = page.getByRole("button", { name: /click anywhere to continue/i });
+    try { await intro.click({ timeout: 30000, force: true }); }
+    catch (error) {
+      throw new Error("Could not start the copied slot. Renderer screen: " + (await page.locator("body").innerText()).slice(0, 600), { cause: error });
+    }
+    const capture = await page.evaluate(async ({ assets, archivedStats, universeId }) => {
       const [storeExports, skillExports] = await Promise.all(assets.map(asset => import(new URL(asset, document.URL))));
       const store = Object.values(storeExports).find(v => typeof v?.getState === "function" && v.getState().challengeSketch);
       const tracker = Object.values(skillExports).find(v => typeof v?.getEncounter === "function");
@@ -102,6 +111,7 @@ async function measure(exe, trial) {
       }
       if (store.getState().combatState.isFighting) store.getState().fleeBattle();
       // Keep the copied pre-fight loadout fixed across independent launches, including offline purchases.
+      if (universeId) store.setState({ multiverse: { ...store.getState().multiverse, currentUniverseId: universeId } });
       const fixed = { ...store.getState().playerStats };
       for (const [key, stat] of Object.entries(fixed)) {
         if (typeof stat?.plus === "function" && Object.hasOwn(archivedStats, key)) fixed[key] = new stat.constructor(archivedStats[key]);
@@ -158,7 +168,8 @@ async function measure(exe, trial) {
       return serialize({ playerStats: s.playerStats, fundamentals: s.fundamentals, multiverse: s.multiverse, combatState: s.combatState,
         skillLevels: s.skillLevels, seppukuConfig: s.seppukuConfig, erasedSketchIds: s.erasedSketchIds, activeBattleSpeedupRemainingSeconds: s.activeBattleSpeedupRemainingSeconds,
         autoRetryActive: s.autoRetryActive, autoChallengeActive: s.autoChallengeActive, lastOpenedGameVersion: s.lastOpenedGameVersion });
-    }, { assets, archivedStats: original.state.playerStats });
+    }, { assets, archivedStats: { ...original.state.playerStats, ...scenario.playerStats }, universeId: scenario.universeId });
+    if (scenario.universeId) assert.equal(capture.multiverse.currentUniverseId, scenario.universeId);
     const save = { ...original, meta: { ...original.meta, gameVersion: bundle.dataMetadata.gameVersion, savedAt: Date.now() },
       state: { ...original.state, ...capture } };
     const setup = steamFightSetup(save, targetId);

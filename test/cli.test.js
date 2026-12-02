@@ -9,6 +9,21 @@ import { redrawFarmFixture } from "../fixtures/redraw-farm.js";
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const fixtureSave = path.join(projectRoot, "fixtures", "synthetic-save.txt");
 
+test("route comparisons export consistent availability in text, JSON and Markdown", () => {
+  const run = format => {
+    const result = spawnSync(process.execPath, ["src/cli.js", "--save", fixtureSave, "--target", "tp",
+      "--trials", "2", "--max-seconds", "5", "--compare", "Empty:", "--export", format], { encoding: "utf8", cwd: projectRoot });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const row = JSON.parse(run("json")).comparison.routes[0];
+  const availability = (100 * row.availableProbability).toFixed(2) + "%";
+  assert.ok(run("text").includes("availability " + availability));
+  const markdown = run("markdown");
+  assert.match(markdown, /^# Route comparison/);
+  assert.ok(markdown.includes("| Empty | " + availability));
+});
+
 test("recommend rejects an unknown target but accepts a known target outside the board", () => {
   const run = target => spawnSync(process.execPath, ["src/cli.js", "--save", fixtureSave, "--recommend",
     "--target", target, "--trials", "5", "--max-seconds", "5", "--json"], { cwd: projectRoot, encoding: "utf8" });

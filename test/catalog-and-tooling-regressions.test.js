@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,12 +10,42 @@ import { formatDevServerUrl } from "../src/dev-server-runtime.js";
 import { readFarmCheckpoint, writeFarmCheckpoint } from "../src/farm-checkpoint.js";
 import { parseSketches, readGameBundle, readOnlyGameBundle } from "../src/sketch-data.js";
 import { steamAutoRepeatTarget } from "../src/combat-assumptions.js";
+import { syncSteamCatalog } from "../src/steam-catalog.js";
 
 function directory(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-catalog-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("catalog import and offline fallback reject malformed status definitions", t => {
+  const file = path.join(directory(t), "catalog.json");
+  for (const [field, expression] of [["immunities", '[a,"Burn"]'], ["vulnerability", '["Burn",bogus]']]) {
+    const source = '{id:"sample",name:"Sample",rarity:"rough",stats:{maxHp:10,attackSpeed:500,' + field + ":" + expression + "},rewards:[]}";
+    assert.throws(() => parseSketches(source, { strict: true }), new RegExp(field + ".*sample"));
+    const sketch = { id: "sample", name: "Sample", rarity: "rough", stats: { maxHp: 10, attackSpeed: 500 }, currencyRewards: [], rewards: [], [field]: "Burn" };
+    fs.writeFileSync(file, JSON.stringify({ sketches: { sample: sketch }, metadata: { platform: "steam" } }));
+    assert.throws(() => syncSteamCatalog({ dataPath: file, roots: [] }), new RegExp("sample\\." + field));
+  }
+});
+
+test("two publishers share an immutable revision and a damaged revision cannot enter the library", async t => {
+  const file = path.join(directory(t), "catalog.json");
+  const catalog = { metadata: { buildId: "1" }, sketches: { a: { name: "First" } } };
+  fs.writeFileSync(file, JSON.stringify(catalog));
+  const script = 'import fs from "node:fs"; import {archiveCatalog} from "./src/catalog-history.js"; ' +
+    'let file=process.argv[1]; console.log(archiveCatalog(file,JSON.parse(fs.readFileSync(file))).id)';
+  const publish = () => promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, file]);
+  const [a, b] = await Promise.all([publish(), publish()]);
+  assert.equal(a.stdout, b.stdout);
+  const first = resolveCatalogFile(file, a.stdout.trim());
+  const second = archiveCatalog(file, { ...catalog, metadata: { buildId: "2" } });
+  fs.writeFileSync(first, JSON.stringify({ ...catalog, metadata: { buildId: "wrong" } }));
+  assert.throws(() => resolveCatalogFile(file, a.stdout.trim()), /checksum mismatch/);
+  const warnings = [];
+  assert.deepEqual(catalogRevisions(file, { warnings }).map(r => r.id), [second.id]);
+  assert.match(warnings[0], /checksum mismatch/);
+});
 
 test("Steam sketch currency survives interleaved or reordered fields", () => {
   const stats = 'stats:{maxHp:10,attackSpeed:500}';

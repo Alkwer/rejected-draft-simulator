@@ -1,4 +1,4 @@
-param([switch]$SmokeTest)
+param([switch]$SmokeTest, [string]$StandaloneAddress)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -90,6 +90,11 @@ function Wait-ForAddress {
   Update-Log
   if (!$state.address) { throw "No address reported. Exit code $($process.ExitCode). $($logs.Text)" }
 }
+function Assert-StandaloneServer {
+  if (!$StandaloneAddress) { return }
+  $health = Invoke-RestMethod ($StandaloneAddress + '/api/health') -TimeoutSec 5
+  if ($health.service -ne 'rejected-draft-simulator') { throw 'Start Simulator no longer serves its original address.' }
+}
 $restart.Add_Click({ Stop-OwnedServer; Update-Log; Start-OwnedServer })
 $open.Add_Click({ if ($state.address) { Start-Process $state.address } })
 $stop.Add_Click({ Stop-OwnedServer; Update-Log })
@@ -99,8 +104,11 @@ try {
   if ($SmokeTest) {
     Wait-ForAddress
     if (([uri]$state.address).Port -eq [int]$env:PORT) { throw 'Expected a free fallback port.' }
+    if ($state.address -eq $StandaloneAddress) { throw 'The status window must own a separate server.' }
+    Assert-StandaloneServer
     Stop-OwnedServer
     Update-Log
+    Assert-StandaloneServer
     Start-OwnedServer
     Wait-ForAddress
     $health = Invoke-RestMethod ($state.address + '/api/health') -TimeoutSec 5
@@ -110,7 +118,9 @@ try {
     Stop-OwnedServer
     Update-Log
     if ($open.Enabled -or $stop.Enabled) { throw 'Incorrect stopped state.' }
+    Assert-StandaloneServer
     Write-Output ("Verified " + $state.address + " using " + $health.runtime)
+    if ($StandaloneAddress) { Write-Output ("Verified Start Simulator still served " + $StandaloneAddress + " after both stops.") }
   } else {
     $timer.Start()
     [void]$form.ShowDialog()

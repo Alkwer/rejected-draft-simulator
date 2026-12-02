@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { historicalCombatAssumptions, normalizeCombatLogEntry, parseCombatLogImport } from "./calibration.js";
+import { calibrationObservationContext, normalizeCombatLogEntry, parseCombatLogImport } from "./calibration.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { runMonteCarlo } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
@@ -14,6 +14,8 @@ import { decodeSaveText, isSteamSave, sketchIds } from "./save.js";
 import { serializeSave } from "./web-core.js";
 import { requestError } from "./web-request-limits.js";
 import { confidenceInterval95 } from "./combat/math.js";
+import { preserveSnapshotFiles, replaceLibraryFile, verifiedSnapshot } from "./research-library-storage.js";
+import { parseObservationCsv } from "./research-library-csv.js";
 
 export const DEFAULT_LIBRARY = fileURLToPath(new URL("../.local/research-library", import.meta.url));
 const hash = text => createHash("sha256").update(text).digest("hex");
@@ -21,6 +23,8 @@ const isId = id => typeof id === "string" && /^[a-f0-9]{64}$/.test(id);
 const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
 const readJsonAsync = async file => JSON.parse(await fs.promises.readFile(file, "utf8"));
 const entryIndexes = new Map();
+const timelinesByIndex = new WeakMap();
+const profilesByIndex = new WeakMap();
 const INDEX_RECHECK_MS = 60_000;
 
 function publish(root, kind, id, files) {
@@ -48,10 +52,22 @@ function validEntry(entry, kind, id) {
   return entry;
 }
 
-function addLegacyConditions(entry, raw) {
+function updateLegacyObservation(entry, raw) {
   const log = normalizeCombatLogEntry(raw);
-  entry.conditions = combatConditions(log);
-  if (!raw?.setupId && !entry.snapshotId) entry.setup = null;
+  if (!log) throw new Error("Observation source is unreadable.");
+  if (!Object.hasOwn(entry, "conditions")) {
+    entry.conditions = combatConditions(log);
+    if (!raw?.setupId && !entry.snapshotId) entry.setup = null;
+  }
+  entry.exclusion = observationExclusion(entry, { ...log, patchVersion: entry.patch, buildId: entry.build });
+}
+
+function snapshotWithAnnotation(location, entry) {
+  try { return { ...entry, ...annotationFields(readJson(path.join(location, "annotation.json"))) }; }
+  catch (error) {
+    if (error.code !== "ENOENT") entry.annotationWarning = "Decision notes for " + entry.name + " could not be read.";
+    return entry;
+  }
 }
 
 function readEntries(root, kind, warnings) {
@@ -60,9 +76,13 @@ function readEntries(root, kind, warnings) {
   return fs.readdirSync(dir).filter(isId).flatMap(id => {
     try {
       const location = path.join(dir, id);
-      const entry = validEntry(readJson(path.join(location, "entry.json")), kind, id);
-      if (kind === "observations" && !Object.hasOwn(entry, "conditions")) {
-        addLegacyConditions(entry, readJson(path.join(location, "source.json")));
+      let entry = validEntry(readJson(path.join(location, "entry.json")), kind, id);
+      if (kind === "observations") {
+        if (!Object.hasOwn(entry, "exclusion")) updateLegacyObservation(entry, readJson(path.join(location, "source.json")));
+        entry.id = id;
+      } else {
+        readSnapshot(root, id);
+        entry = snapshotWithAnnotation(location, entry);
       }
       return [entry];
     }
@@ -76,7 +96,93 @@ function label(value, limit = 120) {
   return value.trim();
 }
 
-export function storeSnapshot(root, { name, tags, note, decision, saveText }) {
+function annotationFields({ decision, note, group, outcome, followUpId, forecast }) {
+  if (followUpId && !isId(followUpId)) throw requestError("Choose a saved follow-up snapshot.");
+  let recordedForecast = null;
+  if (forecast != null) {
+    const { targetId, model, catalog, seed, maxSeconds, wins, trials } = forecast;
+    if (!targetId || !model || !Number.isSafeInteger(trials) || trials < 1 || !Number.isSafeInteger(wins)
+      || wins < 0 || wins > trials || !Number.isFinite(maxSeconds) || maxSeconds <= 0) {
+      throw requestError("Invalid snapshot forecast.");
+    }
+    recordedForecast = { targetId: label(targetId, 150), model: label(model), catalog: label(catalog), seed: label(seed),
+      maxSeconds, wins, trials };
+  }
+  return { decision: label(decision, 500), note: label(note, 1000), group: label(group), outcome: label(outcome, 1000),
+    followUpId: followUpId || null, forecast: recordedForecast };
+}
+
+function snapshotMetadata(root, id) {
+  if (!isId(id)) throw requestError("Choose a saved snapshot.");
+  const location = path.join(root, "snapshots", id);
+  try { return snapshotWithAnnotation(location, validEntry(readJson(path.join(location, "entry.json")), "snapshots", id)); }
+  catch { throw requestError("Snapshot details are missing or unreadable.", 404); }
+}
+
+export function updateSnapshotAnnotation(root, { id, ...input }) {
+  readSnapshot(root, id);
+  const entry = snapshotMetadata(root, id);
+  const changes = annotationFields(input);
+  if (changes.followUpId) {
+    readSnapshot(root, changes.followUpId);
+    const followUp = snapshotMetadata(root, changes.followUpId);
+    if (changes.followUpId === id || chronologicalAt(followUp) < chronologicalAt(entry)) {
+      throw requestError("Choose a different snapshot from the same time or later.");
+    }
+  }
+  replaceLibraryFile(path.join(root, "snapshots", id), "annotation.json", changes);
+  const index = entryIndexes.get(path.resolve(root, "snapshots"));
+  if (index) {
+    delete entry.annotationWarning;
+    index.entries.set(id, { entry: { ...entry, ...changes } });
+    delete index.items;
+    // Reconcile edits with any concurrent index refresh.
+    if (index.pending) {
+      void index.pending.then(() => {
+        index.entries.delete(id);
+        index.stamp = undefined;
+      }, () => {});
+    }
+  }
+  return changes;
+}
+
+function markdownText(value) {
+  if (value == null || value === "") return "—";
+  return (typeof value === "object" ? JSON.stringify(value) : String(value))
+    .replace(/[\\`*_{}\[\]<>#!|~&]/g, "\\$&").replace(/\r?\n/g, " ");
+}
+
+export function snapshotDecisionMarkdown(root, id) {
+  const before = readSnapshot(root, id);
+  const entry = snapshotMetadata(root, id);
+  const lines = ["# " + markdownText(entry.name), "",
+    "- Snapshot " + id, "- Group " + markdownText(entry.group),
+    "- Decision " + markdownText(entry.decision), "- Notes " + markdownText(entry.note),
+    "- Observed outcome " + markdownText(entry.outcome)];
+  if (entry.forecast) {
+    const forecast = entry.forecast;
+    lines.push("", "## Forecast", "",
+      "- Target " + markdownText(forecast.targetId),
+      `- Wins ${forecast.wins}/${forecast.trials} (${(100 * forecast.wins / forecast.trials).toFixed(1)}%)`,
+      "- Model " + markdownText(forecast.model), "- Catalog " + markdownText(forecast.catalog),
+      "- Seed " + markdownText(forecast.seed), "- Fight limit " + forecast.maxSeconds + " s");
+  }
+  if (entry.followUpId) {
+    const after = readSnapshot(root, entry.followUpId);
+    const followUp = snapshotMetadata(root, entry.followUpId);
+    lines.push("", "## Follow-up", "", "- Snapshot " + markdownText(followUp.name) + " · " + followUp.id);
+    const differences = snapshotDifferences(before, after);
+    if (!differences.length) lines.push("", "The tracked fields are identical.");
+    else {
+      lines.push("", "| Section | Field | First snapshot | Follow-up |", "| --- | --- | --- | --- |");
+      for (const change of differences) lines.push("| " + [change.section, change.key, change.before, change.after].map(markdownText).join(" | ") + " |");
+    }
+  }
+  return lines.join("\n") + "\n";
+}
+
+export function storeSnapshot(root, { name, tags, note, decision, group, saveText }) {
   if (typeof saveText !== "string") throw requestError("Choose a save export.");
   let save;
   try { save = decodeSaveText(saveText); } catch (error) { throw requestError(error.message); }
@@ -85,24 +191,45 @@ export function storeSnapshot(root, { name, tags, note, decision, saveText }) {
   const steam = isSteamSave(save);
   const gameVersion = steam ? steamSaveGameVersion(save) : save.meta?.gameVersion ?? null;
   const versionWarning = steam ? validateDataCompatibility({ save }).find(warning => warning.code === "conflicting_save_version")?.message : null;
-  const metadata = { id, name: label(name) || "Snapshot", tags: label(tags), note: label(note, 1000),
+  const metadata = { id, name: label(name) || "Snapshot", tags: label(tags), note: label(note, 1000), group: label(group),
     decision: label(decision, 500), importedAt: new Date().toISOString(), savedAt: save.meta?.savedAt ?? state.lastSaveTime ?? null,
     gameVersion, ...(versionWarning && { versionWarning }), schema: save.version ?? null, edition: steam ? "steam" : "web",
     metrics: { ...Object.fromEntries(Object.entries(getStatsBySource(state,"auto")).map(([k,v])=>["Stat · "+k,v])),
       ...Object.fromEntries(Object.entries(state.currencies ?? {}).map(([k,v])=>["Currency · "+k,v])) },
     redraw: state.redrawCount ?? null, q: state.currencies?.Quintessence ?? state.quintessence ?? null };
-  return { id, created: publish(root, "snapshots", id, { "entry.json": metadata, "save.json": save }) };
+  if (publish(root, "snapshots", id, { "entry.json": metadata, "save.json": save })) return { id, created: true };
+  const location = path.join(root, "snapshots", id);
+  const repairs = [];
+  try { verifiedSnapshot(fs.readFileSync(path.join(location, "save.json"), "utf8"), id); }
+  catch { repairs.push("save.json"); }
+  try { validEntry(readJson(path.join(location, "entry.json")), "snapshots", id); }
+  catch { repairs.push("entry.json"); }
+  if (!repairs.length) return { id, created: false };
+  preserveSnapshotFiles(location, ["entry.json", "save.json"]);
+  for (const file of repairs) replaceLibraryFile(location, file, file === "save.json" ? save : metadata);
+  const index = entryIndexes.get(path.resolve(root, "snapshots"));
+  if (index) {
+    index.entries.delete(id);
+    index.stamp = undefined;
+  }
+  return { id, created: false, recovered: true };
 }
 
 export function readSnapshot(root, id) {
   if (!isId(id)) throw requestError("Choose a saved snapshot.");
-  try { return JSON.parse(fs.readFileSync(path.join(root, "snapshots", id, "save.json"), "utf8")); }
-  catch (error) { throw requestError("The chosen snapshot is missing or unreadable.", error.code === "ENOENT" ? 404 : 422); }
+  try { return verifiedSnapshot(fs.readFileSync(path.join(root, "snapshots", id, "save.json"), "utf8"), id); }
+  catch (error) {
+    throw requestError("The chosen snapshot is missing, damaged, or has changed. Import its original save again to recover it.",
+      error.code === "ENOENT" ? 404 : 422);
+  }
 }
 
 export function snapshotDifferences(left, right) {
   const sections = ({ state }) => ({
-    stats: getStatsBySource(state, "auto"), currencies: state.currencies,
+    stats: getStatsBySource(state, "auto"), currencies: {
+      ...state.currencies, Quintessence: state.currencies?.Quintessence ?? state.quintessence,
+    },
+    quintessence: { pendingQuintessence: state.pendingQuintessence },
     fundamentals: state.fundamentals, upgrades: state.shopLevels, skills: state.skillLevels ?? state.skills,
     abilities: state.abilities, victories: state.sketchVictories, runVictories: state.sketchRunVictories,
     progress: { redrawCount: state.redrawCount, gameMode: state.gameMode, unlocks: sortedSketchIds(state.glossaryUnlocks),
@@ -151,51 +278,9 @@ export function compareSnapshots({ left, right, sketches, dataMetadata, targetId
   return { changes, targetId, results, model: ANALYSIS_MODEL_VERSION, catalog: dataMetadata?.buildId ?? dataMetadata?.gameVersion, seed, maxSeconds };
 }
 
-// RFC-style quoted cells preserve embedded commas, quotes and line breaks.
-function csvRecords(text) {
-  const rows = [];
-  let row = [], cell = "", quoted = false, closed = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch !== '"') cell += ch;
-      else if (text[i + 1] === '"') { cell += '"'; i++; }
-      else { quoted = false; closed = true; }
-    } else if (ch === "," || ch === "\n" || ch === "\r") {
-      row.push(cell); cell = ""; closed = false;
-      if (ch !== ",") {
-        if (ch === "\r" && text[i + 1] === "\n") i++;
-        if (row.some(Boolean)) rows.push(row);
-        row = [];
-      }
-    } else if (ch === '"' && !cell && !closed) quoted = true;
-    else if (closed || ch === '"') throw requestError("Invalid quoted CSV cell.");
-    else cell += ch;
-  }
-  if (quoted) throw requestError("Unclosed CSV quote.");
-  row.push(cell);
-  if (row.some(Boolean)) rows.push(row);
-  const headings = rows.shift()?.map(x => x.trim());
-  if (!headings?.includes("targetId") || !headings.includes("outcome") || new Set(headings).size !== headings.length) {
-    throw requestError("CSV needs unique headings including targetId and outcome.");
-  }
-  return rows.map((cells, i) => {
-    if (cells.length !== headings.length) throw requestError("Unexpected column count in CSV record " + (i + 2));
-    return Object.fromEntries(headings.map((key, j) => {
-      const value = cells[j];
-      if (!value || !structuredObservationFields.has(key)) return [key, value];
-      try { return [key, JSON.parse(value)]; }
-      catch { return [key, value]; }
-    }));
-  });
-}
-
-const structuredObservationFields = new Set(["playerStats", "targetStats", "combatAssumptions",
-  "playerImmunities", "playerVulnerability", "immunities", "vulnerability"]);
-
 function parseObservations(text, filename) {
   const extension = typeof filename === "string" ? path.extname(filename).toLowerCase() : "";
-  const csv = () => parseCombatLogImport(JSON.stringify(csvRecords(text.trim())));
+  const csv = () => parseObservationCsv(text);
   if (extension === ".csv") return csv();
   if ([".jsonl", ".ndjson"].includes(extension)) return parseCombatLogImport(text, { jsonl: true });
   if (extension === ".json" || /^[\s\uFEFF]*[\[{]/.test(text)) return parseCombatLogImport(text);
@@ -216,23 +301,23 @@ function combatConditions(log) {
   };
 }
 
-function completeConditions(conditions) {
-  return conditions && [conditions.playerStats, conditions.targetStats].every(stats =>
-    Number.isFinite(stats?.maxHp) && stats.maxHp > 0
-    && Number.isFinite(stats.attack) && stats.attack >= 0
-    && Number.isFinite(stats.attackSpeed) && stats.attackSpeed > 0)
-    && Boolean(historicalCombatAssumptions(conditions.combatAssumptions));
+function observationExclusion(entry, log) {
+  return calibrationObservationContext(log).exclusion
+    ?? (!(log.targetStats?.maxHp > 0) || !(log.targetStats?.attack >= 0) || !(log.targetStats?.attackSpeed > 0)
+      ? "calibration_target_stats_incomplete" : null)
+    ?? (!entry.build ? "profile_build_missing" : null)
+    ?? (!entry.model || !Number.isFinite(entry.winRate) ? "profile_forecast_missing" : null)
+    ?? (!(entry.maxSeconds > 0) || entry.seconds == null || (entry.outcome === "timeout" && entry.seconds < entry.maxSeconds)
+      ? "profile_timing_incomplete" : null);
 }
 
 function sourceDifferences(before, after, beforeLog, afterLog) {
-  const { conditions: beforeConditions, ...beforeEntry } = before;
-  const { conditions: afterConditions, ...afterEntry } = after;
   const compare = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter(key => !isDeepStrictEqual(a[key] ?? null, b[key] ?? null));
-  const recordedConditions = beforeConditions ?? combatConditions(beforeLog);
+  const recordedConditions = before.conditions ?? combatConditions(beforeLog);
   return [
-    ...compare(beforeEntry, afterEntry),
-    ...Object.keys(afterConditions).filter(key => !isDeepStrictEqual(recordedConditions[key], afterConditions[key])),
+    ...compare(before, after).filter(key => key !== "conditions" && key !== "exclusion"),
+    ...compare(recordedConditions, after.conditions),
     ...compare({ damageBreakdown: beforeLog?.damageBreakdown }, { damageBreakdown: afterLog.damageBreakdown }),
   ];
 }
@@ -245,7 +330,7 @@ export function importObservations(root, { text, snapshotId, filename }) {
   const occurrences = new Map();
   let created = 0, duplicates = 0;
   logs.forEach(log => {
-    const position = { [diagnostics.format === "jsonl" ? "line" : "record"]: log.index + 1 };
+    const position = { [["jsonl", "csv"].includes(diagnostics.format) ? "line" : "record"]: log.index + 1 };
     if (!log.targetId || log.outcome === "unknown" || log.outcomeConflict || log.durationInvalid) {
       issues.push({ ...position, code: "invalid_outcome_target_or_duration" }); return;
     }
@@ -280,6 +365,7 @@ export function importObservations(root, { text, snapshotId, filename }) {
     const occurrence = (occurrences.get(canonical) ?? 0) + 1;
     occurrences.set(canonical, occurrence);
     const id = hash(log.encounterId ? "encounter:" + log.encounterId : canonical + ":" + occurrence);
+    entry.exclusion = observationExclusion(entry, log);
     if (publish(root, "observations", id, { "entry.json": entry, "source.json": raw })) created++;
     else {
       if (!log.encounterId) {
@@ -308,7 +394,7 @@ export function libraryOverview(root) {
   const warnings = [];
   const snapshots = readEntries(root, "snapshots", warnings);
   const observations = readEntries(root, "observations", warnings);
-  return summarizeLibrary(snapshots, observations, warnings);
+  return { ...summarizeProfiles(observations), snapshots: snapshotTimeline(snapshots, warnings), warnings };
 }
 
 async function entryDirectoryStamp(dir) {
@@ -340,9 +426,15 @@ async function updateEntryIndex(dir, kind, index) {
       await Promise.all(missing.slice(start, start + 32).map(async id => {
         const location = path.join(dir, id);
         try {
-          const entry = validEntry(await readJsonAsync(path.join(location, "entry.json")), kind, id);
-          if (kind === "observations" && !Object.hasOwn(entry, "conditions")) {
-            addLegacyConditions(entry, await readJsonAsync(path.join(location, "source.json")));
+          let entry = validEntry(await readJsonAsync(path.join(location, "entry.json")), kind, id);
+          if (kind === "observations") {
+            if (!Object.hasOwn(entry, "exclusion")) updateLegacyObservation(entry, await readJsonAsync(path.join(location, "source.json")));
+            entry.id = id;
+          } else {
+            try { entry = { ...entry, ...annotationFields(await readJsonAsync(path.join(location, "annotation.json"))) }; }
+            catch (error) {
+              if (error.code !== "ENOENT") entry.annotationWarning = "Decision notes for " + entry.name + " could not be read.";
+            }
           }
           index.entries.set(id, { entry });
         } catch {
@@ -352,6 +444,7 @@ async function updateEntryIndex(dir, kind, index) {
     }
     index.stamp = stamp;
     index.checkedAt = performance.now();
+    delete index.items;
     stamp = await entryDirectoryStamp(dir);
     // Reconcile captures or deletions that occurred during the async read.
     if (stamp === index.stamp) break;
@@ -366,27 +459,136 @@ async function indexedEntries(root, kind) {
   if (entryIndexes.size > 8) entryIndexes.delete(entryIndexes.keys().next().value);
   index.pending ??= updateEntryIndex(dir, kind, index).finally(() => { delete index.pending; });
   await index.pending;
-  return [...index.entries.values()];
+  return index.items ??= [...index.entries.values()];
 }
 
-export async function indexedLibraryOverview(root) {
-  const [snapshotItems, observationItems] = await Promise.all(["snapshots", "observations"].map(kind => indexedEntries(root, kind)));
-  const entries = items => items.flatMap(item => item.entry ? [item.entry] : []);
-  const warnings = [...snapshotItems, ...observationItems].flatMap(item => item.warning ? [item.warning] : []);
-  return summarizeLibrary(entries(snapshotItems), entries(observationItems), warnings);
+const indexedWarnings = items => items.flatMap(item => item.warning ? [item.warning] : []);
+const indexedValues = items => items.flatMap(item => item.entry ? [item.entry] : []);
+
+async function indexedTimeline(root) {
+  const items = await indexedEntries(root, "snapshots");
+  if (!timelinesByIndex.has(items)) {
+    const warnings = indexedWarnings(items);
+    timelinesByIndex.set(items, { snapshots: snapshotTimeline(indexedValues(items), warnings), warnings });
+  }
+  return timelinesByIndex.get(items);
 }
 
-function summarizeLibrary(snapshotEntries, observations, warnings) {
-  const snapshots = snapshotEntries.map(entry => {
+async function indexedProfiles(root) {
+  const items = await indexedEntries(root, "observations");
+  if (!profilesByIndex.has(items)) {
+    profilesByIndex.set(items, { ...summarizeProfiles(indexedValues(items)), warnings: indexedWarnings(items) });
+  }
+  return profilesByIndex.get(items);
+}
+
+function chronologicalAt(entry) {
+  const savedAt = typeof entry.savedAt === "number" || typeof entry.savedAt === "string" ? new Date(entry.savedAt).getTime() : NaN;
+  return Number.isFinite(savedAt) ? savedAt : Date.parse(entry.importedAt);
+}
+
+function snapshotTimeline(snapshotEntries, warnings) {
+  return snapshotEntries.map(entry => {
     if (entry.versionWarning) warnings.push(entry.name + " · " + entry.versionWarning);
-    const savedAt = typeof entry.savedAt === "number" || typeof entry.savedAt === "string" ? new Date(entry.savedAt).getTime() : NaN;
-    return { ...entry, chronologicalAt: Number.isFinite(savedAt) ? savedAt : Date.parse(entry.importedAt) };
-  }).sort((a, b) => a.chronologicalAt - b.chronologicalAt || a.importedAt.localeCompare(b.importedAt));
+    if (entry.annotationWarning) warnings.push(entry.annotationWarning);
+    return { ...entry, chronologicalAt: chronologicalAt(entry) };
+  }).sort((a, b) => a.chronologicalAt - b.chronologicalAt || a.importedAt.localeCompare(b.importedAt) || a.id.localeCompare(b.id));
+}
+
+function paginate(entries, requested, size = 25) {
+  const page = Number(requested ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1) throw requestError("Choose a valid page.");
+  const pages = Math.max(1, Math.ceil(entries.length / size));
+  const current = Math.min(page, pages);
+  return { entries: entries.slice((current - 1) * size, current * size), page: current, pages, total: entries.length };
+}
+
+function matchesGroup(snapshot, group) {
+  return !group || snapshot.group?.toLowerCase().includes(group);
+}
+
+async function checkSnapshots(root, snapshots, warnings) {
+  const integrityWarnings = await Promise.all(snapshots.map(async snapshot => {
+    try { verifiedSnapshot(await fs.promises.readFile(path.join(root, "snapshots", snapshot.id, "save.json"), "utf8"), snapshot.id); }
+    catch {
+      return "Unreadable snapshot " + snapshot.name + " (" + snapshot.id.slice(0, 8) + "). Import its original save again to recover it.";
+    }
+    return null;
+  }));
+  warnings.push(...integrityWarnings.filter(Boolean));
+}
+
+export async function indexedLibraryOverview(root, options) {
+  const [timeline, observed] = await Promise.all([indexedTimeline(root), indexedProfiles(root)]);
+  const { snapshots } = timeline;
+  const { warnings: observationWarnings, excluded, ...profiles } = observed;
+  const warnings = [...timeline.warnings, ...observationWarnings];
+  if (!options) {
+    for (let start = 0; start < snapshots.length; start += 32) await checkSnapshots(root, snapshots.slice(start, start + 32), warnings);
+    return { snapshots, excluded, ...profiles, warnings };
+  }
+  const group = label(options.group).toLowerCase();
+  const matches = group ? snapshots.filter(snapshot => matchesGroup(snapshot, group)) : snapshots;
+  const { entries, ...history } = paginate(matches, options.page);
+  const endpoints = matches.length > 1 ? [matches[0], matches.at(-1)] : matches;
+  const checked = [...new Set([...entries, ...endpoints])];
+  await checkSnapshots(root, checked, warnings);
+  const forList = ({ metrics: _metrics, ...rest }) => rest;
+  return { ...profiles, snapshots: entries.map(forList), endpoints: endpoints.map(forList), history, warnings };
+}
+
+export async function libraryTrend(root, { metric, group, page }) {
+  const timeline = await indexedTimeline(root);
+  const groupQuery = label(group).toLowerCase();
+  let trends = timeline.trends?.get(groupQuery);
+  if (!trends) {
+    const matches = groupQuery ? timeline.snapshots.filter(snapshot => matchesGroup(snapshot, groupQuery)) : timeline.snapshots;
+    const metrics = new Set(["Quintessence"]);
+    for (const snapshot of matches) {
+      for (const key of Object.keys(snapshot.metrics ?? {})) metrics.add(key);
+    }
+    trends = { matches, metrics: [...metrics], recent: new Map() };
+    timeline.trends ??= new Map();
+    if (timeline.trends.size >= 8) timeline.trends.delete(timeline.trends.keys().next().value);
+    timeline.trends.set(groupQuery, trends);
+  }
+  const requested = label(metric, 180);
+  const selected = trends.metrics.includes(requested) ? requested : "Quintessence";
+  let points = trends.recent.get(selected);
+  if (!points) {
+    points = trends.matches.flatMap(snapshot => {
+      const value = selected === "Quintessence" ? snapshot.q : snapshot.metrics?.[selected];
+      return value == null ? [] : [{ name: snapshot.name, chronologicalAt: snapshot.chronologicalAt, value }];
+    });
+    if (trends.recent.size >= 4) trends.recent.delete(trends.recent.keys().next().value);
+    trends.recent.set(selected, points);
+  }
+  return { metric: selected, metrics: trends.metrics, ...paginate(points, page) };
+}
+
+export async function libraryExclusions(root, page) {
+  return paginate((await indexedProfiles(root)).excluded, page);
+}
+
+export function readObservation(root, id) {
+  if (!isId(id)) throw requestError("Choose an imported observation.");
+  const location = path.join(root, "observations", id);
+  try {
+    const entry = validEntry(readJson(path.join(location, "entry.json")), "observations", id);
+    const source = readJson(path.join(location, "source.json"));
+    if (!Object.hasOwn(entry, "exclusion")) updateLegacyObservation(entry, source);
+    return { id, entry, source };
+  } catch { throw requestError("The chosen observation is missing or unreadable.", 404); }
+}
+
+function summarizeProfiles(observations) {
   const groups = new Map();
-  let ungrouped = 0;
+  const excluded = [];
   for (const o of observations) {
-    if (!o.build || !completeConditions(o.conditions) || !o.model || !Number.isFinite(o.winRate) || !(o.maxSeconds > 0) || o.seconds == null
-        || (o.outcome === "timeout" && o.seconds < o.maxSeconds)) { ungrouped++; continue; }
+    if (o.exclusion) {
+      excluded.push({ id: o.id, targetId: o.targetId, build: o.build, patch: o.patch, exclusion: o.exclusion });
+      continue;
+    }
     const conditionsId = hash(serializeSave(o.conditions).json);
     const key = JSON.stringify([o.build, o.patch, o.schema, o.targetId, o.setup ?? null, o.snapshotId, conditionsId, o.model, o.maxSeconds]);
     if (!groups.has(key)) groups.set(key, { targetId: o.targetId, build: o.build, patch: o.patch, schema: o.schema, setup: o.setup, conditionsId, model: o.model,
@@ -406,5 +608,5 @@ function summarizeLibrary(snapshotEntries, observations, warnings) {
       additionalForTenPoints: Math.max(0, 97 - g.count),
       unusualDurations: times.length >= 5 && mad > 0 ? times.filter(t => Math.abs(t-center) > 3 * 1.4826 * mad).length : null };
   });
-  return { snapshots, observations: observations.length, ungrouped, profiles, warnings };
+  return { observations: observations.length, ungrouped: excluded.length, profiles, excluded };
 }

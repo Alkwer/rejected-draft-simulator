@@ -288,6 +288,10 @@ function createSanityChecks({ simulation = {}, report = {}, warnings = [], extre
 
 function createMechanicWarnings({ target = {}, extremes = [], dataMetadata = null, steam }) {
   const warnings = [];
+  if (target.id === "ominous_sphere" && steam?.universeId === "mv-original" && ["26933131", "27080706"].includes(String(dataMetadata?.buildId))) {
+    warnings.push({ code: "sphere_native_series", severity: "medium", title: "Limited Ominous Sphere calibration",
+      detail: "Native tests cover a small set of Original-universe loadouts. Balloon can trigger Hypnotize and redirect a strong attack back to the player." });
+  }
   if ((target.immunities ?? []).length > 0) {
     warnings.push({
       code: "special_immunities",
