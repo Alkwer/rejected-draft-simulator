@@ -99,7 +99,7 @@ export function createWebServer({
         }
         const framed = sketchIds(save.state.guaranteedSketchSelections?.framed);
         return sendJson(res, {
-          ok: true, slotName: path.basename(file), redrawCount: save.state.redrawCount ?? null, board,
+          ok: true, slotName: path.basename(file), redrawCount: save.state.redrawCount ?? null, runKey: steamRunKey(save.state), board,
           beatenThisRun: board.filter(id => toNumber(save.state.sketchRunVictories?.[id]) > 0),
           framed: framed && { selected: framed.length, present: framed.filter(id => board.includes(id)).length },
         });

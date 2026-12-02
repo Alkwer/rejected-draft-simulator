@@ -52,7 +52,7 @@
             <summary>Edit targets</summary>
             <div class="watch-controls">
               <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
-              <label for="watchTarget">Keep a run with any of these targets</label>
+              <label for="watchTarget">Watch for these sketches</label>
               <div class="watch-picker">
                 <select id="watchTarget" disabled><option value="">Loading sketches…</option></select>
                 <button id="watchAdd" class="mini-button" type="button" disabled>Add target</button>
@@ -83,6 +83,7 @@
           </div>
           <div class="next-action-body">
             <div id="nextActionBody" tabindex="-1"></div>
+            <div id="targetBoardDecision" role="status" hidden></div>
             <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
           </div>
         </section>

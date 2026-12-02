@@ -14,8 +14,8 @@ const reasons = {
   target_retired: "The target is retired.",
   target_off_board: "The target is absent from this board.",
   target_maxed: "The target has reached its victory limit.",
-  search_budget: "The search reached its calculation limit.",
-  target_confidence_limit: "The selected goal exceeds what this sample can confirm.",
+  search_budget: "The search reached its calculation limit. Compare first-win chances before deciding whether to redraw.",
+  target_confidence_limit: "This sample is too small to confirm the selected win goal. Lower the win goal and check again.",
   no_reachable_checkpoint: "The tested route did not confirm the selected win goal.",
   reward_range: "The reward projection exceeded the supported numeric range.",
   booster_locked: "The Reward Booster is locked.",
@@ -34,8 +34,31 @@ function element(tag, text) {
   return node;
 }
 
+export function describeBoardDecision(plan, name, shortFarm) {
+  if (plan.patchWarning) return { title: "Refresh Steam data before deciding", detail: plan.patchWarning };
+  if (plan.status === "ready") return { title: `${plan.beatenThisRun ? "Rematch" : "Fight"} ${name} now`,
+    detail: `The saved build won ${plan.baseline.wins}/${plan.baseline.trials} trials and meets your win goal.` };
+  if (plan.status === "found") return { title: `Keep this board for ${name}`,
+    detail: `The tested route reaches your ${rate(plan.requestedTargetWinRate)} win goal.`
+      + (plan.stages.length ? ` Its first helper is ${plan.stages[0].name}.` : " Follow the setup in the route details.") };
+  if (plan.reason !== "no_reachable_checkpoint") return { title: "Board decision still open",
+    detail: reasons[plan.reason] ?? "The search could not assess this board." };
+  if (plan.beatenThisRun) return { title: `${name} already beaten this run`,
+    detail: "Choose your next target or switch to farming the current board for more rewards." };
+  if (plan.targetWinObserved || plan.forecast.wins || shortFarm?.currentWinRate > 0 || shortFarm?.baseline?.winRate > 0 || shortFarm?.best?.afterWinRate > 0) {
+    return { title: `Compare first-win chances for ${name}`,
+      detail: `Some trials produced a target win. The route search fell short of your ${rate(plan.requestedTargetWinRate)} win goal. Use the first-win session planner to compare attempts.` };
+  }
+  const opportunity = plan.glossaryOpportunity;
+  return { title: `Redraw for ${name}`,
+    detail: `The search found no winning route. Its best forecast for ${name} had 0 wins in ${plan.forecast.trials} trials. Try another draw for this target.`
+      + (opportunity ? ` If you also want a new glossary entry, beat ${opportunity.name} once before redrawing (${opportunity.wins}/${opportunity.trials} simulated wins).` : "") };
+}
+
 export function initLongFarm({ api, requestSettings }) {
   const shortcut = document.querySelector("#findMultiStepFarm");
+  const decision = document.querySelector("#targetBoardDecision");
+  const shortAction = document.querySelector("#nextActionBody");
   const form = document.querySelector("#longFarmForm");
   const minutes = document.querySelector("#longFarmMinutes");
   const booster = document.querySelector("#longFarmBooster");
@@ -46,11 +69,22 @@ export function initLongFarm({ api, requestSettings }) {
   let analysis;
   let checkpointForecast;
   let controller;
+  let showDetails = false;
   let savedChoice = "";
   const showSession = initFirstWin({ api, requestSettings });
   const track = initFarmProgress(api);
 
+  function showDecision(title, detail) {
+    decision.replaceChildren(element("h2", title), element("span", detail));
+    shortAction.hidden = true;
+    decision.hidden = false;
+  }
+
   function clear() {
+    decision.hidden = true;
+    shortAction.hidden = false;
+    showDetails = false;
+    shortcut.textContent = "Find a multi-step farm route";
     checkpointForecast = null;
     track(null);
     controller?.abort();
@@ -85,14 +119,18 @@ export function initLongFarm({ api, requestSettings }) {
     booster.disabled = options.length === 0;
     booster.value = options.some(item => item.id === savedChoice) ? savedChoice : "";
     form.hidden = false;
-    shortcut.hidden = next.nextAction?.type !== "no_target_farm";
+    shortcut.hidden = next.nextMoveGoal !== "target" || next.nextAction?.type !== "no_target_farm";
     prompt();
   }
 
   shortcut.addEventListener("click", () => {
+    if (!showDetails && form.checkValidity()) {
+      if (!submit.disabled) form.requestSubmit();
+      return;
+    }
     document.querySelector("#farmPlanner").open = true;
     document.querySelector("#longFarmTitle").focus();
-    if (!submit.disabled) form.requestSubmit();
+    form.reportValidity();
   });
 
   for (const input of [minutes, booster]) input.addEventListener("input", () => {
@@ -109,6 +147,11 @@ export function initLongFarm({ api, requestSettings }) {
     const { signal } = controller;
     submit.disabled = true;
     status.textContent = "Checking helper fights, purchases and the target…";
+    if (!shortcut.hidden) {
+      showDecision("Checking the farm route…", `Testing helpers and purchases for ${analysis.target.name}.`);
+      shortcut.textContent = "View farm details";
+      showDetails = true;
+    }
     try {
       const settings = requestSettings();
       const { plan, redrawCount, slotName, runKey, targetCredits, saveHash } = await api("/api/long-farm", {
@@ -119,9 +162,12 @@ export function initLongFarm({ api, requestSettings }) {
         }),
       });
       if (signal.aborted) return;
-      const message = { ready: "Try the target now.", found: "Route reaches your win goal." };
-      status.textContent = (redrawCount == null ? "" : `Board #${redrawCount} · `)
-        + (message[plan.status] ?? reasons[plan.reason] ?? "No confirmed route to the win goal.");
+      const sameSave = !slotName || saveHash === analysis.replayIdentity?.saveHash;
+      const { title, detail } = describeBoardDecision(plan, analysis.target.name, sameSave && analysis.recommendation?.farm);
+      const source = [slotName, redrawCount == null ? null : `Board #${redrawCount}`].filter(Boolean).join(" · ");
+      const boardLabel = source ? source + " · " : "";
+      status.textContent = boardLabel + title + ". " + detail;
+      if (!shortcut.hidden) showDecision(title, boardLabel + detail);
       if (plan.baseline && plan.forecast) {
         const win = plan.forecast;
         if (slotName && saveHash) checkpointForecast = { saveHash, freshManual: true, trials: win.trials,
@@ -141,7 +187,8 @@ export function initLongFarm({ api, requestSettings }) {
         if (stages.length) {
           const first = stages[0];
           if (first.opening) output.append(element("p", describeFarmOpening(first.name, first.opening)));
-          output.append(element("strong", `Farm ${first.name} first · reach ${count(first.to)} credited victories (+${count(first.wins)}).`));
+          const firstStep = plan.status === "found" && !plan.patchWarning ? `Farm ${first.name} first` : `First tested helper: ${first.name}`;
+          output.append(element("strong", `${firstStep} · reach ${count(first.to)} credited victories (+${count(first.wins)}).`));
           const details = document.createElement("details");
           const list = document.createElement("ol");
           for (const step of stages) {
@@ -170,10 +217,21 @@ export function initLongFarm({ api, requestSettings }) {
       if (plan.boosterId) output.append(element("p", "Reward Booster: " + (analysis.longFarmBoosters.find(x => x.id === plan.boosterId)?.name ?? plan.boosterId)));
       if (plan.boosterReason) output.append(element("p", reasons[plan.boosterReason] ?? "The selected booster could not be applied."));
     } catch (error) {
-      if (!signal.aborted) status.textContent = error.message;
+      if (!signal.aborted) {
+        status.textContent = error.message;
+        if (!shortcut.hidden) {
+          showDecision("Farm route check failed", error.message);
+          shortcut.textContent = "Retry route check";
+          showDetails = false;
+        }
+      }
     } finally {
       if (!signal.aborted) submit.disabled = false;
     }
   });
-  return { setAnalysis, checkpointForecast: () => checkpointForecast };
+  return { setAnalysis, checkpointForecast: () => checkpointForecast,
+    checkWatchedTarget() {
+      if (!shortcut.hidden && !submit.disabled && form.checkValidity()) form.requestSubmit();
+    },
+  };
 }

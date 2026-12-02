@@ -19,6 +19,21 @@ function settings(sketches, state = {}) {
   };
 }
 
+test("a failed target route offers one visible new glossary win on the saved build", () => {
+  const sketches = Object.fromEntries(["known", "hidden", "maxed", "target", "twig", "later"]
+    .map(id => [id, sketch(id, id === "target" ? 1e6 : 1)]));
+  const options = settings(sketches, { redrawCount: 1337, guaranteedSketchIds: ["target"], glossaryUnlocks: ["known"],
+    hiddenSketches: ["hidden"], sketchVictories: { maxed: 2 },
+    availableSketches: Object.keys(sketches).reverse(), fundamentals: { maxVictories: 2, lookahead: 2 } });
+  const plan = planLongFarm(options);
+  assert.equal(plan.reason, "no_reachable_checkpoint");
+  assert.equal(plan.targetWinObserved, false);
+  assert.deepEqual(plan.glossaryOpportunity, { id: "twig", name: "twig", wins: 16, trials: 16 });
+  for (const glossaryUnlocks of [["known", "twig"], undefined]) {
+    assert.equal(planLongFarm({ ...options, state: { ...options.state, glossaryUnlocks } }).glossaryOpportunity, undefined);
+  }
+});
+
 test("farms thousands of credits from the saved limits and skips unavailable helpers", () => {
   const helpers = Object.fromEntries(Array.from({ length: 13 }, (_, index) => {
     const id = `helper_${String(index).padStart(2, "0")}`;

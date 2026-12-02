@@ -188,8 +188,8 @@ const emptyResultFields = [
   els.failureBreakdown, els.thresholds, els.confidenceBadge,
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
-const redrawWatch = initRedrawWatch({ storage, api, planInSteamSlot: (id) =>
-  analyze({ loadSlot: !state.slotName, planningTarget: id }) });
+const redrawWatch = initRedrawWatch({ storage, api, loadedRun: () => ({ slotName: state.slotName, runKey: state.runKey }),
+  planInSteamSlot: (id) => analyze({ loadSlot: !state.slotName, planningTarget: id }) });
 const boardPlanSettings = () => ({
   saveSource: state.slotName ? "steam" : "export",
   saveText: state.slotName ? undefined : els.saveInput.value,
@@ -748,6 +748,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     state.lastAnalysis = data.analysis;
     document.body.classList.add("has-analysis");
     renderAnalysis(data.analysis, data.queueWaitMs);
+    if (data.slotName && !replay && redrawWatch.watches(data.analysis.target.id)) longFarm.checkWatchedTarget();
     if (focusedRowControl && document.activeElement === document.body && !loadSlot && !data.slotChanged && !data.runChanged) {
       const row = els.activeSketches.querySelector(`[data-sketch-id="${CSS.escape(focusedRowControl.id)}"]`);
       row?.querySelectorAll("input, button")[focusedRowControl.index]?.focus({ preventScroll: true });
@@ -1197,8 +1198,10 @@ function renderNextAction(analysis) {
   }
   const qPlan = analysis.recommendation?.qPlan;
   document.querySelector("#nextActionLabel").textContent = analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move";
+  const canCheckRoute = action.type === "no_target_farm" && analysis.targetBoardStatus === "available"
+    && Array.isArray(analysis.longFarmBoosters);
   els.nextActionBody.innerHTML = `
-    <h2>${escapeHtml(action.title)}</h2>
+    <h2>${escapeHtml(canCheckRoute ? "Check this board before farming" : action.title)}</h2>
     <span>${escapeHtml(action.detail)}</span>
   `;
   if (qPlan?.baseline != null) renderBoardQComparison(qPlan);
