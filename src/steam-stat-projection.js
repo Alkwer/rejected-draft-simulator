@@ -6,7 +6,7 @@ import {
 export class RewardProjectionError extends RangeError {}
 
 const HARD_CAPPED = new Set("absorb accuracy blockChance counter critChance dodge elementalManipulationChance glancingBlow goldenLuckChance grappleChance interceptChance isolation opacity parry surrealism varnish".split(" "));
-const GLOSSARY_GAINS = { scrap: 0.01, rough: 0.03, framed: 0.1, opus: 0.33, masterpiece: 1 };
+export const GLOSSARY_GAINS = { scrap: 0.01, rough: 0.03, framed: 0.1, opus: 0.33, masterpiece: 1 };
 // An effective-only stat can hit a cap during a projection. Carry its modeled
 // contribution and uncapped value separately from raw stats supplied by Steam.
 const PARTIAL_REWARDS = Symbol("Projected Steam rewards for effective-only stats");

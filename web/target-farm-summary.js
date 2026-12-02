@@ -29,7 +29,9 @@ export function describeTargetFarm(recommendation) {
   if (baseline.purchases.length) notes.push(`Available now: ${purchaseList(baseline.purchases)}.`);
   if (farm.shopCoverage === "cost_range") notes.push("Some higher shop levels exceeded the supported price range and could not be compared.");
   if (farm.skipped.length) notes.push(`Reward projection unavailable for ${farm.skipped.join(", ")}.`);
-  let detail = `Win chance against ${targetName} is ${percent(farm.currentWinRate)} now.`;
+  let detail = recommendation.action === "no_target_farm" && farm.currentWinRate === 0
+    ? `No wins against ${targetName} in ${farm.trials} current-build trials.`
+    : `Win chance against ${targetName} is ${percent(farm.currentWinRate)} now.`;
   if (baseline.purchases.length) detail += ` Upgrades you can buy now raise it to ${percent(baseline.winRate)}.`;
   if (baseline.purchases.length && !best) return { detail, notes };
   if (!best) return {

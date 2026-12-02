@@ -20,9 +20,8 @@ export function initRedrawWatch({ storage, api, planInSteamSlot }) {
   let controller;
   let planningBusy = false;
 
-  function message(text, verdict = "") {
+  function message(text) {
     status.hidden = !text;
-    status.dataset.verdict = verdict;
     if (status.textContent !== text) status.textContent = text;
   }
 
@@ -33,9 +32,9 @@ export function initRedrawWatch({ storage, api, planInSteamSlot }) {
       const hits = [...ids].filter(id => board.includes(id)).map(id =>
         beatenThisRun.includes(id) ? `${catalog.get(id)} (beaten this run)` : catalog.get(id));
       const run = redrawCount == null ? slotName : `${slotName} · #${redrawCount}`;
-      const verdict = hits.length ? `Keep · ${hits.join(", ")}` : "Redraw · No selected targets on this board";
+      const presence = hits.length ? `On board · ${hits.join(", ")}` : "No watched targets on this board";
       const count = framed ? ` · Selected Framed ${framed.present}/${framed.selected}` : "";
-      message(`${run} · ${verdict}${count}`, hits.length ? "keep" : "redraw");
+      message(`${run} · ${presence}${count}`);
     } catch (error) {
       if (signal.aborted) return;
       message(`Waiting for the Steam save. ${error.message}`);
@@ -113,6 +112,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot }) {
   restart();
 
   return {
+    watches(id) { return enabled.checked && ids.has(id); },
     soleWatchedTarget() {
       if (!enabled.checked || ids.size !== 1) return null;
       const [id] = ids;

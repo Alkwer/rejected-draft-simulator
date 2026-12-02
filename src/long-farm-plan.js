@@ -7,7 +7,7 @@ import { readAmount } from "./quintessence-amount.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { steamShopUpgrades } from "./steam-economy-data.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
-import { RewardProjectionError } from "./steam-stat-projection.js";
+import { GLOSSARY_GAINS, RewardProjectionError } from "./steam-stat-projection.js";
 import { screenRareHelperOpenings } from "./rare-helper-farm.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
 import { boosterRestriction, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
@@ -39,7 +39,7 @@ export function planLongFarm({
     status: "unavailable", targetId, requestedTargetWinRate: goal, minHelperWinRate: MIN_HELPER_WIN_RATE,
     waitSeconds: 0, stages: [], totalWins: 0, baseline: null, beforeWait: null, forecast: null,
     boosterId: null, boosterReason: null, generatedCurrencies: {}, purchases: [], upgradesPurchased: 0,
-    combatTrials: 0, purchaseSteps: [],
+    combatTrials: 0, purchaseSteps: [], targetWinObserved: false, beatenThisRun: toNumber(state.sketchRunVictories?.[targetId]) > 0,
   };
   const unavailable = unavailableReason(state, stats, board) ?? sketchAvailabilityReason(target, state, retired);
   if (unavailable) return { ...result, reason: unavailable };
@@ -94,7 +94,10 @@ export function planLongFarm({
     result.combatTrials += newTrials;
     const { wins, winRate, winRateCi95, winCreditCounts, avgSeconds } = simulation.finish();
     const summary = { wins, trials, winRate, winRateLower95: winRateCi95.lower };
-    if (isTarget) targetSamples.set(player, { simulation, summary });
+    if (isTarget) {
+      targetSamples.set(player, { simulation, summary });
+      if (wins > 0) result.targetWinObserved = true;
+    }
     else {
       summary.avgSeconds = avgSeconds;
       summary.creditsPerWin = winCreditCounts ? Math.min(...Object.keys(winCreditCounts).map(Number)) : 1;
@@ -135,6 +138,7 @@ export function planLongFarm({
         const rate = runMonteCarloWinRate({ player: option.projected.stats, enemy: enemyFor(target), assumptions: fightAssumptions,
           trials: 32, maxSeconds: horizon, seed: seed + ":shop:" + targetId });
         result.combatTrials += 32;
+        if (rate > 0) result.targetWinObserved = true;
         if (rate > bestRate) { bestRate = rate; choice = option; }
       }
     }
@@ -440,7 +444,32 @@ export function planLongFarm({
     if (!(error instanceof RewardProjectionError)) throw error;
     rewardRangeHit = true;
   }
-  return finish(best, "limited", budgetHit ? "search_budget" : rewardRangeHit ? "reward_range" : "no_reachable_checkpoint");
+  const reason = budgetHit ? "search_budget" : rewardRangeHit ? "reward_range" : "no_reachable_checkpoint";
+  if (reason === "no_reachable_checkpoint" && !result.targetWinObserved) {
+    // Sample a side goal on the saved build, before any projected rewards or purchases.
+    for (const sketch of visibleGlossaryCandidates(state, sketches, helpers)) {
+      const fight = sample(stats, sketch, HELPER_TRIALS);
+      if (!fight) break;
+      if (fight.winRateLower95 >= 0.5) {
+        result.glossaryOpportunity = { id: sketch.id, name: sketch.name ?? sketch.id, wins: fight.wins, trials: fight.trials };
+        break;
+      }
+    }
+  }
+  return finish(best, "limited", reason);
+}
+
+function visibleGlossaryCandidates(state, sketches, helpers) {
+  const lookahead = toNumber(state.fundamentals?.lookahead, NaN);
+  if (!Array.isArray(state.glossaryUnlocks) || !Number.isSafeInteger(lookahead) || lookahead < 0) return [];
+  // Steam applies lookahead in catalog order, before hiding or filtering maxed sketches.
+  const roster = new Set(state.availableSketches);
+  const ordered = Object.keys(sketches).filter(id => roster.has(id));
+  const lastWin = ordered.findLastIndex(id => toNumber(state.sketchVictories[id]) > 0);
+  const visible = new Set(ordered.slice(0, lastWin + 1 + lookahead));
+  const known = new Set(state.glossaryUnlocks);
+  return helpers.filter(({ id, rarity }) => visible.has(id) && !known.has(id) && Object.hasOwn(GLOSSARY_GAINS, rarity)
+    && !toNumber(state.sketchVictories[id]) && !toNumber(state.sketchRunVictories?.[id]));
 }
 
 export function freshFarmAssumptions(state, assumptions = combatAssumptionsFromSave(state)) {

@@ -14,7 +14,7 @@ import { planMeditation } from "./meditation-plan.js";
 import { analyzeBuildAdvice } from "./build-advisor.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
-import { analyzeActiveSketches, analyzeSave, analyzeStats } from "./save-analysis.js";
+import { analyzeActiveSketches, analyzeSave, analyzeStats, validateDataCompatibility } from "./save-analysis.js";
 import { decodeSaveText, isFullSteamSave, isSteamSave, toNumber } from "./save.js";
 import { enemyFromSketch, sketchForEncounter } from "./combat/steam-encounter.js";
 import { createStrategyPlan, parseStrategyCurrencyGoals, resolveTargetWinRate } from "./strategy-planner.js";
@@ -102,6 +102,8 @@ export function createWebFarmProgress(options) {
 
 export function createWebLongFarmPlan(options) {
   const plan = planLongFarm({ ...options, ...savedFarmBuild(options) });
+  const mismatch = validateDataCompatibility(options).find(warning => warning.code === "game_version_mismatch");
+  if (mismatch) plan.patchWarning = mismatch.message;
   for (const purchase of plan.purchases) {
     const upgrade = options.shopUpgrades?.[purchase.id];
     if (upgrade) Object.assign(purchase, { stat: upgrade.statName, currency: upgrade.currency });
