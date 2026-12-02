@@ -25,6 +25,9 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      - name: Verify the archived native Steam series
+        if: matrix.node == 24 && runner.os == 'Linux'
+        run: node scripts/check-native-series.js
       - name: Build and verify the portable package without system Node
         if: matrix.node == 24 && runner.os == 'Windows'
         shell: pwsh

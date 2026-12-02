@@ -6,7 +6,7 @@ import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { generatorRates } from "./currency-generators.js";
 import { createEconomyPlan, resolveSoftcapSeconds } from "./economy.js";
 import { compareFramedQ } from "./framed-q-plan.js";
-import { amountLogValue, amountRatio, currencyGap, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
+import { addAmounts, amountLogValue, amountRatio, currencyGap, forecastQuintessence, quintessenceGap, readAmount, reportAmount,
   scaleAmount, subtractAmounts } from "./quintessence-amount.js";
 import { RewardProjectionError, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./rewards.js";
 import { createRng } from "./rng.js";
@@ -252,9 +252,14 @@ export function createStrategyPlan({
     }
     return farmProjections.get(key);
   }
+  const savedSoftcapSeconds = resolveSoftcapSeconds(state, softcapSeconds, referenceTimeMs);
+  const waitForecast = forecastQuintessence(state, Math.max(toNumber(farmSeconds), toNumber(maxSoftcapWaitSeconds), savedSoftcapSeconds ?? 0), approach.resources.quintessence.missing);
+  const steamWait = waitForecast.projection;
   const softcap = decideSoftcapOrRedraw({
     state,
-    seconds: resolveSoftcapSeconds(state, softcapSeconds, referenceTimeMs),
+    seconds: steamWait && steamWait.status !== "unsupported" ? steamWait.secondsToSoftcap
+      : savedSoftcapSeconds,
+    modelReason: steamWait?.reason,
     maxSoftcapWaitSeconds,
     currentRows,
     runEV,
@@ -314,7 +319,7 @@ export function createStrategyPlan({
     rewardWeights,
   });
   const stopFarming = getFarmProjection(targetId, effectiveTargetWinRate);
-  const farmPlan = createFarmPlan({ approach, runEV, opusFarm, state, stopFarming });
+  const farmPlan = createFarmPlan({ approach, runEV, opusFarm, state, stopFarming, steamWait });
   const profileProgress = estimateProfileProgress({
     profileGoal, approach, runEV, currentRows, sketches, defeatedMasterpieces,
     stopFarming, getFarmProjection,
@@ -681,6 +686,11 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
     };
   }
 
+  if (qGoal && missing !== 0 && runEV.quintessence.basis === "pending") {
+    return { decision: "quintessence_pending_payout", unit, missing: reportedMissing,
+      expectedPerRun: reportedIncome, basis: "pending", averageRuns: null, averageRedraws: null };
+  }
+
   if (unit === "win_rate" && expectedPerRun == null) {
     return { decision: "target_progress_unknown", unit, missing: reportedMissing,
       expectedPerRun: null, averageRuns: null, averageRedraws: null };
@@ -790,10 +800,12 @@ function rankModeCandidates({ mode, currentRows, runEV, opusValues, targetId, re
       const decisionWinRate = cautiousWinRate(row, riskTolerance);
       const safety = normalizedSafety(row, decisionWinRate);
       const goalCurrencyProgress = activeGoals.reduce((sum, [name, gap]) => {
-        const payout = readAmount(ev.expectedCurrencies?.[name]);
         const missing = readAmount(gap.missing);
-        if (!payout?.m || !missing?.m) return sum;
-        const progress = payout.compare(missing) >= 0 ? 1 : amountRatio(payout, missing) ?? 0;
+        const progress = (ev.currencyOutcomes?.[name] ?? []).reduce((value, { amount, probability }) => {
+          const payout = readAmount(amount);
+          if (!payout?.m || !missing?.m) return value;
+          return value + probability * (payout.compare(missing) >= 0 ? 1 : amountRatio(payout, missing) ?? 0);
+        }, 0);
         return sum + progress * (decisionWinRate / row.winRate);
       }, 0);
       const rarity = rarityProfileScore(row.rarity);
@@ -1126,11 +1138,13 @@ function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeig
       priorWinProbabilities[0] *= 1 - winRate;
     }
     const expectedCurrencies = {};
+    const currencyOutcomes = {};
     let expectedStatScore = 0;
     const payouts = steam ? victoryPayouts(state, row.id, row.winCreditCounts) : [{ credits: 1, probability: 1 }];
     const multiplier = steam ? 1 : rewardMultiplier({ state, id: row.id });
     for (const { credits: victoryCount, probability } of payouts) {
       const steamRewards = steam && estimateSteamPayout({ sketch, state, baseStats, perkWinsRemaining, victoryCount });
+      const payout = new Map();
       for (const reward of steamRewards?.currencyRewards ?? sketch.currencyRewards ?? []) {
         const rewardAmount = steamRewards ? reward.amount : currencyRewardAmount({
           name: reward.name,
@@ -1138,12 +1152,21 @@ function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeig
           fundamentals: state.fundamentals ?? {},
         });
         const afterPerk = reward.amountWithoutPerk ?? rewardAmount;
+        const amounts = payout.get(reward.name) ?? { regular: 0, perk: 0 };
+        amounts.regular += afterPerk;
+        amounts.perk += rewardAmount;
+        payout.set(reward.name, amounts);
         const expected = probability * (afterPerk * (routeWinRate - perkWinRate) + rewardAmount * perkWinRate);
         const expectedInWindow = probability * (afterPerk * (timelyWinRate - timelyPerkWinRate) + rewardAmount * timelyPerkWinRate);
         expectedCurrencies[reward.name] = toNumber(expectedCurrencies[reward.name]) + expected;
         const item = currencies[reward.name] ??= { battleExpectedPerRun: 0, battleWindowExpected: 0 };
         item.battleExpectedPerRun += expected;
         item.battleWindowExpected += expectedInWindow;
+      }
+      for (const [name, amounts] of payout) {
+        const outcomes = currencyOutcomes[name] ??= [];
+        if (routeWinRate > perkWinRate) outcomes.push({ amount: amounts.regular, probability: probability * (routeWinRate - perkWinRate) });
+        if (perkWinRate > 0) outcomes.push({ amount: amounts.perk, probability: probability * perkWinRate });
       }
       expectedStatScore += probability * estimateStatRewardValue({
         rewards: steamRewards?.statRewards ?? sketch.rewards, targetStatWeights, steam,
@@ -1160,18 +1183,20 @@ function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeig
       seconds,
       secondsCensored: row.p90Censored,
       expectedCurrencies: Object.fromEntries(Object.entries(expectedCurrencies).map(([name, amount]) => [name, roundNumber(amount)])),
+      currencyOutcomes,
       expectedStatScore: roundNumber(expectedStatScore * routeWinRate),
     });
   }
 
   const routeSeconds = schedule ? schedule.routeSeconds : routeTimed ? earliestSeconds : null;
   const currencyEV = estimateCurrencyEV({ currencies, rates: generatorRates(state), routeSeconds, windowSeconds });
-  const quintessenceRate = quintessencePerSecond(state);
+  const windowQ = forecastQuintessence(state, windowSeconds);
+  const routeQ = routeSeconds == null ? null : forecastQuintessence(state, routeSeconds);
   const quintessence = {
-    expected: reportAmount(scaleAmount(quintessenceRate, windowSeconds), roundNumber),
-    expectedPerRun: routeSeconds == null && quintessenceRate?.m !== 0 ? null
-      : reportAmount(scaleAmount(quintessenceRate, routeSeconds ?? 0), roundNumber),
-    perSecond: reportAmount(quintessenceRate, roundNumber),
+    expected: reportAmount(windowQ.accrued, roundNumber),
+    expectedPerRun: routeQ ? reportAmount(routeQ.accrued, roundNumber) : windowQ.rate?.m === 0 && !windowQ.projection ? 0 : null,
+    perSecond: reportAmount(windowQ.rate, roundNumber),
+    ...(windowQ.projection && { basis: "pending", model: windowQ.projection }),
   };
 
   return {
@@ -1250,12 +1275,12 @@ function sampleCullRoute({ state, sketches, currentRows, perkWinsRemaining, wind
   return { steps, samples, routeSeconds: routeTimed ? roundNumber(totalSeconds / samples) : null, windowTimingIncomplete };
 }
 
-function decideSoftcapOrRedraw({ state, seconds, maxSoftcapWaitSeconds, currentRows, runEV }) {
+function decideSoftcapOrRedraw({ state, seconds, modelReason, maxSoftcapWaitSeconds, currentRows, runEV }) {
   const runValue = runEV.totalValuePerRun;
   if (seconds == null || !Number.isFinite(seconds)) {
     return {
       decision: "unknown",
-      reason: "softcap_time_missing",
+      reason: modelReason ?? "softcap_time_missing",
       secondsToSoftcap: null,
       waitValue: null,
       runValue,
@@ -1267,7 +1292,7 @@ function decideSoftcapOrRedraw({ state, seconds, maxSoftcapWaitSeconds, currentR
     return { decision: "softcap_reached", reason: "softcap_time_elapsed", secondsToSoftcap: 0, waitValue: 0, runValue };
   }
   const bestWinRate = Math.max(0, ...currentRows.map((row) => toNumber(row.winRate)));
-  if (seconds <= maxSoftcapWaitSeconds) {
+  if (seconds <= maxSoftcapWaitSeconds && waitValue != null) {
     return {
       decision: "wait_softcap",
       reason: "softcap_is_close",
@@ -1277,7 +1302,7 @@ function decideSoftcapOrRedraw({ state, seconds, maxSoftcapWaitSeconds, currentR
     };
   }
   if (waitValue == null || runValue == null) {
-    return { decision: "unknown", reason: "quintessence_income_unknown", secondsToSoftcap: roundNumber(seconds),
+    return { decision: "unknown", reason: modelReason ?? "quintessence_income_unknown", secondsToSoftcap: roundNumber(seconds),
       waitValue: finiteRounded(waitValue), runValue };
   }
   if (bestWinRate >= 0.5 && runValue > waitValue) {
@@ -1327,7 +1352,7 @@ function assessOpusFarm({ opusValues, currentRows, rewardWeights }) {
   };
 }
 
-function createFarmPlan({ approach, runEV, opusFarm, state, stopFarming }) {
+function createFarmPlan({ approach, runEV, opusFarm, state, stopFarming, steamWait }) {
   const qGap = approach.resources.quintessence;
   const missingCurrency = Object.entries(approach.resources.currencies)
     .find(([, gap]) => gap.ready !== true);
@@ -1338,7 +1363,9 @@ function createFarmPlan({ approach, runEV, opusFarm, state, stopFarming }) {
       goal: qGap.goal,
       missing: qGap.missing,
       perSecond: runEV.quintessence.perSecond,
-      estimatedSeconds: finiteRounded(amountRatio(qGap.missing, runEV.quintessence.perSecond)),
+      estimatedSeconds: finiteRounded(steamWait ? steamWait.secondsToPendingGoal : amountRatio(qGap.missing, runEV.quintessence.perSecond)),
+      ...(steamWait && { payout: "redraw", basis: "pending", pending: reportAmount(readAmount(steamWait.pendingQuintessence), roundNumber),
+        payoutConstrained: steamWait.payoutConstrained, modelReason: steamWait.reason }),
     }
     : missingCurrency
       ? {
@@ -1362,18 +1389,20 @@ function createFarmPlan({ approach, runEV, opusFarm, state, stopFarming }) {
   return {
     decision: qGap.ready == null ? "quintessence_unknown"
       : goal.type === "currency" && goal.missing == null ? "currency_unknown"
+      : goal.basis === "pending" && goal.estimatedSeconds === 0 ? goal.payoutConstrained ? "pending_payout_varies" : "redraw_to_claim"
       : goal.type === "quintessence" && goal.perSecond == null ? "quintessence_income_unknown"
       : goal.type === "win_rate" && approach.targetBlock ? approach.decision
       : approach.conditional && goal.type === "win_rate" && goal.missing <= 0 ? "target_unavailable"
       : goal.type === "win_rate" && (approach.decision === "increase_trials"
         || stopFarming.reason === "farm_confirmation_trials_insufficient") ? "increase_trials"
-      : goal.type !== "quintessence" && goal.missing <= 0 ? "goal_reached" : goal.estimatedSeconds != null ? "farm_until_goal"
+      : goal.type !== "quintessence" && goal.missing <= 0 ? "goal_reached"
+      : goal.estimatedSeconds != null ? goal.basis === "pending" ? "farm_until_pending_goal" : "farm_until_goal"
       : runEV.sketches.some((item) => item.expectedStatScore > 0 || Object.values(item.expectedCurrencies).some((amount) => amount > 0))
         ? "farm_best_active_rewards" : opusFarm.uncertain ? "increase_trials" : "redraw",
     goal,
     windowSeconds: runEV.windowSeconds,
     passiveRates: {
-      quintessence: reportAmount(quintessencePerSecond(state)),
+      quintessence: runEV.quintessence.perSecond,
       currencies: generatorRates(state),
     },
     bestOpusTargets: opusFarm.estimates.slice(0, 5),
@@ -1932,18 +1961,20 @@ function estimateCurrencyEV({ currencies, rates, routeSeconds, windowSeconds }) 
   const names = new Set([...Object.keys(currencies), ...Object.keys(rates)]);
   return Object.fromEntries([...names].map((name) => {
     const { battleExpectedPerRun = 0, battleWindowExpected = 0 } = currencies[name] ?? {};
-    const passivePerSecond = toNumber(rates[name]);
-    const passiveExpected = passivePerSecond * windowSeconds;
-    const passiveExpectedPerRun = routeSeconds == null && passivePerSecond !== 0 ? null : passivePerSecond * (routeSeconds ?? 0);
+    const passivePerSecond = readAmount(Object.hasOwn(rates, name) ? rates[name] : 0);
+    const passiveExpected = scaleAmount(passivePerSecond, windowSeconds);
+    const passiveExpectedPerRun = routeSeconds == null && passivePerSecond?.m !== 0 ? null
+      : scaleAmount(passivePerSecond, routeSeconds ?? 0);
     const battlePerSecond = battleExpectedPerRun === 0 ? 0 : routeSeconds > 0 ? battleExpectedPerRun / routeSeconds : null;
     return [name, {
-      expected: roundNumber(battleWindowExpected + passiveExpected),
+      expected: reportAmount(addAmounts(readAmount(battleWindowExpected), passiveExpected), roundNumber),
       battleWindowExpected: roundNumber(battleWindowExpected),
-      passiveExpected: roundNumber(passiveExpected),
-      expectedPerRun: roundNumber(battleExpectedPerRun + (passiveExpectedPerRun ?? 0)),
+      passiveExpected: reportAmount(passiveExpected, roundNumber),
+      expectedPerRun: passivePerSecond == null ? null
+        : reportAmount(addAmounts(readAmount(battleExpectedPerRun), passiveExpectedPerRun ?? readAmount(0)), roundNumber),
       battleExpectedPerRun: roundNumber(battleExpectedPerRun),
-      passiveExpectedPerRun: passiveExpectedPerRun == null ? null : roundNumber(passiveExpectedPerRun),
-      perSecond: roundNumber((battlePerSecond ?? 0) + passivePerSecond),
+      passiveExpectedPerRun: reportAmount(passiveExpectedPerRun, roundNumber),
+      perSecond: reportAmount(addAmounts(readAmount(battlePerSecond ?? 0), passivePerSecond), roundNumber),
       battlePerSecond: battlePerSecond == null ? null : roundNumber(battlePerSecond),
     }];
   }));
@@ -1951,20 +1982,20 @@ function estimateCurrencyEV({ currencies, rates, routeSeconds, windowSeconds }) 
 
 function totalEVValue({ currencies, quintessence, statValue, amountKey }) {
   const currencyValue = Object.values(currencies)
-    .reduce((sum, item) => sum + Math.log10(1 + Math.max(0, item[amountKey])), 0);
+    .reduce((sum, item) => sum + (amountLogValue(item[amountKey]) ?? 0), 0);
   const quintessenceValue = amountLogValue(quintessence[amountKey]) ?? 0;
   return currencyValue + quintessenceValue + statValue;
 }
 
 function estimatePassiveWaitValue({ state, seconds }) {
-  const q = amountLogValue(scaleAmount(quintessencePerSecond(state), seconds));
+  const q = amountLogValue(forecastQuintessence(state, seconds).accrued);
   const currency = Object.values(generatorRates(state))
-    .reduce((sum, rate) => sum + Math.log10(1 + Math.max(0, rate * seconds)), 0);
+    .reduce((sum, rate) => sum + (amountLogValue(scaleAmount(readAmount(rate), seconds)) ?? 0), 0);
   return q == null ? null : q + currency;
 }
 
 function estimateCurrencyBagValue(currencies = {}) {
-  return Object.values(currencies).reduce((sum, amount) => sum + Math.log10(1 + Math.max(0, toNumber(amount))), 0);
+  return Object.values(currencies).reduce((sum, amount) => sum + (amountLogValue(amount) ?? 0), 0);
 }
 
 function normalizeCandidates(candidates) {

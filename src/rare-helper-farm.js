@@ -15,12 +15,12 @@ const REFINE_TRIALS = 512;
 const TRIAL_BUDGET = MAX_PROBES * SCREEN_TRIALS + MAX_FINALISTS * REFINE_TRIALS;
 
 export function screenRareHelperOpenings({
-  rows, state, sketches, baseStats, targetId, maxSeconds, boardSeed, assumptions, maxTrials = TRIAL_BUDGET, reportCoverage = false,
+  rows, state, sketches, baseStats, targetId, maxSeconds, boardSeed, assumptions, maxTrials = TRIAL_BUDGET, reportCoverage = false, maxOpeningRate = MAX_RARE_HELPER_RATE,
 }) {
   const budget = Math.min(TRIAL_BUDGET, Math.floor(maxTrials));
   const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds) ?? []);
   const candidates = rows.filter(row => row.id !== targetId && !row.hidden && row.remainingToMax !== 0 &&
-    row.winRate <= MAX_RARE_HELPER_RATE && !retired.has(row.id) && sketches[row.id]?.stats &&
+    row.winRate <= maxOpeningRate && !retired.has(row.id) && sketches[row.id]?.stats &&
     getSketchFightEligibility({ ...sketches[row.id], id: row.id }, state).eligible)
     .sort((a, b) => b.winRate - a.winRate || (b.avgSeconds ?? 0) - (a.avgSeconds ?? 0) || a.id.localeCompare(b.id));
   const helpers = candidates.slice(0, MAX_HELPERS);

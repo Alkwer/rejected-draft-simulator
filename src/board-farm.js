@@ -1,5 +1,6 @@
 import { projectVictories } from "./route.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
+import { amountRatio, readAmount } from "./quintessence-amount.js";
 import { RewardProjectionError } from "./rewards.js";
 import { toNumber } from "./save.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
@@ -28,8 +29,10 @@ function payoutValue(context, projected) {
     value += relativeGain(lowerIsBetter ? -gain : gain, before);
   }
   for (const { name, amount } of reward.currencyRewards) {
-    if (!Number.isFinite(projected.state.currencies[name])) return null;
-    value += relativeGain(amount, toNumber(context.state.currencies?.[name]));
+    const balance = readAmount(context.state.currencies?.[name] ?? 0);
+    if (!balance || !Number.isFinite(amount)) return null;
+    const ratio = balance.e < 0 || !balance.m ? Math.abs(amount) : amountRatio(Math.abs(amount), balance) ?? 0;
+    value += Math.sign(amount) * Math.log1p(ratio);
   }
   return Number.isFinite(value) ? value : null;
 }

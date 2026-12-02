@@ -1,4 +1,4 @@
-import { isFullSteamSave, sketchIds, toNumber } from "./save.js";
+import { isFullSteamSave, steamSaveGameVersion, sketchIds, toNumber } from "./save.js";
 import { steamEncounterContext } from "./combat/steam-encounter.js";
 import { victoryCreditRules } from "./victory-limit.js";
 
@@ -17,7 +17,7 @@ export function combatAssumptionsFromSave(save = {}) {
     flowStateActive: steam ? Boolean(flowTarget) : flowStateActiveFromState(state),
     flowStateLevel: positiveFiniteOrDefault(state.fundamentals?.flowStateLevel, 0),
     flowStateKnownTargetIds: steam ? knownTargets.filter((id) => id === flowTarget) : knownTargets,
-    ...(steam && { steam: steamEncounterContext(state) }),
+    ...(steam && { steam: steamEncounterContext(state, steamSaveGameVersion(save)) }),
     ...(victoryCredits && { victoryCredits }),
   };
 }

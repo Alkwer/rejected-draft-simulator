@@ -152,7 +152,7 @@ test("Next move forecasts pending Q on the saved board independently of fight an
     redrawCount: 0, pendingQuintessence: "12", fundamentals: { maxVictories: 1 },
     conceptMilestones: {}, concepts: {}, totalEarnedCurrencies: { Graphite: 1600 },
     availableSketches: ["farm_a", "duct_taped_banana"], glossaryUnlocks: ["farm_a"] };
-  const options = { save: { state, meta: { profile: "steam" } }, sketches, trials: 2, maxSeconds: 5,
+  const options = { save: { state, meta: { profile: "steam", gameVersion: "v0.978" } }, sketches, trials: 2, maxSeconds: 5,
     nextMoveGoal: "pending_q", redrawInSeconds: 60, seed: "board-q-test" };
   let primary;
   const farm = createWebAnalysis(options, forecast => { primary = forecast; });

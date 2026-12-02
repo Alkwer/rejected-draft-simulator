@@ -529,3 +529,21 @@ test("route previews use the shared legacy stats source and retain explicit over
   assert.equal(simulateRoute(options).finalStats.attack, 200);
   assert.equal(simulateRoute({ ...options, baseStats: { attack: 77 } }).finalStats.attack, 77);
 });
+
+test("an unfinished payout search exposes bounds and its unexamined probability", () => {
+  const draft = (id, maxHp, rewards = []) => ({ id, rarity: "rough", stats: { maxHp, attack: 0, attackSpeed: 3000 }, rewards });
+  const sketches = { helper: draft("helper", 8, [{ statName: "attack", amount: 6 }]), target: draft("target", 22) };
+  const state = { saveProfile: "steam", availableSketches: ["helper", "target"],
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 80, maxDamage: 220 },
+    fundamentals: { maxVictories: 2, rewardDecay: 0, overkillMultiplier: 1 } };
+  const options = { state, sketches, routeIds: ["helper"], targetId: "target", trials: 128, seed: "route-payout", maxSeconds: 1.5 };
+  const full = simulateRoute(options).target.payoutForecast;
+  assert.equal(full.complete, true);
+  const partial = simulateRoute({ ...options, payoutBranchLimit: 0 }).target.payoutForecast;
+  assert.equal(partial.complete, false);
+  assert.equal(partial.winRate, null);
+  assert.equal(partial.unexaminedProbability, 1 - partial.branches[0].probability);
+  assert.ok(partial.winRateLower < full.winRate && full.winRate < partial.winRateUpper);
+  const compared = compareRoutes({ ...options, routes: [{ ids: ["helper"] }] });
+  assert.equal(compared.routes[0].winRate, full.winRate);
+});

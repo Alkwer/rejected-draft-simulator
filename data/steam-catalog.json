@@ -2,16 +2,16 @@
   "metadata": {
     "platform": "steam",
     "appId": "4574820",
-    "buildId": "26933131",
-    "rendererBuildId": "b37c7d75d56fa009a5b6dbfc848119074579bc1a:45713333544:1",
-    "gameVersion": "v0.9773",
+    "buildId": "27080706",
+    "rendererBuildId": "6a4f47450888703ef49c0f09fd61d941954323e5:46826158440:1",
+    "gameVersion": "v0.978",
     "saveVersion": 87,
-    "asset": "data-sketches-BEzDrsQ4.js",
-    "mainAsset": "main-j07tsG4a.js",
-    "storeAsset": "game-store-BF-TsoL-.js",
-    "shopAsset": "data-skill-tree-BMPR6qco.js",
+    "asset": "data-sketches-DszkPE3e.js",
+    "mainAsset": "main-BnuMYkA7.js",
+    "storeAsset": "game-store-BeoW6eOa.js",
+    "shopAsset": "data-skill-tree-DUgxpCG_.js",
     "sourceUrl": "https://store.steampowered.com/app/4574820/",
-    "capturedAt": "2026-12-01"
+    "capturedAt": "2026-12-02"
   },
   "sketches": {
     "stick man": {
@@ -5830,7 +5830,7 @@
       "rarity": "framed",
       "stats": {
         "maxHp": 75000000,
-        "attack": 750000,
+        "attack": 625000,
         "armor": 120000000,
         "attackSpeed": 975,
         "hotPotatoChance": 15000,
@@ -7555,6 +7555,41 @@
         {
           "name": "Acrylic",
           "amount": 50
+        }
+      ]
+    },
+    "fabulous_twig": {
+      "id": "fabulous_twig",
+      "name": "Fabulous Twig",
+      "rarity": "rough",
+      "stats": {
+        "maxHp": 12000000,
+        "attack": 24000,
+        "attackSpeed": 500,
+        "thornsChance": 400000,
+        "poisonChance": 120,
+        "bleedChance": 240
+      },
+      "vulnerability": null,
+      "immunities": [],
+      "rewards": [
+        {
+          "statName": "thornsChance",
+          "amount": 0.4
+        },
+        {
+          "statName": "maxHp",
+          "amount": 300
+        }
+      ],
+      "currencyRewards": [
+        {
+          "name": "Coffee",
+          "amount": 40000
+        },
+        {
+          "name": "Marker",
+          "amount": 4000
         }
       ]
     },
@@ -10207,10 +10242,11 @@
       }
     },
     "functions": {
-      "consolidateCombatTick": "056f289227324c98423a486b53e4a700561c2de60924b3381da75fd10b6d966f",
-      "resolveAttack": "5c987e764f5751c071a15334bd8876fcf882f8963e69167b056cf8795e7ffc87",
-      "applyRegenerationTick": "b594791c42fac181f81705bfe7a10a21ee4096b14501d9d92c21aaed69618c3a",
-      "applyStatusTick": "4482ce7653124dc3bcce991eb088198c113055d3dfa0a1855f1353e8aefb267c"
+      "consolidateCombatTick": "c0e6b4cfb763b4745568fdd6de4bf269fcbce45c90ff2b395cdaa7ace516c67c",
+      "resolveAttack": "0300eedf4dedf7a2abc4caf70b7cf0c6a756781f99015eeee6933b3741eeeadc",
+      "attackImplementation": "e93ef16c20210150644f877ef21b2740fc8c3dce68845ca3114d7ad12fb110ec",
+      "applyRegenerationTick": "58d5134ca342145171cfa701825a08c0e18be97c7df89f71b6dfdbff5ba80283",
+      "applyStatusTick": "da1aacff4b1d5c425c8fa3cd40d66a3447f1854fb71185680a6fde1bee6959a7"
     },
     "fixtures": {
       "dark_tater": {

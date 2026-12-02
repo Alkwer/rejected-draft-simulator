@@ -16,6 +16,7 @@ const NOTIFICATION_SETUP_VERSION = 1;
 const SPEEDUP_TOLERANCE_SECONDS = 0.001;
 const ARCHIVE_RECHECK_MS = 60_000;
 const ARCHIVE_RECHECK_BATCH = 32;
+const ARCHIVE_PAGE_SIZE = 30;
 const archiveIndexes = new Map();
 const TERMINAL_WATCH_STATUSES = new Set([
   "history-gap", "missing-timing", "settings", "setup-changed", "setup-unverified", "superseded",
@@ -377,12 +378,11 @@ export function prepareSteamArchive(root) {
   return index.loading;
 }
 
-export async function previewSteamArchive(root) {
+export async function previewSteamArchive(root, options = {}) {
   const index = getArchiveIndex(root);
   if (index.firstBatch) await index.firstBatch;
-  if (!index.loading) return { fights: listSteamFights(root), indexing: false };
-  const fights = [...index.entries.values()].slice(0, 32).map(({ summary: { automaticResult, ...summary } }) => summary);
-  return { fights, indexing: true };
+  if (!index.loading) return { ...steamFightPage(root, options), indexing: false };
+  return { ...filterArchivePage([...index.entries.values()], options), indexing: true };
 }
 
 function readArchiveIndex(root) {
@@ -441,9 +441,26 @@ function recheckArchive(root, index) {
   setImmediate(verifyBatch).unref();
 }
 
+function archiveListItem({ summary: { automaticResult, ...fight } }) {
+  return fight.unreadable ? { id: fight.id, unreadable: true } : fight;
+}
+
 export function listSteamFights(root) {
-  return readArchiveIndex(root).map(({ summary: { automaticResult, ...fight } }) =>
-    fight.unreadable ? { id: fight.id, unreadable: true } : fight);
+  return readArchiveIndex(root).map(archiveListItem);
+}
+
+function filterArchivePage(entries, { query = "", offset = 0 } = {}) {
+  const search = query.trim().toLowerCase();
+  const matches = !search ? entries : entries.filter(({ summary: { id, target } }) =>
+    [id, target?.id, target?.name].some(value => value?.toLowerCase().includes(search)));
+  const fights = matches.slice(offset, offset + ARCHIVE_PAGE_SIZE).map(archiveListItem);
+  return { fights, offset, total: matches.length,
+    previousOffset: offset > 0 ? Math.max(0, offset - ARCHIVE_PAGE_SIZE) : null,
+    nextOffset: offset + ARCHIVE_PAGE_SIZE < matches.length ? offset + ARCHIVE_PAGE_SIZE : null };
+}
+
+export function steamFightPage(root, options) {
+  return filterArchivePage(readArchiveIndex(root), options);
 }
 
 function compareSavedFights(root) {
@@ -782,13 +799,13 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
   };
 }
 
-export function handleSteamFightRequest({ root, dataPath, steamSaveDir, pathname, method, body = {},
+export function handleSteamFightRequest({ root, dataPath, steamSaveDir, pathname, method, body = {}, archivePage,
   calculateForecast = createSteamFightForecast, pendingCaptures = new Map(), onCapture = () => {},
 }) {
   const [, , , id, action, ...extra] = pathname.split("/");
   if (id === "comparisons" && !action && !extra.length && method === "GET") return compareSavedFights(root);
   if (!id && action === undefined) {
-    if (method === "GET") return { fights: listSteamFights(root) };
+    if (method === "GET") return steamFightPage(root, archivePage);
     if (method === "POST") {
       return capture({ root, dataPath, steamSaveDir, calculateForecast, pendingCaptures, onCapture }, body)
         .then((fight) => ({ fight }));

@@ -9,6 +9,14 @@ $originalHost = $env:HOST
 $listener = $null
 try {
   Expand-Archive -LiteralPath $package -DestinationPath $testRoot
+  $readme = Get-Content -Raw -LiteralPath (Join-Path $testRoot 'README.md')
+  foreach ($match in [regex]::Matches($readme, '\]\(([^)#]+)\)')) {
+    if (!(Test-Path -LiteralPath (Join-Path $testRoot $match.Groups[1].Value))) { throw "Missing help target $($match.Groups[1].Value)" }
+  }
+  $manifest = Get-Content -Raw -LiteralPath (Join-Path $testRoot 'package.json') | ConvertFrom-Json
+  foreach ($script in $manifest.scripts.PSObject.Properties) {
+    if ($script.Value -notmatch '^node (src/[\w-]+\.js)$' -or !(Test-Path -LiteralPath (Join-Path $testRoot $Matches[1]))) { throw "Missing command $($script.Name)" }
+  }
   $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
   $env:HOST = '127.0.0.1'
   if (Get-Command node.exe -ErrorAction SilentlyContinue) { throw 'Smoke test requires Node to be absent from PATH.' }

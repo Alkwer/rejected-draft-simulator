@@ -11,12 +11,23 @@ const PROJECT_ROOT = path.resolve(__dirname, "..");
 export const DEFAULT_GAME_URL = "https://kuzzigames.com/rejected_draft/";
 export const LEGACY_DATA_PATH = path.join(PROJECT_ROOT, "data", "artistLinks.js");
 export const DEFAULT_DATA_PATH = path.join(PROJECT_ROOT, "data", "steam-catalog.json");
+export const STEAM_CACHE_PATH = path.resolve(process.env.REJECTED_DRAFT_CATALOG_CACHE || path.join(PROJECT_ROOT, ".local", "steam-catalog.json"));
+
+// Seed once, so a refresh only writes user data. Exclusive creation preserves concurrent refreshes.
+export function runtimeSteamCatalog(file = STEAM_CACHE_PATH) {
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try { fs.copyFileSync(DEFAULT_DATA_PATH, file, fs.constants.COPYFILE_EXCL); }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+  }
+  return file;
+}
 const WEB_SANITY_TARGETS = ["duct_taped_banana", "rose_window", "mobius_strip"];
 
 export async function updateGameData({
   gameUrl,
   steamDir,
-  dataPath = gameUrl ? LEGACY_DATA_PATH : DEFAULT_DATA_PATH,
+  dataPath = gameUrl ? LEGACY_DATA_PATH : runtimeSteamCatalog(),
   fetchImpl = globalThis.fetch,
   offlineFallback = true,
   now = () => new Date(),
@@ -72,7 +83,7 @@ export async function updateGameData({
 
 export async function checkGameDataFreshness({
   gameUrl, steamDir,
-  dataPath = gameUrl ? LEGACY_DATA_PATH : DEFAULT_DATA_PATH,
+  dataPath = gameUrl ? LEGACY_DATA_PATH : runtimeSteamCatalog(),
   localMetadata,
   fetchImpl = globalThis.fetch,
 } = {}) {

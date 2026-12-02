@@ -1,6 +1,7 @@
-import { STEAM_GENERATORS } from "./currency-generators.js";
+import { STEAM_GENERATORS } from "./steam-economy-data.js";
 
-// Synthesis and softcaps verified in Steam v0.9773 (build 26933131).
+// Synthesis, milestone thresholds and softcap rules checked against Steam builds 26933131 and 27080706.
+const VERIFIED_STEAM_BUILDS = new Set(["0.9773", "0.978"]);
 const CURRENCIES = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
 const FUNDAMENTAL_KEYS = ["graphite", "wax", "charcoal", "coffee", "ink", "marker", "acrylic", "spray", "photon", "goldLeaf"];
 const MILESTONE_THRESHOLDS = ["1618", "16777216", "3.2e9", "1e15", "6.626e34", "1e80",
@@ -282,10 +283,10 @@ function getProjectionState(state, milestonePolicy) {
       !isRecord(state.fundamentals) || state.redrawCount == null || state.pendingQuintessence == null) {
     throw new InvalidProjection("missing_synthesis_state");
   }
-  if ((state.saveProfile && state.saveProfile !== "steam") ||
-      (state.lastOpenedGameVersion && !/^v?0\.9773(?:\.0)?$/.test(state.lastOpenedGameVersion))) {
-    throw new InvalidProjection("unsupported_steam_build");
-  }
+  if (state.saveProfile && state.saveProfile !== "steam") throw new InvalidProjection("unsupported_steam_build");
+  if (!state.lastOpenedGameVersion) throw new InvalidProjection("unknown_steam_build");
+  const version = String(state.lastOpenedGameVersion).replace(/^v/i, "").replace(/\.0$/, "");
+  if (!VERIFIED_STEAM_BUILDS.has(version)) throw new InvalidProjection("unsupported_steam_build");
   const universe = state.multiverse?.currentUniverseId ?? "mv-original";
   if (!KNOWN_UNIVERSE.test(universe)) throw new InvalidProjection("unsupported_steam_universe");
   const gameMode = state.gameMode ?? "standard";
@@ -300,7 +301,7 @@ function getProjectionState(state, milestonePolicy) {
   if (!base.m) throw new InvalidProjection("invalid_softcap_base");
   const tier = tierAt(pending, base);
   return {
-    universe, gameMode, effects, milestonePolicy, pending, base, tier,
+    universe, gameMode, effects, milestonePolicy, pending, base, tier, gameVersion: "v" + version,
     equipped: state.multiverse?.collectibles?.equippedEffects ?? {},
     recycled: state.multiverse?.collectibles?.recycled ?? {},
     bridge: state.conceptualBridgeUnlocked === true,
@@ -409,6 +410,12 @@ function growPending(simulation, coefficients, duration) {
     const penalty = softcapPenalty(simulation);
     if (!penalty.m) return;
     const rawToTarget = target.minus(simulation.pending).div(penalty);
+    if (simulation.pendingGoal && simulation.goalArrival == null && simulation.pendingGoal.compare(target) <= 0) {
+      const rawToGoal = simulation.pendingGoal.minus(simulation.pending).div(penalty);
+      if (rawRemaining.compare(rawToGoal) >= 0) {
+        simulation.goalArrival = simulation.elapsed + solveArrival(coefficients, rawSpent.plus(rawToGoal), qSeconds);
+      }
+    }
     if (rawRemaining.compare(rawToTarget) < 0) {
       simulation.pending = simulation.pending.plus(rawRemaining.times(penalty));
       return;
@@ -464,7 +471,7 @@ function pendingRate(simulation) {
  * in the starting save and the horizon covers preparation and waiting.
  */
 export function estimateSteamQuintessence(state, {
-  phases = [], horizonSeconds, maxWaitSeconds = 1800, milestonePolicy = "affordable",
+  phases = [], horizonSeconds, maxWaitSeconds = 1800, milestonePolicy = "affordable", pendingGoal,
 } = {}) {
   try {
     const horizon = scalar(horizonSeconds ?? maxWaitSeconds, 1800);
@@ -477,6 +484,10 @@ export function estimateSteamQuintessence(state, {
     if (!Number.isFinite(preparationSeconds)) throw new InvalidProjection("invalid_projection_options");
     const simulation = getProjectionState(state, milestonePolicy);
     const startPending = simulation.pending;
+    if (pendingGoal != null) {
+      simulation.pendingGoal = Amount.from(pendingGoal);
+      if (startPending.compare(simulation.pendingGoal) >= 0) simulation.goalArrival = 0;
+    }
     const currentTier = simulation.tier;
     const threshold = simulation.base.times(Amount.powerOfTwo(currentTier));
     const quintessencePerSecond = pendingRate(simulation).toString();
@@ -500,8 +511,11 @@ export function estimateSteamQuintessence(state, {
     return {
       status: reached ? "reached" : "not_reached",
       reason,
+      gameVersion: simulation.gameVersion,
+      payoutConstrained: ["speedrun", "madman"].includes(simulation.gameMode) || ["mv-easy-5", "mv-brutal-3"].includes(simulation.universe),
       milestonePolicy,
       horizonSeconds: horizon,
+      ...(pendingGoal != null && { secondsToPendingGoal: simulation.goalArrival ?? null }),
       currentTier,
       nextTier: currentTier + 1,
       threshold: threshold.toString(),

@@ -207,9 +207,11 @@ GAME_DATA_VERSIONS["main-Dmswlyp_.js"] = {
 
 const steamSnapshot = JSON.parse(readFileSync(new URL("../fixtures/sketch-snapshots.json", import.meta.url), "utf8"));
 GAME_DATA_VERSIONS[steamSnapshot.gameVersion] = steamSnapshot;
-// Both installed builds shipped identical sentinel records and the same save schema.
+const previousSteamSnapshot = JSON.parse(readFileSync(new URL("../fixtures/sketch-snapshots-v09773.json", import.meta.url), "utf8"));
+GAME_DATA_VERSIONS[previousSteamSnapshot.gameVersion] = previousSteamSnapshot;
+// The two older builds shipped identical sentinel records and the same save schema.
 GAME_DATA_VERSIONS["v0.9772"] = {
-  ...steamSnapshot, gameVersion: "v0.9772", buildId: "26885190", capturedAt: "2026-11-24",
+  ...previousSteamSnapshot, gameVersion: "v0.9772", buildId: "26885190", capturedAt: "2026-11-24",
 };
 
 export const KNOWN_REGRESSION_SCENARIOS = [
@@ -275,11 +277,11 @@ export function parseCombatLogText(text) {
   return parseCombatLogImport(text).logs;
 }
 
-export function parseCombatLogImport(text) {
+export function parseCombatLogImport(text, { jsonl = false } = {}) {
   const trimmed = String(text ?? "").trim();
   if (!trimmed) return { logs: [], diagnostics: { format: "empty", accepted: 0, rejected: 0, issues: [] } };
   const issues = [];
-  const parsed = parseJsonLike(trimmed);
+  const parsed = jsonl ? INVALID_COMBAT_LOG_JSON : parseJsonLike(trimmed);
   let logs;
   if (parsed !== INVALID_COMBAT_LOG_JSON) {
     logs = normalizeLogCollection(parsed, "external", (index) => issues.push({
@@ -298,7 +300,7 @@ export function parseCombatLogImport(text) {
     });
   }
 
-  return { logs, diagnostics: { format: parsed !== INVALID_COMBAT_LOG_JSON ? "json" : logs.length ? "jsonl" : "invalid",
+  return { logs, diagnostics: { format: parsed !== INVALID_COMBAT_LOG_JSON ? "json" : jsonl || logs.length ? "jsonl" : "invalid",
     accepted: logs.length, rejected: issues.length, issues } };
 }
 
@@ -502,6 +504,7 @@ function combatAssumptionEvidence({ historicalAssumptions }) {
     flowStateKnownTargetIds: canonicalStringSet(flowStateKnownTargetIds),
     ...(steam && {
       steam: {
+        ...(steam.parryEnemyOverkill && { parryEnemyOverkill: true }),
         universeId, erasedSketchIds: canonicalStringSet(erasedSketchIds), eraserDivisor,
         buffStackCapBonuses: { Haste: buffStackCapBonuses.Haste, Inspiration: buffStackCapBonuses.Inspiration },
         seppukuRules: seppukuRules.map(({ mode, conditions }) => ({

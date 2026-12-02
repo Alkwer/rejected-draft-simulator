@@ -5,19 +5,21 @@ import { readGameBundle } from "./sketch-data.js";
 
 import {
   checkGameDataFreshness,
-  DEFAULT_DATA_PATH,
+  runtimeSteamCatalog,
   LEGACY_DATA_PATH,
   updateGameData,
 } from "./game-data-update.js";
 
-const args = parseArgs(process.argv.slice(2));
-const gameUrl = args["game-url"];
-const dataPath = path.resolve(args.data ?? (gameUrl ? LEGACY_DATA_PATH : DEFAULT_DATA_PATH));
-const steamDir = args["steam-dir"];
-const offlineFallback = args["no-offline"] !== true;
-const jsonOutput = args.json === true;
+const args = Object.create(null);
+let gameUrl;
+const jsonOutput = process.argv.slice(2).includes("--json");
 
 try {
+  Object.assign(args, parseArgs(process.argv.slice(2)));
+  gameUrl = args["game-url"];
+  const steamDir = args["steam-dir"];
+  const offlineFallback = !args["no-offline"];
+  const dataPath = path.resolve(args.data ?? (gameUrl ? LEGACY_DATA_PATH : runtimeSteamCatalog()));
   if (steamDir === true || gameUrl === true || (steamDir && gameUrl)) {
     throw new Error("Select a Steam folder with --steam-dir <folder> or a legacy page with --game-url <url>.");
   }
@@ -85,18 +87,22 @@ function printResult(result, json, ok = true) {
 }
 
 function parseArgs(argv) {
+  const switches = new Set(["check", "fail-if-stale", "no-offline", "json", "history"]);
+  const values = new Set(["game-url", "steam-dir", "data", "diff", "mechanics-diff"]);
   const parsed = {};
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
-    if (!token.startsWith("--")) continue;
     const key = token.slice(2);
-    const next = argv[index + 1];
-    if (!next || next.startsWith("--")) {
-      parsed[key] = true;
-    } else {
+    if (!token.startsWith("--") || !(switches.has(key) || values.has(key))) throw new Error("Unknown argument " + token);
+    if (switches.has(key)) parsed[key] = true;
+    else {
+      const next = argv[++index];
+      if (!next || next.startsWith("--")) throw new Error(token + " requires a value.");
       parsed[key] = next;
-      index += 1;
     }
   }
+  if ([parsed.check || parsed["fail-if-stale"], parsed.history, parsed.diff, parsed["mechanics-diff"]].filter(Boolean).length > 1)
+    throw new Error("Choose one update, check, history or difference operation.");
+  if (parsed["steam-dir"] && parsed["game-url"]) throw new Error("Choose one Steam or legacy source.");
   return parsed;
 }

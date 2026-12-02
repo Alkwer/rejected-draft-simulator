@@ -4,6 +4,18 @@ import path from "node:path";
 import { isSteamSave, parseSaveEnvelope } from "../web/save-format.js";
 export { isFullSteamSave, isSteamSave } from "../web/save-format.js";
 
+export function steamSaveGameVersion(save) {
+  return save?.meta?.gameVersion || (save?.state ?? save)?.lastOpenedGameVersion || null;
+}
+
+export function projectionStateFromSave(save) {
+  const state = save.state;
+  if (!isSteamSave(save)) return state;
+  const conflict = save.meta?.gameVersion && state.lastOpenedGameVersion && save.meta.gameVersion !== state.lastOpenedGameVersion;
+  return { ...state, saveProfile: state.saveProfile ?? save.meta?.profile,
+    lastOpenedGameVersion: conflict ? null : steamSaveGameVersion(save) };
+}
+
 const STEAM_SLOT_COUNT = 6;
 
 export function sketchIds(value) {

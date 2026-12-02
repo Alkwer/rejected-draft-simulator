@@ -1,3 +1,5 @@
+import { validRedrawMinimums } from "./redraw-minimums.js";
+
 const PRESET_STORAGE_KEY = "rejectedDraftSimulator.whatIfPresets.v1";
 const MAX_SAVED_PRESETS = 20;
 const MAX_EDITORS = 5;
@@ -60,7 +62,7 @@ function loadoutEditor(index, initial, remove, save) {
   const stats = field("Rolled meditation stats", { name: "meditationStats", maxLength: 505, value: initial?.meditation?.stats.join(", ") });
   const zone = choice("Meditation zone", [["gold", "Gold"], ["teal", "Teal"], ["normal", "Normal"]]);
   zone.select.value = initial?.meditation?.zone ?? "gold";
-  const minimums = field("Rarity minimums", { name: "minimums", placeholder: "rough=3, framed=2", maxLength: 100,
+  const minimums = field("Rarity minimums", { name: "minimums", placeholder: "scrap=1, rough=3", maxLength: 100,
     value: Object.entries(initial?.minimums ?? {}).map(([rarity, amount]) => `${rarity}=${amount}`).join(", ") });
   extras.append(sketch.label, stats.label, zone.label, minimums.label);
   options.append(element("summary", "Meditation and rarity minimums"), extras);
@@ -85,10 +87,15 @@ function loadoutEditor(index, initial, remove, save) {
         if (!rarity || !/^\d+$/.test(amount ?? "") || extra != null) {
           options.open = true;
           minimums.input.focus();
-          throw new Error("Enter rarity minimums as rough=3, framed=2.");
+          throw new Error("Enter rarity minimums as scrap=1, rough=3.");
         }
         return [rarity, Number(amount)];
       }));
+      if (!validRedrawMinimums(loadout.minimums)) {
+        options.open = true;
+        minimums.input.focus();
+        throw new Error("Use Scrap, Rough, Framed, Opus or Masterpiece minimums from 0 to 100.");
+      }
     }
     return loadout;
   }
@@ -101,8 +108,7 @@ function validPreset(loadout) {
   if (!loadout || typeof loadout.name !== "string" || !loadout.name.trim() || loadout.name.length > 80) return false;
   if (!ids(loadout.routeIds, 8) || !ids(loadout.boostedIds, 2) ||
       !ids(loadout.erasedIds, 8) || !ids(loadout.guaranteedIds, 12)) return false;
-  if (loadout.minimums && Object.entries(loadout.minimums).some(([rarity, amount]) =>
-    !["rough", "framed", "opus", "masterpiece"].includes(rarity) || !Number.isInteger(amount) || amount < 0 || amount > 100)) return false;
+  if (!validRedrawMinimums(loadout.minimums)) return false;
   return !loadout.meditation || ids([loadout.meditation.sketchId], 1) && loadout.meditation.stats?.length &&
     ids(loadout.meditation.stats, 5) &&
     ["gold", "teal", "normal"].includes(loadout.meditation.zone);
@@ -148,7 +154,9 @@ function renderComparison(result, comparison, useLoadout) {
     const rowHeader = element("th", loadout.name);
     rowHeader.scope = "row";
     row.append(rowHeader);
-    row.insertCell().textContent = fight.status === "ok" ? percent(fight.winRate) : "Unavailable";
+    const payout = fight.payoutForecast;
+    row.insertCell().textContent = fight.status === "ok" ? percent(fight.winRate)
+      : payout ? [payout.winRateLower, payout.winRateUpper].map(percent).join(" to ") : "Unavailable";
     row.insertCell().textContent = percent(redraw.targetChance);
     row.insertCell().textContent = percent(redraw.loadoutChance);
     row.insertCell().textContent = fight.attempts ?? "—";
@@ -158,7 +166,18 @@ function renderComparison(result, comparison, useLoadout) {
     for (const [label, ids] of [["Booster", loadout.boostedIds], ["Eraser", loadout.erasedIds], ["Guarantees", loadout.guaranteedIds]]) {
       if (ids.length) details.append(element("p", `${label} · ${ids.join(", ")}`));
     }
-    if (fight.status === "ok") {
+    if (payout) {
+      details.append(element("p", "Target odds assume route victories and include the chance that the payout leaves the target available."));
+      if (!payout.complete) details.append(element("p", percent(payout.unexaminedProbability) + " of payout outcomes exceeded the search budget."));
+      const outcomes = element("ul");
+      for (const branch of payout.branches) {
+        const credits = branch.credits.map(value => value ?? "—").join(" → ");
+        const creditLabel = credits === "1" ? "victory credit" : "victory credits";
+        const outcome = branch.available ? percent(branch.winRate) + " target win chance" : "target unreachable after route";
+        outcomes.append(element("li", credits + " " + creditLabel + " · " + percent(branch.probability) + " of payouts · " + outcome));
+      }
+      details.append(outcomes);
+    } else if (fight.status === "ok") {
       details.append(element("p", `${fight.wins}/${fight.trials} wins · 95% interval ${percent(fight.lower)} to ${percent(fight.upper)}`));
       if (fight.cautiousAttempts != null && fight.cautiousAttempts !== fight.attempts) {
         details.append(element("p", `At the lower bound, allow ${fight.cautiousAttempts} attempts for ${percent(attemptGoal)}.`));
@@ -166,6 +185,8 @@ function renderComparison(result, comparison, useLoadout) {
       if (fight.steps.length) {
         details.append(element("p", "Target odds assume the route fights were won."));
       }
+    } else details.append(element("p", `Current board · ${fight.reason}`));
+    if (fight.status === "ok" || payout) {
       if (fight.meditation) {
         details.append(element("p", `Meditation · ${fight.meditation.sketchId} · ${fight.meditation.stats.join(", ")} · ${fight.meditation.cooldownSeconds} s cooldown`));
       }
@@ -178,7 +199,9 @@ function renderComparison(result, comparison, useLoadout) {
         }
         details.append(statsList);
       }
-    } else details.append(element("p", `Current board · ${fight.reason}`));
+    }
+    const minimums = Object.entries(redraw.minimums ?? loadout.minimums ?? {}).filter(([, value]) => value > 0);
+    if (minimums.length) details.append(element("p", "Rarity minimums · " + minimums.map(([rarity, value]) => rarity + "=" + value).join(", ")));
     if (redraw.status === "ok") details.append(element("p", `${redraw.acceptedDraws}/${redraw.draws} draws accepted the rarity minimums.`));
     else details.append(element("p", `Redraw · ${redraw.reason}`));
     if (loadout.name !== "Saved setup") {

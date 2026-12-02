@@ -46,3 +46,15 @@ test("a zero strategy window accrues no passive or battle earnings", () => {
   assert.equal(plan.economy.generatorEV.windowSeconds, 0);
   assert.equal(plan.economy.generatorEV.currencies.Graphite.windowExpected, 0);
 });
+
+test("explicit zero currency goals stay ready in the general and special forecasts", () => {
+  const plan = createEconomyPlan({ state: { currencies: { Graphite: 100, Photon: 50 } },
+    goalCurrencies: { Graphite: 0, Photon: 0 } });
+  for (const forecast of [plan.specialCurrencies.Photon, ...plan.currencyForecasts.filter(({ currency }) =>
+    currency === "Graphite" || currency === "Photon")]) {
+    assert.equal(forecast.goal, 0);
+    assert.equal(forecast.missing, 0);
+    assert.equal(forecast.ready, true);
+    assert.equal(forecast.secondsToGoal, 0);
+  }
+});

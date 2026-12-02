@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { getLongFarmBoosterOptions, planLongFarm } from "../src/long-farm-plan.js";
+import { buildSteamEnemy, enemyFromSketch } from "../src/combat/steam-encounter.js";
+import { runMonteCarlo } from "../src/combat.js";
+import { projectVictories } from "../src/route.js";
+import { freshFarmAssumptions, getLongFarmBoosterOptions, planLongFarm } from "../src/long-farm-plan.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 
 const playerStats = { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 };
@@ -167,7 +170,7 @@ test("retains a stat-only farm when the save has a very large historical currenc
     ...options.state, photonOverdriveUnlocked: true, totalBattleEarnedCurrencies: { Photon: "1e400" },
   } });
   assert.equal(activeGenerator.status, "found");
-  assert.equal(activeGenerator.waitReason, "generator_range");
+  assert.equal(activeGenerator.waitReason, undefined);
   assert.deepEqual(activeGenerator.stages, baseline.stages);
 });
 
@@ -339,4 +342,47 @@ test("leaves enough trial budget for the final target forecast", () => {
   assert.equal(plan.forecast.trials, 96);
   assert.equal(plan.beforeWait.trials, 96);
   assert.equal(plan.totalWins, 0);
+});
+
+test("long farming continues when the seeded Madman cull removes a different sketch", () => {
+  const options = settings({ helper: sketch("helper", 8, { rewards: [{ statName: "attack", amount: 6 }] }),
+    target: sketch("target", 22), junk: sketch("junk", 100000) }, {
+    gameMode: "madman", sketchRemovalSeed: 0, sketchRunVictories: {},
+    fundamentals: { maxVictories: 2, rewardDecay: 0, overkillMultiplier: 1 },
+  });
+  for (const [availableSketches, removed, expected] of [
+    [["helper", "target", "junk"], "junk", "found"], [["helper", "junk", "target"], "target", "limited"],
+  ]) {
+    const state = { ...options.state, availableSketches };
+    const projected = projectVictories({ state, baseStats: playerStats, sketches: options.sketches,
+      ids: ["helper", "helper"], requireAvailability: true });
+    assert.deepEqual(projected.lastReward.availabilityChanges, [{ id: removed, retired: false }]);
+    const plan = planLongFarm({ ...options, state });
+    assert.equal(plan.status, expected);
+    if (expected === "found") {
+      assert.equal(plan.totalWins, 2);
+      assert.equal(plan.forecast.winRate, 1);
+    }
+  }
+});
+
+test("refines a helper whose initial sample falls between 15% and 25%", () => {
+  const playerStats = { maxHp: 50, attack: 10, attackSpeed: 1000, minDamage: 90, maxDamage: 110,
+    critChance: 20, critDmg: 180, accuracy: 90 };
+  const options = settings({
+    helper: { ...sketch("helper", 17, { rewards: [{ statName: "armor", amount: 70 }] }),
+      stats: { maxHp: 17, attack: 1000, attackSpeed: 1400, critDmg: 150 } },
+    target: sketch("target", 15, { attack: 55, attackSpeed: 800 }),
+  }, { playerStats, battleStats: { critDmg: 30 }, preBattleMeditationUnlocked: false });
+  const assumptions = freshFarmAssumptions(options.state);
+  const helper = buildSteamEnemy(enemyFromSketch(options.sketches.helper), assumptions.steam);
+  const probe = runMonteCarlo({ player: playerStats, enemy: helper, assumptions, trials: 16,
+    maxSeconds: 5, seed: "gap13:long-farm:helper" });
+  assert.equal(probe.wins, 3);
+  const plan = planLongFarm({ ...options, maxSeconds: 5, seed: "gap13" });
+  assert.equal(plan.status, "found");
+  assert.equal(plan.totalWins, 1);
+  assert.equal(plan.forecast.winRate, 1);
+  assert.equal(plan.stages[0].opening.trials, 512);
+  assert.ok(plan.stages[0].opening.winRate > 0.15 && plan.stages[0].opening.winRate < 0.25);
 });

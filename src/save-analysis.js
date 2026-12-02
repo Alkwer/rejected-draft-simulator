@@ -1,4 +1,4 @@
-import { extractStats, isSteamSave, toNumber } from "./save.js";
+import { extractStats, isSteamSave, steamSaveGameVersion, toNumber } from "./save.js";
 import { readAmount } from "./quintessence-amount.js";
 import { STEAM_UNIVERSES, VERIFIED_STEAM_BUILD, VERIFIED_STEAM_BUILDS } from "./combat/steam-universes.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
@@ -183,11 +183,17 @@ function detectRunPhase(state, activeItems) {
   return "after_redraw";
 }
 
+export { steamSaveGameVersion };
+
 export function validateDataCompatibility({ save, steamSave = isSteamSave(save), dataMetadata }) {
   const warnings = [];
+  const gameVersion = steamSaveGameVersion(save);
   const saveVersion = save?.version;
   const profile = save?.meta?.profile ?? save?.state?.saveProfile;
   if (profile === "steam") {
+    if (save.meta?.gameVersion && save.state?.lastOpenedGameVersion && save.meta.gameVersion !== save.state.lastOpenedGameVersion) {
+      warnings.push({ code: "conflicting_save_version", message: "The export patch " + save.meta.gameVersion + " differs from the last opened patch " + save.state.lastOpenedGameVersion + "." });
+    }
     const universe = save.state?.multiverse?.currentUniverseId;
     if (universe && !Object.hasOwn(STEAM_UNIVERSES, universe)) {
       warnings.push({ code: "unknown_universe", message: `Unknown Steam universe ${universe}. Estimates use original-universe modifiers.` });
@@ -212,8 +218,8 @@ export function validateDataCompatibility({ save, steamSave = isSteamSave(save),
     });
   } else if (steamSave && dataMetadata?.platform === "web") {
     warnings.push({ code: "save_platform_mismatch", message: "This Steam save is being compared with legacy web sketch data." });
-  } else if (profile === "steam" && save.meta?.gameVersion && dataMetadata?.gameVersion && save.meta.gameVersion !== dataMetadata.gameVersion) {
-    warnings.push({ code: "game_version_mismatch", message: `Save patch ${save.meta.gameVersion} differs from catalog patch ${dataMetadata.gameVersion}. Refresh Steam data or use a matching save.` });
+  } else if (profile === "steam" && gameVersion && dataMetadata?.gameVersion && gameVersion !== dataMetadata.gameVersion) {
+    warnings.push({ code: "game_version_mismatch", message: `Save patch ${gameVersion} differs from catalog patch ${dataMetadata.gameVersion}. Refresh Steam data or use a matching save.` });
   }
   const dataSaveVersion = dataMetadata?.saveVersion;
   if (dataSaveVersion != null && saveVersion != null && Number(dataSaveVersion) < Number(saveVersion)) {

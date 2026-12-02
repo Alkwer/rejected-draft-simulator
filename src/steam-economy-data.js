@@ -34,3 +34,19 @@ export const STEAM_PLAYER_STAT_GROUPS = {
 };
 
 export const STEAM_PLAYER_STAT_FUNDAMENTALS = new Set("attack maxHp regen armor armorPen dodge minDamage maxDamage lifesteal execute blockChance blockAmount accuracy bleedChance plagueChance burnChance burnDamage electrocuteChance curseChance absorb irradiateChance parry parryDmg critChance critDmg glancingBlow counter opacity poisonChance thornsChance multiStrikeChance freezeChance remedy hinderChance hypnotizeChance slowChance frailtyChance hasteChance energyWaveChance".split(" "));
+
+// Flat and battle-income based Steam generators in build 26885190.
+export const STEAM_GENERATORS = [
+  ["graphiteGeneratorUnlocked", "Graphite", 0.5],
+  ["waxGeneratorUnlocked", "Wax", 0.5],
+  ["photonGeneratorUnlocked", "Photon", 1],
+  ["graphitePlusUnlocked", "Graphite"],
+  ["waxOverdriveUnlocked", "Wax"],
+  ["charcoalOverdriveUnlocked", "Charcoal"],
+  ["coffeeGeneratorUnlocked", "Coffee"],
+  ["markerGeneratorUnlocked", "Marker"],
+  ["inkGeneratorUnlocked", "Ink"],
+  ["acrylicGeneratorUnlocked", "Acrylic"],
+  ["sprayGeneratorUnlocked", "Spray"],
+  ["photonOverdriveUnlocked", "Photon"],
+];

@@ -674,3 +674,19 @@ test("keep_farm uses available rewards and distinguishes an exhausted or hidden 
   assert.equal(evaluateCurrentRun({ ...options, farmKeepThreshold: 0 }).decision, "redraw");
   assert.equal(evaluateCurrentRun({ ...options, state: { ...options.state, hiddenSketches: ["rose", "opus_a"] } }).decision, "redraw");
 });
+
+test("Find New Sketches advances the discovery threshold after a failed Steam redraw", () => {
+  const id = "fountain_pen_duelist";
+  const state = { saveProfile: "steam", redrawCount: 0, rarityChances: { rough: 0 },
+    fundamentals: { roughRarity: 4 }, glossaryUnlocks: [] };
+  const options = { state, sketches: { [id]: { id, rarity: "rough" } }, trials: 20 };
+  const firstOnly = estimateFindNewSketchOdds({ ...options, maxRedraws: 1 });
+  assert.equal(firstOnly.probabilities.withinMaxRedraws, 0);
+  const retries = estimateFindNewSketchOdds({ ...options, maxRedraws: 2 });
+  assert.equal(retries.newSketchPool.total, 1);
+  assert.equal(retries.poolSummary.byRarity.rough, 1);
+  assert.equal(retries.probabilities.singleRedrawNewSketch, 0);
+  assert.equal(retries.probabilities.withinMaxRedraws, 1);
+  assert.equal(retries.averageRedrawsToNew, 2);
+  assert.equal(state.redrawCount, 0);
+});

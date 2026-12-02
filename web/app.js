@@ -625,7 +625,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     const fromSlot = Boolean(loadSlot || state.slotName || (replay?.saveSource === "steam" && !exportText.trim()));
     if (replay && !fromSlot && !exportText.trim()) throw new Error("Load the original save to repeat this analysis.");
     const edition = fromSlot || isSteamSave(parseSaveEnvelope(exportText)) ? "steam" : "web";
-    await loadTargets(edition);
+    if (!replay) await loadTargets(edition);
     if (generation !== state.analysisGeneration || els.saveInput.value !== exportText) return;
     if (planningTarget) {
       if (!state.targetOptions.some(target => target.id === planningTarget)) throw new Error("This watched target is unavailable in the Steam catalog.");
@@ -672,6 +672,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       // Earlier history entries included their analysis time in the generated seed.
       referenceTimeMs: settings.referenceTimeMs ?? Number(/^web-(\d+)$/.exec(settings.seed)?.[1] ?? now),
       expectedSaveHash: replay?.saveHash, expectedCatalogHash: replay?.catalogHash,
+      expectedCatalogRevision: replay?.catalogRevision,
       expectedModelVersion: replay?.modelVersion,
     };
     let sourceAccepted = false;
@@ -736,7 +737,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     });
     if (controller.signal.aborted || generation !== state.analysisGeneration || els.saveInput.value !== expectedInput) return;
     acceptSource(data);
-    if (data.analysis.bundle.platform && state.platform !== data.analysis.bundle.platform) {
+    if (!replay && data.analysis.bundle.platform && state.platform !== data.analysis.bundle.platform) {
       await loadTargets(data.analysis.bundle.platform);
     }
     if (controller.signal.aborted || generation !== state.analysisGeneration || state.pendingAnalysis) return;
@@ -755,11 +756,14 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     }
     finishImportView();
     const messages = data.analysis.warnings.map((item) => item.message);
+    if (replay && data.analysis.replayCatalogArchived) {
+      messages.unshift("Repeated the saved analysis using its archived catalog.");
+    }
     if (data.slotChanged) messages.unshift(`Switched to Steam ${data.slotName}. Cleared the previous slot's assumed victories, route and hidden sketches.`);
     if (data.runChanged) messages.unshift(`New run in Steam ${data.slotName}. Cleared the previous run's assumed victories, route and hidden sketches.`);
-    if (messages.length) showMessage(messages.join(" "), data.analysis.warnings.length ? "error" : "ok");
+    if (messages.length) showMessage(messages.join(" "), data.analysis.warnings.length ? "warning" : "ok");
     if (!replay) pushHistory(data.analysis, { ...data.analysis.replayIdentity, settings, saveSource });
-    else if (!data.analysis.warnings.length) showMessage("Repeated the saved analysis with its original settings.", "ok");
+    else if (!messages.length) showMessage("Repeated the saved analysis with its original settings.", "ok");
     renderHistory(replay);
     return true;
   } catch (error) {
@@ -1476,7 +1480,10 @@ function renderRoutePlanner(preview) {
     targetStatus = preview.targetAvailabilityReasonAfterRoute === "max_victories"
       ? " · target capped after route" : " · route removes target from this run";
   }
-  els.routePreviewSummary.textContent = steps.length ? `${steps.length} ${steps.length === 1 ? "step" : "steps"} · assuming victories${targetStatus}` : "";
+  const payout = preview?.payoutForecast;
+  const payoutSummary = payout ? " · Target win across payouts " + (payout.complete ? percent(payout.winRate)
+    : percent(payout.winRateLower) + " to " + percent(payout.winRateUpper)) : "";
+  els.routePreviewSummary.textContent = steps.length ? `${steps.length} ${steps.length === 1 ? "step" : "steps"} · assuming victories${targetStatus}${payoutSummary}` : "";
   if (!state.routeIds.some((id) => !state.hiddenSketchIds.has(id))) {
     els.routePlannerList.className = "breakdown-list empty-state";
     els.routePlannerList.textContent = "No route";
@@ -1599,7 +1606,7 @@ function renderStrategyPlan(plan) {
     ? softcapReason : `${seconds(plan.softcap.secondsToSoftcap)} | ${softcapReason}`;
   els.strategyFarmGoal.textContent = farmGoal.type === "currency"
     ? farmGoal.currency
-    : compactDecision(farmGoal.type);
+    : farmGoal.basis === "pending" ? "Pending Quintessence before redraw" : compactDecision(farmGoal.type);
   els.strategyFarmEta.textContent = farmGoal.estimatedSeconds == null
     ? `missing ${formatNumber(farmGoal.missing)}`
     : `missing ${formatNumber(farmGoal.missing)} | ETA ${seconds(farmGoal.estimatedSeconds)}`;
@@ -1779,11 +1786,12 @@ function renderHistory(currentReplay) {
       const details = document.createElement("span");
       const version = item.replay.modelVersion;
       details.textContent = `Seed ${settings.seed} · trials ${settings.trials} · limit ${settings.maxSeconds} s · ${version ? "model " + version : "model version unknown"}`;
+      if (typeof item.replay.catalogRevision === "string") details.textContent += ` · catalog ${item.replay.catalogRevision.slice(0, 8)}`;
       if (version && state.modelVersion && version !== state.modelVersion) {
         details.textContent += ` · replay unavailable with model ${state.modelVersion}`;
       }
       row.firstElementChild.append(details);
-      if (version && version === state.modelVersion) {
+      if (version && (!state.modelVersion || version === state.modelVersion)) {
         const repeat = document.createElement("button");
         repeat.type = "button";
         repeat.className = "mini-button";
@@ -2056,16 +2064,17 @@ async function copyDiagnostics() {
 }
 
 function showMessage(message, kind = "error") {
-  if (kind !== "ok") lastDiagnosticError = message;
+  if (kind === "error") lastDiagnosticError = message;
   els.messageBar.classList.remove("hidden");
   els.messageBar.classList.toggle("ok", kind === "ok");
-  els.messageBar.classList.toggle("error", kind !== "ok");
+  els.messageBar.classList.toggle("warning", kind === "warning");
+  els.messageBar.classList.toggle("error", kind === "error");
   els.messageBar.textContent = message;
 }
 
 function hideMessage() {
   els.messageBar.classList.add("hidden");
-  els.messageBar.classList.remove("ok", "error");
+  els.messageBar.classList.remove("ok", "error", "warning");
 }
 
 function percent(value) {

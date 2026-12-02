@@ -7,6 +7,7 @@ import {
   createHealingBreakdown,
   dominantDamageSource,
   inferDeathCause,
+  deathCauseForSource,
 } from "./combat/damage.js";
 import {
   clamp,
@@ -473,11 +474,10 @@ function normalizeString(value) {
 
 function finish(winner, reason, combat, extra = {}) {
   if (combat.winRateOnly) return winner;
-  const deathCause = winner === "player"
-    ? inferDeathCause(combat.damageBreakdown.enemy)
-    : winner === "enemy"
-      ? inferDeathCause(combat.damageBreakdown.player)
-      : null;
+  const defeated = winner === "player" ? "enemy" : winner === "enemy" ? "player" : null;
+  const lethalEvent = defeated ? combat[defeated + "LethalEvent"] ?? null : null;
+  const deathCause = reason === "seppuku" ? "seppuku" : defeated ? deathCauseForSource(lethalEvent?.source) : null;
+  const dominantDamageCause = defeated ? inferDeathCause(combat.damageBreakdown[defeated]) : null;
   const result = {
     winner,
     reason,
@@ -486,7 +486,7 @@ function finish(winner, reason, combat, extra = {}) {
     enemyHp: Math.max(0, combat.enemyHp),
     damageBreakdown: cloneBreakdowns(combat.damageBreakdown),
     healingBreakdown: cloneBreakdowns(combat.healingBreakdown),
-    deathCause,
+    deathCause, lethalEvent, dominantDamageCause,
     ...extra,
   };
   if (winner === "player") {
@@ -1799,7 +1799,9 @@ function applyDamageToSide(combat, side, damage, rng, source = "direct", detail 
   const statuses = combat[`${side}Statuses`];
   const combatant = combat[side];
   const before = combat[hpKey];
-  combat[hpKey] -= damage;
+  const clampParry = source === "parry" && combat.assumptions.steam
+    && (side === "player" || !combat.assumptions.steam.parryEnemyOverkill);
+  combat[hpKey] = clampParry ? Math.max(0, before - damage) : before - damage;
 
   if (combat[hpKey] <= 0) {
     const triggersBefore = statuses.VarnishTriggers ?? 0;
@@ -1829,6 +1831,7 @@ function applyDamageToSide(combat, side, damage, rng, source = "direct", detail 
 
   const applied = Math.max(0, before - Math.max(0, combat[hpKey]));
   if (combat.winRateOnly) return applied;
+  if (before > 0 && combat[hpKey] <= 0) combat[side + "LethalEvent"] = { source, tags: detail.tags ?? [], seconds: combat.time };
   addBreakdown(combat.damageBreakdown[side], source, applied);
   if (side === "enemy" && source === "status" && applied > 0) {
     const status = detail.tags?.find((tag) => HARMFUL_STATUSES.has(tag)) ?? "other";

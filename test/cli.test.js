@@ -228,6 +228,8 @@ test("CLI patch sanity succeeds for the current fixture snapshot", () => {
   const result = spawnSync(process.execPath, [
     "src/cli.js",
     "--patch-sanity",
+    "--data",
+    path.join(projectRoot, "data", "steam-catalog.json"),
     "--export",
     "json",
   ], {
@@ -238,7 +240,7 @@ test("CLI patch sanity succeeds for the current fixture snapshot", () => {
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const parsed = JSON.parse(result.stdout);
   assert.equal(parsed.patchSanity.ok, true);
-  assert.equal(parsed.patchSanity.checkedTargets, 3);
+  assert.equal(parsed.patchSanity.checkedTargets, 5);
 });
 
 test("CLI exports a deterministic fight trace as JSON", () => {

@@ -717,6 +717,12 @@ button:active {
   background: rgba(34, 229, 154, .12);
 }
 
+.message-bar.warning {
+  color: var(--gold, #ffdb7d);
+  border-color: currentColor;
+  background: var(--panel);
+}
+
 .message-bar.error {
   color: var(--danger);
   border-color: rgba(255, 67, 67, .72);

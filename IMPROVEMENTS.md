@@ -261,7 +261,7 @@ Available in Advanced settings and tools. Older names appear when a local archiv
 
 ## Priority 21: What-If Lab and Batch Planner
 
-Compare loadouts implements full-set scenarios, booster pairs, conditional meditation rolls, sensitivity, attempt budgets and CSV output. A general automatic search across every combination of all tools and named scenario presets remain potential extensions.
+Compare loadouts implements full-set scenarios, booster pairs, conditional meditation rolls, sensitivity, attempt budgets and CSV output. Named scenario presets and budgeted search across tool candidates are available in Compare loadouts. Exhaustive search over every possible tool combination remains outside the interactive budget.
 
 - Add a batch simulation mode that tests many guarantee, booster, eraser and meditation combinations for the same save.
 - Add "best two boosters" search within current booster limits, including Opus/Masterpiece restrictions.
@@ -525,8 +525,8 @@ Started on 2026-05-23 with the observability slice: status deltas, ordered RNG t
 
 ## Best Work Order
 
-1. Repeat the Step Hero and Ominous Sphere comparisons on build 26933131 (schema 87). The December sample includes 12 comparable observations on eight opponents. Capture identical pre-fight setups and both notification and combat-log timing. Follow the [comparison workflow](README.md#compare-a-steam-fight).
-2. Compare repeated attempts with the seeded forecast for the same build, universe, opponent and setup. Record censored durations and the number of observed fights. Use these observations to prioritize discrepancies in tick and counter timing.
+1. Inspect incoming Attack and Balloon in the repeated Ominous Sphere losses on builds 26933131 and 27080706, schema 87, model 30. The [December validation series](docs/steam-audit-2026-12-02.md) supplies the full events, setup and pre-fight forecasts. Identify the first difference between the native and modeled damage pipelines before adjusting combat rules.
+2. Cross-check any resulting mechanic change with another Ominous Sphere loadout and other opponents before using it as a general calibration.
 3. After the next patch, keep the old observations tagged with their build and run a fresh comparison on the new build. Track legacy web reference checks separately in the [accuracy backlog](docs/combat-engine-accuracy-backlog.md).
 
 ## Notes

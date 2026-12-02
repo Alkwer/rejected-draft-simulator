@@ -14,6 +14,7 @@ const watchMessages = {
   "setup-unverified": "The original Steam save could not be checked. Enter this result manually.",
   superseded: "A newer forecast for this opponent and slot was saved before a result was found.",
 };
+const activeWatchStatuses = new Set(["waiting", "unavailable"]);
 const numbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const timeNumbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 const percentages = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 });
@@ -26,6 +27,7 @@ let targetsReady = false;
 let resultEdited = false;
 let working = false;
 let selectionVersion = 0;
+let watchTimer;
 
 function status(id, message, error = false) {
   const el = byId(id);
@@ -75,6 +77,7 @@ function updateWatch(fight, monitorStatus) {
   else if (monitorStatus != null) message = watchMessages[monitorStatus] ?? watchMessages.waiting;
   else message = "Enter this result manually. Automatic results require a new local Steam slot capture for a supported opponent.";
   if (byId("watchStatus").textContent !== message) status("watchStatus", message);
+  scheduleObservation();
 }
 
 function showFight(fight, monitorStatus, preserveDraft = false) {
@@ -85,6 +88,7 @@ function showFight(fight, monitorStatus, preserveDraft = false) {
   if (current?.id !== fight.id) byId("manualResult").open = monitorStatus == null && !fight.observation;
   current = { ...fight, monitorStatus };
   const picker = byId("fightPicker");
+  picker.querySelector('option[value=""]')?.remove();
   const option = pickerOption(fight);
   const previous = [...picker.options].find((item) => item.value === fight.id);
   if (previous) previous.replaceWith(option);
@@ -254,10 +258,21 @@ async function loadFight(id, preserveDraft = false) {
 }
 
 let refreshing = false;
+function scheduleObservation() {
+  clearTimeout(watchTimer);
+  if (!document.hidden && !current?.observation && activeWatchStatuses.has(current?.monitorStatus)) {
+    watchTimer = setTimeout(refreshObservation, 2500);
+  }
+}
+
 async function refreshObservation() {
+  clearTimeout(watchTimer);
   const previous = current;
-  if (refreshing || !previous || previous.observation || previous.monitorStatus == null ||
-      document.hidden || byId("fightPicker").disabled) return;
+  if (refreshing || !previous || previous.observation || !activeWatchStatuses.has(previous.monitorStatus) || document.hidden) return;
+  if (byId("fightPicker").disabled) {
+    scheduleObservation();
+    return;
+  }
   refreshing = true;
   try {
     const { fight, monitorStatus } = await api(`${endpoint}/${previous.id}`);
@@ -265,11 +280,15 @@ async function refreshObservation() {
     if (fight.revision !== previous.revision) {
       showFight(fight, monitorStatus, resultEdited);
       status("resultStatus", resultEdited ? "A result arrived while you were editing. Your unsaved values are still in the form." : "");
-    } else updateWatch(fight, monitorStatus);
+    } else {
+      current.monitorStatus = monitorStatus;
+      updateWatch(fight, monitorStatus);
+    }
   } catch {
     if (current === previous) status("watchStatus", "Cannot reach the simulator. Retrying the Steam result check…", true);
   } finally {
     refreshing = false;
+    scheduleObservation();
   }
 }
 
@@ -277,26 +296,36 @@ async function loadTargets() {
   const { targets } = await api("/api/targets?edition=steam");
   targets.sort((a, b) => a.name.localeCompare(b.name));
   const select = byId("logTarget");
-  select.replaceChildren(...targets.map((target) => new Option(target.name, target.id)));
+  select.replaceChildren(...targets.map((target) => {
+    const option = new Option(target.name, target.id);
+    option.dataset.automaticResult = String(Boolean(target.automaticResult));
+    return option;
+  }));
   if (targets.some((target) => target.id === "hyena_hulk")) select.value = "hyena_hulk";
   targetsReady = targets.length > 0;
   if (!targetsReady) throw new Error("Steam catalog is empty. Refresh Steam data in the simulator.");
+  updateCaptureMode();
 }
 
-async function loadSaved() {
-  const version = selectionVersion;
-  const preview = await api(endpoint + "?preview=1");
+function updateCaptureMode() {
+  const choice = byId("logTarget").selectedOptions[0];
+  if (!choice) return;
+  const eligible = choice.dataset.automaticResult === "true";
+  const exported = byId("logSource").value === "export";
+  byId("captureMode").textContent = exported ? "Manual result for an exported save."
+    : eligible ? "Automatic result available with Steam notifications." : "Manual result for this target.";
+}
+
+let archiveRequest = 0;
+let archiveOffset = 0;
+let archiveInitialized = false;
+let archiveSearchTimer;
+
+function renderArchivePage(page, query) {
+  const { fights, total, offset, previousOffset, nextOffset, indexing } = page;
+  const readable = fights.filter(fight => !fight.unreadable);
+  const unreadable = fights.filter(fight => fight.unreadable);
   const picker = byId("fightPicker");
-  if (preview.indexing && version === selectionVersion) {
-    const options = preview.fights.filter(fight => !fight.unreadable).map(pickerOption);
-    picker.replaceChildren(new Option("Choose a saved fight", ""), ...options);
-    byId("fightPickerLabel").hidden = !options.length;
-    byId("emptyFights").textContent = "Indexing saved fights. More entries will appear shortly.";
-  }
-  const { fights } = preview.indexing ? await api(endpoint) : preview;
-  const selected = picker.value;
-  const readable = fights.filter((fight) => !fight.unreadable);
-  const unreadable = fights.filter((fight) => fight.unreadable);
   byId("unreadableFightIds").replaceChildren(...unreadable.map(({ id }) => {
     const item = document.createElement("li");
     item.textContent = id;
@@ -304,42 +333,76 @@ async function loadSaved() {
   }));
   byId("unreadableFights").hidden = unreadable.length === 0;
   picker.replaceChildren(...readable.map(pickerOption));
-  if (version !== selectionVersion) {
-    if (current && !readable.some(f => f.id === current.id)) picker.prepend(pickerOption(current));
-    picker.value = current?.id ?? selected;
-    byId("fightPickerLabel").hidden = !picker.options.length;
-    byId("emptyFights").hidden = Boolean(picker.options.length);
-    return;
+  if (current && !readable.some(fight => fight.id === current.id)) {
+    const pinned = pickerOption(current);
+    pinned.textContent = "Open fight · " + pinned.textContent;
+    picker.prepend(pinned);
   }
-  byId("fightPickerLabel").hidden = !readable.length;
+  if (current) picker.value = current.id;
+  else if (picker.options.length) {
+    const placeholder = new Option("Choose a saved fight", "");
+    placeholder.disabled = true;
+    picker.prepend(placeholder);
+    picker.value = "";
+  }
+  byId("fightPickerLabel").hidden = !picker.options.length;
+  const empty = byId("emptyFights");
+  empty.hidden = !indexing && readable.length > 0;
+  empty.textContent = indexing ? "Indexing saved fights…"
+    : unreadable.length ? "No readable fights on this page."
+    : query ? "No saved fights match this search."
+    : "Saved forecasts and their results will appear here.";
+  byId("archivePagination").hidden = indexing || (previousOffset === null && nextOffset === null);
+  byId("archivePageStatus").textContent = `${offset + 1}–${offset + fights.length} of ${total}`;
+  for (const [id, value] of [["archivePrevious", previousOffset], ["archiveNext", nextOffset]]) {
+    const button = byId(id);
+    button.disabled = value === null;
+    button.dataset.offset = value ?? "";
+  }
+  return readable;
+}
+
+async function loadSaved(offset = archiveOffset, request = ++archiveRequest) {
+  const version = selectionVersion;
+  const query = byId("fightSearch").value.trim();
+  const params = new URLSearchParams({ q: query, offset });
+  const firstLoad = !archiveInitialized;
+  if (firstLoad) params.set("preview", "1");
+  let page = await api(endpoint + "?" + params);
+  if (request !== archiveRequest) return;
+  if (page.indexing) {
+    renderArchivePage(page, query);
+    params.delete("preview");
+    page = await api(endpoint + "?" + params);
+    if (request !== archiveRequest) return;
+  }
+  archiveOffset = offset;
+  const readable = renderArchivePage(page, query);
+  archiveInitialized = true;
+  if (!firstLoad || version !== selectionVersion || current) return;
   const linked = new URL(location.href).searchParams.get("fight");
-  if (linked !== null && !readable.some((fight) => fight.id === linked)) {
-    if (readable.length) {
-      const placeholder = new Option("Choose a saved fight", "");
-      placeholder.disabled = true;
-      picker.prepend(placeholder);
-      picker.value = "";
+  if (linked !== null) {
+    if (!/^[\da-f-]{36}$/i.test(linked)) {
+      status("resultStatus", "The linked fight is unavailable.", true);
+      return;
     }
-    byId("emptyFights").hidden = true;
-    status("resultStatus", unreadable.some((fight) => fight.id === linked)
-      ? "The linked fight could not be read." : "The linked fight is unavailable.", true);
-    return;
+    try { await loadFight(linked); }
+    catch (error) {
+      if (selectionVersion !== version + 1) return;
+      status("resultStatus", error.status === 422 ? "The linked fight could not be read." : "The linked fight is unavailable.", true);
+    }
+  } else if (readable.length) {
+    await loadFight(readable[0].id);
   }
-  if (!readable.length) {
-    byId("emptyFights").textContent = unreadable.length
-      ? "No readable saved fights." : "Saved forecasts and their results will appear here.";
-    return;
-  }
-  byId("emptyFights").hidden = true;
-  picker.value = linked ?? readable[0].id;
-  await loadFight(picker.value);
 }
 
 byId("logSource").addEventListener("change", () => {
   const file = byId("logSource").value === "export";
   byId("fileLabel").hidden = !file;
   byId("logFile").required = file;
+  updateCaptureMode();
 });
+byId("logTarget").addEventListener("change", updateCaptureMode);
 
 byId("captureForm").addEventListener("input", () => { captureId = null; });
 byId("captureForm").addEventListener("submit", async (event) => {
@@ -424,10 +487,20 @@ async function initializeSection(load, retryId, statusId) {
 }
 function reloadTargets() { return initializeSection(loadTargets, "retryTargets", "captureStatus"); }
 function reloadArchive() { return initializeSection(loadSaved, "retryArchive", "resultStatus"); }
+function loadArchivePage(offset, request = ++archiveRequest) {
+  return initializeSection(() => loadSaved(offset, request), "retryArchive", "resultStatus");
+}
 byId("retryTargets").onclick = reloadTargets;
 byId("retryArchive").onclick = reloadArchive;
+byId("fightSearch").addEventListener("input", () => {
+  const request = ++archiveRequest;
+  clearTimeout(archiveSearchTimer);
+  archiveSearchTimer = setTimeout(() => loadArchivePage(0, request), 200);
+});
+for (const id of ["archivePrevious", "archiveNext"]) {
+  byId(id).addEventListener("click", event => loadArchivePage(Number(event.currentTarget.dataset.offset)));
+}
 busy(false);
 void reloadTargets();
 void reloadArchive();
-setInterval(refreshObservation, 2500);
 document.addEventListener("visibilitychange", refreshObservation);

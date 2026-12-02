@@ -45,6 +45,12 @@ export function applySteamVictoryAvailability({ state, sketches, id, victoriesBe
   return changes;
 }
 
+// Check the seeded victim on a hypothetical cap payout without changing the saved board.
+export function steamCapRemovesSketch({ state, sketches, id, targetId, listIds }) {
+  if (!isFullSteamSave(state) || state.gameMode !== "madman" || !state.availableSketches) return false;
+  return chooseCulledSketch(listIds(state.availableSketches), state, sketches, id) === targetId;
+}
+
 function decrementRarity(state, key, rarity) {
   const count = toNumber(state[key]?.[rarity]);
   if (!rarity || count <= 0) return false;

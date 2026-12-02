@@ -75,3 +75,12 @@ test("Steam batches count winning fights and cap individual Overkill payouts", (
   });
   assert.equal(caps.targetId, "other");
 });
+
+test("a huge reward wallet preserves the ranking of useful stat rewards", () => {
+  const strong = { id: "strong", amount: 100, currencyRewards: [{ name: "Photon", amount: 1 }] };
+  const weak = { id: "weak", amount: 1, currencyRewards: [{ name: "Photon", amount: 100 }] };
+  for (const opponents of [[weak, strong], [strong, weak]]) {
+    const plan = recommend(opponents, { balances: { Photon: "1e400" } });
+    assert.equal(plan.targetId, "strong");
+  }
+});

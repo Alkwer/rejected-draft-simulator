@@ -1,0 +1,24 @@
+# Rejected Draft Simulator for Windows
+
+Extract the entire ZIP into a writable folder. Open **Start Simulator.cmd** to start the local dashboard. Use **Simulator Status.cmd** to inspect, reopen or stop the running server. The package includes Node.js.
+
+## Analyze a Steam save
+
+Choose **Load active Steam slot** on the dashboard or import a save export. Select an opponent and inspect its forecast, assumptions and game build. In **Next move**, choose the current board, a target, or Quintessence. **Advanced settings and tools** includes loadout comparisons, saved observations and the research library.
+
+The simulator keeps your observations and refreshed catalog in the extracted folder's `.local` directory. Keep that folder when upgrading. Steam slots are read-only.
+
+## Command line
+
+Run these commands in the extracted folder.
+
+```powershell
+.\runtime\node.exe src/cli.js --patch-sanity --json
+.\runtime\node.exe src/cli.js --save latest --target hyena_hulk --trials 1000
+.\runtime\node.exe src/update-data.js --check
+.\runtime\node.exe src/update-data.js
+```
+
+The check compares the local catalog with the installed game. The last command refreshes the local copy. Additional CLI options are listed by `.\runtime\node.exe src/cli.js --help`.
+
+[Third-party notices](THIRD_PARTY_NOTICES.md) · [License](LICENSE)

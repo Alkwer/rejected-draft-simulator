@@ -31,11 +31,12 @@ export function steamUniverse(universeId) {
   return Object.hasOwn(STEAM_UNIVERSES, universeId) ? STEAM_UNIVERSES[universeId] : STEAM_UNIVERSES["mv-original"];
 }
 
-export function steamEncounterContext(state) {
+export function steamEncounterContext(state, version = state.lastOpenedGameVersion) {
   const multiverse = state.multiverse ?? {};
   const eraserEffect = Math.max(0, toNumber(multiverse.resolvedEffects?.preciseEraserMultiplier));
   const seppuku = state.seppukuConfig;
   return {
+    ...(/^v?0\.978(?:\.0)?$/.test(version) && { parryEnemyOverkill: true }),
     universeId: multiverse.currentUniverseId ?? "mv-original",
     erasedSketchIds: sketchIds(state.erasedSketchIds) ?? [],
     eraserDivisor: 2 * (1 - 4 * Math.expm1(-eraserEffect / 4)),

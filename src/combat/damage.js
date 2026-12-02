@@ -39,6 +39,10 @@ export function cloneBreakdowns(breakdowns) {
 export function inferDeathCause(breakdown) {
   if (!breakdown || breakdown.total <= 0) return "unknown";
   const source = dominantDamageSource(breakdown);
+  return deathCauseForSource(source);
+}
+
+export function deathCauseForSource(source) {
   if (!source) return "unknown";
   if (source === "direct" || source === "energyWave") return "direct_damage";
   if (source === "status") return "status_damage";

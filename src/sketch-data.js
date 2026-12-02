@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { archivedCatalogText, sha256 } from "./catalog-identity.js";
 
 const jsonCatalogCache = new Map();
 
@@ -29,8 +30,10 @@ export function readOnlyGameBundle(dataPath) {
 
 export function readGameBundle(dataPath) {
   if (path.extname(dataPath) === ".json") {
-    const { metadata, sketches, shopUpgrades, combatMechanics } = JSON.parse(fs.readFileSync(dataPath, "utf8"));
-    return { dataMetadata: metadata, sketches, ...(combatMechanics && { combatMechanics }), ...(shopUpgrades && { shopUpgrades }) };
+    const catalog = JSON.parse(fs.readFileSync(dataPath, "utf8"));
+    const { metadata, sketches, shopUpgrades, combatMechanics } = catalog;
+    return { dataMetadata: metadata, sketches, catalogRevision: sha256(archivedCatalogText(catalog)),
+      ...(combatMechanics && { combatMechanics }), ...(shopUpgrades && { shopUpgrades }) };
   }
   return { sketches: readSketchData(dataPath), dataMetadata: readDataMetadata(dataPath) };
 }

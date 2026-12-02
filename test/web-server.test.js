@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 import { createWebServer } from "../src/web-server.js";
 import { compareFightParityFixture } from "../src/fight-parity.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
+import { archiveCatalog } from "../src/catalog-history.js";
+import { catalogFingerprint } from "../src/catalog-identity.js";
 
 test("JSON upload limits apply to both declared-size and chunked bodies", async t => {
   const saveText = fs.readFileSync(new URL("../fixtures/synthetic-save.txt", import.meta.url), "utf8");
@@ -313,6 +315,65 @@ test("web server exposes health and bundle import endpoints", async () => {
     assert.ok(bundle.bundle.totalSketches > 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("Steam dashboard replays with the original archived catalog and checks model and save identity", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rd-archived-replay-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dataPath = path.join(root, ".local", "steam-catalog.json");
+  fs.mkdirSync(path.dirname(dataPath));
+  const stats = { maxHp: 50, attack: 10, attackSpeed: 1000 };
+  const target = { id: "original", name: "Archived target", rarity: "rough", stats, rewards: [], currencyRewards: [] };
+  const catalog = { metadata: { platform: "steam", gameVersion: "v0.978", buildId: "27080706", saveVersion: 87, capturedAt: "2026-11-29" },
+    sketches: { original: target } };
+  const putCatalog = value => fs.writeFileSync(dataPath, JSON.stringify(value));
+  putCatalog(catalog);
+  const server = createWebServer({ dataPath, updateDataOnImport: false });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const request = settings => fetch(`http://127.0.0.1:${server.address().port}/api/analyze`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(settings),
+  });
+  const save = { version: 87, meta: { profile: "steam", gameVersion: "v0.978" }, state: {
+    availableSketches: ["original"], playerStats: { ...stats, attack: 100 },
+  } };
+  const settings = { saveText: JSON.stringify(save), targetId: "original", trials: 1, maxSeconds: 5, referenceTimeMs: 42, seed: "archived-replay" };
+  const original = await (await request(settings)).json();
+  assert.equal(original.ok, true, original.error);
+  const { saveHash, modelVersion, catalogHash, catalogRevision } = original.analysis.replayIdentity;
+  const replay = { ...settings, expectedSaveHash: saveHash, expectedModelVersion: modelVersion,
+    expectedCatalogHash: catalogHash, expectedCatalogRevision: catalogRevision };
+  putCatalog({ ...catalog, metadata: { ...catalog.metadata, capturedAt: "2026-11-30" } });
+  const withNewTimestamp = await (await request(replay)).json();
+  assert.deepEqual(withNewTimestamp.analysis.result, original.analysis.result);
+  assert.equal(withNewTimestamp.analysis.replayIdentity.catalogHash, catalogHash);
+  assert.notEqual(withNewTimestamp.analysis.replayIdentity.catalogRevision, catalogRevision);
+
+  const archive = archiveCatalog(path.join(root, "data", "steam-catalog.json"), catalog);
+  assert.equal(archive.id, catalogRevision);
+  putCatalog({ ...catalog, sketches: { replacement: { ...target, id: "replacement" } } });
+  const withArchive = await (await request(replay)).json();
+  assert.equal(withArchive.analysis.replayCatalogArchived, true);
+  assert.deepEqual(withArchive.analysis.result, original.analysis.result);
+  assert.deepEqual(withArchive.analysis.replayIdentity, original.analysis.replayIdentity);
+  const archivedLibrary = await fetch(`http://127.0.0.1:${server.address().port}/api/sketch-library?revision=${catalogRevision}`)
+    .then(response => response.json());
+  assert.equal(archivedLibrary.sketches[0].id, "original");
+  assert.ok(archivedLibrary.revisions.some(revision => revision.id === catalogRevision));
+  const legacyFingerprint = catalogFingerprint({ sketches: catalog.sketches, dataMetadata: catalog.metadata }, { legacy: true });
+  const legacyHistory = await (await request({ ...replay, expectedCatalogRevision: undefined, expectedCatalogHash: legacyFingerprint })).json();
+  assert.deepEqual(legacyHistory.analysis.result, original.analysis.result);
+
+  fs.unlinkSync(archive.path);
+  for (const [restart, error] of [
+    [{ expectedModelVersion: "older" }, /model version/i],
+    [{ expectedSaveHash: "other save" }, /the save has changed/i],
+    [{}, /matching revision is unavailable/i],
+  ]) {
+    const response = await request({ ...replay, ...restart });
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, error);
   }
 });
 
@@ -754,7 +815,7 @@ test("web server companion fixture includes diagnostics when no observed fight i
 });
 
 test("Companion accepts Steam logs only with complete recorded Steam encounter settings", async (t) => {
-  const server = createWebServer({ updateDataOnImport: false });
+  const server = createWebServer({ updateDataOnImport: false, dataPath: path.resolve(import.meta.dirname, "../fixtures/steam-26933131.json") });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const targetId = "little_stapler";

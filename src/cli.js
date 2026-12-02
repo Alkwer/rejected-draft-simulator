@@ -45,8 +45,8 @@ import { projectSketchRewards, parseIdList } from "./rewards.js";
 import { parseRouteSpecs, parseSwapMap } from "./route-options.js";
 import { compareRoutes, simulateRoute } from "./route.js";
 import { analyzeSave, getStatsBySource } from "./save-analysis.js";
-import { isFullSteamSave, isSteamSave, readSaveFile } from "./save.js";
-import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH } from "./game-data-update.js";
+import { isFullSteamSave, isSteamSave, projectionStateFromSave, readSaveFile } from "./save.js";
+import { runtimeSteamCatalog, LEGACY_DATA_PATH } from "./game-data-update.js";
 import {
   createCombatReport,
   formatConfidenceInterval,
@@ -66,7 +66,7 @@ if (!args.help && (args["add-observation"] || args["observation-report"])) {
   const root = path.resolve(args["library-dir"] || DEFAULT_LIBRARY);
   try {
     const result = args["add-observation"] ? importObservations(root, {
-      text: fs.readFileSync(String(args["add-observation"]), "utf8"), snapshotId: args["snapshot-id"],
+      text: fs.readFileSync(String(args["add-observation"]), "utf8"), filename: args["add-observation"], snapshotId: args["snapshot-id"],
     }) : libraryOverview(root);
     console.log(JSON.stringify(result, null, 2));
     process.exitCode = result.issues?.length ? 2 : 0;
@@ -84,7 +84,7 @@ if (args.save === true) {
   process.exit(1);
 }
 const save = args.save ? readSaveFile(resolveSavePath(args.save, { downloadsDir: args["downloads-dir"] })) : null;
-const dataPath = args.data ?? (save && !isSteamSave(save) ? LEGACY_DATA_PATH : DEFAULT_DATA_PATH);
+const dataPath = args.data ?? (save && !isSteamSave(save) ? LEGACY_DATA_PATH : runtimeSteamCatalog());
 const { sketches, dataMetadata, shopUpgrades } = readGameBundle(dataPath);
 if (save && shopUpgrades) save.state[STEAM_SHOP_CATALOG] = shopUpgrades;
 
@@ -301,7 +301,7 @@ if (args["strategy-plan"] || args.strategy) {
   });
   const strategicPlan = createStrategyPlan({
     sketches,
-    state: save.state,
+    state: projectionStateFromSave(save),
     assumptions: combatAssumptions,
     targetId,
     baseStats: player,
@@ -405,6 +405,7 @@ if (args.route) {
     : null;
 
   if (wantsMarkdownOutput(args) && routeReport) {
+    if (routeResult.target.payoutForecast) console.log(routePayoutSummary(routeResult.target.payoutForecast) + "\n\nMinimum-payout branch details\n");
     console.log(exportMarkdownReport(routeReport, reportSettings(routeResult.routeIds)));
   } else if (wantsJsonOutput(args)) {
     console.log(JSON.stringify({
@@ -1071,6 +1072,10 @@ function printRouteResult({
   console.log(`Secret Stash: ${unlocked ? "unlocked" : "locked"} (${canAfford == null ? "affordability unknown" : canAfford ? "affordable" : "not affordable"})`);
   console.log("");
 
+  if (routeResult.target?.payoutForecast) {
+    console.log(routePayoutSummary(routeResult.target.payoutForecast));
+    console.log("Minimum-payout branch details");
+  }
   const simulation = routeResult.target?.simulation;
   if (simulation) {
     console.log(`Win rate: ${(simulation.winRate * 100).toFixed(2)}% (95% CI ${formatConfidenceInterval(simulation.winRateCi95)})`);
@@ -1084,6 +1089,12 @@ function printRouteResult({
   }
   console.log("");
   console.log("Note: route mode applies approximate reward/progress mechanics before the combat model.");
+}
+
+function routePayoutSummary(forecast) {
+  const pct = rate => (rate * 100).toFixed(2) + "%";
+  return "Target win chance across victory payouts: " + (forecast.complete ? pct(forecast.winRate)
+    : pct(forecast.winRateLower) + " to " + pct(forecast.winRateUpper) + " (unexamined branches)");
 }
 
 function routeForecastLabel(route) {
@@ -1102,7 +1113,7 @@ function printRouteComparison({ target, statSource, comparison }) {
   for (const route of comparison.routes) {
     console.log(
       route.name.padEnd(22)
-      + `${(route.winRate * 100).toFixed(2)}% (${formatConfidenceInterval(route.winRateCi95)})`.padEnd(32)
+      + `${route.winRate == null ? "unknown" : (route.winRate * 100).toFixed(2) + "%"} (${formatConfidenceInterval(route.winRateCi95)})`.padEnd(32)
       + `${(route.timeoutRate * 100).toFixed(1)}%`.padEnd(10)
       + formatSeconds(route.p90Seconds, route.p90Censored).padEnd(10)
       + formatNumber(route.finalStats.attack).padEnd(14)
@@ -1572,20 +1583,36 @@ function parseArgs(argv) {
     "buy-secret-stash buy-upgrades buy-upgrade-ids route-seconds trace-fight trace-seconds trace-rng fight-fixture " +
     "fail-on-parity-mismatch observed-outcome json markdown export"
   ).split(" "));
+  const switches = new Set(("help list-targets patch-sanity inspect-save observation-report calibrate import-combat-logs current-run remaining recommend build-advice include-hidden explain strategy strategy-plan include-star-masterpieces redraw-farm plan-redraw find-new-sketches search-new buy-secret-stash buy-upgrades trace-fight trace-rng fail-on-parity-mismatch json markdown").split(" "));
   const parsed = {};
+  function invalid(message) { console.error(message); process.exit(1); }
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
-    if (!token.startsWith("--")) continue;
+    if (!token.startsWith("--")) invalid("Unexpected argument " + token);
     const key = token.slice(2);
     if (!supported.has(key)) { console.error(`Unknown option --${key}. See --help.`); process.exit(1); }
     const next = argv[i + 1];
-    if (!next || next.startsWith("--")) {
-      parsed[key] = true;
-    } else {
+    if (switches.has(key)) parsed[key] = true;
+    else {
+      if (!next?.trim() || next.startsWith("--")) {
+        if (key === "strategy-trials") invalid("--strategy-trials must be a positive integer.");
+        if (key === "target-win-rate") invalid("--target-win-rate must be a probability between 0 and 1.");
+        if (key === "trace-seconds") invalid("--trace-seconds must be a positive, finite number.");
+        invalid("--" + key + " requires a value.");
+      }
       parsed[key] = next;
       i += 1;
     }
   }
+  for (const key of ["route-seconds", "reward-decay", "booster-effect", "paragon-weight", "star-weight"]) {
+    if (key in parsed && (!Number.isFinite(Number(parsed[key])) || Number(parsed[key]) < 0))
+      invalid("--" + key + " requires a finite non-negative number.");
+  }
+  for (const key of ["redraw-total", "max-redraws"]) {
+    if (key in parsed && (!Number.isSafeInteger(Number(parsed[key])) || Number(parsed[key]) < (key === "max-redraws" ? 1 : 0)))
+      invalid("--" + key + " has an invalid count.");
+  }
+  if (parsed.export && !["json", "md", "markdown"].includes(parsed.export.toLowerCase())) invalid("--export requires json or markdown.");
   return parsed;
 }
 

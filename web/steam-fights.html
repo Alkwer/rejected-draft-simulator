@@ -25,6 +25,7 @@
                 <option value="steam">Active Steam slot</option>
                 <option value="export">Steam save file</option>
               </select></label>
+              <p id="captureMode" role="status"></p>
               <label id="fileLabel" hidden>Steam save file<input id="logFile" type="file" accept=".txt,.json,text/plain,application/json"></label>
               <details>
                 <summary>Forecast settings</summary>
@@ -42,12 +43,18 @@
         <section class="panel log-panel" aria-labelledby="savedHeading">
           <h2 id="savedHeading">Saved fights</h2>
           <button type="button" class="mini-button" id="retryArchive" hidden>Reload saved fights</button>
-          <p id="emptyFights">Loading saved fights…</p>
+          <label>Search saved fights<input id="fightSearch" type="search" maxlength="150" placeholder="Opponent name or fight ID"></label>
+          <p id="emptyFights" role="status">Loading saved fights…</p>
           <div id="unreadableFights" hidden>
             <p>Could not read these saved fights.</p>
             <ul id="unreadableFightIds"></ul>
           </div>
           <label id="fightPickerLabel" hidden>Choose a saved fight<select id="fightPicker"></select></label>
+          <div class="archive-pagination" id="archivePagination" hidden>
+            <button type="button" class="mini-button" id="archivePrevious">Previous</button>
+            <p id="archivePageStatus" role="status"></p>
+            <button type="button" class="mini-button" id="archiveNext">Next</button>
+          </div>
           <div id="fightDetail" hidden>
             <div class="log-fight-title"><h3 id="fightTitle"></h3><span id="resultState"></span></div>
             <p id="captureInfo"></p>
