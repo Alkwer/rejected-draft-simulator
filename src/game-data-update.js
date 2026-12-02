@@ -11,7 +11,7 @@ const PROJECT_ROOT = path.resolve(__dirname, "..");
 export const DEFAULT_GAME_URL = "https://kuzzigames.com/rejected_draft/";
 export const LEGACY_DATA_PATH = path.join(PROJECT_ROOT, "data", "artistLinks.js");
 export const DEFAULT_DATA_PATH = path.join(PROJECT_ROOT, "data", "steam-catalog.json");
-export const STEAM_CACHE_PATH = path.join(PROJECT_ROOT, ".local", "steam-catalog.json");
+export const STEAM_CACHE_PATH = path.resolve(process.env.REJECTED_DRAFT_CATALOG_CACHE || path.join(PROJECT_ROOT, ".local", "steam-catalog.json"));
 
 // Seed once, so a refresh only writes user data. Exclusive creation preserves concurrent refreshes.
 export function runtimeSteamCatalog(file = STEAM_CACHE_PATH) {

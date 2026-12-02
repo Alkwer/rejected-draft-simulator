@@ -700,7 +700,7 @@ async function checkLongFarm(browser, dir) {
 
 async function checkMarieObservation(browser, dir) {
   const steamSaveDir = await mkdtemp(path.join(dir, "marie-"));
-  const server = createWebServer({ steamSaveDir, fightLogDir: path.join(steamSaveDir, "archive"), updateDataOnImport: false });
+  const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, steamSaveDir, fightLogDir: path.join(steamSaveDir, "archive"), updateDataOnImport: false });
   const page = await browser.newPage();
   try {
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
