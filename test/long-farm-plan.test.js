@@ -3,8 +3,9 @@ import test from "node:test";
 
 import { buildSteamEnemy, enemyFromSketch } from "../src/combat/steam-encounter.js";
 import { runMonteCarlo } from "../src/combat.js";
+import { DEEP_FARM_SEARCH_TRIALS } from "../src/farm-route-check.js";
 import { projectVictories } from "../src/route.js";
-import { freshFarmAssumptions, getLongFarmBoosterOptions, planLongFarm } from "../src/long-farm-plan.js";
+import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, planLongFarm, visibleFarmSketchIds } from "../src/long-farm-plan.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 
 const playerStats = { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 };
@@ -21,6 +22,97 @@ function settings(sketches, state = {}) {
       fundamentals: { maxVictories: 2, rewardDecay: 0 }, sketchVictories: {}, ...state },
   };
 }
+
+test("deep check validates a reachable capped farm and a separate detrimental-reward route", () => {
+  const helpers = Object.fromEntries(Array.from({ length: 12 }, (_, index) => {
+    const id = `helper_${String(index).padStart(2, "0")}`;
+    return [id, sketch(id, 1, { rewards: [{ statName: "attack", amount: 1 }] })];
+  }));
+  const options = settings({
+    target: sketch("target", 10_000_000), ...helpers,
+    harmful: sketch("harmful", 1, { rewards: [{ statName: "attackSpeed", amount: 1 }] }),
+    hidden: sketch("hidden", 1, { rewards: [{ statName: "attack", amount: 10_000_000 }] }),
+    unavailable: sketch("unavailable", 1, { rewards: [{ statName: "attack", amount: 10_000_000 }] }),
+  }, {
+    availableSketches: ["target", "hidden", "harmful", ...Object.keys(helpers)], hiddenSketches: ["hidden"],
+    fundamentals: { maxVictories: 200, rewardDecay: 0 },
+    graphitePlusUnlocked: true, totalBattleEarnedCurrencies: { Graphite: 1_000 },
+    currencies: { Graphite: 0 }, shopLevels: { attack: 0 },
+    [STEAM_SHOP_CATALOG]: { attack: { id: "attack", statName: "attack", currency: "Graphite", baseCost: 100,
+      costMultiplier: 2, perLevel: 0.25, maxLevel: 1 } },
+  });
+  const stateBefore = { ...structuredClone(options.state),
+    [STEAM_SHOP_CATALOG]: structuredClone(options.state[STEAM_SHOP_CATALOG]) };
+  const check = checkLongFarmRoute({ ...options, waitSeconds: 3600 });
+  assert.equal(check.status, "checked");
+  assert.equal(check.targetWinObserved, false);
+  const [farm, risky, best] = check.samples;
+  assert.deepEqual(check.samples.map(({ kind, wins, trials }) => ({ kind, wins, trials })), [
+    { kind: "farm", wins: 0, trials: 2048 }, { kind: "risky_rewards", wins: 0, trials: 2048 },
+    { kind: "best_setup", wins: 0, trials: 4096 },
+  ]);
+  assert.deepEqual(farm.stages.map(stage => stage.id), Object.keys(helpers));
+  assert.ok(farm.stages.every(stage => stage.from === 0 && stage.to === 200));
+  assert.equal(farm.waitSeconds, 3600);
+  assert.deepEqual(farm.purchases, [{ id: "attack", from: 0, to: 1 }]);
+  assert.deepEqual(risky.stages.slice(0, -1), farm.stages);
+  assert.equal(risky.stages.at(-1).id, "harmful");
+  assert.equal(risky.stages.at(-1).to, 200);
+  assert.deepEqual(best.stages, farm.stages);
+  assert.deepEqual(options.state, stateBefore);
+});
+
+test("deep check can stop below cap to retain a guaranteed gold meditation", () => {
+  const source = sketch("source", 1, { rewards: [{ statName: "attack", amount: 10 }] });
+  source.stats.armor = 1;
+  const result = checkLongFarmRoute({
+    ...settings({ source, target: sketch("target", 26, { attack: 100, attackSpeed: 600 }) }, {
+      playerStats: { ...playerStats, armor: 90, maxHp: 5 }, preBattleMeditationUnlocked: true,
+      fundamentals: { maxVictories: 3, rewardDecay: 0 },
+    }),
+    maxSeconds: 6,
+  });
+  const [farm, best] = result.samples;
+  assert.equal(farm.stages[0].to, 3);
+  assert.equal(farm.wins, 0);
+  assert.equal(best.meditation.id, "source");
+  assert.equal(best.stages[0].to, 2);
+  assert.equal(best.wins, 4096);
+  assert.equal(result.targetWinObserved, true);
+});
+
+test("deep check follows lookahead progression and cannot cull the target to improve a forecast", () => {
+  const options = settings({
+    first: sketch("first", 1, { rewards: [{ statName: "attack", amount: 4 }] }),
+    second: sketch("second", 1, { rewards: [{ statName: "attack", amount: 4 }] }),
+    target: sketch("target", 19),
+  }, { fundamentals: { maxVictories: 2, lookahead: 1 }, availableSketches: ["target", "second", "first"] });
+  assert.deepEqual([...visibleFarmSketchIds(options.state, options.sketches)], ["first"]);
+  const check = checkLongFarmRoute(options);
+  assert.deepEqual(check.samples[0].stages.map(stage => stage.id), ["first", "second"]);
+  assert.equal(check.samples[0].wins, 2048);
+
+  const culled = checkLongFarmRoute(settings({
+    target: sketch("target", 17), cannotCap: sketch("cannotCap", 1, { rewards: [{ statName: "attack", amount: 8 }] }),
+  }, { gameMode: "madman", sketchRunVictories: {}, victoryLapActive: true }));
+  assert.equal(culled.targetWinObserved, false);
+  assert.ok(culled.samples.every(sample => sample.stages.length === 0 && sample.wins === 0));
+});
+
+test("deep check reserves full samples when reachable-route search hits its budget", () => {
+  const helpers = Object.fromEntries(Array.from({ length: Math.ceil(DEEP_FARM_SEARCH_TRIALS / 32) + 2 }, (_, index) => {
+    const id = `helper_${index}`;
+    return [id, sketch(id, 1_000_000)];
+  }));
+  const check = checkLongFarmRoute(settings({ target: sketch("target", 10_000_000), ...helpers }));
+  assert.equal(check.status, "incomplete");
+  assert.equal(check.reason, "search_budget");
+  assert.ok(check.combatTrials <= DEEP_FARM_SEARCH_TRIALS + 2048 + 4096 + 4 * 128);
+  assert.deepEqual(check.samples.map(({ kind, trials, wins, stages }) => ({ kind, trials, wins, stages })), [
+    { kind: "farm", trials: 2048, wins: 0, stages: [] },
+    { kind: "best_setup", trials: 4096, wins: 0, stages: [] },
+  ]);
+});
 
 test("a failed target route offers one visible new glossary win on the saved build", () => {
   const sketches = Object.fromEntries(["known", "hidden", "maxed", "target", "twig", "later"]

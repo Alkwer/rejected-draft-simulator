@@ -8,7 +8,7 @@ import { createCombatReport } from "./report.js";
 import { estimateRedrawOdds, isRedrawRarityEnabled, parseMinimums } from "./redraw-planner.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { planRedrawFarm } from "./redraw-farm-plan.js";
-import { freshFarmAssumptions, getLongFarmBoosterOptions, planLongFarm, sketchAvailabilityReason } from "./long-farm-plan.js";
+import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, planLongFarm, sketchAvailabilityReason, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { planFirstWin } from "./first-win-plan.js";
 import { runMonteCarlo } from "./combat.js";
 import { planMeditation } from "./meditation-plan.js";
@@ -103,8 +103,9 @@ export function createWebFarmProgress(options) {
   return { ...progress, forecastKey, forecast: { winRate: sample.winRate, lower: sample.winRateCi95.lower } };
 }
 
-export function createWebLongFarmPlan(options) {
-  const plan = planLongFarm({ ...options, ...savedFarmBuild(options) });
+export function createWebLongFarmPlan(options, onProgress) {
+  const build = { maxSeconds: 300, seed: "current-board-long-farm", ...options, ...savedFarmBuild(options) };
+  const plan = planLongFarm(build);
   const blockers = validateDataCompatibility(options).filter(warning => [
     "game_version_mismatch", "unverified_build", "unknown_universe", "stale_sketch_data",
     "steam_demo", "save_platform_mismatch", "conflicting_save_version",
@@ -112,6 +113,20 @@ export function createWebLongFarmPlan(options) {
   if (blockers.length) {
     plan.patchWarning = blockers.map(warning => warning.message).join(" ");
     plan.compatibilityWarnings = blockers;
+  } else if (plan.reason === "search_budget" && !plan.beatenThisRun) {
+    onProgress?.({ phase: "verify_farm" });
+    const verification = checkLongFarmRoute(build);
+    const visible = visibleFarmSketchIds(build.state, build.sketches);
+    if (visible.has(build.targetId)) {
+      const candidates = new Set([
+        ...normalizeIds(build.state.boostedSketchIds),
+        ...verification.samples.flatMap(sample => sample.stages.map(stage => stage.id)), ...visible,
+      ]);
+      const helperIds = [...candidates].filter(id => id !== build.targetId && visible.has(id)
+        && !sketchAvailabilityReason(build.sketches[id], build.state)).slice(0, 3);
+      verification.firstWin = planFirstWin({ ...build, helperIds, sessionSeconds: 3600, seed: build.seed + ":verification" });
+    }
+    plan.verification = verification;
   }
   for (const purchase of plan.purchases) {
     const upgrade = options.shopUpgrades?.[purchase.id];

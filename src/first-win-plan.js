@@ -1,6 +1,6 @@
 import { createSeededFight } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
-import { freshFarmAssumptions, sketchAvailabilityReason, unavailableReason } from "./long-farm-plan.js";
+import { freshFarmAssumptions, sketchAvailabilityReason, unavailableReason, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { createRng } from "./rng.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
 import { sketchIds, toNumber } from "./save.js";
@@ -51,6 +51,8 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
   const target = Object.hasOwn(sketches, targetId) && sketches[targetId];
   const reason = unavailableReason(state, baseStats, sketchIds(state.availableSketches)) ?? sketchAvailabilityReason(target, state);
   if (reason) return { status: "unavailable", reason };
+  const visible = visibleFarmSketchIds(state, sketches);
+  if (!visible.has(targetId)) return { status: "unavailable", reason: "target_outside_lookahead" };
   const assumptions = freshFarmAssumptions(state);
   const fightLimit = Math.min(maxSeconds, sessionSeconds);
   const cache = new Map();
@@ -119,7 +121,7 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
   function farmRow(helperId) {
     if (!helperId) return { id: "farm", reason: "no_helper" };
     const helper = Object.hasOwn(sketches, helperId) && sketches[helperId];
-    if (helperId === targetId || sketchAvailabilityReason(helper, state)) return { id: "farm", reason: "helper_unavailable" };
+    if (helperId === targetId || !visible.has(helperId) || sketchAvailabilityReason(helper, state)) return { id: "farm", reason: "helper_unavailable" };
     const variants = new Map();
     const { wins, trials, sessions: helperWins } = sample(baseStats, helper);
     const fightSamples = [{ kind: "helper", wins, trials }];
@@ -136,7 +138,8 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
         const credits = Math.min(remaining, win.credits);
         if (!variants.has(credits)) {
           const projected = projectVictories({ state, baseStats, sketches, ids: [helperId], steamVictoriesPerFight: credits, requireAvailability: true });
-          const usable = projected.lastReward?.status === "defeated" && !sketchAvailabilityReason(target, projected.state);
+          const usable = projected.lastReward?.status === "defeated" && !sketchAvailabilityReason(target, projected.state)
+            && visibleFarmSketchIds(projected.state, sketches).has(targetId);
           variants.set(credits, usable ? sample(projected.stats, target) : null);
         }
         const targetWin = variants.get(credits)?.sessions[index];

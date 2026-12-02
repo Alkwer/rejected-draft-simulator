@@ -1,6 +1,8 @@
 import { initFirstWin } from "./first-win.js";
 import { initFarmProgress } from "./farm-progress.js";
 import { describeFarmOpening } from "./target-farm-summary.js";
+import { readAnalysisResponse } from "./analysis-response.js";
+import { describeVerifiedFarm, renderFarmVerification } from "./farm-verification.js";
 
 const reasons = {
   steam_only: "Load a full Steam save.",
@@ -42,10 +44,11 @@ export function describeBoardDecision(plan, name, shortFarm) {
   if (plan.status === "found") return { title: `Keep this board for ${name}`,
     detail: `The tested route reaches your ${rate(plan.requestedTargetWinRate)} win goal.`
       + (plan.stages.length ? ` Its first helper is ${plan.stages[0].name}.` : " Follow the setup in the route details.") };
+  if (plan.beatenThisRun && plan.status === "limited") return { title: `${name} already beaten this run`,
+    detail: "Choose your next target or switch to farming the current board for more rewards." };
+  if (plan.verification) return describeVerifiedFarm(plan, name, shortFarm);
   if (plan.reason !== "no_reachable_checkpoint") return { title: "Board decision still open",
     detail: reasons[plan.reason] ?? "The search could not assess this board." };
-  if (plan.beatenThisRun) return { title: `${name} already beaten this run`,
-    detail: "Choose your next target or switch to farming the current board for more rewards." };
   if (plan.targetWinObserved || plan.forecast.wins || shortFarm?.currentWinRate > 0 || shortFarm?.baseline?.winRate > 0 || shortFarm?.best?.afterWinRate > 0) {
     return { title: `Compare first-win chances for ${name}`,
       detail: `Some trials produced a target win. The route search fell short of your ${rate(plan.requestedTargetWinRate)} win goal. Use the first-win session planner to compare attempts.` };
@@ -155,13 +158,19 @@ export function initLongFarm({ api, requestSettings }) {
     }
     try {
       const settings = requestSettings();
-      const { plan, redrawCount, slotName, runKey, targetCredits, saveHash } = await api("/api/long-farm", {
-        method: "POST", signal, body: JSON.stringify({
+      const response = await fetch("/api/long-farm", {
+        method: "POST", signal, headers: { "content-type": "application/json", accept: "application/x-ndjson" }, body: JSON.stringify({
           ...settings, waitSeconds: minutes.valueAsNumber * 60,
           targetWinRate: analysis.farmWinGoal,
           boosterId: booster.value || undefined,
         }),
       });
+      const { plan, redrawCount, slotName, runKey, targetCredits, saveHash } = await readAnalysisResponse(response, progress => {
+        if (signal.aborted || progress.phase !== "verify_farm") return;
+        const detail = `The initial search reached its limit. Comparing first wins and longer farms for ${analysis.target.name}.`;
+        status.textContent = detail;
+        if (!shortcut.hidden) showDecision("Checking a longer farm…", detail);
+      }, undefined, "plan");
       if (signal.aborted) return;
       const sameSave = !slotName || saveHash === analysis.replayIdentity?.saveHash;
       const { title, detail } = describeBoardDecision(plan, analysis.target.name, sameSave && analysis.recommendation?.farm);
@@ -169,7 +178,8 @@ export function initLongFarm({ api, requestSettings }) {
       const boardLabel = source ? source + " · " : "";
       status.textContent = boardLabel + title + ". " + detail;
       if (!shortcut.hidden) showDecision(title, boardLabel + detail);
-      if (plan.baseline && plan.forecast) {
+      if (plan.verification) renderFarmVerification(output, plan.verification);
+      else if (plan.baseline && plan.forecast) {
         const win = plan.forecast;
         if (slotName && saveHash) checkpointForecast = { saveHash, freshManual: true, trials: win.trials,
           maxSeconds: settings.maxSeconds, seed: settings.seed + ":long-farm:" + plan.targetId, projectedWinRate: win.winRate };

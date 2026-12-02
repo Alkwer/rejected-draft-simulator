@@ -317,6 +317,13 @@ export function createWebServer({
             maxSeconds, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "long-farm", forecastKey: body.forecastKey }, signal);
           return sendJson(res, { ok: true, progress });
         }
+        const streaming = req.headers.accept === "application/x-ndjson";
+        let queueWaitMs;
+        function sendProgress(record) {
+          if (res.destroyed) return;
+          if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+          res.write(JSON.stringify({ ...record, ...source, queueWaitMs }) + "\n");
+        }
         if (url.pathname === "/api/long-farm") {
           const { targetWinRate = 0.5, waitSeconds = 3600 } = body;
           if (!Number.isFinite(targetWinRate) || targetWinRate <= 0 || targetWinRate > 1
@@ -326,19 +333,15 @@ export function createWebServer({
           const plan = await analysisRunner.runLongFarm(catalogPath, {
             ...catalogIdentity, save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, boosterId: body.boosterId,
             seed: body.seed ?? "long-farm", targetWinRate, waitSeconds, maxSeconds,
-          }, signal);
-          return sendJson(res, { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName, runKey,
+          }, signal, streaming ? primary => sendProgress({ primary }) : undefined);
+          const result = { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName, runKey,
             ...(slotName && { saveHash: serializeSave(save).saveHash }),
-            targetCredits: toNumber(save.state.sketchVictories?.[body.targetId]) });
-        }
-        const streaming = req.headers.accept === "application/x-ndjson";
-        const streamBoard = streaming && body.streamBoard === true;
-        let queueWaitMs;
-        function sendProgress(record) {
+            targetCredits: toNumber(save.state.sketchVictories?.[body.targetId]) };
           if (res.destroyed) return;
-          if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
-          res.write(JSON.stringify({ ...record, ...source, queueWaitMs }) + "\n");
+          if (res.headersSent) return res.end(JSON.stringify(result) + "\n");
+          return sendJson(res, result);
         }
+        const streamBoard = streaming && body.streamBoard === true;
         const hiddenSketchIds = resetScenario ? [] : body.hiddenSketchIds;
         const onPrimary = streaming ? primary => sendProgress({ primary }) : undefined;
         const analysis = await analysisRunner.run(catalogPath, {

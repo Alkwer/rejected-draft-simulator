@@ -169,8 +169,8 @@ export function createAnalysisRunner({ maxQueued = 2 } = {}) {
     runCompanionFixture(dataPath, options, signal) {
       return runRequest({ dataPath, options, mode: "companionFixture" }, undefined, signal);
     },
-    runLongFarm(dataPath, options, signal) {
-      return runRequest({ dataPath, options, mode: "longFarm" }, undefined, signal);
+    runLongFarm(dataPath, options, signal, onProgress) {
+      return runRequest({ dataPath, options, mode: "longFarm" }, onProgress, signal);
     },
     runFirstWin(dataPath, options, signal) {
       return runRequest({ dataPath, options, mode: "firstWin" }, undefined, signal);

@@ -610,6 +610,9 @@ async function checkMeditation(browser, url) {
 
 async function checkLongFarm(browser, dir) {
   const { sketches, state, targetId } = redrawFarmFixture();
+  const difficultHelpers = Array.from({ length: 6 }, (_, index) => "guard" + index);
+  for (const id of difficultHelpers) sketches[id] = { ...sketches[targetId], id, name: id, rarity: "rough",
+    stats: { ...sketches[targetId].stats, maxHp: 1e6 } };
   const dataPath = path.join(dir, "long-farm-catalog.json");
   await writeFile(dataPath, JSON.stringify({ metadata: { platform: "steam" }, sketches, shopUpgrades: {} }));
   const steamSaveDir = await mkdtemp(path.join(dir, "live-farm-"));
@@ -726,6 +729,32 @@ async function checkLongFarm(browser, dir) {
     await writeFile(slot, JSON.stringify(save));
     await page.locator("#watchStatus").getByText(/#1338 .*Reload Steam slot to evaluate this board/).waitFor();
     await decision.getByText(/slot-1.json · Board #1337/).waitFor();
+    // Too many rare openings for the first search. The watched board must resolve without a second click.
+    save.state = { ...save.state, redrawCount: 1348, availableSketches: [targetId, "first", ...difficultHelpers],
+      fundamentals: { ...save.state.fundamentals, lookahead: 20 }, currencies: {}, shopLevels: {},
+      glossaryUnlocks: Object.keys(sketches) };
+    await writeFile(slot, JSON.stringify(save));
+    const extended = page.waitForResponse(r => r.url().endsWith("/api/long-farm"));
+    await page.locator("#startSteamButton").click();
+    const records = (await (await extended).text()).trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(records[0].primary.phase, "verify_farm");
+    const checked = records.at(-1);
+    assert.equal(checked.redrawCount, 1348);
+    assert.equal(checked.plan.reason, "search_budget");
+    assert.equal(checked.plan.verification.status, "checked");
+    await decision.getByRole("heading", { name: "Redraw for Final Draft" }).waitFor();
+    await decision.getByText(/Board #1348.*0\/4096/).waitFor();
+    await page.locator("#watchStatus").getByText(/#1348 · On board/).waitFor();
+    assert.ok(!await page.locator("#farmPlanner").evaluate(el => el.open));
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({path: path.join(process.env.AUDIT_SCREENSHOTS, "verified-farm-" + width + ".png")});
+    }
+    await page.getByRole("button", { name: "View farm details" }).click();
+    await panel.getByText("First win within one hour").click();
+    await panel.getByText(/Fight now · 0\/512 sessions with a win/).waitFor();
+    await panel.getByText("Final setup check · 0/4096 target fights won").waitFor();
     await page.locator("#nextMoveGoal").selectOption("board");
     await decision.waitFor({ state: "hidden" });
   } finally {

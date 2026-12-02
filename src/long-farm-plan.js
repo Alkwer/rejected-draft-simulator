@@ -11,6 +11,7 @@ import { GLOSSARY_GAINS, RewardProjectionError } from "./steam-stat-projection.j
 import { steamCapRemovesSketch } from "./steam-route-availability.js";
 import { screenRareHelperOpenings } from "./rare-helper-farm.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
+import { DEEP_FARM_SEARCH_TRIALS, exploreLongFarmRoutes } from "./farm-route-check.js";
 import { boosterRestriction, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
@@ -24,11 +25,19 @@ const MAX_STAGE_CREDITS = 250;
 const MAX_PROJECTED_CREDITS = 16000;
 const MAX_REWARD_APPLICATIONS = 32000;
 
-export function planLongFarm({
+export function planLongFarm(options) {
+  return runLongFarm(options);
+}
+
+export function checkLongFarmRoute(options) {
+  return runLongFarm(options, true);
+}
+
+function runLongFarm({
   state = {}, sketches = {}, baseStats = state.playerStats, targetId, waitSeconds = 3600,
   targetWinRate = 0.5, maxSeconds = 300, seed = "current-board-long-farm", boosterId = null,
   assumptions = combatAssumptionsFromSave(state),
-} = {}) {
+} = {}, routeCheck = false) {
   const stats = normalizeStats(baseStats);
   const goal = Math.max(0, Math.min(1, toNumber(targetWinRate, 0.5)));
   const wait = Math.max(0, toNumber(waitSeconds, 3600));
@@ -43,7 +52,9 @@ export function planLongFarm({
     combatTrials: 0, purchaseSteps: [], targetWinObserved: false, beatenThisRun: toNumber(state.sketchRunVictories?.[targetId]) > 0,
   };
   const unavailable = unavailableReason(state, stats, board) ?? sketchAvailabilityReason(target, state, retired);
-  if (unavailable) return { ...result, reason: unavailable };
+  if (unavailable) return routeCheck
+    ? { status: "incomplete", reason: unavailable, samples: [], targetWinObserved: false, combatTrials: 0 }
+    : { ...result, reason: unavailable };
   state = { ...state, availableSketches: board, erasedSketchIds: sketchIds(state.erasedSketchIds) ?? [] };
   const trialsForPerfectSample = Math.ceil(1.96 ** 2 * goal / (1 - goal));
   const targetTrials = Math.min(MAX_TARGET_TRIALS, Math.max(MIN_TARGET_TRIALS, trialsForPerfectSample));
@@ -69,6 +80,8 @@ export function planLongFarm({
   const buyUpgradeIds = isRecord(state.shopLevels) && isRecord(state.currencies) ? Object.keys(steamShopUpgrades(state)) : [];
   const generatorWait = STEAM_GENERATORS.some(([flag]) => state[flag] === true) ? wait : 0;
   const targetSamples = new WeakMap();
+  // The deep check revisits the same helper and effective stats across projected routes.
+  const helperSamples = routeCheck ? new Map() : null;
   const maxPayout = creditsForVictory(Infinity, creditRules);
   const removesTargetAtCap = (snapshot, id) => steamCapRemovesSketch({
     state: snapshot, sketches, id, targetId, listIds: sketchIds,
@@ -82,20 +95,23 @@ export function planLongFarm({
 
   function sample(player, sketch, trials, { final = false } = {}) {
     const isTarget = sketch.id === targetId;
+    const helperKey = helperSamples && !isTarget ? JSON.stringify([sketch.id, trials, player]) : null;
+    if (helperKey && helperSamples.has(helperKey)) return helperSamples.get(helperKey);
     const cached = isTarget ? targetSamples.get(player) : undefined;
     const newTrials = Math.max(0, trials - (cached?.summary.trials ?? 0));
-    const budget = MAX_COMBAT_TRIALS - (final ? 0 : 3 * targetTrials);
+    const budget = routeCheck ? DEEP_FARM_SEARCH_TRIALS : MAX_COMBAT_TRIALS - (final ? 0 : 3 * targetTrials);
     if (result.combatTrials + newTrials > budget) {
       budgetHit = true;
       return null;
     }
     if (cached && newTrials === 0) return cached.summary;
+    if (routeCheck) result.combatTrials += newTrials;
     const simulation = cached?.simulation ?? createMonteCarloAccumulator({
       player, enemy: enemyFor(sketch), assumptions: fightAssumptions, maxSeconds: horizon,
       seed: `${seed}:long-farm:${sketch.id}`,
     });
     simulation.advanceTo(trials);
-    result.combatTrials += newTrials;
+    if (!routeCheck) result.combatTrials += newTrials;
     const { wins, winRate, winRateCi95, winCreditCounts, avgSeconds } = simulation.finish();
     const summary = { wins, trials, winRate, winRateLower95: winRateCi95.lower };
     if (isTarget) {
@@ -105,12 +121,13 @@ export function planLongFarm({
     else {
       summary.avgSeconds = avgSeconds;
       summary.creditsPerWin = winCreditCounts ? Math.min(...Object.keys(winCreditCounts).map(Number)) : 1;
+      if (helperKey) helperSamples.set(helperKey, summary);
     }
     return summary;
   }
 
   let shoppingTrials = 0;
-  function economy(node, seconds = 0, afterStage = result.stages.length) {
+  function economyChoices(node, seconds = 0, afterStage = result.stages.length) {
     const wallet = projectRouteEconomy({ state: node.state, baseStats: node.stats, waitSeconds: seconds });
     requireFiniteEconomy(wallet);
     const candidates = [];
@@ -133,26 +150,34 @@ export function planLongFarm({
       if (sameStats(projected.stats, node.stats)) projected.stats = node.stats;
       if (!candidates.some(other => sameStats(other.projected.stats, projected.stats))) candidates.push({ projected, order });
     }
+    return candidates.map(({ projected, order }) => {
+      const purchases = order.flatMap(id => {
+        const from = toNumber(node.state.shopLevels?.[id]);
+        const to = toNumber(projected.state.shopLevels[id]);
+        return to > from ? [{ id, from, to }] : [];
+      });
+      return { ...node, ...projected, generatedCurrencies: wallet.generatedCurrencies,
+        purchaseSteps: purchases.length ? [...(node.purchaseSteps ?? []), { afterStage, waited: seconds, purchases }] : node.purchaseSteps };
+    });
+  }
+
+  function economy(node, seconds = 0, afterStage = result.stages.length) {
+    const candidates = economyChoices(node, seconds, afterStage);
     let choice = candidates[0];
+    if (routeCheck) return choice;
     const cost = candidates.length * 32;
     if (candidates.length > 1 && shoppingTrials + cost <= 2048 && result.combatTrials + cost < MAX_COMBAT_TRIALS - 3 * targetTrials) {
       shoppingTrials += cost;
       let bestRate = -1;
       for (const option of candidates) {
-        const rate = runMonteCarloWinRate({ player: option.projected.stats, enemy: enemyFor(target), assumptions: fightAssumptions,
+        const rate = runMonteCarloWinRate({ player: option.stats, enemy: enemyFor(target), assumptions: fightAssumptions,
           trials: 32, maxSeconds: horizon, seed: seed + ":shop:" + targetId });
         result.combatTrials += 32;
         if (rate > 0) result.targetWinObserved = true;
         if (rate > bestRate) { bestRate = rate; choice = option; }
       }
     }
-    const purchases = choice.order.flatMap(id => {
-      const from = toNumber(node.state.shopLevels?.[id]);
-      const to = toNumber(choice.projected.state.shopLevels[id]);
-      return to > from ? [{ id, from, to }] : [];
-    });
-    return { ...choice.projected, generatedCurrencies: wallet.generatedCurrencies,
-      purchaseSteps: purchases.length ? [...(node.purchaseSteps ?? []), { afterStage, waited: seconds, purchases }] : node.purchaseSteps };
+    return choice;
   }
 
   function credit(node, sketch, fights, creditsPerWin, available) {
@@ -188,11 +213,12 @@ export function planLongFarm({
     const middle = Math.floor(fights / 2);
     const midState = credit(node, sketch, middle, opening.creditsPerWin, stageBudget);
     if (!midState) return null;
-    const mid = midState.stats === node.stats ? opening : sample(midState.stats, sketch, HELPER_TRIALS);
+    const stageTrials = routeCheck ? opening.trials : HELPER_TRIALS;
+    const mid = midState.stats === node.stats ? opening : sample(midState.stats, sketch, stageTrials);
     if (!meetsRate(mid, MIN_HELPER_WIN_RATE)) return null;
     const endState = credit(midState, sketch, fights - middle - 1, mid.creditsPerWin, creditsLeft(midState));
     if (!endState) return null;
-    const end = endState.stats === midState.stats ? mid : sample(endState.stats, sketch, HELPER_TRIALS);
+    const end = endState.stats === midState.stats ? mid : sample(endState.stats, sketch, stageTrials);
     if (!meetsRate(end, MIN_HELPER_WIN_RATE)) return null;
     const after = credit(endState, sketch, 1, end.creditsPerWin, creditsLeft(endState));
     if (!after) return null;
@@ -341,6 +367,13 @@ export function planLongFarm({
 
   const start = { state, stats };
   result.boosterReason = boosterId ? farmBoosterReason(state, sketches, targetId, boosterId, retired) : null;
+  if (routeCheck) return exploreLongFarmRoutes({
+    start, target, sketches, helpers, seed, horizon, generatorWait, enemyFor, fightAssumptions,
+    canResetRewards, hasDetrimentalRewards, sketchAvailabilityReason, visibleFarmSketchIds, economyChoices, tryFarmStage,
+    sample, requireFiniteEconomy, maxPayout, maxCredits: MAX_PROJECTED_CREDITS,
+    boosterId: result.boosterReason ? null : boosterId, combatState: result,
+    getLimits: () => ({ budgetHit, rewardRangeHit }),
+  });
   result.baseline = sample(stats, target, targetTrials);
   let best = { node: start, forecast: result.baseline, waited: 0, totalWins: 0, stageCount: 0 };
   if (meetsGoal(result.baseline, goal)) return finish(best, "ready");
@@ -459,14 +492,20 @@ export function planLongFarm({
 function visibleGlossaryCandidates(state, sketches, helpers) {
   const lookahead = toNumber(state.fundamentals?.lookahead, NaN);
   if (!Array.isArray(state.glossaryUnlocks) || !Number.isSafeInteger(lookahead) || lookahead < 0) return [];
-  // Steam applies lookahead in catalog order, before hiding or filtering maxed sketches.
-  const roster = new Set(state.availableSketches);
-  const ordered = Object.keys(sketches).filter(id => roster.has(id));
-  const lastWin = ordered.findLastIndex(id => toNumber(state.sketchVictories[id]) > 0);
-  const visible = new Set(ordered.slice(0, lastWin + 1 + lookahead));
+  const visible = visibleFarmSketchIds(state, sketches);
   const known = new Set(state.glossaryUnlocks);
   return helpers.filter(({ id, rarity }) => visible.has(id) && !known.has(id) && Object.hasOwn(GLOSSARY_GAINS, rarity)
     && !toNumber(state.sketchVictories[id]) && !toNumber(state.sketchRunVictories?.[id]));
+}
+
+export function visibleFarmSketchIds(state, sketches) {
+  const roster = new Set(sketchIds(state.availableSketches));
+  const lookahead = toNumber(state.fundamentals?.lookahead, NaN);
+  if (!Number.isSafeInteger(lookahead) || lookahead < 0) return roster;
+  // Steam applies lookahead in catalog order, before hiding or filtering maxed sketches.
+  const ordered = Object.keys(sketches).filter(id => roster.has(id));
+  const lastWin = ordered.findLastIndex(id => toNumber(state.sketchVictories?.[id]) > 0);
+  return new Set(ordered.slice(0, lastWin + 1 + lookahead));
 }
 
 export function freshFarmAssumptions(state, assumptions = combatAssumptionsFromSave(state)) {
