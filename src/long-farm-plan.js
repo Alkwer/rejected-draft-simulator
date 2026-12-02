@@ -200,7 +200,7 @@ function runLongFarm({
     return projected;
   }
 
-  function farmStage(node, sketch, fights, opening, stageBudget, { afterStage, previousHelperFights }) {
+  function farmStage(node, sketch, fights, opening, stageBudget, { afterStage, previousHelperFights, minimumRate = MIN_HELPER_WIN_RATE }) {
     const from = toNumber(node.state.sketchVictories[sketch.id]);
     const creditsLeft = (projected) => stageBudget - (toNumber(projected.state.sketchVictories[sketch.id]) - from);
     if (creditRules?.overkillMultiplier > 0 && removesTargetAtCap(node.state, sketch.id)) {
@@ -215,11 +215,11 @@ function runLongFarm({
     if (!midState) return null;
     const stageTrials = routeCheck ? opening.trials : HELPER_TRIALS;
     const mid = midState.stats === node.stats ? opening : sample(midState.stats, sketch, stageTrials);
-    if (!meetsRate(mid, MIN_HELPER_WIN_RATE)) return null;
+    if (!meetsRate(mid, minimumRate)) return null;
     const endState = credit(midState, sketch, fights - middle - 1, mid.creditsPerWin, creditsLeft(midState));
     if (!endState) return null;
     const end = endState.stats === midState.stats ? mid : sample(endState.stats, sketch, stageTrials);
-    if (!meetsRate(end, MIN_HELPER_WIN_RATE)) return null;
+    if (!meetsRate(end, minimumRate)) return null;
     const after = credit(endState, sketch, 1, end.creditsPerWin, creditsLeft(endState));
     if (!after) return null;
     const to = toNumber(after.state.sketchVictories[sketch.id]);

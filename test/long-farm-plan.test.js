@@ -114,6 +114,26 @@ test("deep check reserves full samples when reachable-route search hits its budg
   ]);
 });
 
+test("after a limited primary search, gold meditation can open the first helper win", () => {
+  const guards = Object.fromEntries(Array.from({ length: 13 }, (_, i) => {
+    const id = "guard" + i;
+    return [id, sketch(id, 1_000_000)];
+  }));
+  const helper = sketch("helper", 25, { attack: 100, attackSpeed: 600, rewards: [{ statName: "attack", amount: 100 }] });
+  helper.stats.armor = 1;
+  const options = { ...settings({ ...guards, helper, target: sketch("target", 150, { attack: 10000, attackSpeed: 3000 }) }, {
+    playerStats: { ...playerStats, armor: 90, maxHp: 5 }, preBattleMeditationUnlocked: true,
+    fundamentals: { maxVictories: 3, rewardDecay: 0 }, currencies: {}, shopLevels: {},
+  }), maxSeconds: 6 };
+  assert.equal(planLongFarm(options).reason, "search_budget");
+  const result = checkLongFarmRoute(options);
+  assert.equal(result.status, "checked");
+  const best = result.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(best.wins, 4096);
+  assert.equal(best.stages[0].opening.meditation.id, "helper");
+  assert.equal(best.stages[0].wins, 1);
+});
+
 test("a failed target route offers one visible new glossary win on the saved build", () => {
   const sketches = Object.fromEntries(["known", "hidden", "maxed", "target", "twig", "later"]
     .map(id => [id, sketch(id, id === "target" ? 1e6 : 1)]));

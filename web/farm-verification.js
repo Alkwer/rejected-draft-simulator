@@ -30,7 +30,8 @@ export function describeVerifiedFarm(plan, name, shortFarm) {
     const first = best.stages[0];
     const setup = best.meditation || best.purchases?.length || best.waitSeconds;
     return { title: first ? `Farm ${first.name} for ${name}` : setup ? `Prepare for ${name}` : `Try ${name} now`,
-      detail: (first ? `Start by taking ${first.name} to ${first.to} credited victories. ` : "")
+      detail: (first?.opening?.meditation ? `Hit gold on ${first.opening.meditation.name}, then take ${first.name} to ${first.to} credited victories. `
+        : first ? `Start by taking ${first.name} to ${first.to} credited victories. ` : "")
         + `The tested setup won ${score(best)} fights against ${name} (${percent(best.winRate)}).`
         + (best.winRateLower95 < plan.requestedTargetWinRate ? ` This falls short of a confirmed ${percent(plan.requestedTargetWinRate)} win chance.` : "")
         + " See farm details for the steps." };
