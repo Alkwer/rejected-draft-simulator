@@ -1,3 +1,4 @@
+import { validRedrawMinimums } from "../web/redraw-minimums.js";
 import { runMonteCarlo } from "./combat.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { guaranteedGoldMeditations, planMeditation } from "./meditation-plan.js";
@@ -45,8 +46,7 @@ function parseLoadout(value, index) {
   if (!value || typeof value !== "object" || Array.isArray(value)) badRequest("Each loadout must be an object.");
   const { name, meditation, minimums } = value;
   if (name != null && (typeof name !== "string" || !name.trim() || name.length > 80)) badRequest("Use a loadout name of up to 80 characters.");
-  if (minimums != null && (typeof minimums !== "object" || Array.isArray(minimums) ||
-      Object.entries(minimums).some(([rarity, count]) => !GUARANTEE_RARITIES.includes(rarity) || !Number.isSafeInteger(count) || count < 0 || count > 100))) {
+  if (!validRedrawMinimums(minimums)) {
     badRequest("Use whole rarity minimums from 0 to 100.");
   }
   let meditationPlan = null;
@@ -260,6 +260,26 @@ function fightSummary(sample, attemptGoal) {
     p90Censored: sample.p90Censored, attempts: attempts(sample.winRate), cautiousAttempts: attempts(sample.winRateCi95.lower) };
 }
 
+// The same payout build persists across target attempts. Average the chance
+// of at least one success within each build rather than retrying the mean odds.
+function attemptsAcrossPayouts(branches, goal) {
+  const chanceWithin = attempts => branches.reduce((sum, { probability, winRate }) =>
+    sum + probability * -Math.expm1(attempts * Math.log1p(-winRate)), 0);
+  if (chanceWithin(1) >= goal) return 1;
+  const eventually = branches.reduce((sum, { probability, winRate }) => sum + (winRate > 0 ? probability : 0), 0);
+  if (eventually <= goal) return null;
+  let low = 1;
+  let high = 2;
+  while (chanceWithin(high) < goal && high < Number.MAX_SAFE_INTEGER / 2) high *= 2;
+  if (chanceWithin(high) < goal) return null;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (chanceWithin(middle) >= goal) high = middle;
+    else low = middle;
+  }
+  return high;
+}
+
 function currentBoardFight({ loadout, save, state, sketches, targetId, trials, maxSeconds, seed, attemptGoal }) {
   const board = sketchIds(state.availableSketches);
   if (!board) return { status: "unavailable", reason: "The save has no active board." };
@@ -288,7 +308,8 @@ function currentBoardFight({ loadout, save, state, sketches, targetId, trials, m
     const route = simulateRoute({
       ...context, state: prepared.state, sketches, baseStats: prepared.player, targetId,
       routeIds: loadout.routeIds, boostedIds: loadout.boostedIds, erasedIds: loadout.erasedIds,
-      includeStepCombat: true, requireAvailability: true, includeProjectedState: true, payoutBranchLimit: MAX_PAYOUT_ALTERNATIVES,
+      includeStepCombat: true, requireAvailability: true, includeProjectedState: true, includePayoutStats: true,
+      payoutBranchLimit: MAX_PAYOUT_ALTERNATIVES,
     });
     const rejected = [...route.tools.boostedSkipped, ...route.tools.erasedSkipped];
     if (rejected.length) return { status: "unavailable", reason: rejected.map(({ id, reason }) =>
@@ -296,6 +317,24 @@ function currentBoardFight({ loadout, save, state, sketches, targetId, trials, m
     const firstSkipped = route.steps.find(step => step.status !== "defeated" || !step.fightSimulation?.wins);
     const steps = route.steps.map(step => ({ id: step.id, status: step.status, winRate: step.fightSimulation?.winRate,
       victoryCredits: step.victoryCredits, victoryCreditOptions: step.victoryCreditOptions, availabilityChanges: step.availabilityChanges }));
+    const payoutForecast = route.target.payoutForecast;
+    if (payoutForecast) {
+      const { branches, complete, winRate } = payoutForecast;
+      const available = branches.filter(branch => branch.available);
+      const sensitivity = complete ? SENSITIVITY_STATS.flatMap(stat => {
+        if (!available.some(branch => branch.stats[stat] > 0)) return [];
+        const boosted = available.reduce((sum, { probability, stats, winRate }) => {
+          if (!(stats[stat] > 0)) return sum + probability * winRate;
+          const sample = runMonteCarlo({ ...context, player: { ...stats, [stat]: stats[stat] * 1.1 }, enemy: route.target.stats });
+          return sum + probability * sample.winRate;
+        }, 0);
+        return [{ stat, winRate: boosted, gain: boosted - winRate }];
+      }) : [];
+      return { status: complete ? "ok" : "partial", winRate, steps, sensitivity,
+        attempts: complete ? attemptsAcrossPayouts(available, attemptGoal) : null,
+        payoutForecast: { ...payoutForecast, branches: branches.map(({ stats, ...branch }) => branch) },
+        ...(prepared.meditation && { meditation: prepared.meditation }) };
+    }
     if (firstSkipped) return { status: "unavailable", reason: `No verified win for ${firstSkipped.name} at its route step.`, steps };
     if (!route.target.availableAfterRoute) return { status: "unavailable",
       reason: route.target.availabilityReasonAfterRoute === "payout_search_limit" ? "The payout search budget could not verify target availability." :
@@ -326,13 +365,15 @@ function csvCell(value) {
 function comparisonCsv(rows) {
   const columns = ["Loadout", "Route fights", "Boosters", "Erasers", "Guarantees", "Meditation", "Minimums",
     "Fight win rate", "95% lower", "95% upper", "Fight attempts sampled", "Attempts for goal", "Target redraw chance",
-    "Full redraw chance", "Accepted draws", "Redraw trials", "Current board status", "Redraw status", ...SENSITIVITY_STATS.map(stat => `+10% ${stat} gain`)];
+    "Full redraw chance", "Accepted draws", "Redraw trials", "Current board status", "Redraw status",
+    "Payout win rate lower estimate", "Payout win rate upper estimate", "Unexamined payout probability", ...SENSITIVITY_STATS.map(stat => `+10% ${stat} gain`)];
   const data = rows.map(({ loadout, fight, redraw }) => [
     loadout.name, loadout.routeIds.join(", "), loadout.boostedIds.join(", "), loadout.erasedIds.join(", "),
     loadout.guaranteedIds.join(", "), loadout.meditation && `${loadout.meditation.sketchId} ${loadout.meditation.zone} ${loadout.meditation.stats.join(", ")}`,
     Object.entries(redraw.minimums ?? {}).map(([rarity, count]) => `${rarity}=${count}`).join(", "),
     fight.winRate, fight.lower, fight.upper, fight.trials, fight.attempts, redraw.targetChance,
     redraw.loadoutChance, redraw.acceptedDraws, redraw.draws, fight.reason ?? fight.status, redraw.reason ?? redraw.status,
+    fight.payoutForecast?.winRateLower, fight.payoutForecast?.winRateUpper, fight.payoutForecast?.unexaminedProbability,
     ...SENSITIVITY_STATS.map(stat => fight.sensitivity?.find(item => item.stat === stat)?.gain),
   ]);
   return [columns, ...data].map(line => line.map(csvCell).join(",")).join("\r\n") + "\r\n";
@@ -370,7 +411,7 @@ export function compareWhatIf({
   const overkill = toNumber(state.fundamentals?.overkillMultiplier) > 0;
   const combatUnits = applied.reduce((sum, loadout) => {
     const steps = loadout.routeIds.length;
-    const alternateSteps = overkill && steps > 1 ? steps * MAX_PAYOUT_ALTERNATIVES : 0;
+    const alternateSteps = overkill && steps > 0 ? (steps + 1 + SENSITIVITY_STATS.length) * MAX_PAYOUT_ALTERNATIVES : 0;
     return sum + steps + alternateSteps + 1 + SENSITIVITY_STATS.length;
   }, 0);
   const meditationUnits = applied.filter(loadout => loadout.meditation).length * 2;

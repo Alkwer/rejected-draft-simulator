@@ -16,7 +16,7 @@ const renderer = {
       const n=status(s);s=n.combatState,s.lastStatusTick=T;
     },startTrainingDummy:()=>{}};
   `,
-  skillSource: 'const attack=(state)=>{return {featBattleFlags:state.flags}};export{attack as a};',
+  skillSource: 'const core=(state,extra={})=>{return {featBattleFlags:state.flags}};const attack=(...args)=>{return core(...args)};export{attack as a};',
   sketchSource: 'const stats={attackSpeed:{key:"attackSpeed",label:"SPD",baseValue:new e(3e3),format:{decimals:0,suffix:""}},' +
     'accuracy:{key:"accuracy",label:"ACC",baseValue:new e(0),format:{decimals:2,suffix:"%"}}};',
   sketches: { hyena_hulk: { stats: { attackSpeed: 650, maxHp: 1e5 }, immunities: [], vulnerability: null } },
@@ -40,7 +40,7 @@ test("replays combat fingerprints and identifies mechanics changes across catalo
   assert.deepEqual(diffSteamCombatMechanics(archived, captureSteamCombatMechanics(renderer)), { status: "compared", changes: [] });
   assert.deepEqual(diffSteamCombatMechanics(archived, next).changes.map(({ field }) => field), [
     "constants.slowPerStack", "constants.statusTickMilliseconds", "fields.accuracy.suffix",
-    "functions.consolidateCombatTick", "functions.resolveAttack",
+    "functions.attackImplementation", "functions.consolidateCombatTick",
     "fixtures.hyena_hulk.timing.attackDelayWith10Slow5HasteAndSlipMilliseconds",
     "fixtures.hyena_hulk.timing.statusTickAtDoubleSpeedMilliseconds",
   ]);

@@ -84,10 +84,11 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
   const local = cached?.metadata;
   if (!install) {
     const error = "Steam installation not found. Set REJECTED_DRAFT_STEAM_DIR or pass --steam-dir pointing to the game folder.";
-    if (!check && offlineFallback && usableSteamCache(cached)) {
+    if (!check && offlineFallback && !steamCacheIssue(cached)) {
       return { updated: false, offline: true, metadata: local, dataPath, error };
     }
-    throw new Error(error);
+    const issue = cached && steamCacheIssue(cached);
+    throw new Error(issue ? error + " Invalid cached field: " + issue : error);
   }
   const catalog = readSteamCatalog(install, now);
   const remote = catalog.metadata;
@@ -103,7 +104,7 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
   }
   let previous;
   if (stale) {
-    if (usableSteamCache(cached)) previous = { ...archiveCatalog(dataPath, cached), changes: diffCatalogs(cached, catalog),
+    if (!steamCacheIssue(cached)) previous = { ...archiveCatalog(dataPath, cached), changes: diffCatalogs(cached, catalog),
       mechanicsChanges: diffSteamCombatMechanics(cached.combatMechanics, catalog.combatMechanics) };
     fs.mkdirSync(path.dirname(dataPath), { recursive: true });
     const tmp = `${dataPath}.${randomUUID()}.tmp`;
@@ -117,20 +118,35 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
   return { updated: stale, offline: false, metadata: stale ? remote : local, dataPath, ...(previous && { previous }) };
 }
 
-function usableSteamCache(catalog) {
-  const sketches = catalog?.sketches;
-  if (catalog?.metadata?.platform !== "steam" || !isRecord(sketches)) return false;
-  const entries = Object.entries(sketches);
-  if (!entries.length || !entries.every(([id, sketch]) =>
-    sketch?.id === id && typeof sketch.name === "string" && typeof sketch.rarity === "string" &&
-    Array.isArray(sketch.rewards) && sketch.rewards.every(r => typeof r?.statName === "string" && Number.isFinite(r.amount)) &&
-    Array.isArray(sketch.currencyRewards) && sketch.currencyRewards.every(r => typeof r?.name === "string" && Number.isFinite(r.amount)) &&
-    Number.isFinite(sketch.stats?.maxHp) && sketch.stats.maxHp > 0 &&
-    Number.isFinite(sketch.stats.attackSpeed) && sketch.stats.attackSpeed > 0)) return false;
-  if (!catalog.metadata.shopAsset && catalog.shopUpgrades === undefined) return true;
-  if (!isRecord(catalog.shopUpgrades)) return false;
-  const upgrades = Object.entries(catalog.shopUpgrades);
-  return upgrades.length > 0 && upgrades.every(([id, upgrade]) => upgrade?.id === id &&
-    typeof upgrade.statName === "string" && typeof upgrade.currency === "string" &&
-    [upgrade.baseCost, upgrade.costMultiplier, upgrade.perLevel].every((n) => Number.isFinite(n) && n > 0));
+function steamCacheIssue(catalog) {
+  if (catalog?.metadata?.platform !== "steam") return "metadata.platform";
+  if (!isRecord(catalog.sketches) || !Object.keys(catalog.sketches).length) return "sketches";
+  for (const [id, sketch] of Object.entries(catalog.sketches)) {
+    const field = "sketches." + id + ".";
+    if (sketch?.id !== id) return field + "id";
+    for (const key of ["name", "rarity"]) if (typeof sketch[key] !== "string") return field + key;
+    for (const [key, label] of [["rewards", "statName"], ["currencyRewards", "name"]]) {
+      if (!Array.isArray(sketch[key])) return field + key;
+      for (const [index, reward] of sketch[key].entries()) {
+        if (typeof reward?.[label] !== "string") return field + key + "[" + index + "]." + label;
+        if (!Number.isFinite(reward.amount)) return field + key + "[" + index + "].amount";
+      }
+    }
+    if (!isRecord(sketch.stats)) return field + "stats";
+    for (const [key, value] of Object.entries(sketch.stats)) {
+      if (!Number.isFinite(value)) return field + "stats." + key;
+    }
+    for (const key of ["maxHp", "attackSpeed"]) if (!(sketch.stats[key] > 0)) return field + "stats." + key;
+  }
+  if (!catalog.metadata.shopAsset && catalog.shopUpgrades === undefined) return null;
+  if (!isRecord(catalog.shopUpgrades) || !Object.keys(catalog.shopUpgrades).length) return "shopUpgrades";
+  for (const [id, upgrade] of Object.entries(catalog.shopUpgrades)) {
+    const field = "shopUpgrades." + id + ".";
+    if (upgrade?.id !== id) return field + "id";
+    for (const key of ["statName", "currency"]) if (typeof upgrade[key] !== "string") return field + key;
+    for (const key of ["baseCost", "costMultiplier", "perLevel"]) {
+      if (!Number.isFinite(upgrade[key]) || upgrade[key] <= 0) return field + key;
+    }
+  }
+  return null;
 }

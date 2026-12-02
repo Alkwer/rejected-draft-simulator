@@ -65,6 +65,10 @@ export function withGameArchive(installDir, callback) {
   const archive = ["resources/app.asar", "Rejected Draft.app/Contents/Resources/app.asar",
     "Contents/Resources/app.asar"].map((name) => path.join(installDir, name)).find((file) => fs.existsSync(file));
   if (!archive) throw new Error(`Could not find the Steam game's resources/app.asar in ${installDir}.`);
+  return withAsarFile(archive, callback);
+}
+
+export function withAsarFile(archive, callback) {
   const fd = fs.openSync(archive, "r");
   try {
     const length = fs.fstatSync(fd).size;
@@ -80,11 +84,12 @@ export function withGameArchive(installDir, callback) {
     const indexSize = header.readUInt32LE(12);
     if (dataStart < 16 + indexSize || dataStart > length) throw new Error("Invalid Steam archive header.");
     const root = JSON.parse(read(16, indexSize).toString("utf8"));
-    return callback((name) => {
+    return callback((name, encoding = "utf8") => {
       let entry = root;
       for (const part of name.split("/")) entry = entry?.files?.[part];
       if (!entry || entry.offset == null || entry.unpacked) throw new Error(`Missing packed Steam asset: ${name}`);
-      return read(dataStart + Number(entry.offset), entry.size).toString("utf8");
+      const bytes = read(dataStart + Number(entry.offset), entry.size);
+      return encoding ? bytes.toString(encoding) : bytes;
     });
   } finally {
     fs.closeSync(fd);

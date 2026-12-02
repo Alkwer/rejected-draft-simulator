@@ -5,8 +5,9 @@ import { Worker, parentPort, workerData } from "node:worker_threads";
 import { compareFarmCheckpoint } from "./farm-checkpoint.js";
 import { createCompanionFightFixture } from "./companion-fight-fixture.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
+import { findReplayCatalog } from "./catalog-history.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
-import { createCompanionAnalysis, createWebAnalysis, createWebFarmProgress, createWebFirstWinPlan, createWebLongFarmPlan, createWebMeditationPlan } from "./web-core.js";
+import { createCompanionAnalysis, createWebAnalysis, createWebFarmProgress, createWebFirstWinPlan, createWebLongFarmPlan, createWebMeditationPlan, verifyReplaySave } from "./web-core.js";
 
 const workerName = "simulator-analysis";
 
@@ -46,6 +47,15 @@ if (workerData === workerName && parentPort) {
       const onBoard = streamBoard ? (board, boardDecision) => parentPort.postMessage({ id, board, boardDecision }) : undefined;
       if (mode === "whatIf") {
         parentPort.postMessage({ id, ...cachedComparison(readGameBundle(dataPath), options) });
+        return;
+      }
+      if (mode === "dashboard" && options.expectedCatalogHash) {
+        verifyReplaySave(options);
+        const { bundle, archived } = findReplayCatalog(dataPath, { catalogRevision: options.expectedCatalogRevision,
+          catalogHash: options.expectedCatalogHash, readBundle: readGameBundle });
+        const analysis = createWebAnalysis({ ...options, ...bundle }, onPrimary, onBoard);
+        if (archived) analysis.replayCatalogArchived = true;
+        parentPort.postMessage({ id, analysis });
         return;
       }
       const analysis = mode === "steamForecast" ? createSteamFightForecast(options)

@@ -8,5 +8,5 @@ export default [
   { files: ["web/**/*.js", "companion/**/*.js"], languageOptions: { globals: globals.browser } },
   { files: ["companion/**/*.js"], languageOptions: { globals: { GM_xmlhttpRequest: "readonly", GM_getValue: "readonly", GM_setValue: "readonly", GM_registerMenuCommand: "readonly", GM_openInTab: "readonly", unsafeWindow: "readonly" } } },
   // These scripts also contain callbacks evaluated inside Chromium.
-  { files: ["scripts/benchmark-dashboard.js", "scripts/check-save-editions.js"], languageOptions: { globals: globals.browser } },
+  { files: ["scripts/benchmark-dashboard.js", "scripts/check-save-editions.js", "scripts/record-native-fights.js"], languageOptions: { globals: globals.browser } },
 ];

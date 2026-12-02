@@ -18,6 +18,8 @@ const DISCOVERY_ROLLS = [
   ["show_pen", 80, 11, 2], ["franklyn", 90, 13, 2], ["vitruvian_man", 150, 1, 3],
 ];
 
+export const LAST_DISCOVERY_REDRAW = Math.max(...DISCOVERY_ROLLS.map(([, first]) => first));
+
 // An ordinary redraw rolls inclusion for each sketch. The previous board size
 // is an observed count, not a cap on the next board.
 export function createRedrawBoardSampler(sketches, state, {

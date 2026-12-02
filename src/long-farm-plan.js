@@ -8,6 +8,7 @@ import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js"
 import { steamShopUpgrades } from "./steam-economy-data.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
 import { GLOSSARY_GAINS, RewardProjectionError } from "./steam-stat-projection.js";
+import { steamCapRemovesSketch } from "./steam-route-availability.js";
 import { screenRareHelperOpenings } from "./rare-helper-farm.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
 import { boosterRestriction, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
@@ -69,10 +70,13 @@ export function planLongFarm({
   const generatorWait = STEAM_GENERATORS.some(([flag]) => state[flag] === true) ? wait : 0;
   const targetSamples = new WeakMap();
   const maxPayout = creditsForVictory(Infinity, creditRules);
-  const targetCanBeCulledAtCap = state.gameMode === "madman" && toNumber(state.sketchRunVictories?.[targetId]) <= 0;
+  const removesTargetAtCap = (snapshot, id) => steamCapRemovesSketch({
+    state: snapshot, sketches, id, targetId, listIds: sketchIds,
+  });
   const canResetRewards = ["mv-hard-2", "mv-medium-4"].includes(state.multiverse?.currentUniverseId);
   const farmedFights = new Map();
   let budgetHit = false;
+  let openingSearchLimited = false;
   let rewardApplications = 0;
   let rewardRangeHit = false;
 
@@ -174,7 +178,7 @@ export function planLongFarm({
   function farmStage(node, sketch, fights, opening, stageBudget, { afterStage, previousHelperFights }) {
     const from = toNumber(node.state.sketchVictories[sketch.id]);
     const creditsLeft = (projected) => stageBudget - (toNumber(projected.state.sketchVictories[sketch.id]) - from);
-    if (targetCanBeCulledAtCap && creditRules?.overkillMultiplier > 0) {
+    if (creditRules?.overkillMultiplier > 0 && removesTargetAtCap(node.state, sketch.id)) {
       const initialRemaining = remainingSketchVictories(state, sketch.id);
       const earliestCap = Math.ceil(initialRemaining / maxPayout);
       const latestCap = Math.ceil(initialRemaining / creditRules.baseCredits);
@@ -212,15 +216,6 @@ export function planLongFarm({
       }
       if (meetsGoal(item.forecast, goal)) return item;
       if (item.waited === 0 && generatorWait > 0) {
-        const unsupportedRate = STEAM_GENERATORS.some(([flag, currency, flat]) => {
-          if (flat != null || node.state[flag] !== true) return false;
-          const total = readAmount(node.state.totalBattleEarnedCurrencies?.[currency]);
-          return total != null && !Number.isFinite(total.asNumber());
-        });
-        if (unsupportedRate) {
-          result.waitReason = "generator_range";
-          rewardRangeHit = true;
-        }
         try {
           const afterWait = economy(node, generatorWait, afterStage);
           if (afterWait.stats !== node.stats) outcomes.push({ node: afterWait, waited: generatorWait });
@@ -248,10 +243,12 @@ export function planLongFarm({
   // Test a difficult first win only when the ordinary helper search stalls.
   // Record it as its own stage so later forecasts use the credited rewards and buffs.
   function rareFirstWin(node, rows, available) {
-    const { variants, trialsUsed } = screenRareHelperOpenings({ rows, state: node.state,
+    const { variants, trialsUsed, limited } = screenRareHelperOpenings({ rows, state: node.state,
       sketches, baseStats: node.stats, targetId, maxSeconds: horizon, boardSeed: seed, assumptions: fightAssumptions,
+      maxOpeningRate: MIN_HELPER_WIN_RATE, reportCoverage: true,
       maxTrials: Math.max(0, MAX_COMBAT_TRIALS - result.combatTrials - 3 * targetTrials - 256) });
     result.combatTrials += trialsUsed;
+    openingSearchLimited ||= limited;
     let bestSetup;
     let first;
     for (const { row, stats, state: build, meditation } of variants) {
@@ -264,7 +261,7 @@ export function planLongFarm({
         }
       }
       const remaining = remainingSketchVictories(build, sketch.id);
-      if (targetCanBeCulledAtCap && creditRules.overkillMultiplier > 0 && maxPayout >= remaining) continue;
+      if (creditRules?.overkillMultiplier > 0 && maxPayout >= remaining && removesTargetAtCap(build, sketch.id)) continue;
       const payout = Math.min(...Object.keys(row.winCreditCounts ?? { 1: 1 }).map(Number));
       const paid = credit({ state: build, stats }, sketch, 1, payout, available);
       if (!paid) continue;
@@ -444,7 +441,7 @@ export function planLongFarm({
     if (!(error instanceof RewardProjectionError)) throw error;
     rewardRangeHit = true;
   }
-  const reason = budgetHit ? "search_budget" : rewardRangeHit ? "reward_range" : "no_reachable_checkpoint";
+  const reason = budgetHit || openingSearchLimited ? "search_budget" : rewardRangeHit ? "reward_range" : "no_reachable_checkpoint";
   if (reason === "no_reachable_checkpoint" && !result.targetWinObserved) {
     // Sample a side goal on the saved build, before any projected rewards or purchases.
     for (const sketch of visibleGlossaryCandidates(state, sketches, helpers)) {

@@ -1470,3 +1470,49 @@ test("risk tolerance chooses between nearby estimates without changing the targe
   assert.ok(Math.abs(price.recoverySeconds - 21.5) < 0.01);
   assert.deepEqual(conservative.stopFarming, permissive.stopFarming);
 });
+
+test("strategy forecasts pending Steam Quintessence across the next softcap", () => {
+  const state = { saveProfile: "steam", lastOpenedGameVersion: "v0.978", redrawCount: 0,
+    quintessence: 0, pendingQuintessence: 900, concepts: { Graphite: 100 },
+    conceptMilestones: { Graphite: 1 }, fundamentals: {} };
+  const plan = createStrategyPlan({ state, goalQuintessence: 1200, farmSeconds: 10 });
+  assert.equal(plan.approach.resources.quintessence.ready, false);
+  assert.equal(plan.runEV.quintessence.basis, "pending");
+  assert.equal(plan.runEV.quintessence.perSecond, 100);
+  assert.equal(plan.runEV.quintessence.expected, 550);
+  assert.equal(plan.runEV.quintessence.model.projectedPendingQuintessence, "1.45e3");
+  assert.equal(plan.softcap.decision, "wait_softcap");
+  assert.equal(plan.softcap.secondsToSoftcap, 1);
+  assert.equal(plan.economy.softcapEV.waitQuintessence, 100);
+  assert.equal(plan.economy.softcapEV.quintessenceBasis, "pending");
+  assert.equal(plan.farmPlan.goal.estimatedSeconds, 5);
+  assert.equal(plan.farmPlan.goal.payout, "redraw");
+  const payable = createStrategyPlan({ state, goalQuintessence: 800, farmSeconds: 10 });
+  assert.equal(payable.farmPlan.decision, "redraw_to_claim");
+  assert.equal(payable.approach.resources.quintessence.ready, false);
+  const variable = createStrategyPlan({ state: { ...state, multiverse: { currentUniverseId: "mv-brutal-3" } }, goalQuintessence: 800 });
+  assert.equal(variable.farmPlan.decision, "pending_payout_varies");
+  assert.equal(variable.farmPlan.goal.payoutConstrained, true);
+  for (const [lastOpenedGameVersion, reason] of [[undefined, "unknown_steam_build"], ["v0.999", "unsupported_steam_build"]]) {
+    const unknown = createStrategyPlan({ state: { ...state, lastOpenedGameVersion }, goalQuintessence: 1200 });
+    assert.equal(unknown.runEV.quintessence.model.reason, reason);
+    assert.equal(unknown.softcap.reason, reason);
+    assert.equal(unknown.economy.softcapEV.reason, reason);
+    assert.equal(unknown.farmPlan.goal.estimatedSeconds, null);
+    assert.equal(unknown.farmPlan.goal.perSecond, null);
+  }
+});
+
+test("currency-goal progress caps each potential reward before averaging", () => {
+  const easy = { id: "easy", name: "easy", rarity: "rough", stats: {}, currencyRewards: [{ name: "Graphite", amount: 100 }] };
+  const jackpot = { ...easy, id: "jackpot", name: "jackpot", currencyRewards: [{ name: "Graphite", amount: 1e6 }] };
+  const plan = createStrategyPlan({ sketches: { easy, jackpot }, state: { currencies: { Graphite: 0 } },
+    goalCurrencies: { Graphite: 100 }, currentRun: { targets: [
+      { id: "jackpot", winRate: 0.1, p90Seconds: 10 }, { id: "easy", winRate: 1, p90Seconds: 10 },
+    ] } });
+  for (const mode of [plan.profileModes.safeFarm, plan.profileModes.greedyFarm]) {
+    assert.equal(mode.recommendation.id, "easy");
+    assert.equal(mode.candidates.find(({ id }) => id === "easy").goalCurrencyProgress, 1);
+    assert.equal(mode.candidates.find(({ id }) => id === "jackpot").goalCurrencyProgress, 0.1);
+  }
+});

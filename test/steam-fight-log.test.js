@@ -791,3 +791,28 @@ test("the fight log excludes structurally incomplete forecasts from the readable
   });
   assert.deepEqual(handleSteamFightRequest(request).fights, ids.sort().reverse().map((id) => ({ id, unreadable: true })));
 });
+
+test("the fight archive pages and searches saved summaries while preserving direct access", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rd-archive-pages-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const ids = Array.from({ length: 34 }, (_, index) => {
+    const id = randomUUID();
+    const dir = path.join(root, id);
+    fs.mkdirSync(dir);
+    const forecast = index ? archivedForecast : { ...archivedForecast, target: { id: "unique-sketch", name: "Unique Sketch" } };
+    const capturedAt = new Date(Date.UTC(2026, 10, 1 + index)).toISOString();
+    fs.writeFileSync(path.join(dir, "forecast.json"), JSON.stringify({ id, source: "slot-1.json", capturedAt, forecast }));
+    return id;
+  });
+  const request = { root, pathname: "/api/steam-fights", method: "GET" };
+  const first = handleSteamFightRequest(request);
+  assert.equal(first.fights.length, 30);
+  assert.equal(first.total, 34);
+  assert.equal(first.nextOffset, 30);
+  const next = handleSteamFightRequest({ ...request, archivePage: { offset: first.nextOffset } });
+  assert.equal(next.previousOffset, 0);
+  assert.deepEqual(next.fights.map(fight => fight.id), ids.slice(0, 4).reverse());
+  const search = handleSteamFightRequest({ ...request, archivePage: { query: "UNIQUE SKETCH" } });
+  assert.deepEqual(search.fights.map(fight => fight.id), [ids[0]]);
+  assert.equal(handleSteamFightRequest({ ...request, pathname: `${request.pathname}/${ids[0]}` }).fight.id, ids[0]);
+});

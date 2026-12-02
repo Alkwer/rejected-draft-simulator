@@ -1,3 +1,11 @@
+const outcomeLabels = {
+  win: new Set(["player", "attacker", "win", "wins", "winning", "won", "victory", "success", "successful", "successfully", "clear", "cleared"]),
+  loss: new Set(["enemy", "target", "defender", "loss", "lose", "loses", "lost", "death", "defeat", "defeated", "fail", "failed", "failure"]),
+  timeout: new Set(["time_out", "stall", "stalled", "stalling", "still_fighting", "still_fighting_at_cutoff"]),
+};
+const timeoutReasons = new Set(["timeout", "timeout_stall", "timeout_regen_wall", "timeout_armor_wall",
+  "timeout_absorb_wall", "timeout_opacity_remedy_wall", "timeout_leap_status_wall", "timeout_max_seconds"]);
+
 export function normalizeFightOutcome(raw) {
   return fightOutcomeEvidence(raw).outcome;
 }
@@ -21,18 +29,16 @@ function classifyOutcome(value) {
   const label = normalizeLabel(value);
   const outcome = outcomeFromReason(label);
   if (outcome !== "unknown") return outcome;
-  if (label === "player" || label === "attacker") return "win";
-  if (label === "enemy" || label === "target" || label === "defender") return "loss";
-  if (/(?:^|_)(?:timeout|time_out|stall|stalled|stalling)(?:_|$)/.test(label)) return "timeout";
-  if (/(?:^|_)(?:win|wins|winning|won|victory|success|successful|successfully|clear|cleared)(?:_|$)/.test(label)) return "win";
-  if (/(?:^|_)(?:loss|lose|loses|lost|death|defeat|defeated|fail|failed|failure)(?:_|$)/.test(label)) return "loss";
+  for (const [result, labels] of Object.entries(outcomeLabels)) {
+    if (labels.has(label)) return result;
+  }
   return "unknown";
 }
 
 function outcomeFromReason(label) {
   if (label === "enemy_hp_zero") return "win";
   if (label === "player_hp_zero" || label === "seppuku") return "loss";
-  if (label === "timeout" || label.startsWith("timeout_")) return "timeout";
+  if (timeoutReasons.has(label)) return "timeout";
   return "unknown";
 }
 

@@ -35,7 +35,8 @@ function element(tag, text) {
 }
 
 export function describeBoardDecision(plan, name, shortFarm) {
-  if (plan.patchWarning) return { title: "Refresh Steam data before deciding", detail: plan.patchWarning };
+  if (plan.patchWarning) return { title: plan.compatibilityWarnings?.some(w => w.code !== "game_version_mismatch")
+    ? "Forecast conditions need verification" : "Refresh Steam data before deciding", detail: plan.patchWarning };
   if (plan.status === "ready") return { title: `${plan.beatenThisRun ? "Rematch" : "Fight"} ${name} now`,
     detail: `The saved build won ${plan.baseline.wins}/${plan.baseline.trials} trials and meets your win goal.` };
   if (plan.status === "found") return { title: `Keep this board for ${name}`,

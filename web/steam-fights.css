@@ -26,6 +26,8 @@
 #archiveComparison[open] > p { margin-block: 10px; }
 #comparisonGroups { display: grid; gap: 18px; }
 #comparisonGroups section { display: grid; gap: 5px; min-width: 0; }
+.archive-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.archive-pagination button { min-height: 36px; }
 #unreadableFights { overflow-wrap: anywhere; }
 #unreadableFights p { color: #ffad9e; }
 #unreadableFightIds { margin: 4px 0 0; padding-inline-start: 1.25em; }
@@ -43,8 +45,39 @@
 #resultForm { display: grid; gap: 10px; margin-top: 6px; }
 .log-panel .log-fields input:invalid:not(:user-invalid),
 .log-panel .log-fields select:invalid:not(:user-invalid) { border-color: var(--paper-line); background: var(--charcoal-2); box-shadow: none; }
+.research-library #targetOptions .log-fields { margin-top: 10px; }
+.research-library .library-cell-label { display: none; }
+.research-library .library-data { padding: 0; }
+.research-library .library-data table { min-width: 0; }
+.research-library .library-data th, .research-library .library-data td { white-space: normal; overflow-wrap: anywhere; }
+.research-library .library-data th { overflow-wrap: normal; }
+.research-library .profile-details { border: 0; padding: 0; }
+.research-library .profile-details dl { margin-top: 6px; }
+.research-library #libraryWarnings { overflow-wrap: anywhere; }
+.research-library #comparison > p { margin-bottom: 8px; overflow-wrap: anywhere; }
+.research-library .snapshot-date { font-size: 13px; margin-top: 5px; }
+.research-library .snapshot-date:empty { display: none; }
 @media (max-width: 740px) {
   .log-columns { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .log-table th:first-child { width: 30%; }
   .log-table th, .log-table td { padding-inline: 4px; }
+  .archive-pagination button, #fightSearch, #fightPicker { min-height: 44px; }
+  .research-library .log-panel :is(input, select, button, summary) { min-height: 44px; }
+  .research-library .log-panel summary { line-height: 44px; }
+  .research-library .library-data { overflow: visible; }
+  .research-library .library-data :is(table, tbody) { display: block; min-width: 0; }
+  .research-library .library-data thead { clip-path: inset(50%); position: absolute; width: 1px; height: 1px; overflow: hidden; }
+  .research-library .library-data tr { display: block; padding-block: 8px; border-bottom: 1px solid var(--line); }
+  .research-library .library-data td {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 8px;
+    padding: 5px 8px;
+    border: 0;
+    white-space: normal;
+  }
+  .research-library .library-data td:first-child { font-weight: 700; }
+  .research-library .library-data td:has(.profile-details) { grid-template-columns: minmax(0, 1fr); }
+  .research-library .library-data td:has(.profile-details) .library-cell-label { display: none; }
+  .research-library .library-cell-label { display: block; color: var(--muted-dark); font-weight: 400; }
 }

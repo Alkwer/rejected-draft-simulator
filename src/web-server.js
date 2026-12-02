@@ -3,12 +3,13 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { DEFAULT_LIBRARY, importObservations, libraryOverview, readSnapshot, storeSnapshot } from "./research-library.js";
+import { DEFAULT_LIBRARY, importObservations, indexedLibraryOverview, readSnapshot, storeSnapshot } from "./research-library.js";
 import { checkpointInfo, readFarmCheckpoint, writeFarmCheckpoint } from "./farm-checkpoint.js";
 import { serializeSave, createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
 import { createAnalysisRunner } from "./analysis-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
-import { DEFAULT_DATA_PATH, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
+import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
+import { DEFAULT_DATA_PATH, STEAM_CACHE_PATH, runtimeSteamCatalog, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
 import { catalogRevisions, resolveCatalogFile, diffCatalogs } from "./catalog-history.js";
 import { TARGET_ALIASES } from "./cli-convenience.js";
 import { catalogCountermeasures, targetProfile } from "./target-profile.js";
@@ -28,8 +29,8 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.
 export function createWebServer({
   publicDir = path.join(PROJECT_ROOT, "web"),
   gameUrl,
-  dataPath = gameUrl ? LEGACY_DATA_PATH : DEFAULT_DATA_PATH,
-  legacyDataPath = dataPath === DEFAULT_DATA_PATH ? LEGACY_DATA_PATH : dataPath,
+  dataPath = gameUrl ? LEGACY_DATA_PATH : runtimeSteamCatalog(),
+  legacyDataPath = [STEAM_CACHE_PATH, DEFAULT_DATA_PATH].includes(dataPath) ? LEGACY_DATA_PATH : dataPath,
   steamSaveDir,
   steamDir,
   fightLogDir = path.join(PROJECT_ROOT, ".local", "steam-fights"),
@@ -75,7 +76,7 @@ export function createWebServer({
       if (url.pathname === "/api/library" || url.pathname.startsWith("/api/library/")) {
         if (!isLocalRequest(req)) throw requestError("Open the library on localhost.", 403);
         res.setHeader("cache-control", "no-store");
-        if (req.method === "GET" && url.pathname === "/api/library") return sendJson(res, { ok: true, ...libraryOverview(libraryDir) });
+        if (req.method === "GET" && url.pathname === "/api/library") return sendJson(res, { ok: true, ...await indexedLibraryOverview(libraryDir) });
         if (req.method !== "POST") throw requestError("Unsupported library operation.", 405);
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         if (url.pathname === "/api/library/snapshots") return sendJson(res, { ok: true, ...storeSnapshot(libraryDir, body) });
@@ -107,17 +108,24 @@ export function createWebServer({
       if (url.pathname === "/api/steam-fights" || url.pathname.startsWith("/api/steam-fights/")) {
         res.setHeader("cache-control", "no-store");
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the Steam fight log on localhost." }, 403);
+        let archivePage;
+        if (req.method === "GET" && url.pathname === "/api/steam-fights") {
+          const query = url.searchParams.get("q") ?? "";
+          const offset = Number(url.searchParams.get("offset") ?? 0);
+          if (!Number.isSafeInteger(offset) || offset < 0 || query.length > 150) throw requestError("Invalid archive page.");
+          archivePage = { query, offset };
+        }
         const ready = startMonitor();
         if (req.method === "GET" && url.pathname === "/api/steam-fights" && url.searchParams.has("preview")) {
           // Deliver whichever saved fights the cold scan verified first.
           void ready.catch(error => console.warn("Steam archive:", error.message));
-          return sendJson(res, { ok: true, ...await previewSteamArchive(fightLogDir) });
+          return sendJson(res, { ok: true, ...await previewSteamArchive(fightLogDir, archivePage) });
         }
         if (req.method === "GET" && ["/api/steam-fights", "/api/steam-fights/comparisons"].includes(url.pathname)) await ready;
         else void ready.catch(error => console.warn("Steam archive:", error.message));
         const body = ["POST", "PUT"].includes(req.method) ? await readJsonBody(req, limits.jsonBytes) : {};
         const result = await handleSteamFightRequest({
-          root: fightLogDir, dataPath, steamSaveDir, pathname: url.pathname, method: req.method, body,
+          root: fightLogDir, dataPath, steamSaveDir, pathname: url.pathname, method: req.method, body, archivePage,
           calculateForecast: forecastRunner.runSteamForecast, pendingCaptures, onCapture: () => { void ready.then(() => { if (!closed) monitor.captured(); }).catch(error => console.warn("Steam archive:", error.message)); },
         });
         if (result.download) {
@@ -218,7 +226,8 @@ export function createWebServer({
         return sendJson(res, {
           ok: true,
           bundle: summarizeGameBundle({ sketches, dataMetadata }),
-          targets: createTargetOptions({ sketches }),
+          targets: createTargetOptions({ sketches }).map(target => dataMetadata?.platform === "steam"
+            ? { ...target, automaticResult: hasSteamFightNotifications(target.id) } : target),
           modelVersion: ANALYSIS_MODEL_VERSION,
           assumedWinLimit: limits.assumedWins,
           routeStepLimit: limits.routeSteps,
@@ -310,10 +319,17 @@ export function createWebServer({
         }
         const hiddenSketchIds = resetScenario ? [] : body.hiddenSketchIds;
         const onPrimary = streaming ? primary => sendProgress({ primary }) : undefined;
+        if (body.expectedCatalogRevision != null) {
+          if (typeof body.expectedCatalogRevision !== "string" || !/^[a-f0-9]{64}$/.test(body.expectedCatalogRevision)) {
+            throw requestError("Unknown catalog revision.");
+          }
+          if (!body.expectedCatalogHash) throw requestError("A catalog revision requires its fingerprint.");
+        }
         const analysis = await analysisRunner.run(catalogPath, {
           identifyInputs: true,
           expectedSaveHash: body.expectedSaveHash,
           expectedCatalogHash: body.expectedCatalogHash,
+          expectedCatalogRevision: body.expectedCatalogRevision,
           expectedModelVersion: body.expectedModelVersion,
           save,
           targetId: body.targetId,

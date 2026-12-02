@@ -1,6 +1,6 @@
 # Rejected Draft Simulator
 
-Local Monte Carlo combat simulator for the full Steam edition of Rejected Draft. The included catalog covers **v0.9773, Steam build 26933131, save schema 87**. It contains 232 sketches, four training dummies and 53 stat upgrades.
+Local Monte Carlo combat simulator for the full Steam edition of Rejected Draft. The included catalog covers **v0.978, Steam build 27080706, save schema 87**. It contains 233 sketches, four training dummies and 53 stat upgrades.
 
 The Steam edition is the maintenance target. The original browser game and its companion are archived. The local browser dashboard remains the interface for Steam saves.
 
@@ -109,7 +109,7 @@ npm.cmd run simulate -- --save latest --target mega_pan --trials 500
 
 Under **Advanced settings and tools → Compare and view history**, **Repeat analysis** restores a history entry's target, seed, trial count, time limit and planner settings. After a successful repeat, **View target forecast** opens that result. Selecting a target name in **All targets** opens its forecast after calculation. Softcap deadlines use the original analysis time. Replay checks the saved model version and fingerprints of the save and catalog. JSON object keys in a save can appear in any order. Array order and the sketch order in the catalog affect the simulation and are checked. For an export, load the original file first. For a changed Steam slot, you can also use an exported copy of the original save. History keeps the last 12 entries locally. Entries from unknown or different model versions remain available for viewing.
 
-After a Steam patch, use **Refresh Steam data** or run `npm.cmd run update-data`. The import checks the sketch, store and skill-tree assets against the installed renderer manifest and refreshes the local catalog. It works offline. To select a custom installation:
+After a Steam patch, use **Refresh Steam data** or run `npm.cmd run update-data`. The import checks the sketch, store and skill-tree assets against the installed renderer manifest and refreshes `.local/steam-catalog.json`. The bundled `data/steam-catalog.json` seeds a new cache and supplies the regression fixtures. Archived catalog revisions support replay. It works offline. To select a custom installation:
 
 ```powershell
 npm.cmd run update-data -- --steam-dir "D:\SteamLibrary\steamapps\common\Rejected Draft"
@@ -117,9 +117,11 @@ npm.cmd run update-data -- --steam-dir "D:\SteamLibrary\steamapps\common\Rejecte
 
 You can also set `REJECTED_DRAFT_STEAM_DIR` for both the UI and CLI. `npm.cmd run update-data -- --check` compares the catalog with the installed build. Add `--fail-if-stale` for automated checks. The exit code is 0 for a matching catalog, 2 for a stale catalog and 1 if the comparison fails. The check requires access to the installation. Simulation can use the included snapshot on its own.
 
+For the model 30 calibration results, complete event logs and recorder instructions, see the [Steam validation series](docs/steam-audit-2026-12-02.md).
+
 ## Compare a Steam fight
 
-1. For automatic results from **Hyena Hulk, Marie Blurry, Little Stapler, Duct-Taped Banana, Rose Window, Mobius Strip, Abe Linkin, Vinchy, Joan of Art, Freedraw Kahlo or Transcendent Paragon**, unlock the **Combat Log** and enable **Victory** and **Defeat** in the game's notification settings. Save the active Steam slot just before starting the fight.
+1. For automatic results from the 233 named opponents in the v0.978 full Steam catalog, unlock the **Combat Log** and enable **Victory** and **Defeat** in the game's notification settings. Save the active Steam slot just before starting the fight.
 2. Open **Advanced settings and tools → Steam fight log**, select your opponent and click **Save pre-fight state**. The simulator copies the slot from disk and stores a forecast alongside it. You can also choose an exported Steam save. The default forecast runs 1,000 fights with a 300-second limit.
 3. Fight that opponent with the captured setup and keep the simulator server running. After Steam writes its next save, the simulator reads the original slot and fills in **Steam result**. You can close the simulator tab while playing. The entry shows the start time and the source of the result.
 

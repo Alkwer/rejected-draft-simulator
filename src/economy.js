@@ -5,7 +5,7 @@ import {
   upgradeCost,
 } from "./route.js";
 import { currencyGeneratorIncome } from "./currency-generators.js";
-import { addAmounts, amountLogValue, amountRatio, currencyGap, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
+import { addAmounts, amountLogValue, amountRatio, currencyGap, forecastQuintessence, quintessenceGap, quintessencePerSecond, readAmount, reportAmount,
   scaleAmount, subtractAmounts } from "./quintessence-amount.js";
 import { RewardProjectionError } from "./rewards.js";
 import { isFullSteamSave, toNumber } from "./save.js";
@@ -65,12 +65,17 @@ export function createEconomyPlan({
   });
   const purchasePlan = createPurchasePlan(shopUpgrades, currencies, state);
   const generatorEV = createGeneratorEV({ state, windowSeconds });
-  const effectiveSoftcapSeconds = softcap?.secondsToSoftcap ?? resolveSoftcapSeconds(state, softcapSeconds, referenceTimeMs);
+  const savedSoftcapSeconds = resolveSoftcapSeconds(state, softcapSeconds, referenceTimeMs);
+  const ownSoftcap = !softcap && forecastQuintessence(state, Math.max(windowSeconds, savedSoftcapSeconds ?? 0)).projection;
+  const effectiveSoftcapSeconds = softcap ? softcap.secondsToSoftcap
+    : ownSoftcap && ownSoftcap.status !== "unsupported" ? ownSoftcap.secondsToSoftcap
+      : !ownSoftcap || softcapSeconds != null ? savedSoftcapSeconds : null;
   const softcapEV = createSoftcapEV({
     state,
     seconds: effectiveSoftcapSeconds,
     runEV,
     softcap,
+    modelReason: ownSoftcap?.reason,
   });
   const secretStash = createSecretStashEV({
     state,
@@ -223,7 +228,7 @@ function createGeneratorEV({ state, windowSeconds }) {
       baseRate: roundNumber(baseRate),
       multiplier: roundNumber(multiplier),
       perSecond: roundNumber(perSecond),
-      windowExpected: roundNumber(perSecond * windowSeconds),
+      windowExpected: reportAmount(scaleAmount(readAmount(perSecond), windowSeconds), roundNumber),
     };
   }
   return {
@@ -233,11 +238,11 @@ function createGeneratorEV({ state, windowSeconds }) {
   };
 }
 
-function createSoftcapEV({ state, seconds, runEV, softcap }) {
+function createSoftcapEV({ state, seconds, runEV, softcap, modelReason }) {
   if (seconds == null || !Number.isFinite(toNumber(seconds))) {
     return {
       decision: softcap?.decision ?? "unknown",
-      reason: softcap?.reason ?? "softcap_time_missing",
+      reason: softcap?.reason ?? modelReason ?? "softcap_time_missing",
       secondsToSoftcap: null,
       waitQuintessence: null,
       waitCurrencies: {},
@@ -251,7 +256,8 @@ function createSoftcapEV({ state, seconds, runEV, softcap }) {
     expected: roundNumber(item.windowExpected),
     perSecond: item.perSecond,
   }]));
-  const waitQuintessence = scaleAmount(quintessencePerSecond(state), waitSeconds);
+  const q = forecastQuintessence(state, waitSeconds);
+  const waitQuintessence = q.accrued;
   const waitQValue = amountLogValue(waitQuintessence);
   const waitValue = waitQValue == null ? null : waitQValue
     + Object.values(waitCurrencies).reduce((sum, item) => sum + logValue(item.expected), 0);
@@ -260,10 +266,11 @@ function createSoftcapEV({ state, seconds, runEV, softcap }) {
   return {
     decision: softcap?.decision ?? (reached ? "softcap_reached" : waitValue == null ? "unknown"
       : waitValue >= runValue ? "wait_softcap" : "finish_current_run"),
-    reason: softcap?.reason ?? (reached ? "softcap_time_elapsed" : waitValue == null ? "quintessence_income_unknown"
+    reason: softcap?.reason ?? (reached ? "softcap_time_elapsed" : waitValue == null ? modelReason ?? "quintessence_income_unknown"
       : waitValue >= runValue ? "wait_value_beats_run" : "run_value_beats_wait"),
     secondsToSoftcap: roundNumber(waitSeconds),
     waitQuintessence: reportAmount(waitQuintessence, roundNumber),
+    ...(q.projection && { quintessenceBasis: "pending" }),
     waitCurrencies,
     waitValue: roundNumber(waitValue),
     runValue: roundNumber(runValue),
@@ -280,7 +287,7 @@ function createSecretStashEV({ state, shopUpgrades, generatorEV, profile }) {
       materiality: secretUpgradeMateriality({ item, profile, generatorEV }),
     }))
     .sort((a, b) => materialityRank(b.materiality) - materialityRank(a.materiality) || toNumber(b.roi) - toNumber(a.roi));
-  const qps = quintessencePerSecond(state);
+  const qps = isFullSteamSave(state) ? null : quintessencePerSecond(state);
   return {
     cost: SECRET_STASH_COST,
     currentQuintessence: gap.current,
@@ -299,7 +306,7 @@ function createSpecialCurrencyModels({ state, goalCurrencies, runEV, generatorEV
     result[currency] = {
       ...createCurrencyForecast({ state, goal: goalCurrencies?.[currency],
         required: Object.hasOwn(goalCurrencies ?? {}, currency), currency, runEV, generatorEV }),
-      generatorPerSecond: generatorEV.currencies?.[currency]?.perSecond ?? 0,
+      generatorPerSecond: generatorEV.currencies?.[currency] ? generatorEV.currencies[currency].perSecond : 0,
       runPerSecond: reportAmount(battleCurrencyPerSecond({ currency, runEV }), roundNumber),
       model: currency === "Photon" ? "late_game_milestone_currency" : "rare_milestone_currency",
     };
@@ -317,8 +324,7 @@ function createCurrencyForecasts({ state, goalCurrencies, runEV, generatorEV }) 
     .map((currency) => {
       const explicitGoal = goalCurrencies?.[currency];
       const hasGoal = Object.hasOwn(goalCurrencies ?? {}, currency);
-      const deriveGoal = !hasGoal || readAmount(explicitGoal)?.m === 0;
-      const goal = deriveGoal ? scaleAmount(readAmount(state.currencies?.[currency] ?? 0), 10) : explicitGoal;
+      const goal = hasGoal ? explicitGoal : scaleAmount(readAmount(state.currencies?.[currency] ?? 0), 10);
       return { currency, ...createCurrencyForecast({ state, goal, required: true, currency, runEV, generatorEV }) };
     })
     .filter((item) => item.ready == null || item.goal != null || readAmount(item.perSecond)?.m > 0 ||
@@ -422,7 +428,8 @@ function detectCurrencyBottlenecks({ state, goalCurrencies, shopUpgrades, genera
 
   const qGap = quintessenceGap(state.quintessence, goalQuintessence, roundNumber);
   if (qGap.ready === false) {
-    const qps = quintessencePerSecond(state);
+    const forecast = forecastQuintessence(state, 3600, qGap.missing);
+    const qps = forecast.rate;
     bottlenecks.push({
       type: "quintessence_goal",
       currency: "Quintessence",
@@ -430,7 +437,8 @@ function detectCurrencyBottlenecks({ state, goalCurrencies, shopUpgrades, genera
       current: qGap.current,
       missing: qGap.missing,
       perSecond: reportAmount(qps, roundNumber),
-      secondsToClear: roundNumber(amountRatio(qGap.missing, qps)),
+      secondsToClear: forecast.projection ? roundNumber(forecast.projection.secondsToPendingGoal ?? null) : roundNumber(amountRatio(qGap.missing, qps)),
+      ...(forecast.projection && { payout: "redraw", modelReason: forecast.projection.reason }),
       severity: amountBottleneckSeverity(qGap.missing, qps) * 0.8,
     });
   }
@@ -508,14 +516,14 @@ function secretUpgradeMateriality({ item, profile, generatorEV }) {
   if (item.recommendation === "buy_now") return "high";
   if (item.currency === profile?.goal?.currency) return "high";
   if (item.currency === "Photon" || item.currency === "Gold Leaf") return "high";
-  if (toNumber(generatorEV.currencies?.[item.currency]?.perSecond) > 0 && toNumber(item.roi) > 0.05) return "medium";
+  if (readAmount(generatorEV.currencies?.[item.currency]?.perSecond)?.m > 0 && toNumber(item.roi) > 0.05) return "medium";
   if (toNumber(item.score) > 0.5) return "medium";
   return "low";
 }
 
 function combinedCurrencyPerSecond({ currency, runEV, generatorEV }) {
   return addAmounts(battleCurrencyPerSecond({ currency, runEV }) ?? readAmount(0),
-    readAmount(generatorEV.currencies?.[currency]?.perSecond ?? 0));
+    readAmount(generatorEV.currencies?.[currency] ? generatorEV.currencies[currency].perSecond : 0));
 }
 
 function battleCurrencyPerSecond({ currency, runEV }) {
@@ -568,7 +576,7 @@ function materialityRank(value) {
 }
 
 function logValue(value) {
-  return Math.log10(1 + Math.max(0, toNumber(value)));
+  return amountLogValue(value) ?? 0;
 }
 
 function numericObject(raw = {}) {

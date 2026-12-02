@@ -222,3 +222,20 @@ test("Steam forecast reports unverified and malformed inputs without inventing a
     status: "unsupported", reason: "invalid_decimal",
   });
 });
+
+test("both verified Steam builds share pending income, milestone and softcap projections", () => {
+  const state = steamState({ pendingQuintessence: 900, concepts: { Graphite: 100 },
+    graphiteGeneratorUnlocked: true, totalEarnedCurrencies: { Graphite: 16777215 } });
+  const { gameVersion: older, ...oldProjection } = estimateSteamQuintessence(state, { horizonSeconds: 10, pendingGoal: 1200 });
+  const { gameVersion: newer, ...newProjection } = estimateSteamQuintessence({ ...state, lastOpenedGameVersion: "v0.978" },
+    { horizonSeconds: 10, pendingGoal: 1200 });
+  assert.equal(older, "v0.9773");
+  assert.equal(newer, "v0.978");
+  assert.deepEqual(newProjection, oldProjection);
+  close(newProjection.secondsToSoftcap, 1);
+  assert.equal(newProjection.projectedConceptMilestones.Graphite, 2);
+  assert.ok(newProjection.secondsToPendingGoal > 2 && newProjection.secondsToPendingGoal < 3);
+  assert.deepEqual(estimateSteamQuintessence({ ...state, lastOpenedGameVersion: undefined }), {
+    status: "unsupported", reason: "unknown_steam_build",
+  });
+});

@@ -15,7 +15,7 @@ import { analyzeBuildAdvice } from "./build-advisor.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
 import { analyzeActiveSketches, analyzeSave, analyzeStats, validateDataCompatibility } from "./save-analysis.js";
-import { decodeSaveText, isFullSteamSave, isSteamSave, toNumber } from "./save.js";
+import { decodeSaveText, isFullSteamSave, isSteamSave, projectionStateFromSave, toNumber } from "./save.js";
 import { enemyFromSketch, sketchForEncounter } from "./combat/steam-encounter.js";
 import { createStrategyPlan, parseStrategyCurrencyGoals, resolveTargetWinRate } from "./strategy-planner.js";
 import { remainingSketchVictories } from "./victory-limit.js";
@@ -26,6 +26,7 @@ import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ } from "./framed-q-plan.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { catalogFingerprint, matchesCatalogFingerprint } from "./catalog-identity.js";
 
 function sortedJsonKeys(key, value) {
   // The game samples board slots in insertion order, including object-form saves.
@@ -73,7 +74,7 @@ function savedFarmBuild({ save, sketches, shopUpgrades, targetId, hiddenSketchId
     throw Object.assign(new Error("Choose a Steam save and a target from its catalog."), { status: 400 });
   }
   const hidden = new Set([...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)]);
-  const state = { ...save.state, saveProfile: "steam", hiddenSketches: [...hidden], [STEAM_SHOP_CATALOG]: shopUpgrades };
+  const state = { ...projectionStateFromSave(save), saveProfile: "steam", hiddenSketches: [...hidden], [STEAM_SHOP_CATALOG]: shopUpgrades };
   const stats = analyzeStats(state, { steamSave: true });
   return { state, baseStats: stats.sources[stats.recommendedSource], sketches, targetId };
 }
@@ -102,13 +103,30 @@ export function createWebFarmProgress(options) {
 
 export function createWebLongFarmPlan(options) {
   const plan = planLongFarm({ ...options, ...savedFarmBuild(options) });
-  const mismatch = validateDataCompatibility(options).find(warning => warning.code === "game_version_mismatch");
-  if (mismatch) plan.patchWarning = mismatch.message;
+  const blockers = validateDataCompatibility(options).filter(warning => [
+    "game_version_mismatch", "unverified_build", "unknown_universe", "stale_sketch_data",
+    "steam_demo", "save_platform_mismatch", "conflicting_save_version",
+  ].includes(warning.code));
+  if (blockers.length) {
+    plan.patchWarning = blockers.map(warning => warning.message).join(" ");
+    plan.compatibilityWarnings = blockers;
+  }
   for (const purchase of plan.purchases) {
     const upgrade = options.shopUpgrades?.[purchase.id];
     if (upgrade) Object.assign(purchase, { stat: upgrade.statName, currency: upgrade.currency });
   }
   return plan;
+}
+
+export function verifyReplaySave({ save, expectedModelVersion, expectedSaveHash, expectedCatalogHash }) {
+  if ((expectedModelVersion || expectedSaveHash || expectedCatalogHash) && expectedModelVersion !== ANALYSIS_MODEL_VERSION) {
+    throw Object.assign(new Error("This analysis used a different or unknown model version. Run a new analysis with the current model."), { status: 409 });
+  }
+  const serialized = serializeSave(save);
+  if (expectedSaveHash && serialized.saveHash !== expectedSaveHash) {
+    throw Object.assign(new Error("The save has changed. Load the original save to repeat this analysis."), { status: 409 });
+  }
+  return serialized;
 }
 
 export function createWebAnalysis({
@@ -140,24 +158,18 @@ export function createWebAnalysis({
   expectedSaveHash,
   expectedCatalogHash,
   expectedModelVersion,
+  catalogRevision,
 } = {}, onPrimary, onBoard) {
   let replayIdentity;
   if (identifyInputs) {
-    if ((expectedModelVersion || expectedSaveHash || expectedCatalogHash) && expectedModelVersion !== ANALYSIS_MODEL_VERSION) {
-      throw Object.assign(new Error("This analysis used a different or unknown model version. Run a new analysis with the current model."), { status: 409 });
-    }
-    const hash = (json) => createHash("sha256").update(json).digest("hex");
-    const { json: canonicalSave, saveHash } = serializeSave(save);
-    if (expectedSaveHash && saveHash !== expectedSaveHash) {
-      throw Object.assign(new Error("The save has changed. Load the original save to repeat this analysis."), { status: 409 });
-    }
-    // Sketch order determines redraw odds, so keep it in the catalog fingerprint.
-    const catalogHash = hash(JSON.stringify({ sketches: Object.entries(sketches), dataMetadata, shopUpgrades: shopUpgrades && Object.entries(shopUpgrades) }, sortedJsonKeys));
-    if (expectedCatalogHash && catalogHash !== expectedCatalogHash) {
-      throw Object.assign(new Error("The catalog has changed since this analysis. Run a new analysis instead."), { status: 409 });
+    const { json: canonicalSave, saveHash } = verifyReplaySave({ save, expectedModelVersion, expectedSaveHash, expectedCatalogHash });
+    const bundle = { sketches, dataMetadata, shopUpgrades };
+    const catalogHash = catalogFingerprint(bundle);
+    if (expectedCatalogHash && !matchesCatalogFingerprint(bundle, expectedCatalogHash, catalogHash)) {
+      throw Object.assign(new Error("The catalog has changed and the matching revision is unavailable. Run a new analysis instead."), { status: 409 });
     }
     save = JSON.parse(canonicalSave);
-    replayIdentity = { saveHash, catalogHash, modelVersion: ANALYSIS_MODEL_VERSION };
+    replayIdentity = { saveHash, catalogHash, ...(catalogRevision && { catalogRevision }), modelVersion: ANALYSIS_MODEL_VERSION };
   }
   const resolvedTargetId = resolveTargetId(targetId, sketches) ?? "duct_taped_banana";
   const combatAssumptions = combatAssumptionsFromSave(save);
@@ -165,10 +177,10 @@ export function createWebAnalysis({
   const target = sketchForEncounter(sketches[resolvedTargetId], combatAssumptions);
 
   const hidden = new Set([...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)]);
-  const state = { ...save.state, hiddenSketches: [...hidden] };
+  const state = { ...projectionStateFromSave(save), hiddenSketches: [...hidden] };
   if (save.meta?.profile) state.saveProfile = save.meta.profile;
   if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
-  const analysis = analyzeSave({ save: { ...save, state }, sketches, targetId: resolvedTargetId, dataMetadata });
+  const analysis = analyzeSave({ save: { ...save, state: { ...save.state, hiddenSketches: [...hidden] } }, sketches, targetId: resolvedTargetId, dataMetadata });
   const statSource = analysis.stats.recommendedSource;
   const baseStats = analysis.stats.sources[statSource] ?? {};
   const requestedVictoryPlan = normalizeAssumedVictories({
@@ -888,6 +900,7 @@ function createRoutePreview({ sketches, state, baseStats, routeIds, targetId, tr
   return {
     routeIds: ids,
     projectedState: route.projectedState, projectedStats: route.projectedStats,
+    payoutForecast: route.target.payoutForecast,
     targetAvailabilityUncertain: route.target.availabilityUncertain,
     targetAvailableNow: route.target.availableNow,
     targetAvailableAfterRoute: route.target.availableAfterRoute,

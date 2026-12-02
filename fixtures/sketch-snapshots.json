@@ -1,8 +1,8 @@
 {
   "platform": "steam",
-  "gameVersion": "v0.9773",
-  "buildId": "26933131",
-  "capturedAt": "2026-11-26",
+  "gameVersion": "v0.978",
+  "buildId": "27080706",
+  "capturedAt": "2026-12-02",
   "saveVersion": 87,
   "targets": {
     "duct_taped_banana": {
@@ -94,6 +94,42 @@
         "poisonChance",
         "slowChance"
       ]
+    },
+    "imp_joker": {
+      "name": "Imp Joker",
+      "rarity": "framed",
+      "stats": {
+        "maxHp": 75000000,
+        "attack": 625000,
+        "armor": 120000000,
+        "attackSpeed": 975,
+        "hotPotatoChance": 15000,
+        "bananaPeelChance": 750,
+        "freezeChance": 250,
+        "poisonChance": 75,
+        "hinderChance": 250,
+        "remedy": 2500,
+        "electrocuteChance": 250
+      },
+      "vulnerability": [
+        "hotPotatoChance",
+        250
+      ],
+      "immunities": []
+    },
+    "fabulous_twig": {
+      "name": "Fabulous Twig",
+      "rarity": "rough",
+      "stats": {
+        "maxHp": 12000000,
+        "attack": 24000,
+        "attackSpeed": 500,
+        "thornsChance": 400000,
+        "poisonChance": 120,
+        "bleedChance": 240
+      },
+      "vulnerability": null,
+      "immunities": []
     }
   }
 }

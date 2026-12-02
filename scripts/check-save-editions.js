@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, firefox } from "playwright-core";
 import { createWebServer } from "../src/web-server.js";
+import { DEFAULT_DATA_PATH } from "../src/game-data-update.js";
 import { ANALYSIS_MODEL_VERSION } from "../src/model-version.js";
 import { completedAnalysis } from "./browser-analysis.js";
 import { redrawFarmFixture } from "../fixtures/redraw-farm.js";
@@ -68,24 +69,44 @@ async function checkResearchLibrary(browser, base) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   try {
     await page.goto(new URL("/research-library.html", base).href);
-    const snapshot = (name, attack) => ({ name: name + ".json", mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify({version:87, meta:{profile:"steam",gameVersion:"v0.9773"}, state:{
+    const snapshot = (name, attack, savedAt) => ({ name: name + ".json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({version:87, meta:{profile:"steam",gameVersion:"v0.9773",savedAt}, state:{
         playerStats:{maxHp:100,attack,attackSpeed:1000}, availableSketches:["hyena_hulk"]}})) });
-    await page.getByLabel("Save exports").setInputFiles([snapshot("Before", 20),snapshot("After", 200)]);
+    await page.getByLabel("Save exports").setInputFiles([
+      snapshot("After", 200, "2026-11-30T12:00:00Z"), snapshot("Before", 20, "2026-11-28T12:00:00Z"),
+    ]);
     await page.getByLabel("Tags").fill("farm");
     await page.getByLabel("Decision taken").fill("Fight Hyena Hulk");
     await page.getByRole("button",{name:"Save snapshots"}).click();
     await page.getByRole("status").filter({hasText:"2 saved"}).waitFor();
+    assert.match(await page.getByLabel("First snapshot").locator("option:checked").textContent(), /Before/);
+    assert.match(await page.getByLabel("Second snapshot").locator("option:checked").textContent(), /After/);
     await page.getByRole("button",{name:"Compare snapshots"}).click();
     await page.getByRole("cell",{name:"attack",exact:true}).waitFor();
     await page.getByText("Progress over time",{exact:true}).click();
     await page.getByLabel("Metric",{exact:true}).selectOption("Stat · attack");
     await page.locator("#trend").getByRole("cell",{name:"200",exact:true}).waitFor();
-    await page.getByLabel("Target sketch ID").fill("hyena_hulk");
+    await openDetails(page, "#targetOptions");
+    const targetSearch = page.getByLabel("Search target by name or ID");
+    await targetSearch.fill("hyena");
+    await page.getByLabel("Target sketch", { exact: true }).selectOption({ label: "Hyena Hulk" });
     await page.getByRole("button",{name:"Compare snapshots"}).click();
     await page.locator("#comparison").getByText(/trials per snapshot/).waitFor();
-    await page.getByLabel("Fight records").setInputFiles({name:"fights.csv",mimeType:"text/csv",buffer:Buffer.from(
-      "targetId,outcome,seconds,modelVersion,buildId,setupId,maxSeconds,forecastWinRate\nhyena_hulk,loss,10,28,26933131,original,300,0.3")});
+    await targetSearch.fill("missing from this sketch catalog");
+    assert.equal(await page.locator("#comparison").textContent(), "");
+    await page.getByRole("button",{name:"Compare snapshots"}).click();
+    await page.getByText("Choose a target from the results or clear the search to compare saved fields only.").waitFor();
+    await targetSearch.fill("Hyena Hulk");
+    await page.route("**/api/library/compare", route => route.fulfill({ status: 422, json: { error: "Target changed." } }), { times: 1 });
+    await page.getByRole("button",{name:"Compare snapshots"}).click();
+    await page.getByText("Target changed.").waitFor();
+    assert.equal(await page.locator("#comparison").textContent(), "");
+    const stats = { maxHp: 100, attack: 20, attackSpeed: 1000 };
+    await page.getByLabel("Fight records").setInputFiles({name:"fights.jsonl",mimeType:"application/x-ndjson",buffer:Buffer.from(JSON.stringify({
+      targetId: "hyena_hulk", outcome: "loss", seconds: 10, modelVersion: 28, buildId: "26933131", setupId: "original",
+      maxSeconds: 300, forecastWinRate: 0.3, playerStats: stats, targetStats: stats,
+      combatAssumptions: { combatSpeedMultiplier: 1, flowStateActive: false },
+    }))});
     await page.getByRole("button",{name:"Import fights"}).click();
     await page.getByRole("status").filter({hasText:"1 added"}).waitFor();
     await page.reload();
@@ -93,6 +114,10 @@ async function checkResearchLibrary(browser, base) {
     for (const width of [320, 1250]) {
       await page.setViewportSize({width,height:850});
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      if (width === 320) {
+        assert.ok(await page.locator("#history .library-data").evaluate(node => node.clientWidth === node.scrollWidth));
+        assert.ok((await page.getByLabel("First snapshot").boundingBox()).height >= 44);
+      }
       if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({path:path.join(process.env.AUDIT_SCREENSHOTS,"research-"+width+".png")});
     }
   } finally { await page.close(); }
@@ -104,8 +129,9 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
   try {
     await page.goto(base);
     const save = { version: 87, meta: { profile: "steam", gameVersion: "v0.9773" }, state: {
-      playerStats: { maxHp: 1e12, attack: 1e12, attackSpeed: 100, accuracy: 100, minDamage: 100, maxDamage: 100 },
-      fundamentals: { maxVictories: 100, roughSketches: 1 }, rarityChances: { rough: 75, scrap: 100 }, sketchVictories: {}, shopLevels: {},
+      playerStats: { maxHp: 1e12, attack: 1e12, attackSpeed: 100, accuracy: 100, minDamage: 80, maxDamage: 120 },
+      fundamentals: { maxVictories: 100, roughSketches: 1, targetedRedraw: 1, overkillMultiplier: 21000 / 1e12 },
+      rarityChances: { rough: 75, scrap: 75 }, sketchVictories: {}, shopLevels: {},
       availableSketches: ["hyena_hulk", "little_stapler"], glossaryUnlocks: ["hyena_hulk", "little_stapler"]
     } };
     const imported = page.waitForResponse(response => response.url().endsWith("/api/analyze"));
@@ -122,20 +148,32 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
     const panel = page.locator("#whatIfContent");
     await panel.getByLabel("Loadout name").fill("After Stapler");
     await panel.getByLabel("Route fights in order").fill("little_stapler");
-    await panel.getByLabel("Trials per fight").fill("4");
-    await panel.getByLabel("Redraw trials per loadout").fill("8");
+    await panel.getByText("Meditation and rarity minimums", { exact: true }).press("Enter");
+    await panel.getByLabel("Rarity minimums", { exact: true }).fill("scrap=1");
+    await panel.getByLabel("Trials per fight").fill("32");
+    await panel.getByLabel("Redraw trials per loadout").fill("32");
     const response = page.waitForResponse(r => r.url().endsWith("/api/what-if"));
     await panel.getByRole("button", { name: "Compare loadouts" }).click();
     const { comparison } = await (await response).json();
     assert.equal(comparison.status, "ok");
     assert.equal(comparison.targetId, "hyena_hulk");
     assert.ok(comparison.rows.every(row => row.fight.status === "ok" && Number.isFinite(row.fight.winRate)));
+    const routed = comparison.rows.find(({ loadout }) => loadout.name === "After Stapler");
+    assert.equal(routed.redraw.status, "ok");
+    assert.equal(routed.redraw.minimums.scrap, 1);
+    assert.equal(routed.fight.payoutForecast.branches.length, 2);
     await panel.getByRole("rowheader", { name: "After Stapler" }).waitFor();
     assert.equal(await panel.locator("tbody tr").count(), 2);
+    await panel.getByText("Fight samples and sensitivity", { exact: true }).press("Enter");
+    const loadoutDetails = panel.locator("li > details").filter({ hasText: "After Stapler" });
+    await loadoutDetails.locator("summary").press("Enter");
+    await loadoutDetails.getByText(/1 victory credit · .*target win chance/).waitFor();
+    await loadoutDetails.getByText("Win chance change with one stat increased by 10%", { exact: true }).waitFor();
+    await loadoutDetails.getByText("Rarity minimums · scrap=1", { exact: true }).waitFor();
     const download = page.waitForEvent("download");
     await panel.getByRole("button", { name: "Download CSV" }).click();
     assert.equal((await download).suggestedFilename(), "rejected-draft-loadouts.csv");
-    for (const width of [320, 1250]) {
+    for (const width of [320, 768, 1250]) {
       await page.setViewportSize({ width, height: 850 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       if (process.env.AUDIT_SCREENSHOTS) {
@@ -147,10 +185,16 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
     await page.getByText("Saved preset After Stapler.",{exact:true}).waitFor();
     await panel.locator("#whatIfLoadPreset").click();
     assert.equal(await panel.getByLabel("Route fights in order").last().inputValue(), "little_stapler");
+    assert.equal(await panel.getByLabel("Rarity minimums", { exact: true }).last().inputValue(), "scrap=1");
     const another = await page.context().newPage();
     try {
       await another.goto(base);
       await another.waitForFunction(() => [...document.querySelectorAll("#whatIfPresetSelect option")].some(o => o.value === "After Stapler"));
+      await openDetails(another, "#advancedTools");
+      await openDetails(another, "#whatIf");
+      await another.locator("#whatIfPresetSelect").selectOption("After Stapler");
+      await another.locator("#whatIfLoadPreset").click();
+      assert.equal(await another.getByLabel("Rarity minimums", { exact: true }).last().inputValue(), "scrap=1");
     } finally { await another.close(); }
     await openDetails(page, "#whatIfToolSearch");
     await panel.locator("#whatIfEraserCandidates").fill("little_stapler");
@@ -291,7 +335,7 @@ async function checkRedrawWatch(browser, url, dir) {
 
 async function checkFramedQ(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const state = { redrawCount: 0, pendingQuintessence: "990", conceptMilestones: { Graphite: 1 }, concepts: { Graphite: 1 },
+  const state = { lastOpenedGameVersion: "v0.978", redrawCount: 0, pendingQuintessence: "990", conceptMilestones: { Graphite: 1 }, concepts: { Graphite: 1 },
     playerStats: { attack: 1e12, maxHp: 1e12, attackSpeed: 500 }, availableSketches: ["pickle_oh"],
     fundamentals: { maxVictories: 2, overkillMultiplier: 1 }, glossaryUnlocks: ["pickle_oh"] };
   try {
@@ -328,7 +372,7 @@ async function checkFramedQ(browser, url) {
 
 async function checkNextMoveQ(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const state = { redrawCount: 0, pendingQuintessence: "10", totalEarnedCurrencies: { Graphite: 1500 },
+  const state = { lastOpenedGameVersion: "v0.978", redrawCount: 0, pendingQuintessence: "10", totalEarnedCurrencies: { Graphite: 1500 },
     concepts: {}, conceptMilestones: {}, playerStats: { attack: 1e12, maxHp: 1e12, attackSpeed: 500 },
     availableSketches: ["stick man", "pickle_oh", "hyena_hulk"], glossaryUnlocks: ["stick man", "pickle_oh"],
     sketchVictories: { hyena_hulk: 2 }, sketchRunVictories: { hyena_hulk: 1 },
@@ -1335,7 +1379,7 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
 
 const browser = process.env.RD_TEST_BROWSER === "firefox" ? await firefox.launch() : await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chrome", headless: true });
 const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
-const server = createWebServer({ updateDataOnImport: false, fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, libraryDir: path.join(testDir,"research-library") });
+const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, libraryDir: path.join(testDir,"research-library") });
 try {
   await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   await checkAnalysisInputs(browser, server, `http://127.0.0.1:${server.address().port}/`);

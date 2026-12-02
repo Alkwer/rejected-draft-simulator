@@ -226,3 +226,19 @@ test("Steam booster and eraser recommendations respect the unlocked rarities", (
     assert.deepEqual(new Set(plan.boosters.choices.map(({ name }) => name)), new Set(boostable));
   }
 });
+
+test("Photon Overdrive preserves large historical earnings and reports malformed rates as unknown", () => {
+  const state = { saveProfile: "steam", photonOverdriveUnlocked: true, totalBattleEarnedCurrencies: { Photon: "1e400" } };
+  const route = simulateRoute({ state, routeSeconds: 4 });
+  assert.equal(route.generatedCurrencies.Photon, "4e396");
+  assert.equal(route.currencies.Photon, "4e396");
+  assert.equal(route.totalBattleEarnedCurrencies.Photon, "1e400");
+  const strategy = createStrategyPlan({ state, farmSeconds: 4, goalCurrencies: { Photon: "2e396" } });
+  assert.equal(strategy.economy.generatorEV.currencies.Photon.perSecond, "1e396");
+  assert.equal(strategy.runEV.currencies.Photon.expected, "4e396");
+  assert.equal(strategy.economy.specialCurrencies.Photon.secondsToGoal, 2);
+  const unknown = createStrategyPlan({ state: { ...state, totalBattleEarnedCurrencies: { Photon: "invalid" } }, farmSeconds: 4 });
+  assert.equal(unknown.economy.generatorEV.currencies.Photon.perSecond, null);
+  assert.equal(unknown.runEV.currencies.Photon.expected, null);
+  assert.equal(unknown.economy.specialCurrencies.Photon.generatorPerSecond, null);
+});

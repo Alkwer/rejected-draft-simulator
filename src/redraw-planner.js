@@ -1,4 +1,5 @@
-import { createRedrawBoardSampler } from "./redraw-boards.js";
+import { REDRAW_MINIMUM_RARITIES } from "../web/redraw-minimums.js";
+import { createRedrawBoardSampler, LAST_DISCOVERY_REDRAW } from "./redraw-boards.js";
 import {
   DEFAULT_RARITY_WEIGHTS, getGlossaryUnlocks, getSavedRarityChances, getSavedSketchChances,
   getSteamScrapChance, isRedrawRarityEnabled, normalizeList, PARAGON_IDS, poissonBinomialAtLeast,
@@ -253,7 +254,21 @@ export function estimateFindNewSketchOdds({
     }
     return glossary ? !glossary.has(id) : toNumber(state.sketchVictories?.[id]) <= 0;
   };
-  const newItems = [...pool.items, ...scrapPool].filter(isNew);
+  // A failed search advances prestige without unlocking the sketches it rejected.
+  const redrawCount = toNumber(state.redrawCount);
+  const lastChangingAttempt = Math.max(1, Math.min(maxRedraws, LAST_DISCOVERY_REDRAW - redrawCount));
+  const samplers = board ? new Map([[1, board.sampler]]) : null;
+  const samplerForAttempt = (attempt) => {
+    const index = Math.min(attempt, lastChangingAttempt);
+    if (!samplers.has(index)) {
+      samplers.set(index, createRedrawBoardSampler(sketches, { ...state, redrawCount: redrawCount + index - 1 }, { minimums: {} }));
+    }
+    return samplers.get(index);
+  };
+  const lastSampler = board && samplerForAttempt(lastChangingAttempt);
+  const availableItems = lastSampler ? Object.values(sketches).filter(({ id }) => lastSampler.canAppear(id))
+    .map(sketch => ({ ...sketch, starMasterpiece: isStarMasterpiece(sketch), paragon: isParagon(sketch) })) : [...pool.items, ...scrapPool];
+  const newItems = availableItems.filter(isNew);
   const newSketchIds = new Set(newItems.map(({ id }) => id));
   const newSketchPool = summarizePool({ items: newItems, excludedIds: {} });
   // Steam rolls Scrap independently of the Rough+ slot estimate.
@@ -267,7 +282,7 @@ export function estimateFindNewSketchOdds({
     let firstHit = null;
     for (let redraw = 1; redraw <= maxRedraws; redraw += 1) {
       const rng = createRng(`${seed}:${trial}:${redraw}`);
-      const ids = board ? board.sampler.sample(rng) : drawRun({
+      const ids = board ? samplerForAttempt(redraw).sample(rng) : drawRun({
         pool,
         minimums: {},
         totalSlots: slots,
@@ -305,7 +320,8 @@ export function estimateFindNewSketchOdds({
     },
     averageRedrawsToNew: withinMaxRedrawHits > 0 ? round(redrawsToNewTotal / withinMaxRedrawHits) : null,
     newSketchPool,
-    poolSummary: summarizePool({ ...pool, items: [...pool.items, ...scrapPool] }),
+    poolSummary: summarizePool({ items: availableItems,
+      excludedIds: lastSampler ? Object.fromEntries(Object.entries(pool.excludedIds).filter(([id]) => !lastSampler.canAppear(id))) : pool.excludedIds }),
     warnings: [
       {
         code: "find_new_separate_mode",
@@ -1047,7 +1063,7 @@ function normalizeMinimums(minimums = {}) {
   for (const [key, value] of Object.entries(minimums ?? {})) {
     const rarity = normalizeRarity(key);
     const minimum = Math.max(0, Math.floor(toNumber(value)));
-    if (RARITIES.includes(rarity) || (rarity === "scrap" && minimum > 0)) result[rarity] = minimum;
+    if (REDRAW_MINIMUM_RARITIES.includes(rarity) && (rarity !== "scrap" || minimum > 0)) result[rarity] = minimum;
   }
   return result;
 }

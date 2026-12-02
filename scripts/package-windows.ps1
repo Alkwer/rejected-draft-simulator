@@ -25,8 +25,8 @@ try {
   }
   $zip = [IO.Compression.ZipFile]::Open($staging, 'Create')
   try {
-    $files = @('Start Simulator.cmd', 'Simulator Status.cmd', 'scripts/launcher-status.ps1', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md',
-      'fixtures/sketch-snapshots.json', 'docs/implementation-audit-2026-12-01.md', 'docs/combat-engine-accuracy-backlog.md',
+    $files = @('Start Simulator.cmd', 'Simulator Status.cmd', 'scripts/launcher-status.ps1', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+      'fixtures/sketch-snapshots.json', 'fixtures/sketch-snapshots-v09773.json',
       'data/steam-catalog.json', 'data/metadata.json', 'data/game-versions.json', 'data/artistLinks.js')
     foreach ($folder in @('src','web','companion')) {
       foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse) {
@@ -36,6 +36,12 @@ try {
     foreach ($name in $files) {
       [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $root $name), $name)
     }
+    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $root 'docs/windows-portable.md'), 'README.md')
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $root 'package.json') | ConvertFrom-Json
+    $manifest.PSObject.Properties.Remove('devDependencies')
+    $manifest.scripts = [ordered]@{ dev = 'node src/dev-server.js'; simulate = 'node src/cli.js'; 'update-data' = 'node src/update-data.js' }
+    $writer = [IO.StreamWriter]::new($zip.CreateEntry('package.json').Open(), [Text.UTF8Encoding]::new($false))
+    try { $writer.Write(($manifest | ConvertTo-Json -Depth 8)) } finally { $writer.Dispose() }
     $runtime = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $RuntimeArchive).Path)
     try {
       foreach ($name in @('node.exe','LICENSE')) {

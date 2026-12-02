@@ -14,7 +14,7 @@ function uniqueMatch(source, expression) {
 function assignmentOf(source, name) {
   if (!name) return "";
   const escaped = name.replaceAll("$", "\\$");
-  const pattern = new RegExp(String.raw`(?:\b(?:const|let|var)\s+|[,;])\s*${escaped}\s*=\s*\([^(){}]*\)\s*=>\s*\{`, "g");
+  const pattern = new RegExp(String.raw`(?:\b(?:const|let|var)\s+|[,;])\s*${escaped}\s*=\s*\([^()]*\)\s*=>\s*\{`, "g");
   const assignment = [...source.matchAll(pattern)];
   if (assignment.length !== 1) return "";
   const start = assignment[0].index + assignment[0][0].length - 1;
@@ -85,6 +85,8 @@ export function captureSteamCombatMechanics({ storeSource = "", sketchSource = "
   const functions = {
     consolidateCombatTick: hashSource(loop),
     resolveAttack: hashSource(attack),
+    // Both branches of the adapter delegate the actual strike to the same function.
+    attackImplementation: hashSource(assignmentOf(skillSource, uniqueMatch(attack, /\b([\w$]+)\(\.\.\.[\w$]+\)/g))),
     applyRegenerationTick: hashSource(regen),
     applyStatusTick: hashSource(statuses),
   };

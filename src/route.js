@@ -2,17 +2,17 @@ import { runMonteCarlo } from "./combat.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy } from "./combat/steam-encounter.js";
 import { currencyFundamentalKey, generatorRates } from "./currency-generators.js";
-import { addAmounts, readAmount, reportAmount, subtractAmounts } from "./quintessence-amount.js";
+import { addAmounts, readAmount, reportAmount, scaleAmount, subtractAmounts } from "./quintessence-amount.js";
 import { applyStatReward, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./reward-amounts.js";
 import { createRng } from "./rng.js";
 import { normalizeStats, toNumber } from "./save.js";
 import { getPlannerPlayerStats } from "./save-analysis.js";
-import { applySteamVictoryAvailability } from "./steam-route-availability.js";
+import { applySteamVictoryAvailability, steamCapRemovesSketch } from "./steam-route-availability.js";
 import {
   areStatUpgradesAvailable, canAffordUpgrade, missingUpgradeSkill, SECRET_STASH_COST, SECRET_STASH_ID, shopUpgradesForState,
   spendUpgradeCurrency, upgradeCost,
 } from "./shop-upgrades.js";
-import { applySteamVictoryStatChanges, createSteamStatProjection, isSteamRawStats } from "./steam-stat-projection.js";
+import { applySteamVictoryStatChanges, createSteamStatProjection, isSteamRawStats, RewardProjectionError } from "./steam-stat-projection.js";
 import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 import { victoryPayouts } from "./victory-payout.js";
@@ -212,21 +212,6 @@ function creditVictory({ ledger, state, sketches, id, boosted, availability, hyp
     ...(availabilityChanges.length && { availabilityChanges }) };
 }
 
-function extraCreditsMayCullTarget({ ledger, sketches, id, targetId, availability, payouts }) {
-  const max = payouts.at(-1)?.credits;
-  const state = ledger.fightState;
-  if (payouts.length < 2 || !availability.eligible ||
-      max < remainingSketchVictories(state, id) || !getSketchFightEligibility(sketches[targetId], state).eligible) return false;
-  if (id === targetId) return true;
-  if (state.gameMode !== "madman") return false;
-  const victoriesBefore = toNumber(ledger.victories[id]);
-  const runVictoriesBefore = toNumber(ledger.runVictories[id]);
-  const snapshot = { ...state, sketchVictories: { ...ledger.victories, [id]: victoriesBefore + max },
-    sketchRunVictories: { ...ledger.runVictories, [id]: runVictoriesBefore + max } };
-  return applySteamVictoryAvailability({ state: snapshot, sketches, id, victoriesBefore, runVictoriesBefore, listIds: normalizeList })
-    .some(change => change.id === targetId);
-}
-
 export function projectVictories({ state, baseStats, sketches, ids, boostedIds = [], requireAvailability = false, afterRedraw = false, steamVictoriesPerFight = 1 }) {
   const tools = { boostedApplied: [], boostedSkipped: [] };
   const appliedIds = [];
@@ -283,43 +268,56 @@ export function projectRouteEconomy({ state, baseStats, waitSeconds = 0, buyUpgr
 export function simulateRoute(options = {}) {
   const route = simulateRoutePath(options);
   const target = route.target;
-  const firstVariable = route.steps.findIndex(step => step.victoryCreditOptions?.length > 1);
-  if (!target?.availableNow || target.availabilityUncertain || firstVariable < 0 || firstVariable === route.steps.length - 1) return route;
-  if (options.state?.gameMode !== "madman" && options.state?.multiverse?.currentUniverseId !== "mv-medium-2" &&
-      !route.steps.some(step => step.id === target.id)) return route;
+  if (!target?.simulation || !route.steps.some(step => step.victoryCreditOptions?.length > 1)) return route;
 
-  // A second variable win can cross the cap even if neither win does on the
-  // minimum-payout path. Recompute the downstream stats and board for each prefix.
+  // Each queued prefix carries its probability before subsequent victories
+  // branch again. Reproject the board, rewards and combat for that prefix.
+  const budget = Math.max(0, Math.min(16, options.payoutBranchLimit ?? 16,
+    Math.floor(12000 / (Math.max(1, options.trials) * (route.steps.length + 1)))));
   const queue = [];
-  const budget = Math.max(1, Math.min(16, options.payoutBranchLimit ?? 16,
-    Math.floor(12000 / (Math.max(1, options.trials) * route.steps.length))));
-  let truncated = false;
-  function enqueue(path, prefixLength) {
-    const prefix = path.steps.map(step => step.victoryCredits ?? 0);
-    for (let i = prefixLength; i < path.steps.length; i++) {
-      for (const option of (path.steps[i].victoryCreditOptions ?? []).slice(1).reverse()) {
-        if (queue.length >= budget) { truncated = true; return; }
-        queue.push([...prefix.slice(0, i), option.credits]);
+  const branches = [];
+  let unexaminedProbability = 0;
+  function record(path, prefixLength, probability) {
+    const credits = path.steps.map(step => step.victoryCredits ?? null);
+    for (let index = prefixLength; index < path.steps.length; index++) {
+      const step = path.steps[index];
+      if (step.status !== "defeated" || step.fightSimulation?.wins === 0) break;
+      const payouts = step.victoryCreditOptions;
+      if (!payouts) continue;
+      for (const alternate of payouts.slice(1)) {
+        const weight = probability * alternate.probability;
+        queue.push({ prefix: [...credits.slice(0, index), alternate.credits], probability: weight });
+        queue.sort((a, b) => b.probability - a.probability);
+        if (queue.length > budget) unexaminedProbability += queue.pop().probability;
       }
+      probability *= payouts[0].probability;
     }
+    const routeComplete = path.steps.every(step => step.status === "defeated" && step.fightSimulation?.wins !== 0);
+    const available = routeComplete && path.target.availableAfterRoute;
+    branches.push({ credits, probability, available, routeComplete,
+      winRate: available ? path.target.simulation.winRate : null,
+      ...(available && { winRateCi95: path.target.simulation.winRateCi95 }),
+      ...(available && options.includePayoutStats && { stats: path.projectedStats }) });
   }
-  enqueue(route, 0);
+  record(route, 0, 1);
   for (let checked = 0; checked < budget && queue.length; checked++) {
-    const prefix = queue.shift();
+    const { prefix, probability } = queue.shift();
     const alternate = simulateRoutePath({ ...options, includeStepForecasts: false, includeStepCombat: false,
-      includeProjectedState: false }, prefix);
-    if (alternate.target.availableAfterRoute !== target.availableAfterRoute) {
-      target.availableAfterRoute = false;
-      target.availabilityUncertain = true;
-      target.availabilityReasonAfterRoute = "payout_may_remove_target";
-      return route;
-    }
-    enqueue(alternate, prefix.length);
+      includeProjectedState: Boolean(options.includePayoutStats) }, prefix);
+    record(alternate, prefix.length, probability);
   }
-  if (queue.length || truncated) {
+  unexaminedProbability += queue.reduce((total, item) => total + item.probability, 0);
+  const complete = unexaminedProbability === 0;
+  const availableProbability = Math.min(1, branches.reduce((total, branch) => total + (branch.available ? branch.probability : 0), 0));
+  const winRateLower = Math.min(1, branches.reduce((total, branch) => total + branch.probability * (branch.winRate ?? 0), 0));
+  target.payoutForecast = { branches, complete, unexaminedProbability, availableProbability,
+    availableProbabilityUpper: Math.min(1, availableProbability + unexaminedProbability),
+    winRate: complete ? winRateLower : null, winRateLower, winRateUpper: Math.min(1, winRateLower + unexaminedProbability) };
+  const removed = branches.some(branch => !branch.available);
+  if (removed || !complete) {
     target.availableAfterRoute = false;
-    target.availabilityUncertain = true;
-    target.availabilityReasonAfterRoute = "payout_search_limit";
+    target.availabilityUncertain = !complete || availableProbability > 0;
+    target.availabilityReasonAfterRoute = !complete ? "payout_search_limit" : "payout_may_remove_target";
   }
   return route;
 }
@@ -416,7 +414,6 @@ function simulateRoutePath({
   const opening = includeStepCombat ? { stats: roundObject(stats), battleCurrencies: roundObject(totalBattleEarnedCurrencies) } : null;
   const forecast = () => runMonteCarlo({ player: stats, enemy: target.stats, trials, maxSeconds, seed, assumptions });
   let lastForecast;
-  let targetAvailabilityUncertain = false;
 
   for (const originalId of normalizeList(routeIds)) {
     const { id, swapped } = resolveSwap({ originalId, sketches, swapState, tools });
@@ -435,7 +432,10 @@ function simulateRoutePath({
     });
     const payouts = usesFightPayout ? victoryPayouts(ledger.fightState, id, fightSimulation?.winCreditCounts, assumptions.victoryCredits) : [];
     const victoryCount = payoutPrefix?.[steps.length] || payouts[0]?.credits || 1;
-    const alternateRemovesTarget = !payoutPrefix && extraCreditsMayCullTarget({ ledger, sketches, id, targetId, availability, payouts });
+    const mayRemoveTarget = target && availability.eligible && payouts.length > 1 &&
+      payouts.at(-1).credits >= remainingSketchVictories(state, id, ledger.victories[id]) &&
+      routeFightEligibility(ledger, sketches[targetId], targetId).eligible &&
+      (id === targetId || steamCapRemovesSketch({ state: ledger.fightState, sketches, id, targetId, listIds: normalizeList }));
     const step = sketch
       ? { originalId, id, name: sketch.name ?? id, swapped,
         ...creditVictory({ ledger, state, sketches, id, boosted: boostedSet.has(id), availability, hypothetical, victoryCount }) }
@@ -448,10 +448,7 @@ function simulateRoutePath({
     if (step.status === "defeated") {
       step.victoryCredits = victoryCount;
       if (payouts.length > 1) step.victoryCreditOptions = payouts;
-      if (alternateRemovesTarget) {
-        step.targetMayBeRemoved = true;
-        targetAvailabilityUncertain = true;
-      }
+      if (mayRemoveTarget) step.targetMayBeRemoved = true;
       buyAffordableUpgrades({ enabled: buyUpgrades, upgradeIds: normalizeList(buyUpgradeIds),
         stats, projection, currencies, shop, fundamentals, state, secretStash });
     }
@@ -463,16 +460,15 @@ function simulateRoutePath({
     steps.push(step);
   }
 
-  if (canForecastTarget && !payoutPrefix) {
+  if (canForecastTarget) {
     target.simulation = lastForecast ?? forecast();
   }
   if (target) {
     const finalAvailability = routeFightEligibility(ledger, sketches[targetId], targetId);
     target.availableNow = targetAvailability.eligible;
     target.availabilityReason = targetAvailability.reason;
-    target.availableAfterRoute = finalAvailability.eligible && !targetAvailabilityUncertain;
-    target.availabilityReasonAfterRoute = finalAvailability.reason ?? (targetAvailabilityUncertain ? "payout_may_remove_target" : null);
-    if (targetAvailabilityUncertain) target.availabilityUncertain = true;
+    target.availableAfterRoute = finalAvailability.eligible;
+    target.availabilityReasonAfterRoute = finalAvailability.reason;
     target.conditional = ledger.newWins > 0 || !target.availableNow;
   }
 
@@ -538,8 +534,8 @@ export function compareRoutes({
       name,
       ids: route.ids ?? route.routeIds ?? [],
       finalStats: result.finalStats,
-      winRate: simulation.winRate ?? 0,
-      winRateCi95: simulation.winRateCi95 ?? { halfWidth: 0, lower: 0, upper: 0 },
+      winRate: result.target?.payoutForecast ? result.target.payoutForecast.winRate : simulation.winRate ?? 0,
+      winRateCi95: result.target?.payoutForecast ? null : simulation.winRateCi95 ?? { halfWidth: 0, lower: 0, upper: 0 },
       timeoutRate: simulation.timeoutRate ?? 0,
       avgSeconds: simulation.avgSeconds ?? 0,
       avgCensored: simulation.avgCensored ?? false,
@@ -560,7 +556,8 @@ export function compareRoutes({
   compared.sort((a, b) => {
     const reachable = Number(b.target?.availableAfterRoute === true) - Number(a.target?.availableAfterRoute === true);
     if (reachable) return reachable;
-    if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+    const rate = (b.winRate ?? b.target?.payoutForecast?.winRateLower ?? 0) - (a.winRate ?? a.target?.payoutForecast?.winRateLower ?? 0);
+    if (rate) return rate;
     const attackDelta = toNumber(b.finalStats.attack) - toNumber(a.finalStats.attack);
     if (attackDelta !== 0) return attackDelta;
     return toNumber(b.finalStats.maxHp) - toNumber(a.finalStats.maxHp);
@@ -850,10 +847,13 @@ function addGeneratedCurrencies({
   generatedCurrencies,
 }) {
   for (const [currency, rate] of Object.entries(generatorRates(state))) {
-    const amount = rate * seconds;
-    addCurrency({ bag: generatedCurrencies, name: currency, amount });
-    addCurrency({ bag: currencies, name: currency, amount });
-    addCurrency({ bag: totalEarnedCurrencies, name: currency, amount });
+    const amount = scaleAmount(readAmount(rate), seconds);
+    for (const bag of [generatedCurrencies, currencies, totalEarnedCurrencies]) {
+      const previous = readAmount(Object.hasOwn(bag, currency) ? bag[currency] : 0);
+      const total = addAmounts(previous, amount);
+      if (!total) throw new RewardProjectionError("Generator income is outside the supported numeric range.");
+      bag[currency] = reportAmount(total);
+    }
   }
 }
 

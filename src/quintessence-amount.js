@@ -1,4 +1,5 @@
-import { Amount, InvalidProjection } from "./steam-quintessence.js";
+import { Amount, estimateSteamQuintessence, InvalidProjection } from "./steam-quintessence.js";
+import { isFullSteamSave } from "./save.js";
 
 const ZERO = Amount.from(0);
 
@@ -34,7 +35,8 @@ export function quintessenceGap(balance, target, round = value => value, require
 }
 
 export function currencyGap(balance, target, round, required = false) {
-  return quintessenceGap(balance ?? 0, target, round, required);
+  const gap = quintessenceGap(balance ?? 0, target, round, required);
+  return readAmount(target)?.m === 0 ? { ...gap, goal: 0 } : gap;
 }
 
 export function subtractAmounts(left, right) {
@@ -60,6 +62,16 @@ export function addAmounts(left, right) {
 export function quintessencePerSecond(state) {
   return readAmount(state.quintessencePerSecond ?? state.quintessenceGeneratorRate
     ?? state.pendingQuintessencePerSecond ?? state.conceptualSynthesis?.quintessencePerSecond ?? 0);
+}
+
+export function forecastQuintessence(state, seconds, pendingGoal) {
+  if (isFullSteamSave(state)) {
+    const projection = estimateSteamQuintessence(state, { horizonSeconds: seconds, pendingGoal });
+    return { projection, rate: readAmount(projection.quintessencePerSecond),
+      accrued: subtractAmounts(readAmount(projection.projectedPendingQuintessence), readAmount(projection.pendingQuintessence)) };
+  }
+  const rate = quintessencePerSecond(state);
+  return { rate, accrued: scaleAmount(rate, seconds) };
 }
 
 export function scaleAmount(amount, factor) {

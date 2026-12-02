@@ -140,7 +140,7 @@ test("loadout trial allowance includes alternative multi-step Overkill payouts",
   const loadouts = Array.from({ length: 5 }, (_, i) => ({ name: "Route " + i, routeIds }));
   const result = compare({ gameMode: "madman", fundamentals: { ...state.fundamentals, overkillMultiplier: 1 } },
     { trials: 512, loadouts });
-  const units = 7 + 5 * (7 + 8 + 2 * 8);
+  const units = 7 + 5 * (7 + 8 + 2 * (7 + 8));
   assert.ok(result.budget.fightTrials * units <= result.budget.maxCombatTrials);
 });
 
@@ -170,4 +170,41 @@ test("the dashboard worker compares catalog loadouts and returns the CSV", async
   assert.equal(result.rows[0].fight.trials, 2);
   assert.match(result.csv, /Saved setup/);
   await assert.rejects(runner.runWhatIf(DEFAULT_DATA_PATH, { save, targetId: "unknown", trials: 2 }), { status: 400 });
+});
+
+test("a Scrap minimum survives comparison and enforces the saved Targeted Redraw rules", () => {
+  const newSketches = { ...sketches, scrap: draft("scrap", "scrap", 3) };
+  const loadouts = [{ minimums: { scrap: 1 } }];
+  const overrides = { rarityChances: { ...state.rarityChances, scrap: 75 },
+    fundamentals: { ...state.fundamentals, targetedRedraw: 1 } };
+  const selected = compare(overrides, { sketches: newSketches, loadouts }).rows[1];
+  assert.deepEqual(selected.loadout.minimums, { scrap: 1 });
+  assert.equal(selected.redraw.minimums.scrap, 1);
+  assert.equal(selected.redraw.status, "ok");
+  assert.ok(selected.redraw.acceptedDraws > 0 && selected.redraw.acceptedDraws < selected.redraw.draws);
+  const locked = compare({ ...overrides, fundamentals: { ...overrides.fundamentals, targetedRedraw: 0 } },
+    { sketches: newSketches, loadouts }).rows[1];
+  assert.equal(locked.redraw.status, "unavailable");
+  assert.match(locked.redraw.reason, /Targeted Redraw is locked/);
+});
+
+test("one-step Overkill routes average payout branches, including any branch that removes the target", () => {
+  const newSketches = { first: draft("first", "rough", 8, 6), target: draft("target", "rough", 22) };
+  const overrides = { availableSketches: ["first", "target"],
+    playerStats: { ...state.playerStats, minDamage: 80, maxDamage: 220 },
+    fundamentals: { ...state.fundamentals, maxVictories: 2, overkillMultiplier: 1 } };
+  for (const gameMode of ["standard", "madman"]) {
+    const result = compare({ ...overrides, gameMode }, { sketches: newSketches, trials: 512, seed: "payout",
+      loadouts: [{ routeIds: ["first"] }] });
+    const { fight } = result.rows[1];
+    const { branches, complete, availableProbability } = fight.payoutForecast;
+    assert.equal(fight.status, "ok");
+    assert.equal(complete, true);
+    assert.deepEqual(branches.map(branch => branch.credits), [[1], [2]]);
+    assert.equal(branches[0].available, true);
+    assert.equal(branches[1].available, gameMode === "standard");
+    assert.equal(availableProbability, gameMode === "standard" ? 1 : branches[0].probability);
+    assert.equal(fight.winRate, branches.reduce((sum, branch) => sum + branch.probability * (branch.winRate ?? 0), 0));
+    assert.notEqual(fight.winRate, branches[0].winRate);
+  }
 });

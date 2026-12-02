@@ -1,4 +1,4 @@
-import { invalidCombatStats } from "../web/save-format.js";
+import { validateSteamPlayerStats } from "../web/save-format.js";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,12 +39,13 @@ export function readFarmCheckpoint(file) {
     try {
       const checkpoint = JSON.parse(bytes.toString("utf8"));
       const settings = checkpoint?.settings;
+      validateSteamPlayerStats(checkpoint?.save?.state?.playerStats);
       if (typeof checkpoint?.id === "string" && typeof checkpoint.slotName === "string" && checkpoint.slotName
-          && invalidCombatStats(checkpoint.save?.state?.playerStats).length === 0 && typeof settings?.targetId === "string" && settings.targetId
+          && typeof settings?.targetId === "string" && settings.targetId
           && typeof settings.seed === "string" && settings.seed && Number.isInteger(settings.trials) && settings.trials > 0
           && Number.isInteger(settings.maxSeconds) && settings.maxSeconds > 0 && Number.isFinite(Date.parse(checkpoint.pinnedAt))) return checkpoint;
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
+    } catch {
+      // Malformed JSON and invalid stats use the same backup-and-repin flow.
     }
     return { damaged: true, id: "damaged-" + createHash("sha256").update(bytes).digest("hex") };
   } catch (error) {
