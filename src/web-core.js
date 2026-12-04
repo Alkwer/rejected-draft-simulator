@@ -176,7 +176,7 @@ export function createWebAnalysis({
   expectedCatalogHash,
   expectedModelVersion,
   catalogRevision,
-} = {}, onPrimary, onBoard) {
+} = {}, onPrimary, onBoard, forecastWinRate) {
   const strategy = normalizeStrategyOptions(strategyOptions);
   let replayIdentity;
   if (identifyInputs) {
@@ -261,7 +261,7 @@ export function createWebAnalysis({
     targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
   } : boardRecommendation ?? createRunRecommendation({
     ...runOptions, targetId: resolvedTargetId,
-    targetFarmOptions: { trials: trialsSetting.trials ?? trialsSetting.initialTrials,
+    targetFarmOptions: { forecastWinRate, trials: trialsSetting.trials ?? trialsSetting.initialTrials,
       currentTargetResult: currentSimulation.result,
       maxSeconds: currentSimulation.effectiveMaxSeconds, helperMaxSeconds: boardLimit,
       seed: `${seed}:${resolvedTargetId}`, boardSeed: seed, assumptions: combatAssumptions },

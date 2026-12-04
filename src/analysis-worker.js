@@ -6,14 +6,24 @@ import { compareFarmCheckpoint } from "./farm-checkpoint.js";
 import { createCompanionFightFixture } from "./companion-fight-fixture.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { findReplayCatalog } from "./catalog-history.js";
+import { createFarmForecastPool } from "./farm-forecast-worker.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
 import { createCompanionAnalysis, createWebAnalysis, createWebFarmProgress, createWebFirstWinPlan, createWebLongFarmPlan, createWebMeditationPlan, verifyReplaySave } from "./web-core.js";
 
 const workerName = "simulator-analysis";
 
 if (workerData === workerName && parentPort) {
+  const farmWinRates = new Map();
   const catalogAnalyses = {
-    snapshots: compareSnapshots, whatIf: compareWhatIf, checkpoint: compareFarmCheckpoint, dashboard: createWebAnalysis, companion: createCompanionAnalysis, companionFixture: createCompanionFightFixture,
+    snapshots: compareSnapshots, whatIf: compareWhatIf, checkpoint: compareFarmCheckpoint, companion: createCompanionAnalysis, companionFixture: createCompanionFightFixture,
+    dashboard(options, onPrimary, onBoard) {
+      const pool = createFarmForecastPool({ cache: farmWinRates });
+      try {
+        return createWebAnalysis(options, onPrimary, onBoard, pool.forecast);
+      } finally {
+        pool.close();
+      }
+    },
     longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, farmProgress: createWebFarmProgress,
   };
   // A worker's model is fixed. The catalog cache returns a new immutable object

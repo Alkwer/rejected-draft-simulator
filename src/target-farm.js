@@ -18,7 +18,7 @@ const MAX_RARE_TARGET_TRIALS = 512;
 // Compare the same target fights for every build. A replay of the same fight is
 // especially useful when a reward changes just a handful of outcomes.
 export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, trials, currentTargetResult,
-  maxSeconds, helperMaxSeconds = maxSeconds, seed, boardSeed = seed, assumptions }) {
+  maxSeconds, helperMaxSeconds = maxSeconds, seed, boardSeed = seed, assumptions, forecastWinRate = runMonteCarloWinRate }) {
   const target = sketches[targetId];
   const enemy = enemyFromSketch(target, targetId);
   const candidates = rows.filter(row => row.id !== targetId && !row.hidden && row.winRate > 0 && Number.isFinite(row.avgSeconds));
@@ -44,7 +44,7 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
     function forecast(player) {
       const key = JSON.stringify(player);
       if (!cache.has(key)) {
-        cache.set(key, runMonteCarloWinRate({ player, enemy, seed, trials: sampleSize, assumptions, maxSeconds }));
+        cache.set(key, forecastWinRate({ player, enemy, seed, trials: sampleSize, assumptions, maxSeconds }));
       }
       return cache.get(key);
     }
