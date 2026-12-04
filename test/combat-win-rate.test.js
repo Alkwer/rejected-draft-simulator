@@ -2,9 +2,30 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createMonteCarloAccumulator, runMonteCarlo, runMonteCarloWinRate } from "../src/combat.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
+import { createFarmForecastPool } from "../src/farm-forecast-worker.js";
 
 const player = { maxHp: 90, attack: 25, attackSpeed: 1000, critChance: 25, poisonChance: 100, accuracy: 10 };
 const enemy = { id: "mixed", source: "catalog", maxHp: 100, attack: 23, attackSpeed: 1000, critChance: 25, dodge: 15 };
+
+test("parallel farm forecasts reproduce seeded trials and reuse only identical fight inputs across requests", (t) => {
+  const cache = new Map();
+  const settings = { concurrency: 3, startupThresholdMs: 0, cache };
+  const first = createFarmForecastPool(settings);
+  const next = createFarmForecastPool(settings);
+  t.after(() => { first.close(); next.close(); });
+  const options = { player, enemy, seed: "parity", trials: 1021, maxSeconds: 4.5 };
+  const expected = runMonteCarloWinRate(options);
+  assert.ok(expected > 0 && expected < 1);
+  assert.equal(first.forecast(options), expected);
+  assert.equal(next.forecast(structuredClone(options)), expected);
+  assert.equal(cache.size, 1);
+  for (const change of [{ seed: "retry" }, { trials: 253 }, { maxSeconds: 1 }, { player: { ...player, attack: 2 } },
+    { enemy: { ...enemy, maxHp: 25 } }, { assumptions: combatAssumptionsFromSave({ saveProfile: "steam" }) }]) {
+    const updated = { ...options, ...change };
+    assert.equal(next.forecast(updated), runMonteCarloWinRate(updated));
+  }
+  assert.equal(cache.size, 7);
+});
 
 test("rare critical wins have the expected frequency of empty 100-fight samples", () => {
   const options = {
