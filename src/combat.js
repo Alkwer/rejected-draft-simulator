@@ -305,7 +305,7 @@ function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnl
       combat.nextStatusTick = Math.max(combat.time, lastStatusTick + STATUS_TICK_SECONDS / speed);
     }
     const pendingEffectIndex = nextPendingEffectIndex(combat.pendingEffects);
-    const nextPendingEffect = combat.pendingEffects[pendingEffectIndex]?.time ?? Infinity;
+    const nextPendingEffect = pendingEffectIndex < 0 ? Infinity : combat.pendingEffects[pendingEffectIndex].time;
     while (seppukuTimes[seppukuIndex] <= combat.time) seppukuIndex += 1;
     const nextSeppukuCheck = seppukuTimes[seppukuIndex] ?? Infinity;
     const nextSpeedChange = speedupActive ? battleSpeedupEnd : Infinity;
@@ -518,7 +518,7 @@ function applyStatusTick(combat, rng) {
       ? { player: { ...combat.playerStatuses }, enemy: { ...combat.enemyStatuses } }
       : null;
     for (const side of COMBAT_SIDES) {
-      applySteamStatusTransitions(combat[side], combat[`${side}Statuses`], rng);
+      applySteamStatusTransitions(combat[side], sideStatuses(combat, side), rng);
       if (!originalStatuses) continue;
       spreadSteamDiseases({
         combat,
@@ -536,7 +536,7 @@ function applyStatusTick(combat, rng) {
 }
 
 function applyRegenerationWithFreeze(combat, side, healing, deltaSeconds, rng) {
-  const statuses = combat[`${side}Statuses`];
+  const statuses = sideStatuses(combat, side);
   const freeze = statuses.Freeze ?? 0;
 
   if (healing > 0) {
@@ -545,7 +545,7 @@ function applyRegenerationWithFreeze(combat, side, healing, deltaSeconds, rng) {
       : 0;
     if (freeze > 100) {
       combat.enemyHealingPreventedByFreeze += healingWithoutFreeze;
-      const beforeHp = combat[`${side}Hp`];
+      const beforeHp = sideHp(combat, side);
       const convertedDamage = healing * (freeze / 100 - 1);
       const dealtDamage = applyDamageToSide(combat, side, convertedDamage, rng, "status", {
         tags: ["regen", "Freeze"],
@@ -560,7 +560,7 @@ function applyRegenerationWithFreeze(combat, side, healing, deltaSeconds, rng) {
           convertedDamage,
           dealtDamage,
           beforeHp,
-          afterHp: combat[`${side}Hp`],
+          afterHp: sideHp(combat, side),
         });
       }
       return;
@@ -583,7 +583,7 @@ function applyRegenerationWithFreeze(combat, side, healing, deltaSeconds, rng) {
   }
 
   if (freeze > 0) {
-    const beforeHp = combat[`${side}Hp`];
+    const beforeHp = sideHp(combat, side);
     const freezeDamage = freeze * deltaSeconds * combat.assumptions.dotScale;
     const dealtDamage = applyDamageToSide(combat, side, freezeDamage, rng, "status", {
       tags: ["periodic", "Freeze"],
@@ -597,7 +597,7 @@ function applyRegenerationWithFreeze(combat, side, healing, deltaSeconds, rng) {
         damage: freezeDamage,
         dealtDamage,
         beforeHp,
-        afterHp: combat[`${side}Hp`],
+        afterHp: sideHp(combat, side),
       });
     }
   }
@@ -607,12 +607,20 @@ function opposingSide(side) {
   return side === "player" ? "enemy" : "player";
 }
 
+function sideStatuses(combat, side) {
+  return side === "player" ? combat.playerStatuses : combat.enemyStatuses;
+}
+
+function sideHp(combat, side) {
+  return side === "player" ? combat.playerHp : combat.enemyHp;
+}
+
 function applyBurnTick(combat, side, rng) {
   const target = combat[side];
   const source = combat[opposingSide(side)];
-  const statuses = combat[`${side}Statuses`];
+  const statuses = sideStatuses(combat, side);
   const stacks = statuses.Burn ?? 0;
-  if (stacks <= 0 || combat[`${side}Hp`] <= 0) return;
+  if (stacks <= 0 || sideHp(combat, side) <= 0) return;
   const multiplier = combat.assumptions.steam && side === "player"
     ? 1 : vulnerabilityMultiplier(target, "burnChance", "burnDamage");
   const damage = (statuses.BurnDamage ?? stacks * stat(source, "burnDamage", 1))
@@ -621,15 +629,15 @@ function applyBurnTick(combat, side, rng) {
 }
 
 function applyPlagueTick(combat, side, rng) {
-  const stacks = combat[`${side}Statuses`].Plague ?? 0;
-  if (stacks <= 0 || combat[`${side}Hp`] <= 0) return;
+  const stacks = sideStatuses(combat, side).Plague ?? 0;
+  if (stacks <= 0 || sideHp(combat, side) <= 0) return;
   applyPeriodicDamage(combat, side, stacks, "Plague", rng);
   growStatusOverTime(combat, side, "Plague", stacks * 10, rng);
 }
 
 function applyPoisonTick(combat, side, rng) {
-  const stacks = combat[`${side}Statuses`].Poison ?? 0;
-  if (stacks <= 0 || combat[`${side}Hp`] <= 0) return;
+  const stacks = sideStatuses(combat, side).Poison ?? 0;
+  if (stacks <= 0 || sideHp(combat, side) <= 0) return;
   const target = combat[side];
   const multiplier = combat.assumptions.steam && side === "player"
     ? 1 : vulnerabilityMultiplier(target, "poisonChance", "poisonDamage");
@@ -638,8 +646,8 @@ function applyPoisonTick(combat, side, rng) {
 }
 
 function applyBlackFlameTick(combat, side, rng) {
-  const stacks = combat[`${side}Statuses`].BlackFlame ?? 0;
-  const hp = combat[`${side}Hp`];
+  const stacks = sideStatuses(combat, side).BlackFlame ?? 0;
+  const hp = sideHp(combat, side);
   if (stacks <= 0 || hp <= 0) return;
   const multiplier = combat.assumptions.steam && side === "player"
     ? 1 : vulnerabilityMultiplier(combat[side], "blackFlameChance", "blackFlameDamage");
@@ -648,7 +656,7 @@ function applyBlackFlameTick(combat, side, rng) {
 }
 
 function applyBalloonTick(combat, side) {
-  const statuses = combat[`${side}Statuses`];
+  const statuses = sideStatuses(combat, side);
   const before = statuses.Balloon ?? 0;
   const growth = Math.ceil(before * 0.25 * isolationMultiplier(combat[side]));
   if (growth <= 0) return;
@@ -666,8 +674,8 @@ function applyBalloonTick(combat, side) {
 }
 
 function applyIrradiateTick(combat, side, rng) {
-  const stacks = combat[`${side}Statuses`].Irradiate ?? 0;
-  if (stacks <= 0 || combat[`${side}Hp`] <= 0) return;
+  const stacks = sideStatuses(combat, side).Irradiate ?? 0;
+  if (stacks <= 0 || sideHp(combat, side) <= 0) return;
   const target = combat[side];
   const damage = (!combat.assumptions.steam || side === "enemy") && target.vulnerability?.[0] === "irradiateChance"
     ? stacks * vulnerabilityMultiplier(target, "irradiateChance", "irradiateDamage")
@@ -683,7 +691,7 @@ function applyPeriodicDamage(combat, side, damage, status, rng) {
 }
 
 function growStatusOverTime(combat, side, status, chance, rng) {
-  const statuses = combat[`${side}Statuses`];
+  const statuses = sideStatuses(combat, side);
   const effectiveChance = chance * isolationMultiplier(combat[side]);
   const before = statuses[status] ?? 0;
   const stacks = rollStacks(rng, effectiveChance, `tick.${status}.growth`);
@@ -710,10 +718,10 @@ function applyEnergyWaveTick(combat, side, rng) {
   const defenderSide = opposingSide(side);
   const source = combat[side];
   const target = combat[defenderSide];
-  const statuses = combat[`${side}Statuses`];
+  const statuses = sideStatuses(combat, side);
   const stacks = statuses.EnergyWave ?? 0;
   const steam = Boolean(combat.assumptions.steam);
-  if (stacks <= 0 || combat[`${side}Hp`] <= 0 || (!steam && combat[`${defenderSide}Hp`] <= 0)) return;
+  if (stacks <= 0 || sideHp(combat, side) <= 0 || (!steam && sideHp(combat, defenderSide) <= 0)) return;
 
   const consumed = Math.min(stacks, Math.max(1, Math.floor(stacks * 0.1)));
   const inspiration = statuses.Inspiration ?? 0;
@@ -742,7 +750,7 @@ function applyEnergyWaveTick(combat, side, rng) {
 function applyInspirationTick(combat, side, rng) {
   const combatant = combat[side];
   const steam = Boolean(combat.assumptions.steam);
-  if (!steam && combat[`${side}Hp`] <= 0) return;
+  if (!steam && sideHp(combat, side) <= 0) return;
 
   const rawChance = applicationChance(
     combatant,
@@ -777,7 +785,7 @@ function applyInspirationTick(combat, side, rng) {
 
 function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect = null }) {
   const attacker = combat[attackerSide];
-  const attackerStatuses = combat[`${attackerSide}Statuses`];
+  const attackerStatuses = sideStatuses(combat, attackerSide);
   const steam = Boolean(combat.assumptions.steam);
   // Some conditions are read from the turn-start status object, even after Remedy.
   const initialStatuses = {
@@ -790,8 +798,8 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
   };
   let targetSide = defenderSide;
   let target = combat[targetSide];
-  let targetStatuses = combat[`${targetSide}Statuses`];
-  const initialDefenderHp = combat[`${defenderSide}Hp`];
+  let targetStatuses = sideStatuses(combat, targetSide);
+  const initialDefenderHp = sideHp(combat, defenderSide);
 
   const remedyTrace = applyRemedy(rng, attacker, attackerStatuses);
   if (remedyTrace) {
@@ -823,7 +831,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
 
   const hitCount = rollMultistrikeHitCount(rng, stat(attacker, "multiStrikeChance"), `${attackerSide}.multiStrike`);
   let hotPotatoPassStacks = applyHotPotatoBeforeAttack({ rng, combat, attackerSide, initialStacks: initialStatuses.HotPotato ?? 0 });
-  if (combat[`${attackerSide}Hp`] <= 0) {
+  if (sideHp(combat, attackerSide) <= 0) {
     return { type: "self_status", damage: 0, hitCount };
   }
 
@@ -836,9 +844,8 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
   let parriedHits = 0;
   let turnCounterChance = 0;
   for (let hit = 0; hit < hitCount; hit += 1) {
-    const targetHpKey = `${targetSide}Hp`;
-    const targetHp = combat[targetHpKey];
-    if (targetHp <= 0 || combat[`${attackerSide}Hp`] <= 0) break;
+    const targetHp = sideHp(combat, targetSide);
+    if (targetHp <= 0 || sideHp(combat, attackerSide) <= 0) break;
     const targetHpBeforeHit = targetHp;
     const isSurreal = (!steam || surrealChance > 0)
       && rollPercent(rng, surrealChance, `${attackerSide}.surrealism`) && !target.immunities.has("surrealism");
@@ -862,7 +869,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       targetHp,
       combatantMaxHp(target),
       offenseTrace,
-      steam ? combat[`${attackerSide}Hp`] : null,
+      steam ? sideHp(combat, attackerSide) : null,
       mitigationCapture,
       stages,
     );
@@ -926,14 +933,13 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
 
     const requestedDamage = damage + electrocuteDamage;
     if (electrocuteDamage > 0) recordHitStage(stages, "electrocute", damage, requestedDamage);
-    const tags = combat.trace ? directDamageTags(offenseTrace, directModifierCapture.trace, electrocuteTrace) : null;
-    if (counterEffect) tags?.push("counter");
-    const appliedDamage = applyDamageToSide(combat, targetSide, requestedDamage, rng, counterEffect ? "reflect" : "direct", {
-      attackerSide,
-      defenderSide: targetSide,
-      tags,
-      ...(stages && { stages }),
-    });
+    let hitDetail;
+    if (combat.trace) {
+      const tags = directDamageTags(offenseTrace, directModifierCapture.trace, electrocuteTrace);
+      if (counterEffect) tags.push("counter");
+      hitDetail = { attackerSide, defenderSide: targetSide, tags, stages };
+    }
+    const appliedDamage = applyDamageToSide(combat, targetSide, requestedDamage, rng, counterEffect ? "reflect" : "direct", hitDetail);
     if (mitigationCapture?.damageWithoutExecute != null && appliedDamage > 0) {
       const baseline = mitigationCapture.damageWithoutExecute * paralysisMultiplier;
       const baselineElectrocute = electrocuteTrace ? baseline * (electrocute / 100) * electrocuteTrace.roll : 0;
@@ -992,9 +998,9 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
     });
   }
 
-  if (steam) originalDefenderDamage = initialDefenderHp - combat[`${defenderSide}Hp`];
+  if (steam) originalDefenderDamage = initialDefenderHp - sideHp(combat, defenderSide);
   const bleedStacks = initialStatuses.Bleed ?? 0;
-  if (bleedStacks > 0 && originalDefenderDamage > 0 && (!steam || combat[`${attackerSide}Hp`] > 0)) {
+  if (bleedStacks > 0 && originalDefenderDamage > 0 && (!steam || sideHp(combat, attackerSide) > 0)) {
     const multiplier = vulnerabilityMultiplier(attacker, "bleedChance", "bleedRecoil");
     applyDamageToSide(combat, attackerSide, originalDefenderDamage * bleedStacks * 0.01 * multiplier, rng, "status", {
       tags: ["recoil", "Bleed"],
@@ -1002,7 +1008,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
   }
 
   const curseStacks = initialStatuses.Curse ?? 0;
-  if (curseStacks > 0 && (!steam || combat[`${attackerSide}Hp`] > 0)) {
+  if (curseStacks > 0 && (!steam || sideHp(combat, attackerSide) > 0)) {
     const reflectedDamage = stat(combat[defenderSide], "attack") * (curseStacks / 100);
     if (reflectedDamage > 0) {
       const appliedCurseDamage = applyDamageToSide(combat, attackerSide, reflectedDamage, rng, "status", {
@@ -1021,7 +1027,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
   }
 
   const lifesteal = stat(attacker, "lifesteal");
-  if (lifesteal > 0 && originalDefenderDamage > 0 && combat[`${attackerSide}Hp`] > 0
+  if (lifesteal > 0 && originalDefenderDamage > 0 && sideHp(combat, attackerSide) > 0
     && !target.immunities.has("lifesteal")) {
     const requestedHealing = originalDefenderDamage * (lifesteal / 100);
     const healingTrace = healSide(combat, attackerSide, requestedHealing, "lifesteal");
@@ -1321,7 +1327,7 @@ function applyDirectStatusDamageModifiers(damage, defenderStatuses, options = {}
 }
 
 function applyParalysisExposure(combat, side, damage) {
-  const statuses = combat[`${side}Statuses`];
+  const statuses = sideStatuses(combat, side);
   if (!combat.assumptions.steam || !(statuses.ParalysisExposed > 0)) return damage;
   delete statuses.ParalysisExposed;
   recordMechanic(combat, { type: "paralysis_exposure", side, before: damage, after: damage * 2 });
@@ -1431,7 +1437,7 @@ function scheduleCounter({ combat, attackerSide, defenderSide, chance }) {
 
 function applyThorns({ rng, combat, attackerSide, defenderSide }) {
   const attacker = combat[attackerSide];
-  const thornsStacks = combat[`${defenderSide}Statuses`].Thorns ?? 0;
+  const thornsStacks = sideStatuses(combat, defenderSide).Thorns ?? 0;
   if (thornsStacks <= 0 || attacker.immunities.has("thornsChance")) return;
   const multiplier = vulnerabilityMultiplier(attacker, "thornsChance", "thornsDamage");
   const damage = thornsStacks * multiplier;
@@ -1451,7 +1457,7 @@ function applyThorns({ rng, combat, attackerSide, defenderSide }) {
       && rollPercent(rng, Math.log10(thornsStacks), "reactive.thorns.debuffs")) {
     for (const status of ["Bleed", "Hinder", "Frailty", "Slow"]) {
       if (!attacker.immunities.has(STATUS_TO_STAT[status]) && !attacker.immunities.has(status)) {
-        addStatus(combat[`${attackerSide}Statuses`], status, 1);
+        addStatus(sideStatuses(combat, attackerSide), status, 1);
       }
     }
   }
@@ -1463,7 +1469,7 @@ function performCounterEffect({ rng, combat, effect }) {
   const attacker = combat[attackerSide];
   const defender = combat[defenderSide];
 
-  if (!attacker || !defender || combat[`${attackerSide}Hp`] <= 0 || combat[`${defenderSide}Hp`] <= 0) {
+  if (!attacker || !defender || sideHp(combat, attackerSide) <= 0 || sideHp(combat, defenderSide) <= 0) {
     recordMechanic(combat, {
       type: "counter",
       defenderSide: attackerSide,
@@ -1503,7 +1509,7 @@ function performCounterEffect({ rng, combat, effect }) {
 
 function applyHotPotatoBeforeAttack({ rng, combat, attackerSide, initialStacks: stacks }) {
   const attacker = combat[attackerSide];
-  const attackerStatuses = combat[`${attackerSide}Statuses`];
+  const attackerStatuses = sideStatuses(combat, attackerSide);
   if (stacks <= 0) return 0;
 
   const roll = rng("hotPotato.branch");
@@ -1599,7 +1605,7 @@ function applyStatuses(rng, attacker, defender, defenderStatuses, assumptions = 
 }
 
 function blockStatusWithLeap({ combat, rng, defenderSide, status, stacks }) {
-  const statuses = combat[`${defenderSide}Statuses`];
+  const statuses = sideStatuses(combat, defenderSide);
   const leapBefore = statuses.Leap ?? 0;
   const blocked = Math.min(stacks, leapBefore);
   if (blocked <= 0) return stacks;
@@ -1717,7 +1723,7 @@ function applyCombatBuff({ combat, rng, status, stacks, intendedSide, allowInter
     }
     return result;
   }
-  const statuses = combat[`${intendedSide}Statuses`];
+  const statuses = sideStatuses(combat, intendedSide);
   const before = statuses[status] ?? 0;
   const cap = intendedSide === "player" ? (STATUS_CAPS[status] ?? Infinity) + capBonus : Infinity;
   const after = Math.min(before + stacks, cap);
@@ -1726,7 +1732,7 @@ function applyCombatBuff({ combat, rng, status, stacks, intendedSide, allowInter
 }
 
 function applyBalloonPop({ rng, combat, defender, defenderSide }) {
-  const defenderStatuses = combat[`${defenderSide}Statuses`];
+  const defenderStatuses = sideStatuses(combat, defenderSide);
   const stacks = defenderStatuses.Balloon ?? 0;
   if (stacks <= 0) return 0;
 
@@ -1772,10 +1778,10 @@ function applyBalloonPop({ rng, combat, defender, defenderSide }) {
 }
 
 function growBrittleAfterHit({ combat, defenderSide, defenderHpBeforeHit }) {
-  const defenderStatuses = combat[`${defenderSide}Statuses`];
+  const defenderStatuses = sideStatuses(combat, defenderSide);
   const brittle = defenderStatuses.Brittle ?? 0;
   if (brittle <= 0) return;
-  const damageTaken = Math.max(0, defenderHpBeforeHit - combat[`${defenderSide}Hp`]);
+  const damageTaken = Math.max(0, defenderHpBeforeHit - sideHp(combat, defenderSide));
   if (damageTaken <= 0) return;
   const growth = Math.min(brittle, Math.floor(damageTaken * 0.01));
   if (growth > 0) {
@@ -1807,8 +1813,8 @@ function applyDamageToSide(combat, side, damage, rng, source = "direct", detail 
   }
   if (damage <= 0) return 0;
 
-  const hpKey = `${side}Hp`;
-  const statuses = combat[`${side}Statuses`];
+  const hpKey = side === "player" ? "playerHp" : "enemyHp";
+  const statuses = sideStatuses(combat, side);
   const combatant = combat[side];
   const before = combat[hpKey];
   const clampParry = source === "parry" && combat.assumptions.steam
@@ -1850,22 +1856,23 @@ function applyDamageToSide(combat, side, damage, rng, source = "direct", detail 
     const breakdown = combat.enemyStatusDamage;
     breakdown[status] = (breakdown[status] ?? 0) + applied;
   }
-  recordDamageEvent(combat, {
-    side,
-    source,
-    beforeHp: before,
-    afterHp: combat[hpKey],
-    rawAfterHp: before - damage,
-    requestedDamage: damage,
-    appliedDamage: applied,
-    overkillDamage: Math.max(0, damage - before),
-    ...detail,
-  });
+  if (combat.trace) {
+    recordDamageEvent(combat, {
+      side,
+      source,
+      beforeHp: before,
+      afterHp: combat[hpKey],
+      rawAfterHp: before - damage,
+      requestedDamage: damage,
+      appliedDamage: applied,
+      overkillDamage: Math.max(0, damage - before),
+      ...detail,
+    });
+  }
   return applied;
 }
 
 function recordDamageEvent(combat, { stages, ...event }) {
-  if (!combat?.trace) return;
   const tags = normalizeDamageTags(event.source, event.tags, event.overkillDamage);
   const entry = roundMechanicNumbers({ ...event, tags });
   if (stages) {
@@ -1910,7 +1917,7 @@ function directDamageTags(offenseTrace, directModifierTrace, electrocuteTrace) {
 }
 
 function healSide(combat, side, healing, source = "other") {
-  const hpKey = `${side}Hp`;
+  const hpKey = side === "player" ? "playerHp" : "enemyHp";
   const before = combat[hpKey];
   if (!Number.isFinite(healing) || healing <= 0) {
     return {
