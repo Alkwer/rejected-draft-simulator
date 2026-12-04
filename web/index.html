@@ -46,24 +46,37 @@
         <section class="redraw-watch" aria-labelledby="watchTitle">
           <div class="watch-heading">
             <h2 id="watchTitle">Steam redraw watch</h2>
-            <p id="watchStatus" role="status" hidden></p>
+            <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
+          </div>
+          <div id="watchStatus" role="status" hidden>
+            <p id="watchMessage"></p>
+            <ul id="watchMatches" class="watch-list" aria-label="Watched sketches on this board"></ul>
+            <p id="watchBoardMeta"></p>
+          </div>
+          <div id="watchStale" hidden>
+            <span>The planner is showing a different board.</span>
+            <button type="button" class="watch-action" id="watchReload">Reload Steam slot</button>
           </div>
           <details id="redrawWatchSettings">
-            <summary>Edit targets</summary>
+            <summary>Edit targets (<span id="watchCount">0</span>)</summary>
             <div class="watch-controls">
-              <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
-              <label for="watchTarget">Watch for these sketches</label>
+              <ul id="watchTargets" class="watch-list" aria-label="Watched targets"></ul>
               <div class="watch-picker">
+                <label for="watchTarget">Add a watched sketch</label>
                 <select id="watchTarget" disabled><option value="">Loading sketches…</option></select>
                 <button id="watchAdd" class="mini-button" type="button" disabled>Add target</button>
               </div>
-              <ul id="watchTargets" aria-label="Watched targets"></ul>
             </div>
           </details>
         </section>
         <div id="messageBar" class="message-bar hidden" role="status"></div>
         <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
           <p id="nextActionLabel" class="action-label">Next move</p>
+          <div class="next-action-body">
+            <div id="nextActionBody" tabindex="-1"></div>
+            <div id="targetBoardDecision" role="status" hidden></div>
+            <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
+          </div>
           <div class="next-move-settings">
             <label><span id="nextMoveGoalLabel">Goal</span>
               <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
@@ -80,11 +93,6 @@
               <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
               <small id="pendingQError" role="status"></small>
             </div>
-          </div>
-          <div class="next-action-body">
-            <div id="nextActionBody" tabindex="-1"></div>
-            <div id="targetBoardDecision" role="status" hidden></div>
-            <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
           </div>
         </section>
         <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">

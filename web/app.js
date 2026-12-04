@@ -190,6 +190,7 @@ const emptyResultFields = [
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
 const redrawWatch = initRedrawWatch({ storage, api, loadedRun: () => ({ slotName: state.slotName, runKey: state.runKey }),
+  reloadSteamSlot: () => analyze({ loadSlot: true }),
   planInSteamSlot: (id) => analyze({ loadSlot: !state.slotName, planningTarget: id }) });
 const { renderHistory, pushHistory } = createAnalysisHistory({ storage, state, list: els.historyList, analyze, openTargetForecast, escapeHtml, percent });
 const boardPlanSettings = () => ({
@@ -615,7 +616,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     showImportedBoard = false;
     const focus = document.activeElement;
     if (focus !== document.body && focus !== els.startSteamButton && !els.otherSave.contains(focus)
-      && !(planningTarget && focus.closest("#redrawWatchSettings"))) return;
+      && !focus.closest(".watch-plan, #watchReload")) return;
     for (const panel of document.querySelectorAll(".decision-workspace details[open]")) {
       if (!panel.parentElement.closest("details")) panel.open = false;
     }

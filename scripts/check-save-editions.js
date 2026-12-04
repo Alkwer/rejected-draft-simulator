@@ -268,6 +268,7 @@ async function checkRedrawWatch(browser, url, dir) {
     const settingsSummary = page.locator(".redraw-watch #redrawWatchSettings > summary");
     const bounds = await settingsSummary.boundingBox();
     assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 844);
+    assert.ok(await page.getByLabel("Watch active Steam slot").isVisible());
     assert.equal(await page.locator("#advancedTools #redrawWatchSettings, #advancedTools #watchStatus").count(), 0);
     await openDetails(page, "#redrawWatchSettings");
     await page.getByText("removed_from_catalog · Unavailable in this catalog").waitFor();
@@ -279,22 +280,37 @@ async function checkRedrawWatch(browser, url, dir) {
     assert.equal(reads, 0);
     await page.locator("#watchEnabled").check();
     const status = page.locator(".redraw-watch #watchStatus");
-    await status.getByText(/#10 · No watched targets on this board .*Selected Framed 6\/7/).waitFor();
+    const meta = status.locator("#watchBoardMeta");
+    const matches = status.getByRole("list", { name: "Watched sketches on this board" });
+    await status.getByText("No watched targets on this board").waitFor();
+    assert.equal(await meta.innerText(), "Redraw #10 · slot-1.json · Selected Framed 6/7");
+    assert.equal(await settingsSummary.innerText(), "Edit targets (3)");
+    assert.equal(await matches.isVisible(), false);
     await settingsSummary.click();
-    snapshot = { ...snapshot, redrawCount: 11, board: ["art_istotle"] };
+    snapshot = { ...snapshot, redrawCount: 11, board: ["art_istotle", "awakened_paragon"], beatenThisRun: ["awakened_paragon"] };
     await page.clock.fastForward(5000);
-    await status.getByText(/#11 · On board · Artistotle/).waitFor();
+    await matches.getByText("Artistotle", { exact: true }).waitFor();
+    await matches.getByRole("listitem").filter({ hasText: "Awakened Paragon" }).getByText("On board · Beaten this run").waitFor();
+    assert.equal(await matches.getByRole("button").count(), 2);
+    await matches.getByRole("button", { name: "Plan for Artistotle in Steam slot" }).focus();
+    await page.clock.fastForward(5000);
+    assert.ok(await matches.locator("button:focus").count());
     snapshot = { ok: false, error: "No active Steam save found." };
     await page.clock.fastForward(5000);
     await status.getByText(/Waiting for the Steam save/).waitFor();
+    assert.equal(await matches.isVisible(), false);
+    assert.equal(await meta.innerText(), "");
     snapshot = { ok: true, slotName: "slot-2.json", redrawCount: 3, board: ["awakened_paragon"], framed: null };
     await page.clock.fastForward(5000);
-    await status.getByText(/slot-2.json · #3 · On board · Awakened Paragon/).waitFor();
+    await matches.getByText("Awakened Paragon", { exact: true }).waitFor();
+    assert.equal(await matches.getByRole("button").count(), 1);
+    assert.equal(await meta.innerText(), "Redraw #3 · slot-2.json");
     await page.reload();
-    await status.getByText(/#3 · On board · Awakened Paragon/).waitFor();
+    await matches.getByText("Awakened Paragon", { exact: true }).waitFor();
     await openDetails(page, "#redrawWatchSettings");
     await page.getByRole("button", { name: "Remove Awakened Paragon" }).click();
-    await status.getByText(/#3 · No watched targets on this board/).waitFor();
+    await status.getByText("No watched targets on this board").waitFor();
+    assert.equal(await settingsSummary.innerText(), "Edit targets (2)");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await page.locator("#watchEnabled").uncheck();
     assert.equal(await status.isVisible(), false);
@@ -309,7 +325,8 @@ async function checkRedrawWatch(browser, url, dir) {
     await writeFile(file, JSON.stringify(save));
     await writeFile(path.join(dir, "last-slot.txt"), "3");
     await page.locator("#watchEnabled").check();
-    await status.getByText(/#1173 · On board · Artistotle$/).waitFor();
+    await matches.getByText("Artistotle", { exact: true }).waitFor();
+    assert.match(await meta.innerText(), /Redraw #1173/);
     await page.locator("#startSteamButton").click();
     await page.getByRole("heading", { name: "Fight Artistotle", exact: true }).waitFor();
     const boardGoal = page.waitForResponse(response => response.url().endsWith("/api/analyze") && response.request().postDataJSON().nextMoveGoal === "board");
@@ -339,8 +356,8 @@ async function checkRedrawWatch(browser, url, dir) {
     assert.equal((await completedAnalysis(reload)).analysis.target.id, "duct_taped_banana");
     await page.waitForFunction(() => !document.querySelector("#startSteamButton").disabled);
     await page.getByRole("heading", { name: "Redraw for Duct-Taped Banana" }).waitFor();
-    await openDetails(page, "#redrawWatchSettings");
-    await page.getByRole("button", { name: "Plan in Steam slot for Artistotle" }).press("Enter");
+    assert.ok(!await page.locator("#redrawWatchSettings").evaluate(el => el.open));
+    await matches.getByRole("button", { name: "Plan for Artistotle in Steam slot" }).press("Enter");
     await page.getByRole("heading", { name: "Fight Artistotle", exact: true }).waitFor();
     assert.equal(await page.locator("#nextActionLabel").textContent(), "Next move for Artistotle");
     assert.equal(await page.locator("#targetSelect").inputValue(), "art_istotle");
@@ -348,22 +365,29 @@ async function checkRedrawWatch(browser, url, dir) {
     save.state.sketchVictories = { art_istotle: 1 };
     await writeFile(file, JSON.stringify(save));
     await page.clock.fastForward(5000);
-    await status.getByText(/On board · Artistotle \(beaten this run\)/).waitFor();
+    await matches.getByText("On board · Beaten this run").waitFor();
     assert.ok(await page.getByRole("heading", { name: "Fight Artistotle", exact: true }).isVisible());
     await page.locator("#startSteamButton").click();
     await page.getByRole("heading", { name: "Rematch Artistotle" }).waitFor();
-    for (const width of [390, 768, 1440]) {
+    await page.waitForFunction(() => !document.querySelector("#startSteamButton").disabled);
+    for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await openDetails(page, "#redrawWatchSettings");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      const heading = await page.getByRole("heading", { name: "Rematch Artistotle" }).boundingBox();
+      assert.ok(heading.y + heading.height <= (await page.locator("#nextMoveGoal").boundingBox()).y);
+      if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "watch-" + width + ".png") });
     }
     await picker.selectOption("awakened_paragon");
     await page.locator("#watchAdd").click();
     await page.reload();
-    await status.getByText(/On board · Artistotle/).waitFor();
+    await matches.getByText("Artistotle", { exact: true }).waitFor();
     await page.locator("#startSteamButton").click();
     await page.getByRole("heading", { name: /Artistotle$/ }).waitFor();
     assert.equal(await page.locator("#nextMoveGoal").inputValue(), "board");
+    await openDetails(page, "#redrawWatchSettings");
+    await page.locator("#watchTargets").getByRole("button", { name: "Plan for Awakened Paragon in Steam slot" }).click();
+    await page.getByRole("heading", { name: "Redraw for Awakened Paragon" }).waitFor();
   } finally {
     await page.close();
   }
@@ -715,7 +739,8 @@ async function checkLongFarm(browser, dir) {
     await writeFile(slot, JSON.stringify(save));
     await page.evaluate(id => localStorage.setItem("rd-sim-redraw-watch", JSON.stringify({ enabled: true, targets: [id] })), targetId);
     await page.reload();
-    await page.locator("#watchStatus").getByText(/#1337 · On board · Final Draft/).waitFor();
+    await page.locator("#watchMatches").getByText("Final Draft", { exact: true }).waitFor();
+    assert.match(await page.locator("#watchBoardMeta").innerText(), /Redraw #1337/);
     await page.locator("#startSteamButton").click();
     await decision.getByRole("heading", { name: "Redraw for Final Draft" }).waitFor();
     await decision.getByText(/beat First Draft once before redrawing/).waitFor();
@@ -727,7 +752,9 @@ async function checkLongFarm(browser, dir) {
     }
     save.state.redrawCount++;
     await writeFile(slot, JSON.stringify(save));
-    await page.locator("#watchStatus").getByText(/#1338 .*Reload Steam slot to evaluate this board/).waitFor();
+    await page.locator("#watchBoardMeta").getByText(/Redraw #1338/).waitFor();
+    const reloadWatch = page.locator("#watchStale").getByRole("button", { name: "Reload Steam slot" });
+    await reloadWatch.waitFor();
     await decision.getByText(/slot-1.json · Board #1337/).waitFor();
     // Too many rare openings for the first search. The watched board must resolve without a second click.
     save.state = { ...save.state, redrawCount: 1348, availableSketches: [targetId, "first", ...difficultHelpers],
@@ -735,7 +762,7 @@ async function checkLongFarm(browser, dir) {
       glossaryUnlocks: Object.keys(sketches) };
     await writeFile(slot, JSON.stringify(save));
     const extended = page.waitForResponse(r => r.url().endsWith("/api/long-farm"));
-    await page.locator("#startSteamButton").click();
+    await reloadWatch.click();
     const records = (await (await extended).text()).trim().split("\n").map(line => JSON.parse(line));
     assert.equal(records[0].primary.phase, "verify_farm");
     const checked = records.at(-1);
@@ -744,7 +771,8 @@ async function checkLongFarm(browser, dir) {
     assert.equal(checked.plan.verification.status, "checked");
     await decision.getByRole("heading", { name: "Redraw for Final Draft" }).waitFor();
     await decision.getByText(/Board #1348.*0\/4096/).waitFor();
-    await page.locator("#watchStatus").getByText(/#1348 · On board/).waitFor();
+    await page.locator("#watchBoardMeta").getByText(/Redraw #1348/).waitFor();
+    await reloadWatch.waitFor({ state: "hidden" });
     assert.ok(!await page.locator("#farmPlanner").evaluate(el => el.open));
     for (const width of [390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
