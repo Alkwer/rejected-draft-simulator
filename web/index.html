@@ -48,8 +48,8 @@
             <h2 id="watchTitle">Steam redraw watch</h2>
             <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
           </div>
-          <div id="watchStatus" role="status" hidden>
-            <p id="watchMessage"></p>
+          <div id="watchStatus" hidden>
+            <p id="watchMessage" role="status"></p>
             <ul id="watchMatches" class="watch-list" aria-label="Watched sketches on this board"></ul>
             <p id="watchBoardMeta"></p>
           </div>
@@ -473,7 +473,8 @@
                 <section id="diagnosticWhyPanel" class="panel">
                   <div class="section-head">
                     <h2>Why this result?</h2>
-                    <span id="confidenceBadge" class="counter" data-tooltip="Estimate quality considers the sample, combat mechanics and build compatibility">none</span>
+                    <span id="confidenceBadge" class="counter" tabindex="0" aria-describedby="confidenceBadgeHelp" data-tooltip="Estimate quality considers the sample, combat mechanics and build compatibility">none</span>
+                    <span id="confidenceBadgeHelp" hidden>Estimate quality considers the sample, combat mechanics and build compatibility</span>
                   </div>
                   <div class="diagnostic-metadata" hidden>
                     <p id="diagnosticSample"></p>
@@ -517,7 +518,7 @@
                     <h2>Model assumptions</h2>
                     <span id="assumptionSample" class="counter" hidden></span>
                   </div>
-                  <div class="table-wrap">
+                  <div class="table-wrap" tabindex="0" role="region" aria-label="Model assumptions table">
                     <table>
                       <thead>
                         <tr>
@@ -548,7 +549,8 @@
                 <section id="uiDiagnosticsPanel" class="panel ui-diagnostics">
                   <div class="section-head">
                     <h2>UI diagnostics</h2>
-                    <span id="uiDiagnosticsBadge" class="counter" data-tooltip="Theme, accessibility and layout audit">pending</span>
+                    <span id="uiDiagnosticsBadge" class="counter" tabindex="0" aria-describedby="uiDiagnosticsBadgeHelp" data-tooltip="Theme, accessibility and layout audit">pending</span>
+                    <span id="uiDiagnosticsBadgeHelp" hidden>Theme, accessibility and layout audit</span>
                   </div>
                   <div id="uiDiagnosticsList" class="breakdown-list empty-state">No diagnostics yet</div>
                 </section>
@@ -562,7 +564,7 @@
                     <h2>Build comparison</h2>
                     <span class="counter" id="buildComparisonLimit"></span>
                   </div>
-                  <div class="table-wrap">
+                  <div class="table-wrap" tabindex="0" role="region" aria-label="Build comparison table">
                     <table>
                       <thead>
                         <tr>
@@ -584,7 +586,7 @@
                     <h2>All targets</h2>
                     <span class="counter" id="targetComparisonLimit"></span>
                   </div>
-                  <div class="table-wrap">
+                  <div class="table-wrap" tabindex="0" role="region" aria-label="All targets table">
                     <table>
                       <thead>
                         <tr>

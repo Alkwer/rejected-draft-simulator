@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sha256 } from "./catalog-identity.js";
 import { syncSteamCatalog } from "./steam-catalog.js";
 import { parseSketches, readDataMetadata } from "./sketch-data.js";
 
@@ -56,6 +57,8 @@ export async function updateGameData({
       storeAssetUrl: storeAsset ? resolveAssetUrl(storeAsset, gameUrl) : null,
       sourceUrl: gameUrl,
       capturedAt: formatDate(now()),
+      // Readers use this to reject a source and metadata pair from different publications.
+      sourceSha256: sha256(sketchSource),
     };
 
     publishWebCatalog({ dataPath, sketchSource, metadata });

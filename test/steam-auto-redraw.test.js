@@ -28,6 +28,7 @@ function harness() {
     } });
   return { c, b, live, sends: () => sends, releases: () => releases,
     start: async () => { await c.start(settings, () => true); await turn(); },
+    wait: ms => { time += ms; },
     tick: async (fresh = true) => { time += 12; if (fresh) b.savedAt = time; wake(); await turn(); } };
 }
 
@@ -63,6 +64,26 @@ test("target below the minimum, eligible miss, and later eligible hit run throug
   await h.tick(); await h.tick();
   assert.deepEqual(h.c.get().hits, targets);
   assert.equal(h.sends(), 2);
+});
+
+test("a redraw summary that never matches the new board stops the search instead of waiting forever", async () => {
+  const h = harness();
+  await h.start(); await h.tick();
+  assert.equal(h.sends(), 1);
+  Object.assign(h.b, { number: 45, since: 30 });
+  h.live.summary = 39;
+  await h.tick();
+  h.wait(60000); await h.tick();
+  assert.equal(h.c.get().phase, "running");
+  Object.assign(h.b, { number: 46, since: 40 }); // A native search that keeps saving new boards is still progressing.
+  await h.tick();
+  h.wait(60000); await h.tick();
+  assert.equal(h.c.get().phase, "running");
+  h.wait(31000); await h.tick();
+  assert.equal(h.c.get().phase, "error");
+  assert.match(h.c.get().message, /redraw summary/);
+  assert.equal(h.sends(), 1);
+  assert.equal(h.releases(), 1);
 });
 
 test("slot switch, changed minimums, conflicting game automation or a different game process stops input", async () => {

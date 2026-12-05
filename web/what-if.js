@@ -114,9 +114,9 @@ function validPreset(loadout) {
     ["gold", "teal", "normal"].includes(loadout.meditation.zone);
 }
 
-function readPresets() {
+function readPresets(storage) {
   try {
-    const stored = JSON.parse(window.localStorage.getItem(PRESET_STORAGE_KEY) ?? "[]");
+    const stored = JSON.parse(storage.getItem(PRESET_STORAGE_KEY) ?? "[]");
     return Array.isArray(stored) ? stored.filter(validPreset).slice(0, MAX_SAVED_PRESETS) : [];
   } catch {
     return [];
@@ -160,7 +160,8 @@ function renderComparison(result, comparison, useLoadout) {
     row.insertCell().textContent = percent(redraw.targetChance);
     row.insertCell().textContent = percent(redraw.loadoutChance);
     row.insertCell().textContent = fight.attempts ?? "—";
-    rowEntries.push({ row, fight: fight.winRate, target: redraw.targetChance, full: redraw.loadoutChance });
+    // A payout range sorts by its lower bound rather than below every measured loss.
+    rowEntries.push({ row, fight: fight.winRate ?? payout?.winRateLower, target: redraw.targetChance, full: redraw.loadoutChance });
     const details = element("details");
     details.append(element("summary", loadout.name));
     for (const [label, ids] of [["Booster", loadout.boostedIds], ["Eraser", loadout.erasedIds], ["Guarantees", loadout.guaranteedIds]]) {
@@ -250,7 +251,8 @@ function downloadCsv(csv) {
   setTimeout(() => URL.revokeObjectURL(link.href), 0);
 }
 
-export function initWhatIf({ api, requestSettings }) {
+// The dashboard passes its storage wrapper, which keeps presets for the session when browser storage is blocked.
+export function initWhatIf({ api, requestSettings, storage = window.localStorage }) {
   const root = document.querySelector("#whatIfContent");
   if (!root) return;
   const form = element("form", "", "tool-content");
@@ -292,7 +294,7 @@ export function initWhatIf({ api, requestSettings }) {
   status.setAttribute("role", "status");
   const result = element("div", "", "tool-content");
   const entries = [];
-  let presets = readPresets();
+  let presets = readPresets(storage);
   let editorIndex = 0;
   let controller;
   let comparison;
@@ -319,7 +321,7 @@ export function initWhatIf({ api, requestSettings }) {
     deletePreset.disabled = !presetsField.select.value;
   }
   function storePresets(next) {
-    window.localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(next));
+    storage.setItem(PRESET_STORAGE_KEY, JSON.stringify(next));
     presets = next;
     refreshPresetActions();
   }

@@ -74,7 +74,10 @@ async function load(preferred) {
     const data = await response.json(); if (!response.ok) throw new Error(data.error);
     if (run !== generation) return;
     catalog = data;
-    $("revision").replaceChildren(new Option("Current", "current"), ...data.revisions.map(r => new Option(r.gameVersion + " · " + (r.buildId || r.id.slice(0,8)), r.id)));
+    const revisions = [new Option("Current", "current"), ...data.revisions.map(r => new Option(r.gameVersion + " · " + (r.buildId || r.id.slice(0,8)), r.id))];
+    // A linked archive that the list does not include still loaded, so keep it selectable.
+    if (!revisions.some(option => option.value === revision)) revisions.push(new Option("Archived · " + revision.slice(0, 8), revision));
+    $("revision").replaceChildren(...revisions);
     $("revision").value = revision; $("sketch").disabled = false;
     selectMatches(preferred, true);
   } catch (error) {

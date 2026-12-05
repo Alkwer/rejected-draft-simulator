@@ -15,6 +15,27 @@ function returnToDashboard() {
   history.back();
 }
 
+// The log binds its own Back link and Escape key. If it never loads, the full-screen
+// dialog needs a way out of its own.
+function showFallback(frame, message) {
+  if (!dialog.open || !frame.isConnected) return;
+  frame.hidden = true;
+  if (dialog.querySelector(".fight-log-fallback")) return;
+  const bar = document.createElement("div");
+  bar.className = "fight-log-fallback";
+  bar.setAttribute("role", "alert");
+  const text = document.createElement("p");
+  text.textContent = message;
+  const back = document.createElement("button");
+  back.type = "button";
+  back.className = "mini-button";
+  back.textContent = "Return to dashboard";
+  back.addEventListener("click", returnToDashboard);
+  bar.append(text, back);
+  dialog.append(bar);
+  back.focus();
+}
+
 function showFightLog() {
   const frame = document.createElement("iframe");
   frame.id = "steamFightLogFrame";
@@ -26,10 +47,17 @@ function showFightLog() {
     url.searchParams.set("fight", detail);
     history.replaceState(history.state, "", url);
   });
+  const slow = window.setTimeout(() => showFallback(frame, "The Steam fight log is taking too long to open."), 10000);
   frame.addEventListener("load", () => {
+    window.clearTimeout(slow);
     // Bind navigation before exposing the log so a fast click cannot navigate inside the frame.
     const log = frame.contentDocument;
     const backLink = log?.getElementById("returnToDashboard");
+    if (!backLink) {
+      showFallback(frame, "Could not open the Steam fight log. Check that the simulator is still running, then try again.");
+      return;
+    }
+    dialog.querySelector(".fight-log-fallback")?.remove();
     backLink?.addEventListener("click", (event) => {
       if (!isPlainClick(event)) return;
       event.preventDefault();

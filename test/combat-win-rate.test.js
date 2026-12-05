@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createMonteCarloAccumulator, runMonteCarlo, runMonteCarloWinRate } from "../src/combat.js";
+import { createMonteCarloAccumulator, MAX_FIGHT_EVENTS, runMonteCarlo, runMonteCarloWinRate } from "../src/combat.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { createFarmForecastPool } from "../src/farm-forecast-worker.js";
 
@@ -87,4 +87,15 @@ test("resumed trials start fresh and read the current player and combat assumpti
   assert.equal(results.wins, 3);
   assert.equal(results.timeouts, 3);
   assert.equal(results.avgSeconds, 0.75);
+});
+
+test("extreme imported stats end with an explicit error instead of stalling the worker", () => {
+  const assumptions = combatAssumptionsFromSave({ saveProfile: "steam" });
+  const idle = { maxHp: 100, attack: 0, attackSpeed: 1000 };
+  for (const fighter of [{ ...idle, attackSpeed: 1e-9 }, { ...idle, multiStrikeChance: 1e9 }]) {
+    const started = performance.now();
+    assert.throws(() => runMonteCarloWinRate({ player: fighter, enemy: idle, seed: "budget", trials: 1, maxSeconds: 5, assumptions }),
+      new RegExp(`exceeded ${MAX_FIGHT_EVENTS.toLocaleString("en-US")} combat events`));
+    assert.ok(performance.now() - started < 10000);
+  }
 });

@@ -28,9 +28,18 @@ try {
     $files = @('Start Simulator.cmd', 'Simulator Status.cmd', 'scripts/launcher-status.ps1', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
       'fixtures/sketch-snapshots.json', 'fixtures/sketch-snapshots-v09773.json',
       'data/steam-catalog.json', 'data/metadata.json', 'data/game-versions.json', 'data/artistLinks.js')
-    foreach ($folder in @('src','web','companion')) {
-      foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse) {
-        $files += $file.FullName.Substring($root.Length + 1).Replace('\','/')
+    # Package the committed sources so local scratch files in these folders never ship.
+    $tracked = $null
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+      try { $tracked = @(git -C $root ls-files -- src web companion 2>$null) } catch { $tracked = $null }
+      if ($LASTEXITCODE -ne 0) { $tracked = $null }
+    }
+    if ($tracked) { $files += $tracked }
+    else {
+      foreach ($folder in @('src','web','companion')) {
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse) {
+          $files += $file.FullName.Substring($root.Length + 1).Replace('\','/')
+        }
       }
     }
     foreach ($name in $files) {

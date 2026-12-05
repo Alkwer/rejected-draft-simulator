@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rejected Draft Simulator Companion
 // @namespace    local.rejected-draft-simulator
-// @version      0.1.12
+// @version      0.1.13
 // @description  Read-only bridge from Rejected Draft to the local strategy simulator.
 // @match        https://kuzzigames.com/rejected_draft
 // @match        https://kuzzigames.com/rejected_draft/*
@@ -13,7 +13,6 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
-// @grant        unsafeWindow
 // @connect      127.0.0.1
 // @connect      localhost
 // @connect      ::1
@@ -22,7 +21,7 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.1.12";
+  const VERSION = "0.1.13";
   const HOST_ID = "rd-simulator-companion-host";
   const SAVE_KEY = "unnamed-battler-save";
   const PORTS = Array.from({ length: 21 }, function (_, index) { return 5173 + index; });
@@ -43,6 +42,8 @@
     saveHistory: [],
     lastSaveText: null,
     lastSaveChangedAt: null,
+    fixtureUrl: null,
+    discovering: false,
   };
 
   function localBase(value) {
@@ -60,6 +61,7 @@
     if (value.trim() && !localBase(value.trim())) return updateBody({ status: "Invalid address", message: "Enter a local HTTP origin, for example http://localhost:5174/.", kind: "error" });
     GM_setValue("simulatorAddress", value.trim());
     state.lastBaseUrl = null;
+    if (state.panel) state.panel.address.value = value.trim();
   });
 
   bootWhenReady();
@@ -145,8 +147,15 @@
     state.guardStarted = true;
 
     if (typeof MutationObserver === "function" && document.documentElement) {
+      // The game mutates its DOM constantly. Check the overlay at most once per burst.
+      let queued = false;
       const observer = new MutationObserver(function () {
-        ensurePanelMounted();
+        if (queued) return;
+        queued = true;
+        window.setTimeout(function () {
+          queued = false;
+          ensurePanelMounted();
+        }, 100);
       });
       observer.observe(document.documentElement, { childList: true, subtree: true });
     }
@@ -176,8 +185,8 @@
       analyze: analyzeCurrentRun,
       captureFixture: captureFightFixture,
     };
+    // Userscript managers sandbox this window. The game page cannot call these privileged actions.
     window.__rdSimulatorCompanion = diagnostics;
-    if (typeof unsafeWindow !== "undefined") unsafeWindow.__rdSimulatorCompanion = diagnostics;
   }
 
   function inspectCompanion() {
@@ -199,10 +208,19 @@
     panel.analyzeButton.addEventListener("click", analyzeCurrentRun);
     panel.captureButton.addEventListener("click", captureFightFixture);
     panel.openButton.addEventListener("click", function () {
+      if (state.discovering) return;
+      state.discovering = true;
+      panel.openButton.disabled = true;
+      updateBody({ status: "Searching", message: "Looking for the local simulator on ports 5173 to 5193…" });
       discoverSimulator().then(function (base) {
+        updateBody({ status: "Ready", message: "Opened the local simulator." });
         if (typeof GM_openInTab === "function") GM_openInTab(base, { active: true });
         else window.open(base, "_blank", "noopener,noreferrer");
-      }).catch(function (error) { updateBody({ status: "Simulator unavailable", message: error.message, kind: "error" }); });
+      }).catch(function (error) { updateBody({ status: "Simulator unavailable", message: error.message, kind: "error" }); })
+        .then(function () {
+          state.discovering = false;
+          panel.openButton.disabled = false;
+        });
     });
     panel.remountButton.addEventListener("click", function () {
       mountCompanion();
@@ -448,7 +466,10 @@
       heading.textContent = "Fight fixture";
       link.textContent = "Download fixture JSON";
       link.download = (capture && capture.filename) || "rejected-draft-fight-fixture.json";
-      link.href = "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(fixture, null, 2));
+      // A data: URL exceeds browser length limits for fixtures with several save snapshots.
+      if (state.fixtureUrl) URL.revokeObjectURL(state.fixtureUrl);
+      state.fixtureUrl = URL.createObjectURL(new Blob([JSON.stringify(fixture, null, 2)], { type: "application/json" }));
+      link.href = state.fixtureUrl;
       command.textContent = (capture && capture.cliEquivalent) || "";
       list.append(heading, link);
       if (command.textContent) list.append(command);
@@ -674,6 +695,7 @@
       captureButton: captureButton,
       openButton: openButton,
       remountButton: remountButton,
+      address: address,
     };
   }
 
@@ -756,6 +778,33 @@
       "text-decoration: underline;",
       "}",
       ".rdsc-warnings b { color: #ff9e2e; }",
+      "details {",
+      "display: grid;",
+      "gap: 8px;",
+      "padding: 0 12px 12px;",
+      "}",
+      "details[open] { grid-template-columns: 1fr auto; }",
+      "summary {",
+      "grid-column: 1 / -1;",
+      "min-height: 32px;",
+      "padding: 7px 0;",
+      "color: #aaa49a;",
+      "font-weight: 900;",
+      "text-transform: uppercase;",
+      "cursor: pointer;",
+      "}",
+      "input {",
+      "min-width: 0;",
+      "min-height: 32px;",
+      "padding: 4px 8px;",
+      "color: #f8f5ef;",
+      "border: 1px solid rgba(248,245,239,.35);",
+      "background: #0b0d0d;",
+      "font: inherit;",
+      "}",
+      "input::placeholder { color: #8f8a82; opacity: 1; }",
+      "button:focus-visible, summary:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #20d0ff; outline-offset: 2px; }",
+      "button { padding: 0 10px; }",
     ].join("\n");
   }
 

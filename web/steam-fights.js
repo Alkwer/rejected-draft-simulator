@@ -249,6 +249,8 @@ async function loadFight(id, preserveDraft = false) {
     showFight(fight, monitorStatus, preserveDraft);
     status("resultStatus", "");
   } catch (error) {
+    // A newer selection owns the result panel. Do not offer a retry for this older fight.
+    if (version !== selectionVersion) return;
     if (pending) {
       retry.dataset.fightId = id;
       retry.hidden = false;
@@ -396,12 +398,16 @@ async function loadSaved(offset = archiveOffset, request = ++archiveRequest) {
   }
 }
 
-byId("logSource").addEventListener("change", () => {
+// The browser restores the selected source after a reload, but not the chosen file.
+function syncLogSource() {
   const file = byId("logSource").value === "export";
   byId("fileLabel").hidden = !file;
   byId("logFile").required = file;
   updateCaptureMode();
-});
+}
+byId("logSource").addEventListener("change", syncLogSource);
+window.addEventListener("pageshow", syncLogSource);
+syncLogSource();
 byId("logTarget").addEventListener("change", updateCaptureMode);
 
 byId("captureForm").addEventListener("input", () => { captureId = null; });
@@ -415,7 +421,9 @@ byId("captureForm").addEventListener("submit", async (event) => {
     const payload = { id: captureId, targetId: byId("logTarget").value, source,
       trials: byId("logTrials").valueAsNumber, maxSeconds: byId("logLimit").valueAsNumber };
     if (source === "export") {
-      const bytes = await byId("logFile").files[0].arrayBuffer();
+      const file = byId("logFile").files[0];
+      if (!file) throw new Error("Choose the Steam save file to read.");
+      const bytes = await file.arrayBuffer();
       payload.saveText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     }
     const { fight, monitorStatus } = await api(endpoint, "POST", payload);
@@ -432,8 +440,9 @@ byId("captureForm").addEventListener("submit", async (event) => {
 });
 
 async function selectFight(id) {
-  busy(true);
   const picker = byId("fightPicker");
+  if (working) return;
+  busy(true);
   try {
     await loadFight(id);
   } catch (error) {
@@ -487,8 +496,9 @@ async function initializeSection(load, retryId, statusId) {
 }
 function reloadTargets() { return initializeSection(loadTargets, "retryTargets", "captureStatus"); }
 function reloadArchive() { return initializeSection(loadSaved, "retryArchive", "resultStatus"); }
+// Searching and paging report under the archive, so they keep the result panel's messages.
 function loadArchivePage(offset, request = ++archiveRequest) {
-  return initializeSection(() => loadSaved(offset, request), "retryArchive", "resultStatus");
+  return initializeSection(() => loadSaved(offset, request), "retryArchive", "archiveStatus");
 }
 byId("retryTargets").onclick = reloadTargets;
 byId("retryArchive").onclick = reloadArchive;
