@@ -67,7 +67,8 @@
   .log-table th:first-child { width: 30%; }
   .log-table th, .log-table td { padding-inline: 4px; }
   .archive-pagination button, #fightSearch, #fightPicker { min-height: 44px; }
-  .research-library .log-panel :is(input, select, button, summary) { min-height: 44px; }
+  .log-panel :is(input:not([type="checkbox"], [type="radio"]), select, button) { min-height: 44px; }
+  .research-library .log-panel summary { min-height: 44px; }
   .research-library .log-panel summary { line-height: 44px; }
   .research-library .library-data { overflow: visible; }
   .research-library .library-data :is(table, tbody) { display: block; min-width: 0; }

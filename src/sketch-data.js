@@ -35,7 +35,17 @@ export function readGameBundle(dataPath) {
     return { dataMetadata: metadata, sketches, catalogRevision: sha256(archivedCatalogText(catalog)),
       ...(combatMechanics && { combatMechanics }), ...(shopUpgrades && { shopUpgrades }) };
   }
-  return { sketches: readSketchData(dataPath), dataMetadata: readDataMetadata(dataPath) };
+  // The updater replaces the source and its metadata one file at a time. Retry a read that
+  // straddles a publication instead of pairing sketches with another revision's metadata.
+  for (let attempt = 1; ; attempt++) {
+    const source = fs.readFileSync(dataPath, "utf8");
+    const dataMetadata = readDataMetadata(dataPath);
+    if (!dataMetadata?.sourceSha256 || dataMetadata.sourceSha256 === sha256(source)) {
+      return { sketches: parseSketches(source), dataMetadata };
+    }
+    if (attempt === 3) throw new Error("The web catalog does not match its metadata. Run npm run update-data again.");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
 }
 
 export function readSketchData(dataPath) {

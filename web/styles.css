@@ -26,7 +26,7 @@
   --cyan: #20d0ff;
   --blue: #2083ff;
   --orange: #ff9e2e;
-  --violet: #8a46ff;
+  --violet: #a775ff;
   --danger: #ff4343;
   --shadow: 0 18px 30px rgba(0, 0, 0, .22);
   --rough-line: 1px solid var(--paper-line);
@@ -555,6 +555,18 @@ button:active {
   transform: translate(-50%, 0) rotate(-.4deg);
 }
 
+/* Badges sit at the right edge of a section heading. Anchor their tooltips there so they stay on screen. */
+.section-head [data-tooltip]::after {
+  left: auto;
+  right: 0;
+  transform: translate(0, 4px) rotate(-.4deg);
+}
+
+.section-head [data-tooltip]:hover::after,
+.section-head [data-tooltip]:focus-visible::after {
+  transform: translate(0, 0) rotate(-.4deg);
+}
+
 .icon-button,
 .mini-button,
 .icon-only {
@@ -708,6 +720,8 @@ button:active {
   grid-column: 1 / -1;
   min-height: 42px;
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   align-items: center;
   padding: 10px 14px;
   color: var(--danger);
@@ -725,7 +739,7 @@ button:active {
 .message-bar.warning {
   color: var(--gold, #ffdb7d);
   border-color: currentColor;
-  background: var(--panel);
+  background: rgba(255, 219, 125, .1);
 }
 
 .message-bar.error {
@@ -1334,6 +1348,8 @@ body[data-density="dense"] td {
 /* Decision workspace */
 #fightLogDialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--paper); }
 #steamFightLogFrame:not([hidden]) { display: block; width: 100%; height: 100%; border: 0; }
+.fight-log-fallback { display: grid; gap: 14px; justify-items: start; max-width: 60ch; padding: clamp(20px, 6vw, 56px); color: var(--text); }
+.fight-log-fallback p { margin: 0; }
 .app-shell { padding-inline: clamp(12px, 3vw, 36px); }
 .topbar { align-items: center; padding: 6px 0 16px; }
 .run-summary { margin-top: 14px; border-top: 1px solid var(--line); }
@@ -1347,8 +1363,8 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 .next-move-settings { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: start; padding: 4px 0 16px; border-bottom: 1px solid var(--paper-line); }
 .next-move-settings label { max-width: 100%; }
 #redrawWindow:not([hidden]) { display: grid; gap: 4px; }
-#redrawError { max-width: 26ch; color: var(--danger); }
-#redrawError:empty { display: none; }
+#redrawError, #pendingQError { max-width: 26ch; color: var(--danger); }
+#redrawError:empty, #pendingQError:empty { display: none; }
 .next-move-settings input { max-width: 10rem; }
 .next-action-body .q-comparison { width: 100%; margin: 4px 0 8px; }
 .q-comparison th[scope=row] { color: var(--ink); font-size: 14px; font-weight: 600; }
@@ -1444,8 +1460,10 @@ body.board-preview :is(#saveSourceLabel, #forecastDetails, .run-summary, #planne
 #farmOptions > label { display: grid; margin-top: 8px; }
 @media (max-width: 620px) {
   .watch-heading { justify-content: start; }
-  .watch-action, .watch-toggle, .watch-picker :is(button, select) { min-height: 44px; }
-  #redrawWatchSettings > summary { padding-block: 12px; }
+  /* The ID selector keeps these touch targets above the dense-mode control height. */
+  .redraw-watch :is(.watch-action, .watch-toggle, .watch-picker button, .watch-picker select,
+    #autoRedrawMode, #autoRedrawStart, #autoRedrawStop) { min-height: 44px; }
+  :is(#redrawWatchSettings, #autoRedrawSettings) > summary { padding-block: 12px; }
   .brand h1 { font-size: 22px; }
   body:not(.board-preview) .brand #saveSourceLabel:not(:empty) { display: block; }
   .next-action-body h2 { font-size: 32px; }

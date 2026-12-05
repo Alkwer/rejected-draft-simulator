@@ -436,9 +436,11 @@ handle(el("compareForm"), async () => {
     save.type = "button";
     save.className = "mini-button";
     save.onclick = () => {
-      editDecision(left, { targetId, model: String(comparison.model), catalog: comparison.catalog, seed: comparison.seed,
+      // Notes may have been saved since this comparison ran. Edit the current record, not the old copy.
+      const current = snapshots.find(s => s.id === left.id) ?? left;
+      editDecision(current, { targetId, model: String(comparison.model), catalog: comparison.catalog, seed: comparison.seed,
         maxSeconds: comparison.maxSeconds, wins: before.wins, trials: before.trials },
-      right.id !== left.id && right.chronologicalAt >= left.chronologicalAt ? right.id : left.followUpId);
+      right.id !== current.id && right.chronologicalAt >= current.chronologicalAt ? right.id : current.followUpId);
       downloadReady = false;
       updateDownload();
     };

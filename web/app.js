@@ -212,7 +212,7 @@ const checkpoint = initFarmCheckpoint({ api, getPinSettings: () => {
     ...longFarm.checkpointForecast() };
 } });
 const longFarm = initLongFarm({ api, requestSettings: boardPlanSettings });
-const clearWhatIf = initWhatIf({ api, requestSettings: boardPlanSettings });
+const clearWhatIf = initWhatIf({ api, requestSettings: boardPlanSettings, storage });
 const meditation = initMeditation({ api, requestSettings: boardPlanSettings });
 init();
 
@@ -273,9 +273,13 @@ function bindEvents() {
     state.refineBoard = els.nextMoveGoal.value === "board";
     scheduleAnalyze();
   });
+  // The browser can restore a selected goal after a reload without a change event.
+  const syncRedrawWindow = () => { els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q"; };
+  syncRedrawWindow();
+  window.addEventListener("pageshow", syncRedrawWindow);
   els.nextMoveGoal.addEventListener("change", () => {
     state.manuallySelectedGoal = true;
-    els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q";
+    syncRedrawWindow();
     if (els.nextMoveGoal.value === "target" && !hasSelectedTarget()) selectTarget(state.lastAnalysis?.target.id);
     analyzeIfReady();
   });
@@ -358,8 +362,7 @@ function bindEvents() {
   });
 }
 
-function resetSaveAnalysis() {
-  // The goal controls are hidden until the new save's first recommendation.
+function resetInvalidRedrawWindow() {
   if (!els.pendingQGoal.validity.valid) {
     els.pendingQGoal.value = "";
     validRedrawWindow();
@@ -368,6 +371,11 @@ function resetSaveAnalysis() {
     els.redrawMinutes.value = els.redrawMinutes.defaultValue;
     validRedrawWindow();
   }
+}
+
+function resetSaveAnalysis() {
+  // The goal controls are hidden until the new save's first recommendation.
+  resetInvalidRedrawWindow();
   clearWhatIf();
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
@@ -588,7 +596,18 @@ async function importBundle() {
 
 async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null } = {}) {
   if (state.isBusy) return;
-  if (!replay && !planningTarget && !validRedrawWindow()) return;
+  if (!replay && !planningTarget && !validRedrawWindow()) {
+    // Loading a save must not stall on an unfinished goal field: restore its defaults instead.
+    if (loadSlot || importing) resetInvalidRedrawWindow();
+    if (!validRedrawWindow()) {
+      showMessage("Fix the highlighted Most Q field to update the forecast.");
+      if (!els.redrawWindow.contains(document.activeElement)) {
+        const field = els.redrawMinutes.validity.valid ? els.pendingQGoal : els.redrawMinutes;
+        field.focus();
+      }
+      return;
+    }
+  }
   if (!replay && !els.maxSecondsInput.validity.valid) {
     document.querySelector("#advancedTools").open = true;
     els.maxSecondsInput.reportValidity();
@@ -629,7 +648,8 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
   try {
     const exportText = els.saveInput.value;
     let expectedInput = exportText;
-    const fromSlot = Boolean(loadSlot || state.slotName || (replay?.saveSource === "steam" && !exportText.trim()));
+    // A replay reads the same kind of save it recorded, whichever save is loaded now.
+    const fromSlot = replay?.saveSource ? replay.saveSource === "steam" : Boolean(loadSlot || state.slotName);
     if (replay && !fromSlot && !exportText.trim()) throw new Error("Load the original save to repeat this analysis.");
     const edition = fromSlot || isSteamSave(parseSaveEnvelope(exportText)) ? "steam" : "web";
     if (!replay) await loadTargets(edition);
@@ -686,6 +706,11 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     function acceptSource(data) {
       if (sourceAccepted) return;
       sourceAccepted = true;
+      if (loadSlot || data.slotChanged || data.runChanged || (data.slotName ?? null) !== state.slotName) {
+        // Follow-up plans must not combine this save with the previous save's completed analysis.
+        state.lastAnalysis = null;
+        checkpoint.update();
+      }
       if (loadSlot || data.slotChanged || data.runChanged) {
         state.assumed.clear();
         state.routeIds = [];

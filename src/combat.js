@@ -53,6 +53,9 @@ const REGEN_TICK_SECONDS = 1.001;
 const STATUS_TICK_SECONDS = 1.002;
 const COUNTER_DELAY_SECONDS = 0.2;
 const TIME_EPSILON = 1e-9;
+// Real fights stay far below this. Extreme imported stats (a near-zero attack delay or a huge
+// multistrike chance) could otherwise stall a worker indefinitely.
+export const MAX_FIGHT_EVENTS = 2_000_000;
 const COMBAT_SIDES = ["player", "enemy"];
 const LEGACY_ON_HIT_STATUSES = Object.keys(STATUS_TO_STAT).filter((status) => status !== "Wound" && status !== "Paralysis");
 const ON_HIT_SELF_BUFFS = Object.entries(SELF_BUFF_TO_STAT).filter(([status]) => status !== "Inspiration");
@@ -278,10 +281,12 @@ function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnl
     nextStatusTick: statusTickDelay,
     time: 0,
     reason: "timeout",
+    eventCount: 0,
   };
   recordTrace(combat, "start");
 
   while (combat.time < maxSeconds) {
+    countFightEvent(combat);
     if (combat.enemyHp <= 0) return finish("player", "enemy_hp_zero", combat);
     if (combat.playerHp <= 0) return finish("enemy", "player_hp_zero", combat);
     if (seppukuRules.length > 0 && shouldTriggerSeppuku(combat, seppukuRules)) {
@@ -373,6 +378,12 @@ function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnl
   if (winRateOnly) return "timeout";
   const timeoutDiagnosis = diagnoseTimeout(combat);
   return finish("timeout", `timeout_${timeoutDiagnosis}`, combat, { timeoutDiagnosis });
+}
+
+function countFightEvent(combat) {
+  if (++combat.eventCount > MAX_FIGHT_EVENTS) {
+    throw new Error(`A fight exceeded ${MAX_FIGHT_EVENTS.toLocaleString("en-US")} combat events. Check the imported attack speed and multistrike stats.`);
+  }
 }
 
 function isDue(scheduledTime, currentTime) {
@@ -844,6 +855,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
   let parriedHits = 0;
   let turnCounterChance = 0;
   for (let hit = 0; hit < hitCount; hit += 1) {
+    countFightEvent(combat);
     const targetHp = sideHp(combat, targetSide);
     if (targetHp <= 0 || sideHp(combat, attackerSide) <= 0) break;
     const targetHpBeforeHit = targetHp;

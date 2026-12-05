@@ -6,7 +6,7 @@ import { expectedSecondsPerWin } from "../src/farm-timing.js";
 import { projectGoldMeditation } from "../src/meditation-plan.js";
 import { screenRareHelperOpenings } from "../src/rare-helper-farm.js";
 import { projectVictories } from "../src/route.js";
-import { rankTargetFarms } from "../src/target-farm.js";
+import { mergeRarePlans, rankTargetFarms } from "../src/target-farm.js";
 
 function fixture({ overkillMultiplier = 0, maxVictories = 20, studyStats, helperRewards, helperHp = 20 } = {}) {
   const baseStats = { maxHp: 50, attack: 10, attackSpeed: 1000, minDamage: 90, maxDamage: 110,
@@ -155,4 +155,16 @@ test("rejects unavailable and capped helpers before spending the bounded probe b
   assert.ok(probe.trialsUsed > 0 && probe.trialsUsed <= maxTrials);
   assert.equal(probe.trialBudget, maxTrials);
   assert.equal(probe.limited, true);
+});
+
+test("a slower meditation opening does not displace a faster ordinary plan for the same helper", () => {
+  const ordinary = { id: "helper", pointsPerMinute: 21.43, seconds: 140 };
+  const rare = { id: "helper", pointsPerMinute: 4.69, seconds: 640, opening: { meditation: { id: "helper" } } };
+  const other = { id: "other", pointsPerMinute: 10, seconds: 300 };
+  assert.deepEqual(mergeRarePlans([rare], [ordinary, other]), [ordinary, other]);
+  const fasterRare = { ...rare, pointsPerMinute: 30, seconds: 100 };
+  assert.deepEqual(mergeRarePlans([fasterRare], [ordinary, other]), [fasterRare, other]);
+  // Without a meditation the rare plan re-measures the same opening, so its larger sample wins.
+  const remeasured = { id: "helper", pointsPerMinute: 2, seconds: 900, opening: {} };
+  assert.deepEqual(mergeRarePlans([remeasured], [ordinary, other]), [other, remeasured]);
 });

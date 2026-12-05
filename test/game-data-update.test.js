@@ -227,6 +227,25 @@ test("a web publication failure restores both the previous source and metadata b
   assert.deepEqual(history.versions["main-Old.js"], cache.metadata);
 });
 
+test("web catalog readers never pair a source with metadata from another publication", async (t) => {
+  const cache = cacheWebCatalog(t);
+  const published = await updateGameData(webImport(cache.dataPath, WEB_SKETCHES + "\n// New bundle"));
+  assert.match(published.metadata.sourceSha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(readGameBundle(cache.dataPath).dataMetadata, published.metadata);
+  // A read that lands between the two file replacements sees the old source once and retries.
+  const readFileSync = fs.readFileSync;
+  let straddled = false;
+  t.mock.method(fs, "readFileSync", (file, ...rest) => {
+    if (!straddled && file === cache.dataPath) { straddled = true; return WEB_SKETCHES; }
+    return readFileSync(file, ...rest);
+  });
+  assert.deepEqual(readGameBundle(cache.dataPath).dataMetadata, published.metadata);
+  assert.equal(straddled, true);
+  t.mock.restoreAll();
+  fs.writeFileSync(cache.dataPath, WEB_SKETCHES);
+  assert.throws(() => readGameBundle(cache.dataPath), /does not match its metadata/);
+});
+
 test("checkGameDataFreshness warns when local asset differs from current page", async () => {
   const metadata = { asset: "artistLinks-OldHash.js", mainAsset: "main-OldHash.js" };
   const responses = new Map([

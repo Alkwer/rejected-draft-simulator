@@ -78,7 +78,7 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
   async function run(session, initial) {
     const { signal } = session;
     const { targets, minimums } = status;
-    let fence, after, processId;
+    let fence, after, processId, stalled;
     while (!signal.aborted) {
       const board = read();
       if (initial.scope !== board.scope || String(minimums) !== String(board.minimums))
@@ -97,8 +97,14 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
         if (live.pid) processId = live.pid;
         if (!live.ready || !Number.isSafeInteger(live.summary) || live.summary !== board.summary) {
           fence = null;
+          // Each redraw of a native search saves a new board. Without one, the search has stalled.
+          const key = board.number + "/" + board.since;
+          if (stalled?.key !== key) stalled = { key, time: now() };
+          else if (after && now() - stalled.time > 90000)
+            throw Error("The game did not finish its redraw summary. Check the game before restarting.");
           status.message = live.message || "Waiting for the completed redraw summary in the game.";
         } else {
+          stalled = null;
           const key = [live.pid, live.summary, board.number, board.since].join("/");
           if (fence?.key !== key) fence = { key, time: now() };
           status.message = "Checking the completed board against a fresh Steam autosave…";

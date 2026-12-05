@@ -116,10 +116,7 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
         : variants;
       if (rareFinalists.length < variants.length) rareSearch.limited = true;
       const measured = final.rank(rareFinalists, true);
-      if (measured.length) {
-        const measuredIds = new Set(measured.map(plan => plan.id));
-        ranked = [...measured, ...ranked.filter(plan => !measuredIds.has(plan.id))].sort(comparePlans);
-      }
+      if (measured.length) ranked = mergeRarePlans(measured, ranked);
     }
     // Keep an observed route when the independent rare sample misses its wins.
     const savedWinner = candidates.find(row => row.id === ranked[0]?.id);
@@ -133,6 +130,15 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
       afterWinRate: ranked[1].afterWinRate } : null, rankedHelperIds: ranked.map(plan => plan.id), skipped: [...skipped],
     ...(rareSearch && { rareSearch }),
     ...(final.costRangeLimited && final.baseline.winRate < 1 && { shopCoverage: "cost_range" }) };
+}
+
+// A rare plan without a meditation re-measures the same opening on a larger sample, so it
+// replaces the ordinary plan. A meditation opening is an alternative: keep whichever is faster.
+export function mergeRarePlans(measured, ordinary) {
+  const refined = new Set(measured.filter(plan => !plan.opening?.meditation).map(plan => plan.id));
+  const seen = new Set();
+  return [...measured, ...ordinary.filter(plan => !refined.has(plan.id))].sort(comparePlans)
+    .filter(plan => !seen.has(plan.id) && seen.add(plan.id));
 }
 
 function comparePlans(a, b) {
