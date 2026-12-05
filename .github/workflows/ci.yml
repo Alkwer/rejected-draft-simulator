@@ -27,6 +27,10 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      - name: Exercise Windows redraw controls in an isolated Chromium window
+        if: matrix.node == 24 && runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/test-targeted-redraw-input.ps1
       - name: Verify the archived native Steam series
         if: matrix.node == 24 && runner.os == 'Linux'
         run: node scripts/check-native-series.js

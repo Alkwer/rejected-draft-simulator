@@ -21,4 +21,8 @@ Run these commands in the extracted folder.
 
 The check compares the local catalog with the installed game. The last command refreshes the local copy. Additional CLI options are listed by `.\runtime\node.exe src/cli.js --help`.
 
+## Automatic redraw
+
+For automatic redraw, open **Steam redraw watch → Automatic redraw**. With the English Steam game open on **Archive → Redraw**, set the rarity minimums, enable automatic redraw summaries, open **View Last Redraw Summary**, and turn off the game’s own **Auto-Redraw** and **Find New Sketch**. Select watched sketches or the **Artistotle or Marie Blurry** preset (23 Rough, 12 Framed, 1 Opus) and click **Start automatic redraw**. The helper uses Windows accessibility to operate the game and reads the active slot after each completed search. **Stop automatic redraw** ends the helper search.
+
 [Third-party notices](THIRD_PARTY_NOTICES.md) · [License](LICENSE)

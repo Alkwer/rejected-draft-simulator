@@ -68,6 +68,23 @@
               </div>
             </div>
           </details>
+          <details id="autoRedrawSettings">
+            <summary>Automatic redraw</summary>
+            <div class="auto-redraw-controls">
+              <label for="autoRedrawMode">Stop when any target appears</label>
+              <select id="autoRedrawMode">
+                <option value="watch">Watched sketches</option>
+                <option value="q">Artistotle or Marie Blurry</option>
+              </select>
+              <p id="autoRedrawMinimums">Uses the rarity minimums set in the game.</p>
+              <p>In the English Windows game, open Archive → Redraw and show the last redraw summary. Keep automatic summaries on and the game’s Auto-Redraw off.</p>
+              <button id="autoRedrawStart" type="button" class="mini-button" disabled>Start automatic redraw</button>
+            </div>
+          </details>
+          <div class="auto-redraw-result">
+            <p id="autoRedrawStatus" role="status"></p>
+            <button id="autoRedrawStop" type="button" class="mini-button" hidden>Stop automatic redraw</button>
+          </div>
         </section>
         <div id="messageBar" class="message-bar hidden" role="status"></div>
         <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
