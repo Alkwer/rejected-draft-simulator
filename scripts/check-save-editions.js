@@ -253,6 +253,47 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
   } finally { await context.close(); }
 }
 
+async function checkAutomaticRedraw(browser, url) {
+  const page = await browser.newPage();
+  let state = { supported: true, phase: "idle", message: "" };
+  const commands = [];
+  try {
+    await page.route("**/api/auto-redraw", async route => {
+      if (route.request().method() === "POST") {
+        const command = route.request().postDataJSON();
+        commands.push(command);
+        state = command.action === "start" ? { ...command, supported: true, phase: "running", message: "Reading Steam…" }
+          : { supported: true, phase: "stopped", message: "Stopped." };
+      }
+      await route.fulfill({ json: state });
+    });
+    await page.goto(url);
+    await openDetails(page, "#autoRedrawSettings");
+    const start = page.getByRole("button", { name: "Start automatic redraw" });
+    assert.ok(await start.isDisabled());
+    await page.getByLabel("Stop when any target appears").selectOption("q");
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.locator(".redraw-watch").screenshot({
+        path: path.join(process.env.AUDIT_SCREENSHOTS, `auto-redraw-${width}.png`) });
+    }
+    await start.click();
+    const stop = page.getByRole("button", { name: "Stop automatic redraw" });
+    await stop.waitFor();
+    assert.deepEqual(commands, [{ action: "start", targets: ["art_istotle", "marie_blur_ie"], minimums: [0, 23, 12, 1, 0] }]);
+    await page.reload();
+    await stop.click();
+    await page.getByText("Stopped.", { exact: true }).waitFor();
+    assert.equal(commands.length, 2);
+    assert.equal(commands[1].action, "stop");
+    await page.goto(url + "?redraw=q");
+    assert.equal(await page.locator("#autoRedrawMode").inputValue(), "q");
+    assert.ok(await start.isVisible());
+    assert.equal(commands.length, 2);
+  } finally { await page.close(); }
+}
+
 async function checkRedrawWatch(browser, url, dir) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   try {
@@ -1789,6 +1830,7 @@ const scenarios = [
   ["FramedQ", (browser, server, url, testDir) => checkFramedQ(browser, url)],
   ["NextMoveQ", (browser, server, url, testDir) => checkNextMoveQ(browser, url)],
   ["RedrawWatch", (browser, server, url, testDir) => checkRedrawWatch(browser, url, testDir)],
+  ["AutomaticRedraw", (browser, server, url) => checkAutomaticRedraw(browser, url)],
 ];
 const selected = scenarios.filter(([name]) => !process.env.RD_TEST_SCENARIO || name === process.env.RD_TEST_SCENARIO);
 try {

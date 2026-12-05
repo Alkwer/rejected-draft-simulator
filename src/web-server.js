@@ -10,6 +10,7 @@ import { serializeSave, createBoardRoster, createTargetOptions, summarizeGameBun
 import { createAnalysisRunner } from "./analysis-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
+import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "./steam-auto-redraw.js";
 import { DEFAULT_DATA_PATH, STEAM_CACHE_PATH, runtimeSteamCatalog, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
 import { catalogRevisions, resolveCatalogFile, diffCatalogs } from "./catalog-history.js";
 import { TARGET_ALIASES } from "./cli-convenience.js";
@@ -42,6 +43,7 @@ export function createWebServer({
   updateGameDataImpl = updateGameData,
   requestLimits,
   maxQueuedAnalyses,
+  autoRedraw = createAutoRedraw({ read: () => readRedrawSlot(steamSaveDir), input: windowsRedrawInput(steamDir) }),
 } = {}) {
   const limits = { ...DEFAULT_REQUEST_LIMITS, ...requestLimits };
   if (Object.values(limits).some(limit => !Number.isSafeInteger(limit) || limit < 1)) {
@@ -104,6 +106,20 @@ export function createWebServer({
         const comparison = await analysisRunner.compareSnapshots(isSteamSave(left) ? dataPath : legacyDataPath,
           { left, right, targetId: body.targetId }, analysisSignal(res));
         return sendJson(res, { ok: true, comparison });
+      }
+      if (url.pathname === "/api/auto-redraw") {
+        res.setHeader("cache-control", "no-store");
+        if (!isLocalRequest(req)) throw requestError("Open the simulator on localhost to control redraws.", 403);
+        if (req.method === "GET") return sendJson(res, autoRedraw.get());
+        if (req.method !== "POST") throw requestError("Unsupported redraw operation.", 405);
+        if (req.headers["x-redraw-control"] !== "1" || req.headers["content-type"]?.split(";")[0] !== "application/json")
+          throw requestError("Start or stop redraws in the local simulator.", 403);
+        const body = await readJsonBody(req, 32768);
+        if (body.action === "stop") return sendJson(res, autoRedraw.stop());
+        if (body.action !== "start") throw requestError("Unknown redraw operation.");
+        const { sketches } = readGameBundle(dataPath);
+        return sendJson(res, await autoRedraw.start(body, id => Object.hasOwn(sketches, id)
+          && ["scrap", "rough", "framed", "opus", "masterpiece"].includes(sketches[id].rarity) && !id.startsWith("training_dummy_")));
       }
       if (url.pathname === "/api/steam-board" && req.method === "GET") {
         res.setHeader("cache-control", "no-store");
@@ -430,7 +446,7 @@ export function createWebServer({
     }
   });
   if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(error => console.warn("Steam archive:", error.message)); });
-  server.once("close", () => { closed = true; monitor.stop(); });
+  server.once("close", () => { closed = true; autoRedraw.stop(); monitor.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());
   return server;

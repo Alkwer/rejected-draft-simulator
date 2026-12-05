@@ -1318,6 +1318,12 @@ body[data-density="dense"] td {
 .watch-action:hover:not(:disabled) { color: var(--ink); }
 #watchStale:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 6px; color: var(--muted-dark); }
 #redrawWatchSettings > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
+#autoRedrawSettings > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
+.auto-redraw-controls { display: grid; justify-items: start; gap: 8px; padding-block: 4px 12px; }
+.auto-redraw-controls select { max-width: 100%; }
+.auto-redraw-controls p, #autoRedrawStatus { max-width: 68ch; font-size: 13px; color: var(--muted-dark); }
+.auto-redraw-result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#autoRedrawStatus:empty { display: none; }
 .watch-controls { display: grid; gap: 12px; max-width: 27rem; padding: 2px 0 12px; }
 #watchTargets li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 #watchTargets .watch-remove { grid-column: 3; }

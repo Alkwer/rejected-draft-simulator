@@ -1,3 +1,5 @@
+import { initAutoRedraw } from "./auto-redraw.js";
+
 const POLL_MS = 4000;
 const PREF = "rd-sim-redraw-watch";
 
@@ -26,6 +28,8 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, reloadSteamSlot
   let controller;
   let planningBusy = false;
   let watchedBoard;
+  const updateAuto = initAutoRedraw({ api, getTargets: () => [...ids].filter(id => catalog.has(id)),
+    nameFor: id => catalog.get(id) ?? id });
 
   function updateStale() {
     const loaded = loadedRun();
@@ -100,6 +104,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, reloadSteamSlot
       if (!ids.has(id)) options.push(new Option(name, id));
     }
     picker.replaceChildren(...options);
+    updateAuto();
     picker.disabled = options.length === 1;
     add.disabled = true;
     count.textContent = ids.size;

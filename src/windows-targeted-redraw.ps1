@@ -1,0 +1,293 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [ValidateSet('Inspect', 'Advance')]
+    [string] $Action,
+    [Parameter(Mandatory = $true)]
+    [string] $ExpectedExe,
+    [Parameter(Mandatory = $true)]
+    [ValidatePattern('^\d+(,\d+){4}$')]
+    [string] $Minimums,
+    [int] $ExpectedPid = 0,
+    [int] $ExpectedSummary = 0,
+    [ValidateSet(0, 1)]
+    [int] $SkipConfirm = 0
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Find-Elements($Root, $Property, $Value, $ControlType, [switch] $IncludeOffscreen) {
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        $Property, $Value, [Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+    if ($null -ne $ControlType) {
+        $condition = [Windows.Automation.AndCondition]::new($condition,
+            [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType))
+    }
+    foreach ($element in $Root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {
+        if ($IncludeOffscreen -or !$element.Current.IsOffscreen) { $element }
+    }
+}
+
+function Find-VisibleButtons($Root, [string] $Name) {
+    Find-Elements $Root ([Windows.Automation.AutomationElement]::NameProperty) $Name `
+        ([Windows.Automation.ControlType]::Button)
+}
+
+function Get-ProcessExe($Process) {
+    if ($Process.Path) { return $Process.Path }
+    if (!('RedrawProcessImage' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class RedrawProcessImage {
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr OpenProcess(uint access, bool inheritHandle, int processId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder image, ref int length);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    public static string Read(int processId) {
+        const uint queryLimitedInformation = 0x1000;
+        var process = OpenProcess(queryLimitedInformation, false, processId);
+        if (process == IntPtr.Zero) return null;
+        try {
+            var image = new StringBuilder(32768);
+            int length = image.Capacity;
+            return QueryFullProcessImageName(process, 0, image, ref length) ? image.ToString() : null;
+        } finally {
+            CloseHandle(process);
+        }
+    }
+}
+'@
+    }
+    return [RedrawProcessImage]::Read($Process.Id)
+}
+
+function Get-GameWindow {
+    $installed = [IO.Path]::GetFullPath($ExpectedExe)
+    $processName = [IO.Path]::GetFileNameWithoutExtension($installed)
+    $windows = @(Get-Process -Name $processName -ErrorAction SilentlyContinue | Where-Object {
+        $_.MainWindowHandle -ne [IntPtr]::Zero -and (Get-ProcessExe $_) -eq $installed
+    })
+    if ($windows.Count -ne 1) {
+        throw 'Open a single Rejected Draft window from the current Steam installation.'
+    }
+    $game = $windows[0]
+    if ($ExpectedPid -gt 0 -and $game.Id -ne $ExpectedPid) {
+        throw 'The Rejected Draft process changed. Restart the redraw session.'
+    }
+    $window = [Windows.Automation.AutomationElement]::FromHandle($game.MainWindowHandle)
+    if ($window.Current.ProcessId -ne $game.Id) {
+        throw 'The Rejected Draft window changed. Restart the redraw session.'
+    }
+    return @{ Window = $window; ProcessId = $game.Id }
+}
+
+function Get-RedrawSummary($Window) {
+    $buttons = @(Find-Elements $Window ([Windows.Automation.AutomationElement]::AutomationIdProperty) `
+        'close-redraw-summary-btn' ([Windows.Automation.ControlType]::Button))
+    if (!$buttons.Count) { return }
+    if ($buttons.Count -ne 1) { throw 'More than one Redraw Summary is open.' }
+    $button = $buttons[0]
+    $number = $Walker.GetPreviousSibling($button)
+    $hashMark = if ($null -ne $number) { $Walker.GetPreviousSibling($number) }
+    $summary = 0
+    if (!$button.Current.IsEnabled -or $null -eq $hashMark -or $hashMark.Current.Name.Trim() -ne '#' -or
+        $number.Current.ControlType -ne [Windows.Automation.ControlType]::Text -or
+        ![int]::TryParse($number.Current.Name.Trim(), [ref] $summary) -or $summary -lt 1) {
+        throw 'The open Redraw Summary has no verified redraw number.'
+    }
+    return @{ Button = $button; Number = $summary }
+}
+
+function Get-NativeMinimums($Target) {
+    # Chromium flattens the Redraw panel. Each rarity appears as text, slider, spinner.
+    $panel = $Walker.GetParent($Target)
+    $spinners = @(
+        for ($child = $Walker.GetFirstChild($panel); $null -ne $child; $child = $Walker.GetNextSibling($child)) {
+            if ($child.Equals($Target)) { break }
+            if ($child.Current.ControlType -eq [Windows.Automation.ControlType]::Spinner) { $child }
+        }
+    )
+    $rarities = @('SCRAP', 'ROUGH', 'FRAMED', 'OPUS', 'MASTERPIECE')
+    if ($spinners.Count -lt 4 -or $spinners.Count -gt $rarities.Count) {
+        throw 'The Steam game does not expose the expected rarity controls.'
+    }
+    $offset = $rarities.Count - $spinners.Count
+    $values = [int[]]::new($rarities.Count)
+    for ($index = 0; $index -lt $spinners.Count; $index++) {
+        $spinner = $spinners[$index]
+        $slider = $Walker.GetPreviousSibling($spinner)
+        $label = if ($null -ne $slider) { $Walker.GetPreviousSibling($slider) }
+        $rarity = $rarities[$index + $offset]
+        if ($null -eq $label -or $label.Current.ControlType -ne [Windows.Automation.ControlType]::Text -or
+            $slider.Current.ControlType -ne [Windows.Automation.ControlType]::Slider -or
+            $label.Current.Name.Trim() -notin @($rarity, '???')) {
+            throw 'The Steam game does not expose its rarity controls in the expected order.'
+        }
+        $pattern = $null
+        if (!$spinner.TryGetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern, [ref] $pattern)) {
+            throw "Could not read the $rarity minimum from Rejected Draft."
+        }
+        $value = $pattern.Current.Value
+        if ([double]::IsNaN($value) -or $value -lt 0 -or $value -gt [int]::MaxValue -or
+            $value -ne [Math]::Truncate($value) -or ($label.Current.Name -eq '???' -and $value -ne 0)) {
+            throw "Rejected Draft returned an unexpected $rarity minimum."
+        }
+        $values[$index + $offset] = [int] $value
+    }
+    return ($values -join ',')
+}
+
+function Get-TargetedControl($Window) {
+    if (@(Find-VisibleButtons $Window 'Stop Targeting').Count -or
+        @(Find-VisibleButtons $Window 'Stop Exploring').Count) {
+        return @{ Message = 'Rejected Draft is still searching for a board.' }
+    }
+    $buttons = @(Find-VisibleButtons $Window $TargetButtonName)
+    if (!$buttons.Count) {
+        $alternativeName = if ($TargetButtonName -eq 'Targeted Redraw') { 'Redraw World' } else { 'Targeted Redraw' }
+        $alternative = @(Find-VisibleButtons $Window $alternativeName)
+        if ($alternative.Count -eq 1) {
+            $actual = Get-NativeMinimums $alternative[0]
+            throw "Rejected Draft shows $alternativeName with rarity minimums $actual. Expected $TargetButtonName with $Minimums."
+        }
+        return @{ Message = 'Open Archive > Redraw in Rejected Draft and select the configured rarity search.' }
+    }
+    if ($buttons.Count -ne 1) { throw "Rejected Draft exposed more than one $TargetButtonName button." }
+    $button = $buttons[0]
+    $actual = Get-NativeMinimums $button
+    if ($actual -ne $Minimums) {
+        throw "The Steam rarity minimums changed. Expected $Minimums, found $actual."
+    }
+    if (!$button.Current.IsEnabled) {
+        return @{ Message = "$TargetButtonName is currently disabled in Rejected Draft." }
+    }
+    return @{ Button = $button }
+}
+
+function Find-ConfirmationHeading($Window) {
+    Find-Elements $Window ([Windows.Automation.AutomationElement]::NameProperty) 'Redraw Confirmation' $null
+}
+
+function Get-ConfirmationButton($Heading) {
+    # Restrict the action to the game overlay containing the verified heading.
+    for ($group = $Walker.GetParent($Heading); $null -ne $group; $group = $Walker.GetParent($group)) {
+        if ($group.Current.ControlType -eq [Windows.Automation.ControlType]::Document) { break }
+        $classes = $group.Current.ClassName -split '\s+'
+        if ('fixed' -in $classes -and 'inset-0' -in $classes -and 'z-[100]' -in $classes -and
+            'overflow-y-auto' -in $classes) {
+            $buttons = @(Find-Elements $group ([Windows.Automation.AutomationElement]::NameProperty) 'Redraw' `
+                ([Windows.Automation.ControlType]::Button) -IncludeOffscreen)
+            if ($buttons.Count -eq 1) {
+                $cancel = $Walker.GetPreviousSibling($buttons[0])
+                if ($null -ne $cancel -and $cancel.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
+                    $cancel.Current.Name -eq 'Cancel' -and $cancel.Current.IsEnabled) {
+                    return $buttons[0]
+                }
+            }
+            break
+        }
+    }
+    throw 'The Redraw Confirmation opened without a verified Redraw and Cancel button pair.'
+}
+
+function Invoke-VerifiedButton($Button) {
+    $pattern = $null
+    if ($Button.Current.IsOffscreen -or !$Button.Current.IsEnabled -or
+        !$Button.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref] $pattern)) {
+        throw 'The verified Rejected Draft button is unavailable.'
+    }
+    $pattern.Invoke()
+}
+
+function Invoke-ConfirmationButton($Button) {
+    if ($Button.Current.IsOffscreen) {
+        $scroll = $null
+        if (!$Button.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref] $scroll)) {
+            throw 'Rejected Draft cannot scroll its verified Redraw button into view.'
+        }
+        $scroll.ScrollIntoView()
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while ($Button.Current.IsOffscreen -and $wait.ElapsedMilliseconds -lt 1000) {
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    Invoke-VerifiedButton $Button
+}
+
+try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $Walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $Minimums = (($Minimums -split ',') | ForEach-Object { [int] $_ }) -join ','
+    $TargetButtonName = if ($Minimums -eq '0,0,0,0,0') { 'Redraw World' } else { 'Targeted Redraw' }
+    if ($Action -eq 'Advance' -and ($ExpectedPid -lt 1 -or $ExpectedSummary -lt 1)) {
+        throw 'Advance requires the verified Rejected Draft process and summary number.'
+    }
+    $game = Get-GameWindow
+    $openSummaryMessage = 'Open Archive > Redraw and View Last Redraw Summary in Rejected Draft.'
+    $target = Get-TargetedControl $game.Window
+    $summary = Get-RedrawSummary $game.Window
+
+    if ($Action -eq 'Inspect') {
+        $status = @{ ready = $false; pid = $game.ProcessId }
+        if ($null -ne $summary) { $status.summary = $summary.Number }
+        if (@(Find-ConfirmationHeading $game.Window).Count) {
+            $status.message = 'Close the existing Redraw Confirmation in Rejected Draft.'
+        } elseif ($null -eq $target.Button) {
+            $status.message = $target.Message
+        } elseif ($null -eq $summary) {
+            $status.message = $openSummaryMessage
+        } else {
+            $status.ready = $true
+        }
+        $status | ConvertTo-Json -Compress
+        exit 0
+    }
+
+    if (@(Find-ConfirmationHeading $game.Window).Count) {
+        throw 'Close the existing Redraw Confirmation in Rejected Draft.'
+    }
+    if ($null -eq $target.Button) { throw $target.Message }
+    if ($null -eq $summary -or $summary.Number -ne $ExpectedSummary) {
+        throw 'The Rejected Draft summary changed. Restart the redraw session from the verified board.'
+    }
+
+    Invoke-VerifiedButton $summary.Button
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 75
+        $summary = Get-RedrawSummary $game.Window
+    } while ($null -ne $summary -and $wait.ElapsedMilliseconds -lt 1500)
+    if ($null -ne $summary) { throw 'Rejected Draft did not close the verified Redraw Summary.' }
+    if (@(Find-ConfirmationHeading $game.Window).Count) {
+        throw 'An unexpected Redraw Confirmation opened before starting the targeted redraw.'
+    }
+    $target = Get-TargetedControl $game.Window
+    if ($null -eq $target.Button) { throw $target.Message }
+    Invoke-VerifiedButton $target.Button
+
+    $wait.Restart()
+    $confirmTimeoutMs = if ($SkipConfirm) { 400 } else { 2000 }
+    do {
+        Start-Sleep -Milliseconds 75
+        $headings = @(Find-ConfirmationHeading $game.Window)
+    } while ($headings.Count -eq 0 -and $wait.ElapsedMilliseconds -lt $confirmTimeoutMs)
+    if ($SkipConfirm -and $headings.Count) {
+        throw 'Rejected Draft opened a confirmation despite Skip Redraw Confirmation being enabled in the save.'
+    }
+    if (!$SkipConfirm) {
+        if ($headings.Count -ne 1) { throw 'Rejected Draft did not open a single expected Redraw Confirmation.' }
+        Invoke-ConfirmationButton (Get-ConfirmationButton $headings[0])
+    }
+    '{"sent":true}'
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}

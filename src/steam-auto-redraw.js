@@ -1,0 +1,164 @@
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
+import { defaultSteamSaveDir, isSteamSave, readSaveFile, sketchIds } from "./save.js";
+import { findSteamInstall } from "./steam-install.js";
+import { requestError } from "./web-request-limits.js";
+
+const rarities = ["scrap", "rough", "framed", "opus", "masterpiece"];
+const integers = values => values.every(n => Number.isSafeInteger(n) && n >= 0);
+const execute = promisify(execFile);
+const script = fileURLToPath(new URL("./windows-targeted-redraw.ps1", import.meta.url));
+
+export function readRedrawSlot(dir = defaultSteamSaveDir()) {
+  const marker = path.join(dir, "last-slot.txt");
+  const slot = fs.readFileSync(marker, "utf8").trim();
+  if (!/^[1-6]$/.test(slot)) throw Error("Select an active Steam slot in the game.");
+  const save = readSaveFile(path.join(dir, `slot-${slot}.json`));
+  const s = save.state;
+  const board = sketchIds(s.availableSketches);
+  const minimums = rarities.map(r => s.targetedRedrawMins?.[r]);
+  // The available counts fall as the player farms. These totals describe the rolled board.
+  const counts = rarities.map(r => s.runTotalSketchCountsByRarity?.[r]);
+  if (fs.readFileSync(marker, "utf8").trim() !== slot || !isSteamSave(save)
+    || s.currentSaveSlot !== Number(slot) || save.meta?.slot !== Number(slot)
+    || !board || !integers([...counts, ...minimums, s.redrawCount, s.lastRedrawTime, save.meta.savedAt])) {
+    throw Error("Waiting for a complete save from the active Steam slot.");
+  }
+  const beaten = Object.keys(s.sketchRunVictories ?? {}).filter(id => s.sketchRunVictories[id] > 0);
+  return {
+    scope: JSON.stringify([slot, s.multiverse?.currentUniverseId, s.multiverse?.currentUniverseStartedAt]),
+    number: s.redrawCount, since: s.lastRedrawTime, savedAt: save.meta.savedAt,
+    minimums, counts, board: new Set([...board, ...beaten, ...(sketchIds(s.sketchesRemovedByFirstVictory) ?? [])]),
+    summary: s.showRedrawSummaryModal === true ? s.redrawSummaryData?.redrawCount : null,
+    summaryEnabled: s.autoShowRedrawSummary === true, nativeAuto: s.autoRedrawConfig?.enabled === true,
+    exploratory: s.targetedRedrawSearchNew === true, success: s.targetedRedrawResult === "success",
+    skipConfirm: s.skipRedrawConfirmation === true,
+  };
+}
+
+// Windows releases the named pipe even if the simulator exits unexpectedly.
+async function acquireGame() {
+  const lock = net.createServer(socket => socket.destroy());
+  await new Promise((resolve, reject) => {
+    lock.once("error", () => reject(requestError("Another simulator is controlling redraws.", 409)));
+    lock.listen("\\\\.\\pipe\\rejected-draft-simulator-auto-redraw", resolve);
+  });
+  return () => lock.close();
+}
+
+export function windowsRedrawInput(steamDir) {
+  let exe;
+  return async (action, { minimums, pid = 0, summary = 0, skipConfirm = false, signal }) => {
+    if (!exe) {
+      const install = findSteamInstall({ steamDir });
+      if (!install) throw Error("The Rejected Draft Steam installation could not be found.");
+      exe = path.join(install.dir, "Rejected Draft.exe");
+    }
+    const shell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
+    const { stdout } = await execute(shell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+      "-File", script, "-Action", action, "-ExpectedExe", exe, "-Minimums", minimums.join(","),
+      "-ExpectedPid", String(pid), "-ExpectedSummary", String(summary), "-SkipConfirm", skipConfirm ? "1" : "0"],
+    { windowsHide: true, signal, timeout: 15000 }).catch(error => {
+      throw Error(error.stderr?.trim().split(/\r?\n/)[0] || "Could not read the game's redraw controls.");
+    });
+    return JSON.parse(stdout.trim());
+  };
+}
+
+export function createAutoRedraw({ read, input, supported = process.platform === "win32", acquire = acquireGame,
+  now = Date.now, pause = (signal) => sleep(2000, undefined, { signal }), flushMs = 10000 } = {}) {
+  let job;
+  let status = { phase: "idle", message: "" };
+  function get() { return { ...status, supported }; }
+  async function run(session, initial) {
+    const { signal } = session;
+    const { targets, minimums } = status;
+    let fence, after, processId;
+    while (!signal.aborted) {
+      const board = read();
+      if (initial.scope !== board.scope || String(minimums) !== String(board.minimums))
+        throw Error("The active slot, universe or rarity minimums changed. Start a new search.");
+      if (board.nativeAuto || board.exploratory || !board.summaryEnabled)
+        throw Error("Enable Show Redraw Summary and turn off the game's Auto-Redraw and Find New Sketch.");
+      if (after && (board.number < after.number || board.since < after.since))
+        throw Error("The save moved back to an earlier board.");
+      status.number = board.number;
+      if (after && (board.number === after.number || board.since === after.since)) {
+        if (now() - after.time > 90000) throw Error("The game did not save a new redraw. Check the game before restarting.");
+      } else {
+        const live = await input("Inspect", { minimums, signal });
+        if (signal.aborted) return;
+        if (live.pid && processId && live.pid !== processId) throw Error("The game process changed. Start a new search.");
+        if (live.pid) processId = live.pid;
+        if (!live.ready || !Number.isSafeInteger(live.summary) || live.summary !== board.summary) {
+          fence = null;
+          status.message = live.message || "Waiting for the completed redraw summary in the game.";
+        } else {
+          const key = [live.pid, live.summary, board.number, board.since].join("/");
+          if (fence?.key !== key) fence = { key, time: now() };
+          status.message = "Checking the completed board against a fresh Steam autosave…";
+          // A queued renderer save can predate the visible summary by one save interval.
+          if (board.savedAt >= fence.time + flushMs && board.savedAt <= now() + 1000) {
+            const meets = minimums.every((min, i) => board.counts[i] >= min);
+            const hits = targets.filter(id => board.board.has(id));
+            if (meets && hits.length) {
+              status = { ...status, phase: "matched", hits, message: `Kept redraw #${board.number}.` };
+              return;
+            }
+            if (after && minimums.some(Boolean) && (!meets || !board.success))
+              throw Error("The game's targeted search ended without confirming its minimums.");
+            const latest = read();
+            if (latest.scope !== board.scope || latest.number !== board.number || latest.since !== board.since
+              || latest.summary !== live.summary || String(latest.minimums) !== String(minimums) || latest.nativeAuto
+              || latest.exploratory || !latest.summaryEnabled || targets.some(id => latest.board.has(id)) && meets) {
+              throw Error("The board or redraw settings changed before input. Check the game before restarting.");
+            }
+            const reply = await input("Advance", { minimums, pid: live.pid, summary: live.summary, skipConfirm: latest.skipConfirm, signal });
+            if (signal.aborted) return;
+            if (reply.sent !== true) throw Error("The game did not confirm the redraw command.");
+            after = { number: board.number, since: board.since, time: now() };
+            fence = null;
+            status.batches++;
+            status.message = "Waiting for the game to finish its redraw.";
+          } else if (now() - fence.time > 90000) throw Error("No fresh Steam autosave arrived. Check that the game is running.");
+        }
+      }
+      await pause(signal);
+    }
+  }
+  return {
+    get,
+    async start({ targets, minimums }, knownTarget) {
+      if (!supported) throw requestError("Automatic redraw requires the Windows Steam game.", 400);
+      if (job) throw requestError("A redraw search is already active.", 409);
+      if (!Array.isArray(targets) || !targets.length || targets.length > 512 || !targets.every(id => typeof id === "string" && knownTarget(id)))
+        throw requestError("Choose at least one valid Steam sketch.");
+      const initial = read();
+      if (minimums != null && (!Array.isArray(minimums) || minimums.length !== rarities.length || !integers(minimums)
+        || String(minimums) !== String(initial.minimums))) throw requestError("Set the requested rarity minimums in the game first.", 409);
+      const session = new AbortController();
+      job = session;
+      let release;
+      try { release = await acquire(); } catch (error) { job = null; throw error; }
+      if (session.signal.aborted) { release(); job = null; return get(); }
+      status = { phase: "running", message: "Reading the game's redraw controls…", number: initial.number,
+        targets: [...new Set(targets)], minimums: initial.minimums, batches: 0 };
+      void run(session, initial).catch(error => {
+        if (!session.signal.aborted) status = { ...status, phase: "error", message: error.message };
+      }).finally(() => { release(); job = null; });
+      return get();
+    },
+    stop() {
+      if (job) {
+        job.abort();
+        status = { ...status, phase: "stopped", message: "Stopped. Any redraw already started in the game will finish." };
+      }
+      return get();
+    },
+  };
+}
