@@ -5,6 +5,7 @@ import { createRng } from "./rng.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { goldMeditationMultiplier, hasPermanentMeditation, meditationStatPool } from "./steam-meditation.js";
 import { createSteamStatProjection } from "./steam-stat-projection.js";
+import { visibleFarmSketchIds } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 
 const rarityOrder = ["scrap", "rough", "framed", "opus", "masterpiece"];
@@ -12,11 +13,12 @@ const extraDrawUnlocks = ["meditationPrimeUnlocked", "meditationFramedUnlocked",
 const TOTAL_FIGHT_BUDGET = 16000;
 
 function boardCandidates(state, sketches, board) {
+  const visible = visibleFarmSketchIds({ ...state, availableSketches: board }, sketches);
   const hidden = new Set([...(sketchIds(state.hiddenSketches) ?? []), ...(sketchIds(state.multiverse?.retiredSketchIds) ?? [])]);
   const candidates = [];
   for (const id of board) {
     const sketch = Object.hasOwn(sketches, id) && sketches[id];
-    if (!sketch || hidden.has(id) || !rarityOrder.includes(sketch.rarity)) continue;
+    if (!sketch || !visible.has(id) || hidden.has(id) || !rarityOrder.includes(sketch.rarity)) continue;
     if (state.combatState?.isFighting && state.combatState.enemyId === id) continue;
     if (remainingSketchVictories(state, id) === 0 && !toNumber(state.fundamentals.beyondMaxVictories)) continue;
     const stats = meditationStatPool(Object.keys(sketch.stats ?? {}), state.fundamentals).sort();

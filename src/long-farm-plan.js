@@ -12,7 +12,10 @@ import { steamCapRemovesSketch } from "./steam-route-availability.js";
 import { screenRareHelperOpenings } from "./rare-helper-farm.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
 import { DEEP_FARM_SEARCH_TRIALS, exploreLongFarmRoutes } from "./farm-route-check.js";
-import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
+import {
+  boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, isSketchToolUnlocked, visibleFarmSketchIds,
+} from "./tool-rules.js";
+export { visibleFarmSketchIds };
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 const HELPER_TRIALS = 16;
@@ -169,7 +172,7 @@ export function hasDeferredRunPotential(state, sketches, targetId, { maxSeconds 
   const prepared = prepareRouteCheckState(state, sketches, board, targetId, boosterId, retired);
   if (prepared.assumedTools) return true;
   if (potentiallyUnlockableTools(prepared.state, sketches, board, targetId, retired).length) return true;
-  if (waitSeconds > 0 && prepared.timeSkipSeconds > 0 && hasActiveGenerator(prepared.state)) return true;
+  if (prepared.timeSkipSeconds > 0 && hasActiveGenerator(prepared.state)) return true;
   const horizon = Math.max(1, Math.min(EXTENDED_TARGET_MAX_SECONDS, toNumber(maxSeconds, 300)));
   return horizon >= MIN_ADAPTIVE_HORIZON_SECONDS && horizon < EXTENDED_TARGET_MAX_SECONDS
     && ((plan?.forecast?.timeouts ?? 0) > 0 || (plan?.baseline?.timeouts ?? 0) > 0);
@@ -329,25 +332,38 @@ function runLongFarm({
     };
   }
 
+  function lockedToolCurrencies(snapshot) {
+    return new Set(potentiallyUnlockableTools(snapshot, sketches, board, targetId, retired).map(tool => tool.currency));
+  }
+
   let shoppingTrials = 0;
-  function economyChoices(node, seconds = 0, afterStage = result.stages.length) {
+  function economyChoices(node, seconds = 0, afterStage = result.stages.length, { allowReservedSpend = false } = {}) {
     const pre = applyRouteToolUnlocks(node);
     const wallet = projectRouteEconomy({ state: pre.state, baseStats: pre.stats, waitSeconds: seconds });
     requireFiniteEconomy(wallet);
     const post = applyRouteToolUnlocks({ ...pre, ...wallet });
     const bases = [{ base: post, generated: wallet.generatedCurrencies }];
+    const freePurchases = toNumber(node.state.skillLevels?.["shop-free-purchases"]) >= 1;
     const paidToolUnlocked = routeCheck && !node.skipToolPurchases
       && (post.unlockedTools?.length ?? 0) > (node.unlockedTools?.length ?? 0)
-      && toNumber(node.state.skillLevels?.["shop-free-purchases"]) < 1;
+      && !freePurchases;
     if (paidToolUnlocked) {
       const plainWallet = projectRouteEconomy({ state: node.state, baseStats: node.stats, waitSeconds: seconds });
       requireFiniteEconomy(plainWallet);
       bases.push({ base: { ...node, ...plainWallet, skipToolPurchases: true }, generated: plainWallet.generatedCurrencies });
     }
+    const shopCatalog = buyUpgradeIds.length ? steamShopUpgrades(state) : null;
     const candidates = [];
     for (const { base, generated } of bases) {
+      const reserved = routeCheck && base.saveForTools && !base.skipToolPurchases && !allowReservedSpend && !freePurchases
+        ? lockedToolCurrencies(base.state)
+        : null;
+      const filterOrder = (order) => (reserved?.size && shopCatalog
+        ? order.filter(id => !reserved.has(shopCatalog[id]?.currency))
+        : order);
       const seenOrders = new Set();
-      for (const order of [buyUpgradeIds, ...(buyUpgradeIds.length ? targetPurchaseOrders(base.state, target.vulnerability?.[0]) : []), []]) {
+      for (const rawOrder of [buyUpgradeIds, ...(buyUpgradeIds.length ? targetPurchaseOrders(base.state, target.vulnerability?.[0]) : []), []]) {
+        const order = filterOrder(rawOrder);
         const key = JSON.stringify(order);
         if (seenOrders.has(key)) continue;
         seenOrders.add(key);
@@ -451,6 +467,7 @@ function runLongFarm({
         erasedTools: node.erasedTools,
         boostedTools: node.boostedTools,
         skipToolPurchases: node.skipToolPurchases,
+        saveForTools: node.saveForTools,
       }, 0, afterStage),
       fights,
       stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
@@ -460,6 +477,7 @@ function runLongFarm({
   }
 
   function checkpoint(node, { force = false, confirm = force, minimumRate = goal, afterStage = result.stages.length } = {}) {
+    if (!visibleFarmSketchIds(node.state, sketches).has(targetId)) return null;
     const outcomes = [{ node, waited: 0 }];
     for (const item of outcomes) {
       const probe = sample(item.node.stats, target, confirm ? targetTrials : PROBE_TRIALS, { final: force });
@@ -506,7 +524,7 @@ function runLongFarm({
     let first;
     for (const { row, stats, state: build, meditation } of variants) {
       const sketch = sketches[row.id];
-      if (meditation) {
+      if (meditation && visibleFarmSketchIds(build, sketches).has(targetId)) {
         const forecast = sample(stats, target, targetTrials);
         if (forecast && (!bestSetup || forecast.winRate > bestSetup.forecast.winRate)) {
           bestSetup = { forecast, node: { ...node, state: build, stats }, meditation, waited: 0 };
@@ -585,7 +603,9 @@ function runLongFarm({
     const boosterUsed = result.boosterId && node.state.boostedSketchIds?.includes(result.boosterId);
     return { ...result, status, reason, forecast, totalWins, waitSeconds: waited, stages: result.stages.slice(0, stageCount),
       ...(best.meditation && { finalMeditation: best.meditation }),
-      beforeWait: waited ? sample(beforeWait.stats, target, targetTrials, { final: true }) : forecast,
+      beforeWait: waited && visibleFarmSketchIds(beforeWait.state, sketches).has(targetId)
+        ? sample(beforeWait.stats, target, targetTrials, { final: true })
+        : forecast,
       boosterId: boosterUsed ? result.boosterId : null,
       generatedCurrencies: waited ? node.generatedCurrencies : {}, purchases, purchaseSteps: node.purchaseSteps ?? [],
       upgradesPurchased: purchases.reduce((sum, { from, to }) => sum + to - from, 0),
@@ -607,12 +627,14 @@ function runLongFarm({
     boosterId: result.boosterReason ? null : boosterId,
     autoBoosterIds: routePrep.assumedBoosters.map(item => item.id),
     assumedTools: routePrep.assumedTools,
+    hasPotentialTools: potentiallyUnlockableTools(state, sketches, board, targetId, retired).length > 0,
     timeSkipCharges: routePrep.timeSkipCharges,
     timeSkipSeconds: routePrep.timeSkipSeconds,
     combatState: result,
     getLimits: () => ({ budgetHit, rewardRangeHit }),
   });
-  result.baseline = sample(stats, target, targetTrials);
+  const targetVisibleAtStart = visibleFarmSketchIds(state, sketches).has(targetId);
+  result.baseline = targetVisibleAtStart ? sample(stats, target, targetTrials) : null;
   let best = { node: start, forecast: result.baseline, waited: 0, totalWins: 0, stageCount: 0 };
   if (meetsGoal(result.baseline, goal)) return finish(best, "ready");
   if (trialsForPerfectSample > targetTrials) return finish(best, "limited", "target_confidence_limit");
@@ -642,7 +664,8 @@ function runLongFarm({
       const skipped = [];
       for (const sketch of helpers) {
         if (budgetHit) break;
-        if (sketchAvailabilityReason(sketch, node.state, retired)) continue;
+        if (sketchAvailabilityReason(sketch, node.state, retired)
+            || !visibleFarmSketchIds(node.state, sketches).has(sketch.id)) continue;
         const available = MAX_PROJECTED_CREDITS - totalWins;
         if (available === 0) {
           budgetHit = true;
@@ -670,7 +693,7 @@ function runLongFarm({
         totalWins += projected.stage.wins;
         result.stages.push(projected.stage);
         progress = true;
-        const current = checkpoint(node, { minimumRate: Math.min(goal, Math.max(0.25, best.forecast.winRate)) });
+        const current = checkpoint(node, { minimumRate: Math.min(goal, Math.max(0.25, best.forecast?.winRate ?? 0)) });
         best = betterCheckpoint(best, current, node, totalWins, result.stages.length);
         if (meetsGoal(best.forecast, goal)) return finish(shortenLastStage(best, lastStage), "found");
         if (canResetRewards || hasDetrimentalRewards(sketch)) {
@@ -712,7 +735,11 @@ function runLongFarm({
     if (!(error instanceof RewardProjectionError)) throw error;
     rewardRangeHit = true;
   }
-  const reason = budgetHit || openingSearchLimited ? "search_budget" : rewardRangeHit ? "reward_range" : "no_reachable_checkpoint";
+  const targetVisibleAtEnd = visibleFarmSketchIds(node.state, sketches).has(targetId);
+  const reason = budgetHit || openingSearchLimited ? "search_budget"
+    : rewardRangeHit ? "reward_range"
+    : !targetVisibleAtEnd && !best.forecast ? "target_outside_lookahead"
+    : "no_reachable_checkpoint";
   if (reason === "no_reachable_checkpoint" && !result.targetWinObserved) {
     // Sample a side goal on the saved build, before any projected rewards or purchases.
     for (const sketch of visibleGlossaryCandidates(state, sketches, helpers)) {
@@ -734,16 +761,6 @@ function visibleGlossaryCandidates(state, sketches, helpers) {
   const known = new Set(state.glossaryUnlocks);
   return helpers.filter(({ id, rarity }) => visible.has(id) && !known.has(id) && Object.hasOwn(GLOSSARY_GAINS, rarity)
     && !toNumber(state.sketchVictories[id]) && !toNumber(state.sketchRunVictories?.[id]));
-}
-
-export function visibleFarmSketchIds(state, sketches) {
-  const roster = new Set(sketchIds(state.availableSketches));
-  const lookahead = toNumber(state.fundamentals?.lookahead, NaN);
-  if (!Number.isSafeInteger(lookahead) || lookahead < 0) return roster;
-  // Steam applies lookahead in catalog order, before hiding or filtering maxed sketches.
-  const ordered = Object.keys(sketches).filter(id => roster.has(id));
-  const lastWin = ordered.findLastIndex(id => toNumber(state.sketchVictories?.[id]) > 0);
-  return new Set(ordered.slice(0, lastWin + 1 + lookahead));
 }
 
 export function freshFarmAssumptions(state, assumptions = combatAssumptionsFromSave(state)) {
@@ -809,7 +826,7 @@ function requireFiniteEconomy({ state }) {
 }
 
 function betterCheckpoint(best, candidate, beforeWait, totalWins, stageCount) {
-  return candidate && candidate.forecast.winRate > best.forecast.winRate
+  return candidate && candidate.forecast.winRate > (best.forecast?.winRate ?? -1)
     ? { ...candidate, beforeWait, totalWins, stageCount }
     : best;
 }

@@ -208,3 +208,27 @@ test("one-step Overkill routes average payout branches, including any branch tha
     assert.notEqual(fight.winRate, branches[0].winRate);
   }
 });
+
+test("What-If sensitivity tracks real bleedChance/poisonChance stats and scales non-gold meditation zones", () => {
+  const overrides = {
+    playerStats: { ...state.playerStats, bleedChance: 50, poisonChance: 40, armor: 100 },
+    battleStats: { ...state.battleStats, bleedChance: 50, poisonChance: 40, armor: 100 },
+    fundamentals: { ...state.fundamentals, meditationRewardMax: 0.1, meditationTealZoneBonus: 5 },
+    multiverse: { resolvedEffects: { meditationEffectMultiplier: 1 } },
+  };
+  const medSketches = {
+    ...sketches,
+    first: { ...sketches.first, stats: { ...sketches.first.stats, armor: 1 } },
+  };
+  const result = compare(overrides, {
+    sketches: medSketches,
+    trials: 16,
+    loadouts: [{ meditation: { sketchId: "first", zone: "teal", stats: ["armor"] } }],
+  });
+  const baseSensitivityStats = result.rows[0].fight.sensitivity.map(entry => entry.stat);
+  assert.ok(baseSensitivityStats.includes("bleedChance"));
+  assert.ok(baseSensitivityStats.includes("poisonChance"));
+  // Teal multiplier: 1 + (10 + 5) * (1 + 1) / 100 = 1.3
+  assert.equal(result.rows[1].fight.meditation.multiplier, 1.3);
+  assert.equal(result.rows[1].fight.stats.armor, 130);
+});

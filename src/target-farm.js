@@ -194,16 +194,18 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
     const expectedWins = outcomes.reduce((sum, outcome) => sum + outcome.weight * outcome.fights, 0);
     const seconds = outcomes.reduce((sum, outcome) => sum + outcome.weight * outcome.seconds, 0);
     const winRate = Math.min(...outcomes.map(outcome => outcome.winRate));
-    const gainInPercentagePoints = (afterWinRate - shop.baseline.winRate) * 100;
+    const baselineRate = Math.max(shop.baseline.winRate, setupWinRate);
+    const gainInPercentagePoints = (afterWinRate - baselineRate) * 100;
     const pointsPerMinute = gainInPercentagePoints / (seconds / 60);
-    if (afterWinRate > Math.max(shop.baseline.winRate, setupWinRate) + 1e-12 && (!best || pointsPerMinute > best.pointsPerMinute)) {
+    if (afterWinRate > baselineRate + 1e-12 && (!best || pointsPerMinute > best.pointsPerMinute)) {
       best = { id, name: row.name ?? sketches[id].name ?? id, wins, upTo: expectedWins < wins - 1e-9, seconds, winRate,
         afterWinRate: Math.min(1, afterWinRate), directWinRate: Math.min(1, directWinRate),
         pointsPerMinute, purchasePlans: [...carts.values()] };
     }
   }
   function alreadyOptimal(elapsed) {
-    return best && best.pointsPerMinute * elapsed >= (1 - shop.baseline.winRate) * 6000;
+    const baselineRate = Math.max(shop.baseline.winRate, setupWinRate);
+    return best && best.pointsPerMinute * elapsed >= (1 - baselineRate) * 6000;
   }
   const opening = { state, stats: baseStats };
   const first = new Map();
@@ -258,8 +260,9 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
       let ticket = (index + offset) / pathCount * total;
       let payout;
       for (const [count, frequency] of payouts) {
+        payout = count;
         ticket -= frequency;
-        if (ticket < 0) { payout = count; break; }
+        if (ticket < 0) break;
       }
       path.result = wins === 1 ? first.get(payout).result : project(path.result, payout);
       if (!usable(path.result)) return withOpening();

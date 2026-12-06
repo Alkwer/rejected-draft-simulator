@@ -884,16 +884,23 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       steam ? sideHp(combat, attackerSide) : null,
       mitigationCapture,
       stages,
+      isSurreal,
     );
     recordMechanic(combat, offenseTrace);
 
     const evasion = resolveEvasion({ rng, combat, attackerSide, defenderSide: targetSide, damage, isSurreal, stages });
     if (evasion.type === "dodge") {
       dodgedHits += 1;
+      if (combat.assumptions.steam?.legacyMissedSelfBuffs !== true) {
+        applySelfBuffs({ rng, combat, attackerSide, attacker });
+      }
       continue;
     }
     if (evasion.type === "parry") {
       parriedHits += 1;
+      if (combat.assumptions.steam?.legacyMissedSelfBuffs !== true) {
+        applySelfBuffs({ rng, combat, attackerSide, attacker });
+      }
       continue;
     }
     damage = evasion.damage;
@@ -999,10 +1006,14 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       attackerSide,
       defenderSide: targetSide,
     });
+  }
+  if (landedHits > 0 || combat.assumptions.steam?.legacyMissedSelfBuffs !== true) {
     applyResonance(rng, attacker, attackerStatuses, {
       combat,
       side: attackerSide,
     });
+  }
+  if (landedHits > 0) {
     applyPurge(rng, attacker, target, targetStatuses, {
       combat,
       attackerSide,
@@ -1113,7 +1124,7 @@ function baseAttackDamage(rng, attacker, attackerStatuses, trace, baseDamage = n
   return damage;
 }
 
-function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, defenderMaxHp, trace, steamAttackerHp, capture, stages) {
+function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, defenderMaxHp, trace, steamAttackerHp, capture, stages, isSurreal = false) {
   let result = damage;
   const hpRatio = defenderMaxHp <= 0 ? 1 : defenderHp / defenderMaxHp;
   const execute = stat(attacker, "execute");
@@ -1165,7 +1176,7 @@ function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, 
     };
   }
   if (critSuccess) {
-    const glancingChance = stat(defender, "glancingBlow");
+    const glancingChance = isSurreal ? 0 : stat(defender, "glancingBlow");
     const glancingSuccess = rollPercent(rng, glancingChance, "hit.glancingBlow");
     if (trace) {
       trace.glancing = {
@@ -1254,7 +1265,8 @@ function applyDefensiveMitigation(rng, damage, attacker, defender, defenderStatu
   }
 
   if (!isSurreal) {
-    const effectiveArmor = Math.max(0, stat(defender, "armor") - stat(attacker, "armorPen"));
+    const effectiveArmorPen = defender.immunities.has("armorPen") ? 0 : stat(attacker, "armorPen");
+    const effectiveArmor = Math.max(0, stat(defender, "armor") - effectiveArmorPen);
     const beforeArmor = result;
     result = Math.max(0, result - effectiveArmor);
     if (effectiveArmor > 0) recordHitStage(options.stages, "armor", beforeArmor, result);
@@ -1597,7 +1609,7 @@ function applyStatuses(rng, attacker, defender, defenderStatuses, assumptions = 
     if (stacks > 0) {
       addStatus(defenderStatuses, status, stacks);
       if (status === "Burn" && !assumptions.steam) {
-        defenderStatuses.BurnDamage = (defenderStatuses.BurnDamage ?? 0) + stacks * stat(attacker, "burnDamage");
+        defenderStatuses.BurnDamage = (defenderStatuses.BurnDamage ?? 0) + stacks * stat(attacker, "burnDamage", 1);
       }
     }
   };
@@ -1649,6 +1661,9 @@ function applyExacerbate(rng, attacker, defender, defenderStatuses, assumptions 
   const picked = active[Math.floor(rng("status.Exacerbate.pick") * active.length)];
   const before = defenderStatuses[picked] ?? 0;
   addStatus(defenderStatuses, picked, stacks);
+  if (picked === "Burn" && !assumptions.steam && defenderStatuses.Burn > before) {
+    defenderStatuses.BurnDamage = (defenderStatuses.BurnDamage ?? 0) + (defenderStatuses.Burn - before) * stat(attacker, "burnDamage", 1);
+  }
   recordMechanic(options.combat, {
     type: "exacerbate",
     attackerSide: options.attackerSide,
@@ -1998,7 +2013,8 @@ function isRegenWall(combat) {
 function isArmorWall(combat) {
   const playerAttack = stat(combat.player, "attack");
   if (playerAttack <= 0) return false;
-  const armorGap = stat(combat.enemy, "armor") - stat(combat.player, "armorPen");
+  const effectiveArmorPen = combat.enemy.immunities.has("armorPen") ? 0 : stat(combat.player, "armorPen");
+  const armorGap = stat(combat.enemy, "armor") - effectiveArmorPen;
   return armorGap >= playerAttack && combat.damageBreakdown.enemy.total <= playerAttack;
 }
 

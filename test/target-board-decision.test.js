@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeBoardDecision } from "../web/long-farm.js";
+import { describeBoardDecision, renderLongFarmRoute } from "../web/long-farm.js";
 import { renderFarmVerification } from "../web/farm-verification.js";
 
 const target = "Crate Toss";
@@ -191,6 +191,43 @@ test("the extended check surfaces assumed tools, time skips, and extended fight 
     assert.equal(perSampleBlocks.length, 2);
     assert.doesNotMatch(perSampleBlocks[0], /Unlock during run: Photon Generator/);
     assert.match(perSampleBlocks[1], /Unlock during run: Photon Generator/);
+
+    // A successful long-farm plan whose target started outside lookahead has baseline: null
+    // and must still render the helper order, victory counts, purchases, and meditation details.
+    const hiddenTargetDecision = describeBoardDecision(
+      { ...limited, reason: "target_outside_lookahead", baseline: null, forecast: null },
+      target,
+    );
+    assert.equal(hiddenTargetDecision.title, "Board decision still open");
+    assert.match(hiddenTargetDecision.detail, /lookahead/);
+
+    const lookaheadOutput = makeNode("div");
+    renderLongFarmRoute(lookaheadOutput, {
+      status: "found",
+      requestedTargetWinRate: 0.5,
+      baseline: null,
+      beforeWait: { wins: 96, trials: 96, winRate: 1, winRateLower95: 0.96 },
+      forecast: { wins: 96, trials: 96, winRate: 1, winRateLower95: 0.96 },
+      totalWins: 3,
+      waitSeconds: 0,
+      finalMeditation: { id: "second", name: "Second Helper" },
+      stages: [
+        { id: "first", name: "First Helper", from: 0, to: 1, wins: 1, winRate: 1 },
+        { id: "second", name: "Second Helper", from: 0, to: 2, wins: 2, winRate: 1 },
+      ],
+      upgradesPurchased: 1,
+      purchaseSteps: [{ afterStage: 1, waited: 0, purchases: [{ id: "upgrade_atk_graphite", from: 0, to: 1 }] }],
+    });
+    const lLines = [];
+    const walkLookahead = (node) => {
+      if (node.textContent) lLines.push(node.textContent);
+      for (const child of node.children) walkLookahead(child);
+    };
+    walkLookahead(lookaheadOutput);
+    assert.ok(lLines.some(line => /Outside lookahead now → after 3 credited victories and gold meditation on Second Helper 100\.0%/.test(line)));
+    assert.ok(lLines.some(line => /Farm First Helper first · reach 1 credited victories/.test(line)));
+    assert.ok(lLines.some(line => /Second Helper · 0 → 2/.test(line)));
+    assert.ok(lLines.some(line => /upgrade_atk_graphite to level 1/.test(line)));
   } finally {
     globalThis.document = prevDocument;
   }

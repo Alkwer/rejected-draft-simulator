@@ -43,7 +43,12 @@ for (const {model, record} of lines) {
   }
   groups.set(key, group);
 
-  const assumptions = model === "30" ? { ...f.assumptions, steam: { ...f.assumptions.steam, legacyBalloon: true } } : f.assumptions;
+  const legacySteam = model === "30"
+    ? { legacyBalloon: true, legacyMissedSelfBuffs: true }
+    : model === "31"
+      ? { legacyMissedSelfBuffs: true }
+      : null;
+  const assumptions = legacySteam ? { ...f.assumptions, steam: { ...f.assumptions.steam, ...legacySteam } } : f.assumptions;
   if (trial === 1) {
     const reference = references.find(r => r.model === model && r.target === f.target.id && r.build === f.dataMetadata.buildId && r.setupHash === setupHash);
     assert.ok(reference, "Missing duration and damage reference for " + key);

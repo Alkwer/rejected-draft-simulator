@@ -17,6 +17,7 @@ const reasons = {
   target_retired: "The target is retired.",
   target_off_board: "The target is absent from this board.",
   target_maxed: "The target has reached its victory limit.",
+  target_outside_lookahead: "The target is currently outside this run's lookahead window.",
   search_budget: "The search reached its calculation limit. Compare first-win chances before deciding whether to redraw.",
   target_confidence_limit: "This sample is too small to confirm the selected win goal. Lower the win goal and check again.",
   no_reachable_checkpoint: "The tested route did not confirm the selected win goal.",
@@ -50,14 +51,58 @@ export function describeBoardDecision(plan, name, shortFarm) {
   if (plan.verification) return describeVerifiedFarm(plan, name, shortFarm);
   if (plan.reason !== "no_reachable_checkpoint") return { title: "Board decision still open",
     detail: reasons[plan.reason] ?? "The search could not assess this board." };
-  if (plan.targetWinObserved || plan.forecast.wins || shortFarm?.currentWinRate > 0 || shortFarm?.baseline?.winRate > 0 || shortFarm?.best?.afterWinRate > 0) {
+  if (plan.targetWinObserved || plan.forecast?.wins || shortFarm?.currentWinRate > 0 || shortFarm?.baseline?.winRate > 0 || shortFarm?.best?.afterWinRate > 0) {
     return { title: `Compare first-win chances for ${name}`,
       detail: `Some trials produced a target win. The route search fell short of your ${rate(plan.requestedTargetWinRate)} win goal. Use the first-win session planner to compare attempts.` };
   }
   const opportunity = plan.glossaryOpportunity;
   return { title: `Redraw for ${name}`,
-    detail: `The search found no winning route. Its best forecast for ${name} had 0 wins in ${plan.forecast.trials} trials. Try another draw for this target.`
+    detail: `The search found no winning route. Its best forecast for ${name} had 0 wins in ${plan.forecast?.trials ?? 0} trials. Try another draw for this target.`
       + (opportunity ? ` If you also want a new glossary entry, beat ${opportunity.name} once before redrawing (${opportunity.wins}/${opportunity.trials} simulated wins).` : "") };
+}
+
+export function renderLongFarmRoute(output, plan) {
+  const win = plan.forecast;
+  if (!win) return;
+  const stages = plan.stages ?? [];
+  const beforeWait = plan.beforeWait ?? win;
+  const odds = [plan.baseline ? `Now ${rate(plan.baseline.winRate)}` : "Outside lookahead now"];
+  if (stages.length || plan.finalMeditation) {
+    const actions = [];
+    if (stages.length) actions.push(count(plan.totalWins) + " credited victories");
+    if (plan.finalMeditation) actions.push("gold meditation on " + plan.finalMeditation.name);
+    odds.push(`after ${actions.join(" and ")} ${rate(beforeWait.winRate)}`);
+  }
+  else if (plan.baseline && plan.baseline.winRate !== beforeWait.winRate) odds.push(`after purchases and tools ${rate(beforeWait.winRate)}`);
+  if (plan.waitSeconds) odds.push(`after ${plan.waitSeconds / 60} min and purchases ${rate(win.winRate)}`);
+  output.append(element("p", odds.join(" → ") + ` (${count(win.wins)}/${count(win.trials)} final trials).`));
+  output.append(element("p", `Lower 95% bound ${rate(win.winRateLower95)} · win goal ${rate(plan.requestedTargetWinRate)}.`));
+  if (stages.length) {
+    const first = stages[0];
+    if (first.opening) output.append(element("p", describeFarmOpening(first.name, first.opening)));
+    const firstStep = plan.status === "found" && !plan.patchWarning ? `Farm ${first.name} first` : `First tested helper: ${first.name}`;
+    output.append(element("strong", `${firstStep} · reach ${count(first.to)} credited victories (+${count(first.wins)}).`));
+    const details = document.createElement("details");
+    const list = document.createElement("ol");
+    for (const step of stages) {
+      const text = `${step.name} · ${count(step.from)} → ${count(step.to)} (+${count(step.wins)})`;
+      const detail = step.opening ? describeFarmOpening(step.name, step.opening) : rate(step.winRate) + " helper win chance";
+      list.append(element("li", text + " · " + detail));
+    }
+    details.append(element("summary", `Farm order (${stages.length} stages)`), list);
+    output.append(details);
+  }
+  if (plan.upgradesPurchased) {
+    const details = document.createElement("details");
+    const list = document.createElement("ul");
+    for (const step of plan.purchaseSteps) {
+      const when = step.waited ? "After generator time" : step.afterStage ? "After stage " + step.afterStage : "Before farming";
+      const labels = step.purchases.map(item => item.id + " to level " + count(item.to));
+      list.append(element("li", when + " · " + labels.join(", ")));
+    }
+    details.append(element("summary", `Shop purchases (${count(plan.upgradesPurchased)} levels)`), list);
+    output.append(details);
+  }
 }
 
 export function initLongFarm({ api, requestSettings }) {
@@ -182,49 +227,12 @@ export function initLongFarm({ api, requestSettings }) {
       status.textContent = boardLabel + title + ". " + detail;
       if (!shortcut.hidden) showDecision(title, boardLabel + detail);
       if (plan.verification) renderFarmVerification(output, plan.verification);
-      else if (plan.baseline && plan.forecast) {
+      else if (plan.forecast) {
         const win = plan.forecast;
         if (slotName && saveHash) checkpointForecast = { saveHash, freshManual: true, trials: win.trials,
           maxSeconds: settings.maxSeconds, seed: settings.seed + ":long-farm:" + plan.targetId, projectedWinRate: win.winRate };
-        const stages = plan.stages;
-        const odds = [`Now ${rate(plan.baseline.winRate)}`];
-        if (stages.length || plan.finalMeditation) {
-          const actions = [];
-          if (stages.length) actions.push(count(plan.totalWins) + " credited victories");
-          if (plan.finalMeditation) actions.push("gold meditation on " + plan.finalMeditation.name);
-          odds.push(`after ${actions.join(" and ")} ${rate(plan.beforeWait.winRate)}`);
-        }
-        else if (plan.baseline.winRate !== plan.beforeWait.winRate) odds.push(`after purchases and tools ${rate(plan.beforeWait.winRate)}`);
-        if (plan.waitSeconds) odds.push(`after ${plan.waitSeconds / 60} min and purchases ${rate(win.winRate)}`);
-        output.append(element("p", odds.join(" → ") + ` (${count(win.wins)}/${count(win.trials)} final trials).`));
-        output.append(element("p", `Lower 95% bound ${rate(win.winRateLower95)} · win goal ${rate(plan.requestedTargetWinRate)}.`));
-        if (stages.length) {
-          const first = stages[0];
-          if (first.opening) output.append(element("p", describeFarmOpening(first.name, first.opening)));
-          const firstStep = plan.status === "found" && !plan.patchWarning ? `Farm ${first.name} first` : `First tested helper: ${first.name}`;
-          output.append(element("strong", `${firstStep} · reach ${count(first.to)} credited victories (+${count(first.wins)}).`));
-          const details = document.createElement("details");
-          const list = document.createElement("ol");
-          for (const step of stages) {
-            const text = `${step.name} · ${count(step.from)} → ${count(step.to)} (+${count(step.wins)})`;
-            const detail = step.opening ? describeFarmOpening(step.name, step.opening) : rate(step.winRate) + " helper win chance";
-            list.append(element("li", text + " · " + detail));
-          }
-          details.append(element("summary", `Farm order (${stages.length} stages)`), list);
-          output.append(details);
-        }
-        if (plan.upgradesPurchased) {
-          const details = document.createElement("details");
-          const list = document.createElement("ul");
-          for (const step of plan.purchaseSteps) {
-            const when = step.waited ? "After generator time" : step.afterStage ? "After stage " + step.afterStage : "Before farming";
-            const labels = step.purchases.map(item => item.id + " to level " + count(item.to));
-            list.append(element("li", when + " · " + labels.join(", ")));
-          }
-          details.append(element("summary", `Shop purchases (${count(plan.upgradesPurchased)} levels)`), list);
-          output.append(details);
-        }
-        if (slotName && runKey && (stages.length || plan.upgradesPurchased || plan.waitSeconds)) {
+        renderLongFarmRoute(output, plan);
+        if (slotName && runKey && (plan.stages.length || plan.upgradesPurchased || plan.waitSeconds)) {
           track({ plan, targetCredits, settings: { ...settings, scenarioSlot: slotName, scenarioRunKey: runKey } });
         }
       }

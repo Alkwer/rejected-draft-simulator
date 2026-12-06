@@ -114,7 +114,7 @@ export function createWebLongFarmPlan(options, onProgress) {
     plan.patchWarning = blockers.map(warning => warning.message).join(" ");
     plan.compatibilityWarnings = blockers;
   } else if (!plan.beatenThisRun && (plan.reason === "search_budget"
-    || (plan.reason === "no_reachable_checkpoint" && !plan.targetWinObserved
+    || (plan.reason === "no_reachable_checkpoint"
       && hasDeferredRunPotential(build.state, build.sketches, build.targetId, {
         maxSeconds: build.maxSeconds, waitSeconds: build.waitSeconds, boosterId: build.boosterId, plan,
       })))) {

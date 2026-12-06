@@ -504,3 +504,63 @@ test("Steam speedup expiry recalculates attack and tick deadlines and preserves 
   assert.equal(trace.find(({ event }) => event === "pending_effect").time, 0.3);
   assert.equal(trace.find(({ event }) => event === "pending_effect").action.damage, 20);
 });
+
+test("armorPen immunity blocks armor penetration in combat and armor-wall diagnosis", () => {
+  const attacker = { ...fixedDamage, maxHp: 1000, attack: 100, armorPen: 80, attackSpeed: 500 };
+  const defender = { maxHp: 1000, attack: 0, armor: 100, attackSpeed: 2000 };
+  for (const assumptions of [steamAssumptions, {}]) {
+    const pierced = firstAttackBy("player", attacker, defender, { assumptions });
+    assert.equal(pierced.action.totalDamage, 80);
+    const immune = firstAttackBy("player", attacker, { ...defender, immunities: ["armorPen"] }, { assumptions });
+    assert.equal(immune.action.totalDamage, 0);
+  }
+  const timeout = simulateFight({
+    player: attacker,
+    enemy: { ...defender, immunities: ["armorPen"] },
+    assumptions: steamAssumptions,
+    rng: () => 0.5,
+    maxSeconds: 2,
+  });
+  assert.equal(timeout.winner, "timeout");
+  assert.equal(timeout.timeoutDiagnosis, "armor_wall");
+});
+
+test("Surrealism bypasses Glancing Blow unless the defender is immune to Surrealism", () => {
+  const attacker = { ...fixedDamage, maxHp: 1000, attack: 100, critChance: 100, critDmg: 200, surrealism: 100, attackSpeed: 500 };
+  const defender = { maxHp: 1000, attack: 0, glancingBlow: 100, attackSpeed: 2000 };
+  for (const assumptions of [steamAssumptions, {}]) {
+    assert.equal(firstAttackBy("player", attacker, defender, { assumptions }).action.totalDamage, 200);
+    assert.equal(firstAttackBy("player", attacker, { ...defender, immunities: ["surrealism"] }, { assumptions }).action.totalDamage, 100);
+  }
+});
+
+test("dodged and parried attacks still roll on-hit self-buffs and Resonance", () => {
+  for (const defense of [{ dodge: 100 }, { parry: 100, parryDmg: 10 }]) {
+    const attacker = {
+      ...fixedDamage, maxHp: 1000, attack: 10, attackSpeed: 500, accuracy: 0,
+      hasteChance: 100, leapChance: 100, thornsChance: 100, resonanceChance: 100,
+    };
+    const defender = { maxHp: 1000, attack: 0, attackSpeed: 2000, ...defense };
+    const event = firstAttackBy("player", attacker, defender, { rng: () => 0.1 });
+    assert.equal(event.action.landedHits, 0);
+    const totalBuffs = (event.statuses.player.Haste ?? 0) + (event.statuses.player.Leap ?? 0) + (event.statuses.player.Thorns ?? 0);
+    assert.equal(totalBuffs, 4);
+  }
+});
+
+test("legacy Burn defaults burnDamage to 1, grows with Exacerbate, and scales down with Remedy", () => {
+  const burnOnly = simulateFight({
+    player: { ...fixedDamage, maxHp: 1000, attack: 0, attackSpeed: 600, burnChance: 200, exacerbateChance: 200 },
+    enemy: { maxHp: 1000, attack: 0, attackSpeed: 800, remedy: 200 },
+    assumptions: {},
+    rng: () => 0.5,
+    maxSeconds: 1.1,
+    trace: { seconds: 1.1 },
+  });
+  // First player hit at 0.6s applies 2 Burn + 2 Exacerbate = 4 Burn (BurnDamage = 4).
+  // Enemy turn at 0.8s clears 2 Burn via Remedy -> 2 Burn remaining (BurnDamage = 2).
+  // Status tick at 1.002s deals 2 Burn damage.
+  const tick = burnOnly.trace.find((event) => event.event === "tick" && event.tickType === "status");
+  assert.equal(tick.statuses.enemy.Burn, 2);
+  assert.equal(tick.damage.enemy.status, 2);
+});
