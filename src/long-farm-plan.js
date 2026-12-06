@@ -94,11 +94,11 @@ function selectAutoBoosters(state, sketches, board, targetId, boosterId, retired
   return boosted;
 }
 
-function unlockAffordableRunTools(rawState, baseStats, sketches, board, targetId, boosterId, retired, { applyBoosters = true } = {}) {
+function unlockAffordableRunTools(rawState, baseStats, sketches, board, targetId, boosterId, retired, { applyBoosters = true, unlockTools = true } = {}) {
   let state = rawState;
   let stats = baseStats;
   const unlocked = [];
-  if (isRecord(state.currencies)) {
+  if (unlockTools && isRecord(state.currencies)) {
     const freePurchases = toNumber(state.skillLevels?.["shop-free-purchases"]) >= 1;
     let currencies = null;
     for (const tool of STEAM_RUN_TOOLS) {
@@ -177,7 +177,9 @@ export function hasDeferredRunPotential(state, sketches, targetId, { maxSeconds 
 
 function prepareRouteCheckState(rawState, sketches, board, targetId, boosterId, retired) {
   const base = { ...rawState, availableSketches: board, erasedSketchIds: [...(sketchIds(rawState.erasedSketchIds) ?? [])] };
-  const initial = unlockAffordableRunTools(base, null, sketches, board, targetId, boosterId, retired, { applyBoosters: false });
+  const initial = unlockAffordableRunTools(base, null, sketches, board, targetId, boosterId, retired, {
+    applyBoosters: false, unlockTools: false,
+  });
   const next = initial.state;
   const unlocked = initial.unlocked;
   const assumedErasers = initial.erased;
@@ -313,7 +315,9 @@ function runLongFarm({
 
   function applyRouteToolUnlocks(node) {
     if (!routeCheck) return node;
-    const step = unlockAffordableRunTools(node.state, node.stats, sketches, board, targetId, boosterId, retired);
+    const step = unlockAffordableRunTools(node.state, node.stats, sketches, board, targetId, boosterId, retired, {
+      unlockTools: !node.skipToolPurchases,
+    });
     if (!step.unlocked.length && !step.erased.length && !step.boosted.length) return node;
     return {
       ...node,
@@ -331,34 +335,48 @@ function runLongFarm({
     const wallet = projectRouteEconomy({ state: pre.state, baseStats: pre.stats, waitSeconds: seconds });
     requireFiniteEconomy(wallet);
     const post = applyRouteToolUnlocks({ ...pre, ...wallet });
+    const bases = [{ base: post, generated: wallet.generatedCurrencies }];
+    const paidToolUnlocked = routeCheck && !node.skipToolPurchases
+      && (post.unlockedTools?.length ?? 0) > (node.unlockedTools?.length ?? 0)
+      && toNumber(node.state.skillLevels?.["shop-free-purchases"]) < 1;
+    if (paidToolUnlocked) {
+      const plainWallet = projectRouteEconomy({ state: node.state, baseStats: node.stats, waitSeconds: seconds });
+      requireFiniteEconomy(plainWallet);
+      bases.push({ base: { ...node, ...plainWallet, skipToolPurchases: true }, generated: plainWallet.generatedCurrencies });
+    }
     const candidates = [];
-    const seenOrders = new Set();
-    for (const order of [buyUpgradeIds, ...(buyUpgradeIds.length ? targetPurchaseOrders(post.state, target.vulnerability?.[0]) : []), []]) {
-      const key = JSON.stringify(order);
-      if (seenOrders.has(key)) continue;
-      seenOrders.add(key);
-      let projected = post;
-      if (order.length) {
-        try {
-          const shopped = projectRouteEconomy({ state: post.state, baseStats: post.stats, buyUpgradeIds: order });
-          requireFiniteEconomy(shopped);
-          projected = { ...post, ...shopped };
-        } catch (error) {
-          if (!(error instanceof RewardProjectionError)) throw error;
-          rewardRangeHit = true;
-          continue;
+    for (const { base, generated } of bases) {
+      const seenOrders = new Set();
+      for (const order of [buyUpgradeIds, ...(buyUpgradeIds.length ? targetPurchaseOrders(base.state, target.vulnerability?.[0]) : []), []]) {
+        const key = JSON.stringify(order);
+        if (seenOrders.has(key)) continue;
+        seenOrders.add(key);
+        let projected = base;
+        if (order.length) {
+          try {
+            const shopped = projectRouteEconomy({ state: base.state, baseStats: base.stats, buyUpgradeIds: order });
+            requireFiniteEconomy(shopped);
+            projected = { ...base, ...shopped };
+          } catch (error) {
+            if (!(error instanceof RewardProjectionError)) throw error;
+            rewardRangeHit = true;
+            continue;
+          }
+        }
+        if (sameStats(projected.stats, node.stats)) projected.stats = node.stats;
+        if (!candidates.some(other => sameStats(other.projected.stats, projected.stats)
+            && Boolean(other.projected.skipToolPurchases) === Boolean(projected.skipToolPurchases))) {
+          candidates.push({ projected, order, generated });
         }
       }
-      if (sameStats(projected.stats, node.stats)) projected.stats = node.stats;
-      if (!candidates.some(other => sameStats(other.projected.stats, projected.stats))) candidates.push({ projected, order });
     }
-    return candidates.map(({ projected, order }) => {
+    return candidates.map(({ projected, order, generated }) => {
       const purchases = order.flatMap(id => {
         const from = toNumber(node.state.shopLevels?.[id]);
         const to = toNumber(projected.state.shopLevels[id]);
         return to > from ? [{ id, from, to }] : [];
       });
-      return { ...node, ...projected, generatedCurrencies: wallet.generatedCurrencies,
+      return { ...node, ...projected, generatedCurrencies: generated,
         purchaseSteps: purchases.length ? [...(node.purchaseSteps ?? []), { afterStage, waited: seconds, purchases }] : node.purchaseSteps };
     });
   }
@@ -432,6 +450,7 @@ function runLongFarm({
         unlockedTools: node.unlockedTools,
         erasedTools: node.erasedTools,
         boostedTools: node.boostedTools,
+        skipToolPurchases: node.skipToolPurchases,
       }, 0, afterStage),
       fights,
       stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,

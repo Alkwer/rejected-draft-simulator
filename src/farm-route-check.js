@@ -442,6 +442,11 @@ export function exploreLongFarmRoutes({
   }
   exploreReserves();
   checkDifficultOpenings(prepared);
+  const freePurchases = toNumber(start.state.skillLevels?.["shop-free-purchases"]) >= 1;
+  if (!freePurchases && farm.unlockedTools?.length && !otherCarts.some(cart => cart.skipToolPurchases)) {
+    const [plainStart] = safely(() => economyChoices({ ...startBuild, skipToolPurchases: true })) ?? [];
+    if (plainStart) otherCarts.push(plainStart);
+  }
   for (const cart of otherCarts) {
     if (getLimits().budgetHit || searchLimited) break;
     examine(cart);

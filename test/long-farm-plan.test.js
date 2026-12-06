@@ -628,6 +628,46 @@ test("deep check only unlocks Photon and Spray generators when their discounted 
   assert.deepEqual(best.purchases, [{ id: "upgrade_attack_photon", from: 0, to: 1 }]);
 });
 
+test("deep check preserves a winning route that skips optional paid tool purchases", () => {
+  const target = sketch("target", 30, { attack: 100, attackSpeed: 3000 });
+  const sharedState = {
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
+    battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000 },
+    shopLevels: { upgrade_atk_graphite: 0 },
+    [STEAM_SHOP_CATALOG]: {
+      upgrade_atk_graphite: {
+        id: "upgrade_atk_graphite", statName: "attack", currency: "Graphite",
+        baseCost: 1e6, costMultiplier: 2, perLevel: 1, maxLevel: 1,
+      },
+    },
+    charcoalOverdriveUnlocked: false,
+    fundamentals: { maxVictories: 1, rewardDecay: 0 },
+  };
+
+  // Starting balance shares 1e6 Graphite between Charcoal Overdrive and the winning attack upgrade.
+  const fromBalance = checkLongFarmRoute({
+    ...settings({ target }, { ...sharedState, currencies: { Graphite: 1e6 } }),
+    maxSeconds: 2.5,
+  });
+  assert.equal(fromBalance.targetWinObserved, true);
+  const balanceBest = fromBalance.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(balanceBest.wins, 4096);
+  assert.equal(balanceBest.unlockedTools, undefined);
+  assert.deepEqual(balanceBest.purchases, [{ id: "upgrade_atk_graphite", from: 0, to: 1 }]);
+
+  // Mid-route earned 1e6 Graphite also preserves the no-tool-purchase upgrade route.
+  const starter = sketch("starter", 1, { currencyRewards: [{ name: "Graphite", amount: 1e6 }] });
+  const fromStage = checkLongFarmRoute({
+    ...settings({ starter, target }, { ...sharedState, currencies: { Graphite: 0 } }),
+    maxSeconds: 2.5,
+  });
+  assert.equal(fromStage.targetWinObserved, true);
+  const stageBest = fromStage.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(stageBest.wins, 4096);
+  assert.equal(stageBest.unlockedTools, undefined);
+  assert.deepEqual(stageBest.purchases, [{ id: "upgrade_atk_graphite", from: 0, to: 1 }]);
+});
+
 test("deep check continues farming after generator upgrades and can use saved time skips", () => {
   const starter = sketch("starter", 1, { currencyRewards: [{ name: "Graphite", amount: 2000 }] });
   const heavy = sketch("heavy", 25, { rewards: [{ statName: "attack", amount: 12 }] });
