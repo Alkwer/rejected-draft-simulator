@@ -56,6 +56,47 @@ const descriptions = {
   opus_farm_return_uncertain: "More trials are needed to estimate the return from farming this Opus.",
 };
 
+// Planner verdicts answer a narrower question than the board-wide next move, so each code reads as a plain state.
+const decisions = {
+  ready_to_attempt: "Ready to fight",
+  farm_more: "Not ready yet",
+  increase_trials: "Run more trials",
+  target_unavailable: "Target not on this board",
+  target_complete: "Victory limit reached",
+  quintessence_unknown: "Q goal needed",
+  currency_unknown: "Currency goal needed",
+  quintessence_income_unknown: "Q income unknown",
+  quintessence_pending_payout: "Waiting for payout",
+  pending_payout_varies: "Payout varies",
+  first_clear_history_unknown: "Clear history unknown",
+  target_progress_unknown: "Progress unknown",
+  target_win_rate_unknown: "Win chance unknown",
+  unknown: "Not enough data",
+  wait_softcap: "Wait for the softcap",
+  softcap_reached: "Softcap reached",
+  finish_current_run: "Finish this run",
+  redraw: "Redraw",
+  redraw_to_claim: "Redraw to claim",
+  farm_until_step: "Farm in order",
+  farm_until_goal: "Farm until the goal",
+  farm_until_pending_goal: "Farm until the pending goal",
+  farm_best_active_rewards: "Farm the best rewards",
+  keep_target: "Keep this board",
+  keep_scout: "Keep scouting",
+  keep_farm: "Keep farming",
+  fight_target: "Fight the target",
+  finish_best: "Finish the best fight",
+  finish_opus_farm: "Finish the Opus farm",
+  goal_reached: "Goal reached",
+};
+
+export function describeDecision(code) {
+  if (code == null || code === "") return "--";
+  if (Object.hasOwn(decisions, code)) return decisions[code];
+  const text = String(code).replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function describeDecisionReason(reason) {
   if (!reason) return "";
   return Object.hasOwn(descriptions, reason) ? descriptions[reason] : String(reason).replaceAll("_", " ");

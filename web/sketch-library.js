@@ -1,3 +1,5 @@
+import { formatAmount, statLabel } from "./stat-format.js";
+
 const $ = id => document.getElementById(id);
 const glossary = {
   vulnerability: "The enemy takes extra damage from the named source. Check the multiplier in its catalog record.",
@@ -50,16 +52,21 @@ function render() {
     facts.append(list);
   }
   group("Catalog", [["ID", item.id], ["Rarity", item.rarity], ["Aliases and previous names", [...new Set([...item.aliases, ...historicalNames(item)])].join(", ") || "None recorded"],
-    ["Vulnerability", item.vulnerability?.join(" × ") || "None listed"], ["Immunities", item.immunities?.join(", ") || "None listed"]]);
-  group("Victory rewards", [...item.rewards.map(r => [r.statName, r.amount]), ...item.currencyRewards.map(r => [r.name, r.amount])]);
+    ["Vulnerability", vulnerabilityLabel(item.vulnerability) || "None listed"], ["Immunities", item.immunities?.map(statLabel).join(", ") || "None listed"]]);
+  group("Victory rewards", [...item.rewards.map(r => [statLabel(r.statName), formatAmount(r.amount)]), ...item.currencyRewards.map(r => [r.name, formatAmount(r.amount)])]);
   if (!item.rewards.length && !item.currencyRewards.length) facts.append(element("p", "No catalog reward."));
-  group("Enemy stats and effects", Object.entries(item.stats));
-  if (item.advice) facts.append(element("h3","Approach"), element("p", item.advice + " Tags: " + item.tags.join(", ")));
+  group("Enemy stats and effects", Object.entries(item.stats).map(([key, value]) => [statLabel(key), formatAmount(value)]));
+  if (item.advice) facts.append(element("h3","Approach"), element("p", item.advice + " Tags: " + item.tags.map(tag => String(tag).replaceAll("_", " ")).join(", ")));
   if (item.countermeasures?.length) group("Countermeasures for this catalog",
-    item.countermeasures.map(rule => [rule.counter, rule.stat + " " + rule.value + " · " + rule.advice]));
+    item.countermeasures.map(rule => [rule.counter, statLabel(rule.stat) + " " + formatAmount(rule.value) + " · " + rule.advice]));
   const relevant = catalog.changes.filter(x => x.field === "sketches." + item.id || x.field.startsWith("sketches." + item.id + "."));
   $("patchDiff").hidden = $("revision").value === "current";
   $("changes").replaceChildren(...(relevant.length ? relevant.map(x => element("p", x.field + ": " + JSON.stringify(x.before) + " → " + JSON.stringify(x.after))) : [element("p", "No changes for this sketch.")]));
+}
+// Vulnerability is stored as [source, multiplier]; name the source and keep the multiplier readable.
+function vulnerabilityLabel(vulnerability) {
+  if (!vulnerability?.length) return "";
+  return vulnerability.map((part, index) => index === 0 ? statLabel(part) : formatAmount(part)).join(" × ");
 }
 async function load(preferred) {
   requestedId = preferred;
