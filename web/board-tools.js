@@ -228,8 +228,9 @@ export function initBoardTools({ api, requestSettings }) {
       }
 
       if (best.targetInPool) {
-        const multi = plan.usesRemaining > 1
-          ? ` · ${percent(best.targetMultiUseChance)} across ${plan.usesRemaining} uses`
+        const attempts = best.targetAttempts ?? plan.usesRemaining;
+        const multi = attempts > 1
+          ? ` · ${percent(best.targetMultiUseChance)} across ${attempts} uses`
           : "";
         pivotBody.append(element("p", `Roll chance for ${plan.targetName}: 1/${best.poolSize} (${percent(best.targetHitChance)}) per pivot${multi}.`));
       } else if (best.upgradesRarity) {

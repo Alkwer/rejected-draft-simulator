@@ -179,3 +179,120 @@ test("supports pending_q goal by preferring to replace low-Q slots when high-Q r
   assert.equal(plan.best.id, "framed_low_q");
   assert.ok(plan.best.topReplacements.some(item => item.id === "art_istotle"));
 });
+
+test("ranks worthwhile pivots ahead of protected target-fishing slots in mv-hard-5", () => {
+  const sketches = {
+    ...baseCatalog(),
+    protected_rough: { id: "protected_rough", name: "Protected Rough", rarity: "rough", stats: { maxHp: 50, attack: 5, attackSpeed: 1000, armor: 50 }, rewards: [] },
+    expendable_framed: { id: "expendable_framed", name: "Expendable Framed", rarity: "framed", stats: { maxHp: 80, attack: 8, attackSpeed: 1000 }, rewards: [] },
+  };
+  const plan = planCreativePivot({
+    save: steamSave({
+      availableSketches: ["protected_rough", "expendable_framed"],
+      multiverse: { currentUniverseId: "mv-hard-5", retiredSketchIds: [] },
+      fundamentals: { swapperUses: 10 },
+    }),
+    sketches,
+    targetId: "framed_good",
+    nextMoveGoal: "target",
+    activeSketches: [
+      { id: "protected_rough", winRate: 0.5 },
+      { id: "expendable_framed", winRate: 0 },
+    ],
+    meditationPlan: {
+      status: "ranked",
+      baselineWinRate: 0.1,
+      candidates: [{ id: "protected_rough", winRate: 0.6, clearGain: true }],
+    },
+  });
+  assert.equal(plan.status, "ranked");
+  assert.equal(plan.action, "pivot");
+  assert.equal(plan.best.id, "expendable_framed");
+  assert.equal(plan.best.destRarity, "opus");
+  assert.equal(plan.candidates[1].id, "protected_rough");
+  assert.equal(plan.candidates[1].worthPivoting, false);
+});
+
+test("caps mv-hard-5 multi-use target odds by available upgrading source slots", () => {
+  const sketches = {
+    rough_a: { id: "rough_a", name: "Rough A", rarity: "rough", stats: { maxHp: 50, attack: 5, attackSpeed: 1000 }, rewards: [] },
+    rough_b: { id: "rough_b", name: "Rough B", rarity: "rough", stats: { maxHp: 50, attack: 5, attackSpeed: 1000 }, rewards: [] },
+    framed_target: { id: "framed_target", name: "Framed Target", rarity: "framed", stats: { maxHp: 80, attack: 8, attackSpeed: 1000 }, rewards: [] },
+    framed_other: { id: "framed_other", name: "Framed Other", rarity: "framed", stats: { maxHp: 80, attack: 8, attackSpeed: 1000 }, rewards: [] },
+  };
+  // Only 1 Rough slot on board with 2 uses remaining: can only roll Framed once (50%, not 75%).
+  const oneSlot = planCreativePivot({
+    save: steamSave({
+      availableSketches: ["rough_a"],
+      multiverse: { currentUniverseId: "mv-hard-5", retiredSketchIds: [] },
+      fundamentals: { swapperUses: 1 },
+    }),
+    sketches,
+    targetId: "framed_target",
+    nextMoveGoal: "target",
+    activeSketches: [{ id: "rough_a", winRate: 0 }],
+  });
+  assert.equal(oneSlot.best.targetAttempts, 1);
+  assert.equal(oneSlot.best.targetHitChance, 0.5);
+  assert.equal(oneSlot.best.targetMultiUseChance, 0.5);
+
+  // 2 Rough slots on board with 2 uses remaining and 2 Framed pool entries: guaranteed within 2 uses without replacement.
+  const twoSlots = planCreativePivot({
+    save: steamSave({
+      availableSketches: ["rough_a", "rough_b"],
+      multiverse: { currentUniverseId: "mv-hard-5", retiredSketchIds: [] },
+      fundamentals: { swapperUses: 1 },
+    }),
+    sketches,
+    targetId: "framed_target",
+    nextMoveGoal: "target",
+    activeSketches: [{ id: "rough_a", winRate: 0 }, { id: "rough_b", winRate: 0 }],
+  });
+  assert.equal(twoSlots.best.targetAttempts, 2);
+  assert.equal(twoSlots.best.targetMultiUseChance, 1);
+});
+
+test("treats negative attackSpeed rewards as beneficial rather than detrimental", () => {
+  const sketches = {
+    fast_bat: {
+      id: "fast_bat", name: "Rorschach Bat", rarity: "rough",
+      stats: { maxHp: 50, attack: 5, attackSpeed: 1000 },
+      rewards: [{ statName: "attack", amount: 0.75 }, { statName: "attackSpeed", amount: -15 }],
+    },
+    slow_curse: {
+      id: "slow_curse", name: "Slow Curse", rarity: "rough",
+      stats: { maxHp: 50, attack: 5, attackSpeed: 1000 },
+      rewards: [{ statName: "attackSpeed", amount: 25 }],
+    },
+    pool_rough: {
+      id: "pool_rough", name: "Pool Rough", rarity: "rough",
+      stats: { maxHp: 50, attack: 5, attackSpeed: 1000 },
+      rewards: [{ statName: "attack", amount: 10 }],
+    },
+  };
+  const plan = planCreativePivot({
+    save: steamSave({
+      availableSketches: ["fast_bat"],
+      glossaryUnlocks: ["fast_bat"],
+    }),
+    sketches,
+    nextMoveGoal: "board",
+    activeSketches: [{ id: "fast_bat", winRate: 0.95 }],
+  });
+  assert.equal(plan.status, "ranked");
+  assert.equal(plan.action, "hold");
+  assert.ok(!plan.best.replaceReasons.includes("has negative stat rewards"));
+
+  const withSlowCurse = planCreativePivot({
+    save: steamSave({
+      availableSketches: ["fast_bat", "slow_curse"],
+      glossaryUnlocks: ["fast_bat", "slow_curse"],
+    }),
+    sketches,
+    nextMoveGoal: "board",
+    activeSketches: [{ id: "fast_bat", winRate: 0.95 }, { id: "slow_curse", winRate: 0.5 }],
+  });
+  assert.equal(withSlowCurse.action, "pivot");
+  assert.equal(withSlowCurse.best.id, "slow_curse");
+  assert.ok(withSlowCurse.best.replaceReasons.includes("has negative stat rewards"));
+});

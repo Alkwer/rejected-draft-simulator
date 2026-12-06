@@ -22,8 +22,13 @@ function rarityRank(rarity) {
   return Math.max(0, RARITY_ORDER.indexOf(rarity));
 }
 
-function hasNegativeReward(sketch) {
-  return (sketch?.rewards ?? []).some(reward => toNumber(reward?.amount) < 0);
+function isDetrimentalStatReward(reward) {
+  const amount = toNumber(reward?.amount);
+  return reward?.statName === "attackSpeed" ? amount > 0 : amount < 0;
+}
+
+function hasDetrimentalReward(sketch) {
+  return (sketch?.rewards ?? []).some(isDetrimentalStatReward);
 }
 
 function profileRewardScore(sketch, profile) {
@@ -34,7 +39,7 @@ function profileRewardScore(sketch, profile) {
     const amount = toNumber(reward?.amount);
     if (!weight || !amount) continue;
     const magnitude = Math.log10(1 + Math.abs(amount));
-    score += amount > 0 ? magnitude * weight : -magnitude * weight * 1.5;
+    score += isDetrimentalStatReward(reward) ? -magnitude * weight * 1.5 : magnitude * weight;
   }
   return score;
 }
@@ -64,7 +69,7 @@ function boardRewardScore(sketch) {
     const amount = toNumber(reward?.amount);
     if (!amount) continue;
     const magnitude = Math.log10(1 + Math.abs(amount));
-    score += amount > 0 ? magnitude : -magnitude * 1.5;
+    score += isDetrimentalStatReward(reward) ? -magnitude * 1.5 : magnitude;
   }
   for (const reward of sketch.currencyRewards ?? []) {
     const amount = toNumber(reward?.amount);
@@ -169,7 +174,6 @@ export function planCreativePivot({
     const poolSize = pool.length;
     const targetInPool = Boolean(nextMoveGoal === "target" && target && !targetOnBoard && pool.some(s => s.id === target.id));
     const targetHitChance = targetInPool && poolSize > 0 ? 1 / poolSize : 0;
-    const targetMultiUseChance = targetInPool && poolSize > 0 ? 1 - Math.pow(1 - targetHitChance, usesRemaining) : 0;
     const newGlossaryCount = glossary ? pool.filter(s => !glossary.has(s.id)).length : 0;
 
     const scored = pool.map(sketch => {
@@ -213,7 +217,6 @@ export function planCreativePivot({
       poolSize,
       targetInPool,
       targetHitChance,
-      targetMultiUseChance,
       helpfulCount: helpfulEntries.length,
       verifiedHelpfulCount: verifiedCount,
       helpfulChance: poolSize > 0 ? helpfulEntries.length / poolSize : 0,
@@ -257,7 +260,7 @@ export function planCreativePivot({
     const delta = activeDeltas?.[id];
     const winRate = row?.winRate ?? null;
     const winRateDelta = toNumber(delta?.winRateDelta);
-    const detrimental = hasNegativeReward(sketch);
+    const detrimental = hasDetrimentalReward(sketch);
     const isRecommendedFight = id === recommendedFightId;
     const isBestMeditation = id === meditationTopId;
     const isNewGlossary = Boolean(glossary && !glossary.has(id));
@@ -319,9 +322,13 @@ export function planCreativePivot({
 
     const score = Number((upside - keepCost).toFixed(3));
     const lowCost = keepCost < 20;
+    const lowValueForGoal = winRate === 0 || detrimental
+      || (nextMoveGoal === "target" && Boolean(delta) && winRateDelta <= 0)
+      || (nextMoveGoal === "pending_q" && qValue === 0)
+      || (nextMoveGoal === "board" && boardRewardScore(sketch) <= 0);
     const worthPivoting = poolInfo.targetInPool
       ? !isRecommendedFight && !isBestMeditation && winRateDelta <= 0.02
-      : lowCost && (upgradesRarity || (poolInfo.helpfulCount > 0 && (winRate === 0 || detrimental || winRateDelta <= 0 || nextMoveGoal === "pending_q")));
+      : lowCost && (upgradesRarity || (poolInfo.helpfulCount > 0 && lowValueForGoal));
 
     candidates.push({
       id,
@@ -344,9 +351,33 @@ export function planCreativePivot({
     return { status: "unavailable", reason: "no_candidates", usesUsed, maxUses, usesRemaining, ...targetMeta };
   }
 
+  // Compute cumulative target odds based on actual repeatable attempts for each candidate.
+  // In normal universes a single same-rarity slot can be pivoted repeatedly (with replacement after slot reuse).
+  // In higher-rarity upgrade universes (mv-hard-5), each upgrading slot only rolls destRarity once (without replacement).
+  const upgradingTargetSlots = new Map();
+  for (const candidate of candidates) {
+    if (!candidate.targetInPool || !candidate.upgradesRarity || !candidate.worthPivoting) continue;
+    upgradingTargetSlots.set(candidate.destRarity, (upgradingTargetSlots.get(candidate.destRarity) ?? 0) + 1);
+  }
+  for (const candidate of candidates) {
+    if (!candidate.targetInPool || candidate.poolSize <= 0) {
+      candidate.targetAttempts = 0;
+      candidate.targetMultiUseChance = 0;
+      continue;
+    }
+    if (candidate.upgradesRarity) {
+      const slots = Math.max(1, upgradingTargetSlots.get(candidate.destRarity) ?? 0);
+      candidate.targetAttempts = Math.min(usesRemaining, slots);
+      candidate.targetMultiUseChance = Math.min(1, candidate.targetAttempts / candidate.poolSize);
+    } else {
+      candidate.targetAttempts = usesRemaining;
+      candidate.targetMultiUseChance = 1 - Math.pow(1 - candidate.targetHitChance, candidate.targetAttempts);
+    }
+  }
+
   candidates.sort((a, b) =>
-    Number(b.targetInPool) - Number(a.targetInPool)
-    || Number(b.worthPivoting) - Number(a.worthPivoting)
+    Number(b.worthPivoting) - Number(a.worthPivoting)
+    || Number(b.targetInPool) - Number(a.targetInPool)
     || b.score - a.score
     || a.keepCost - b.keepCost
     || rarityRank(b.destRarity) - rarityRank(a.destRarity)
