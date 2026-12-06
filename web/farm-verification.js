@@ -85,17 +85,23 @@ export function renderFarmVerification(output, verification) {
     output.append(details);
   }
   const assumed = verification.assumedTools;
+  const anySampleUnlocked = verification.samples.some(item => item.unlockedTools);
+  const anySampleErased = verification.samples.some(item => item.erasedIds);
+  const eraserNameMap = new Map((assumed?.erased ?? []).map(item => [item.id, item.name]));
+  const boosterNames = new Map((assumed?.boosted ?? []).map(item => [item.id, item.name]));
   for (const sample of verification.samples) {
     const details = document.createElement("details");
     const limitNote = sample.horizonExtended ? ` · ${formatMinutes(sample.maxSeconds)} min limit` : "";
     add(details, "summary", `${builds[sample.kind]} · ${score(sample)} target fights won${limitNote}`);
     const steps = document.createElement("ol");
-    if (assumed?.unlocked?.length) {
-      add(steps, "li", "Unlock during run: " + assumed.unlocked.map(item => item.name).join(", ") + ".");
+    const unlocked = sample.unlockedTools ?? (anySampleUnlocked ? [] : (assumed?.unlocked ?? []));
+    if (unlocked.length) {
+      add(steps, "li", "Unlock during run: " + unlocked.map(item => item.name).join(", ") + ".");
     }
-    const eraserNames = (assumed?.erased ?? []).map(item => item.name);
+    const eraserNames = sample.erasedIds
+      ? sample.erasedIds.map(id => eraserNameMap.get(id) ?? id)
+      : (anySampleErased ? [] : (assumed?.erased ?? []).map(item => item.name));
     if (eraserNames.length) add(steps, "li", "Apply Precise Eraser to " + eraserNames.join(", ") + ".");
-    const boosterNames = new Map((assumed?.boosted ?? []).map(item => [item.id, item.name]));
     const boosters = sample.boosterIds?.length ? sample.boosterIds : sample.boosterId ? [sample.boosterId] : [];
     for (const id of boosters) add(steps, "li", "Apply Reward Booster to " + (boosterNames.get(id) ?? id) + ".");
     let remainingSkip = sample.timeSkipsUsed ? Math.min(sample.waitSeconds ?? 0, sample.timeSkipSeconds ?? 0) : 0;

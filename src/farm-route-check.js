@@ -23,29 +23,37 @@ const EXTENDED_HORIZON = 1800;
 const MIN_ADAPTIVE_HORIZON = 60;
 
 export function exploreLongFarmRoutes({
-  start, target, sketches, helpers, seed, horizon, generatorWait, enemyFor, fightAssumptions,
+  start, target, sketches, helpers, seed, horizon, waitSeconds = 0, generatorWait = waitSeconds,
+  hasActiveGenerator = () => generatorWait > 0, enemyFor, fightAssumptions,
   canResetRewards, hasDetrimentalRewards, sketchAvailabilityReason, visibleFarmSketchIds, economyChoices, tryFarmStage,
   sample, requireFiniteEconomy, maxPayout, maxCredits, boosterId, autoBoosterIds = [], assumedTools = null,
   timeSkipCharges = 0, timeSkipSeconds = 0, combatState, getLimits,
 }) {
   const samples = [];
-  const enemy = enemyFor(target);
   const riskyIds = new Set(helpers.filter(hasDetrimentalRewards).map(({ id }) => id));
   const screening = new Map();
   const visibility = new WeakMap();
   const reserves = [];
   const finalists = [];
+  const seenUnlocked = new Map((assumedTools?.unlocked ?? []).map(item => [item.id, item]));
+  const seenErased = new Map((assumedTools?.erased ?? []).map(item => [item.id, item]));
+  const seenBoosted = new Map((assumedTools?.boosted ?? []).map(item => [item.id, item]));
   let outsideRange = false;
   let combatDataMissing = false;
   let searchLimited = false;
+  const nodeGeneratorWait = (node) => (hasActiveGenerator(node.state) ? generatorWait : 0);
+  const nodeTimeSkipSeconds = (node) => (nodeGeneratorWait(node) > 0 ? timeSkipSeconds : 0);
   const result = () => {
     const { budgetHit, rewardRangeHit } = getLimits();
     const reason = budgetHit || searchLimited ? "search_budget"
       : outsideRange || rewardRangeHit ? "reward_range"
       : combatDataMissing ? "combat_data_missing" : !samples.length ? "target_outside_lookahead"
       : !start.state.currencies || !start.state.shopLevels ? "shop_data_missing" : null;
+    const summaryTools = seenUnlocked.size || seenBoosted.size || seenErased.size
+      ? { unlocked: [...seenUnlocked.values()], boosted: [...seenBoosted.values()], erased: [...seenErased.values()] }
+      : null;
     return { status: reason ? "incomplete" : "checked", ...(reason && { reason }), samples,
-      ...(assumedTools && { assumedTools }),
+      ...(summaryTools && { assumedTools: summaryTools }),
       targetWinObserved: combatState.targetWinObserved, combatTrials: combatState.combatTrials };
   };
 
@@ -77,6 +85,7 @@ export function exploreLongFarmRoutes({
 
   function fightTarget(node, trials, phase, { rankDamage = false, maxSeconds = horizon } = {}) {
     return safely(() => {
+      const enemy = enemyFor(target, node.state);
       const options = { player: node.stats, enemy, assumptions: fightAssumptions,
         maxSeconds, seed: `${seed}:route-check:${target.id}:${phase}` };
       let wins = 0;
@@ -111,9 +120,14 @@ export function exploreLongFarmRoutes({
     });
   }
 
+  function targetStateKey(node) {
+    const erased = Boolean(node.state?.erasedSketchIds?.includes(target.id));
+    return `${erased ? "1" : "0"}:${statsKey(node.stats)}`;
+  }
+
   function probe(node) {
     if (!targetAvailable(node)) return null;
-    const key = statsKey(node.stats);
+    const key = targetStateKey(node);
     if (!screening.has(key)) {
       if (combatState.combatTrials + PROBE_TRIALS > DEEP_FARM_SEARCH_TRIALS) {
         searchLimited = true;
@@ -158,7 +172,7 @@ export function exploreLongFarmRoutes({
   function examine(node) {
     const option = candidate(node);
     if (option) {
-      const key = statsKey(node.stats);
+      const key = targetStateKey(node);
       const matched = finalists.findIndex(item => item.key === key);
       const entry = { ...option, key };
       if (matched < 0) finalists.push(entry);
@@ -214,7 +228,7 @@ export function exploreLongFarmRoutes({
           searchLimited = true;
           return node;
         }
-        const opening = safely(() => sample(node.stats, sketch, HELPER_TRIALS));
+        const opening = safely(() => sample(node.stats, sketch, HELPER_TRIALS, { nodeState: node.state }));
         if (!(opening?.winRate >= MIN_HELPER_WIN_RATE)) continue;
         const remaining = remainingSketchVictories(node.state, id);
         const end = Math.min(MAX_STAGE_FIGHTS, Math.ceil(remaining / opening.creditsPerWin),
@@ -254,8 +268,10 @@ export function exploreLongFarmRoutes({
     const meditations = guaranteedGoldMeditations(node.state, sketches).filter(item => visible.has(item.id));
     meditations.sort((a, b) => meditationValue(node, b) - meditationValue(node, a));
     const usedWait = node.waitSeconds ?? 0;
-    const baseRemaining = Math.max(0, generatorWait - usedWait);
-    const skipRemaining = timeSkipSeconds > 0 ? Math.max(0, generatorWait + timeSkipSeconds - usedWait) : 0;
+    const nodeGenWait = nodeGeneratorWait(node);
+    const nodeSkipCap = nodeTimeSkipSeconds(node);
+    const baseRemaining = Math.max(0, nodeGenWait - usedWait);
+    const skipRemaining = nodeSkipCap > 0 ? Math.max(0, nodeGenWait + nodeSkipCap - usedWait) : 0;
     const waitOptions = [];
     if (skipRemaining > baseRemaining) waitOptions.push({ add: skipRemaining, total: usedWait + skipRemaining, skips: timeSkipCharges });
     if (baseRemaining > 0) waitOptions.push({ add: baseRemaining, total: usedWait + baseRemaining, skips: node.timeSkipsUsed ?? 0 });
@@ -264,7 +280,7 @@ export function exploreLongFarmRoutes({
       const carts = safely(() => economyChoices(node, add, node.stages.length)) ?? [];
       for (const cart of carts) {
         const option = { ...cart, waitSeconds: total, timeSkipsUsed: skips,
-          timeSkipSeconds: skips ? timeSkipSeconds : (node.timeSkipSeconds ?? 0) };
+          timeSkipSeconds: skips ? nodeSkipCap : (node.timeSkipSeconds ?? 0) };
         top = strongest(top, examine(option));
         for (const meditation of meditations.slice(0, MAX_MEDITATIONS)) {
           if (setupCount >= MAX_SETUPS_PER_CHECKPOINT) break;
@@ -286,7 +302,7 @@ export function exploreLongFarmRoutes({
       .sort((a, b) => meditationValue(node, b) - meditationValue(node, a))
       .slice(0, MAX_MEDITATIONS);
     const difficult = helpers.filter(helper => visible.has(helper.id) && !sketchAvailabilityReason(helper, node.state))
-      .map(helper => ({ helper, before: safely(() => sample(node.stats, helper, HELPER_TRIALS)) }))
+      .map(helper => ({ helper, before: safely(() => sample(node.stats, helper, HELPER_TRIALS, { nodeState: node.state })) }))
       .filter(({ before }) => before && before.winRate < MIN_HELPER_WIN_RATE);
     if (!difficult.length) return;
     function tryOpening(ready, helper, opening, meditation) {
@@ -302,7 +318,7 @@ export function exploreLongFarmRoutes({
     }
     for (const { helper, before } of difficult) {
       if (getLimits().budgetHit || searchLimited) return;
-      tryOpening(node, helper, before.wins ? before : safely(() => sample(node.stats, helper, OPENING_TRIALS)), null);
+      tryOpening(node, helper, before.wins ? before : safely(() => sample(node.stats, helper, OPENING_TRIALS, { nodeState: node.state })), null);
     }
     const seen = new Set([statsKey(node.stats)]);
     for (const meditation of meditations) {
@@ -312,7 +328,7 @@ export function exploreLongFarmRoutes({
       seen.add(statsKey(buffed.stats));
       const ready = { ...node, ...buffed };
       for (const { helper, before } of difficult) {
-        const opening = safely(() => sample(ready.stats, helper, HELPER_TRIALS));
+        const opening = safely(() => sample(ready.stats, helper, HELPER_TRIALS, { nodeState: ready.state }));
         if (!opening || opening.wins <= before.wins) continue;
         tryOpening(ready, helper, opening, meditation);
       }
@@ -325,22 +341,28 @@ export function exploreLongFarmRoutes({
     const sample = fightTarget(node, count, kind, { maxSeconds: evalLimit });
     if (!sample) return;
     const { wins, trials, winRate, winRateLower95 } = sample;
-    const { stages, totalWins, meditation, waitSeconds = 0, timeSkipsUsed = 0, timeSkipSeconds: skipSec = 0, purchaseSteps = [] } = node;
+    const { stages, totalWins, meditation, waitSeconds: waited = 0, timeSkipsUsed = 0, timeSkipSeconds: skipSec = 0,
+      purchaseSteps = [], unlockedTools = [], erasedTools = [], boostedTools = [] } = node;
     const purchases = Object.keys(node.state.shopLevels ?? {}).flatMap(id => {
       const from = toNumber(start.state.shopLevels?.[id]);
       const to = toNumber(node.state.shopLevels[id]);
       return to > from ? [{ id, from, to }] : [];
     });
-    const appliedBoosters = [...new Set([...(boosterId ? [boosterId] : []), ...autoBoosterIds])]
+    for (const item of unlockedTools) seenUnlocked.set(item.id, item);
+    for (const item of erasedTools) seenErased.set(item.id, item);
+    for (const item of boostedTools) seenBoosted.set(item.id, item);
+    const appliedBoosters = [...new Set([...(boosterId ? [boosterId] : []), ...autoBoosterIds, ...boostedTools.map(item => item.id)])]
       .filter(id => node.state.boostedSketchIds?.includes(id));
+    const erasedIds = erasedTools.map(item => item.id);
     samples.push({ kind, wins, trials, winRate, winRateLower95, maxSeconds: evalLimit,
       ...(evalLimit > horizon && { horizonExtended: true }),
       stages, totalWins, ...(meditation && { meditation }),
-      purchases, purchaseSteps, waitSeconds,
+      purchases, purchaseSteps, waitSeconds: waited,
       ...(timeSkipsUsed > 0 && { timeSkipsUsed, timeSkipSeconds: skipSec }),
+      ...(unlockedTools.length && { unlockedTools }),
       boosterId: node.state.boostedSketchIds?.includes(boosterId) ? boosterId : null,
       ...(appliedBoosters.length && { boosterIds: appliedBoosters }),
-      ...(assumedTools?.erased?.length && { erasedIds: assumedTools.erased.map(item => item.id) }),
+      ...(erasedIds.length && { erasedIds }),
       ...(screen && { screening: { wins: screen.wins, trials: screen.trials } }) });
   }
 
@@ -367,15 +389,19 @@ export function exploreLongFarmRoutes({
     const add = Math.max(0, targetTotalWait - (baseNode.waitSeconds ?? 0));
     if (add <= 0) return;
     const [cart] = safely(() => economyChoices(baseNode, add, baseNode.stages.length)) ?? [];
-    if (!cart || statsKey(cart.stats) === statsKey(baseNode.stats)) return;
+    const unlockedSomething = Boolean(cart) && (
+      (cart.unlockedTools?.length ?? 0) > (baseNode.unlockedTools?.length ?? 0)
+      || (cart.state.erasedSketchIds?.length ?? 0) > (baseNode.state.erasedSketchIds?.length ?? 0)
+    );
+    if (!cart || (!unlockedSomething && statsKey(cart.stats) === statsKey(baseNode.stats))) return;
     const waited = {
       ...cart,
       waitSeconds: targetTotalWait,
       timeSkipsUsed: Math.max(baseNode.timeSkipsUsed ?? 0, skipsUsed),
-      timeSkipSeconds: skipsUsed ? timeSkipSeconds : (baseNode.timeSkipSeconds ?? 0),
+      timeSkipSeconds: skipsUsed ? nodeTimeSkipSeconds(baseNode) : (baseNode.timeSkipSeconds ?? 0),
     };
     const afterWalk = walk(waited, { collectReserves: true });
-    if (afterWalk.totalWins > waited.totalWins) {
+    if (afterWalk.totalWins > waited.totalWins || unlockedSomething) {
       setups(afterWalk);
       exploreReserves();
     }
@@ -404,16 +430,23 @@ export function exploreLongFarmRoutes({
     if (!risky.riskyRewards) risky = walk(prepared, { allowRisky: true, riskyFirst: true });
     if (risky.riskyRewards) riskySetup = setups(risky);
   }
-  if (generatorWait > 0) {
-    continueAfterWait(farm, generatorWait, 0);
+  const farmWait = nodeGeneratorWait(farm);
+  const farmSkipSeconds = nodeTimeSkipSeconds(farm);
+  if (farmWait > 0) {
+    continueAfterWait(farm, farmWait, 0);
   }
   exploreReserves();
   if (farm !== prepared) checkDifficultOpenings(farm);
-  if (generatorWait > 0 && timeSkipSeconds > 0 && !combatState.targetWinObserved) {
-    continueAfterWait(farm, generatorWait + timeSkipSeconds, timeSkipCharges);
+  if (farmWait > 0 && farmSkipSeconds > 0 && !combatState.targetWinObserved) {
+    continueAfterWait(farm, farmWait + farmSkipSeconds, timeSkipCharges);
   }
   exploreReserves();
   checkDifficultOpenings(prepared);
+  const freePurchases = toNumber(start.state.skillLevels?.["shop-free-purchases"]) >= 1;
+  if (!freePurchases && farm.unlockedTools?.length && !otherCarts.some(cart => cart.skipToolPurchases)) {
+    const [plainStart] = safely(() => economyChoices({ ...startBuild, skipToolPurchases: true })) ?? [];
+    if (plainStart) otherCarts.push(plainStart);
+  }
   for (const cart of otherCarts) {
     if (getLimits().budgetHit || searchLimited) break;
     examine(cart);

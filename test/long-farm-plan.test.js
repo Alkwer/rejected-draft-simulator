@@ -527,15 +527,21 @@ test("refines a helper whose initial sample falls between 15% and 25%", () => {
   assert.ok(plan.stages[0].opening.winRate > 0.15 && plan.stages[0].opening.winRate < 0.25);
 });
 
-test("deep check models deferred persistent unlocks and unapplied auto-tools on a fresh redraw", () => {
+test("deep check unlocks affordable run tools mid-route and applies auto-tools", () => {
+  const starter = sketch("starter", 1, {
+    currencyRewards: [{ name: "Coffee", amount: 5e12 }, { name: "Spray", amount: 10 }],
+  });
   const helper = sketch("helper", 30, { attack: 0, attackSpeed: 3000, rewards: [{ statName: "attack", amount: 8 }] });
   helper.stats.armor = 1;
   const options = settings({
+    starter,
     helper,
     target: sketch("target", 40, { attack: 100, attackSpeed: 600 }),
   }, {
     playerStats: { ...playerStats, armor: 90, maxHp: 5 },
     battleStats: { maxHp: 5, attack: 10, armor: 90 },
+    currencies: { Coffee: 0, Spray: 0 },
+    shopLevels: {},
     preBattleMeditationUnlocked: false,
     rewardBoosterUnlocked: false,
     preciseEraserUnlocked: false,
@@ -549,7 +555,7 @@ test("deep check models deferred persistent unlocks and unapplied auto-tools on 
   const before = structuredClone(options.state);
   const check = checkLongFarmRoute({ ...options, maxSeconds: 2.5 });
   assert.equal(check.targetWinObserved, true);
-  assert.deepEqual(check.assumedTools.unlocked.map(item => item.id), ["PRE_BATTLE_MEDITATION", "REWARD_BOOSTER", "PRECISE_ERASER"]);
+  assert.deepEqual(check.assumedTools.unlocked.map(item => item.id), ["REWARD_BOOSTER", "PRE_BATTLE_MEDITATION", "PRECISE_ERASER"]);
   assert.deepEqual(check.assumedTools.erased.map(item => item.id), ["helper"]);
   assert.deepEqual(check.assumedTools.boosted.map(item => item.id), ["helper"]);
   const best = check.samples.find(sample => sample.kind === "best_setup");
@@ -557,7 +563,109 @@ test("deep check models deferred persistent unlocks and unapplied auto-tools on 
   assert.equal(best.meditation.id, "helper");
   assert.deepEqual(best.boosterIds, ["helper"]);
   assert.deepEqual(best.erasedIds, ["helper"]);
+  assert.deepEqual(best.unlockedTools.map(item => item.id), ["REWARD_BOOSTER", "PRE_BATTLE_MEDITATION", "PRECISE_ERASER"]);
   assert.deepEqual(options.state, before);
+});
+
+test("deep check only unlocks Photon and Spray generators when their discounted currency cost is reached", () => {
+  const unbeatable = sketch("unbeatable", 1e12, { currencyRewards: [{ name: "Photon", amount: 100 }] });
+  const target = sketch("target", 30, { attack: 100, attackSpeed: 3000 });
+  const baseState = {
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
+    battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000 },
+    currencies: { Acrylic: 1e16, Photon: 0 },
+    totalBattleEarnedCurrencies: { Acrylic: 1e14, Photon: 0 },
+    shopLevels: { upgrade_attack_photon: 0 },
+    [STEAM_SHOP_CATALOG]: {
+      upgrade_attack_photon: {
+        id: "upgrade_attack_photon", statName: "attack", currency: "Photon",
+        baseCost: 500, costMultiplier: 2, perLevel: 1, maxLevel: 1,
+      },
+    },
+    sprayGeneratorUnlocked: false,
+    photonGeneratorUnlocked: false,
+    persistentToolUnlocks: ["SPRAY_GENERATOR", "PHOTON_GENERATOR"],
+    fundamentals: { maxVictories: 1, rewardDecay: 0, acrylicUpgradeCost: 40, photonUpgradeCost: 15 },
+  };
+
+  // Without a beatable Photon source, persistentToolUnlocks must NOT unlock Photon or Spray Generator.
+  const locked = checkLongFarmRoute({
+    ...settings({ unbeatable, target }, baseState),
+    waitSeconds: 3600,
+    maxSeconds: 2.5,
+  });
+  assert.equal(locked.targetWinObserved, false);
+  assert.equal(locked.assumedTools, undefined);
+  assert.ok(locked.samples.every(sample => !sample.unlockedTools?.length));
+
+  // Just below discounted Photon Generator cost (200 * 0.85 = 170): still locked.
+  const almost = checkLongFarmRoute({
+    ...settings({
+      almost_photon: sketch("almost_photon", 1, { currencyRewards: [{ name: "Photon", amount: 169 }] }),
+      target,
+    }, baseState),
+    waitSeconds: 3600,
+    maxSeconds: 2.5,
+  });
+  assert.equal(almost.targetWinObserved, false);
+  assert.equal(almost.assumedTools, undefined);
+
+  // At exact discounted cost (170 Photon): unlocks Photon Generator mid-route, generates Photon during wait, and wins.
+  const unlocked = checkLongFarmRoute({
+    ...settings({
+      photon_source: sketch("photon_source", 1, { currencyRewards: [{ name: "Photon", amount: 170 }] }),
+      target,
+    }, baseState),
+    waitSeconds: 3600,
+    maxSeconds: 2.5,
+  });
+  assert.equal(unlocked.targetWinObserved, true);
+  assert.deepEqual(unlocked.assumedTools.unlocked.map(item => item.id), ["PHOTON_GENERATOR"]);
+  const best = unlocked.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(best.wins, 4096);
+  assert.equal(best.waitSeconds, 3600);
+  assert.deepEqual(best.unlockedTools.map(item => item.id), ["PHOTON_GENERATOR"]);
+  assert.deepEqual(best.purchases, [{ id: "upgrade_attack_photon", from: 0, to: 1 }]);
+});
+
+test("deep check preserves a winning route that skips optional paid tool purchases", () => {
+  const target = sketch("target", 30, { attack: 100, attackSpeed: 3000 });
+  const sharedState = {
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
+    battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000 },
+    shopLevels: { upgrade_atk_graphite: 0 },
+    [STEAM_SHOP_CATALOG]: {
+      upgrade_atk_graphite: {
+        id: "upgrade_atk_graphite", statName: "attack", currency: "Graphite",
+        baseCost: 1e6, costMultiplier: 2, perLevel: 1, maxLevel: 1,
+      },
+    },
+    charcoalOverdriveUnlocked: false,
+    fundamentals: { maxVictories: 1, rewardDecay: 0 },
+  };
+
+  // Starting balance shares 1e6 Graphite between Charcoal Overdrive and the winning attack upgrade.
+  const fromBalance = checkLongFarmRoute({
+    ...settings({ target }, { ...sharedState, currencies: { Graphite: 1e6 } }),
+    maxSeconds: 2.5,
+  });
+  assert.equal(fromBalance.targetWinObserved, true);
+  const balanceBest = fromBalance.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(balanceBest.wins, 4096);
+  assert.equal(balanceBest.unlockedTools, undefined);
+  assert.deepEqual(balanceBest.purchases, [{ id: "upgrade_atk_graphite", from: 0, to: 1 }]);
+
+  // Mid-route earned 1e6 Graphite also preserves the no-tool-purchase upgrade route.
+  const starter = sketch("starter", 1, { currencyRewards: [{ name: "Graphite", amount: 1e6 }] });
+  const fromStage = checkLongFarmRoute({
+    ...settings({ starter, target }, { ...sharedState, currencies: { Graphite: 0 } }),
+    maxSeconds: 2.5,
+  });
+  assert.equal(fromStage.targetWinObserved, true);
+  const stageBest = fromStage.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(stageBest.wins, 4096);
+  assert.equal(stageBest.unlockedTools, undefined);
+  assert.deepEqual(stageBest.purchases, [{ id: "upgrade_atk_graphite", from: 0, to: 1 }]);
 });
 
 test("deep check continues farming after generator upgrades and can use saved time skips", () => {
