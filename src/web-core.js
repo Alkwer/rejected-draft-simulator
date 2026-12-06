@@ -8,7 +8,7 @@ import { createCombatReport } from "./report.js";
 import { estimateRedrawOdds, isRedrawRarityEnabled, parseMinimums } from "./redraw-planner.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { planRedrawFarm } from "./redraw-farm-plan.js";
-import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, planLongFarm, sketchAvailabilityReason, visibleFarmSketchIds } from "./long-farm-plan.js";
+import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, hasDeferredRunPotential, planLongFarm, sketchAvailabilityReason, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { planFirstWin } from "./first-win-plan.js";
 import { runMonteCarlo } from "./combat.js";
 import { planMeditation } from "./meditation-plan.js";
@@ -113,7 +113,11 @@ export function createWebLongFarmPlan(options, onProgress) {
   if (blockers.length) {
     plan.patchWarning = blockers.map(warning => warning.message).join(" ");
     plan.compatibilityWarnings = blockers;
-  } else if (plan.reason === "search_budget" && !plan.beatenThisRun) {
+  } else if (!plan.beatenThisRun && (plan.reason === "search_budget"
+    || (plan.reason === "no_reachable_checkpoint" && !plan.targetWinObserved
+      && hasDeferredRunPotential(build.state, build.sketches, build.targetId, {
+        maxSeconds: build.maxSeconds, waitSeconds: build.waitSeconds, boosterId: build.boosterId, plan,
+      })))) {
     onProgress?.({ phase: "verify_farm" });
     const verification = checkLongFarmRoute(build);
     const visible = visibleFarmSketchIds(build.state, build.sketches);

@@ -1269,7 +1269,7 @@ async function checkAnalysisInputs(browser, server, url) {
     await openDetails(page, "#advancedTools");
     await page.locator("#trialsSelect").selectOption("100");
     const limit = page.locator("#maxSecondsInput");
-    await limit.fill("605");
+    await limit.fill("1805");
     const input = page.locator("#saveFile");
     await input.setInputFiles(file);
     await page.waitForFunction(() => document.activeElement.id === "maxSecondsInput" && document.querySelector("#saveInput").value);

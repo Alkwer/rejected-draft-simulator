@@ -6,6 +6,7 @@ import { simulateRoute } from "../src/route.js";
 import {
   createTargetOptions,
   createWebAnalysis,
+  createWebLongFarmPlan,
   summarizeGameBundle,
 } from "../src/web-core.js";
 
@@ -970,4 +971,47 @@ test("summarizeGameBundle reports counts and important targets", () => {
     "rose_window",
     "mobius_strip",
   ]);
+});
+
+test("createWebLongFarmPlan runs deep verification on no_reachable_checkpoint when deferred tools or long timeouts exist", () => {
+  const helper = {
+    id: "helper", name: "Helper", rarity: "rough",
+    stats: { maxHp: 30, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    rewards: [{ statName: "attack", amount: 8 }], currencyRewards: [],
+  };
+  const boss = {
+    id: "boss", name: "Long Boss", rarity: "opus",
+    stats: { maxHp: 25, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    rewards: [], currencyRewards: [],
+  };
+  const save = {
+    version: 87,
+    meta: { profile: "steam", gameVersion: "v0.978" },
+    state: {
+      saveProfile: "steam",
+      playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
+      battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
+      availableSketches: ["helper", "boss"],
+      sketchVictories: {},
+      sketchRunVictories: {},
+      persistentToolUnlocks: ["PRECISE_ERASER"],
+      preciseEraserUnlocked: false,
+      autoEraserSketches: ["helper"],
+      erasedSketchIds: [],
+      fundamentals: { maxVictories: 2, rewardDecay: 0 },
+    },
+  };
+  const plan = createWebLongFarmPlan({
+    save,
+    sketches: { helper, boss },
+    targetId: "boss",
+    maxSeconds: 2.5,
+    waitSeconds: 0,
+    seed: "deferred-tools",
+  });
+  assert.equal(plan.reason, "no_reachable_checkpoint");
+  assert.ok(plan.verification);
+  assert.equal(plan.verification.targetWinObserved, true);
+  assert.deepEqual(plan.verification.assumedTools.erased.map(item => item.id), ["helper"]);
+  assert.equal(plan.verification.samples.find(sample => sample.kind === "best_setup").wins, 4096);
 });

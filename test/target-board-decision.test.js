@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { describeBoardDecision } from "../web/long-farm.js";
+import { renderFarmVerification } from "../web/farm-verification.js";
 
 const target = "Crate Toss";
 const limited = { status: "limited", reason: "no_reachable_checkpoint", requestedTargetWinRate: 0.5,
@@ -62,5 +63,105 @@ test("the extended check gives the first farm step or a shorter first-win route"
     assert.match(choice.detail, /within an hour in 384\/512 simulated sessions/);
     const rare = { ...firstWin, rows: [{ ...firstWin.rows[0], wins: 1, chance: 1 / 512 }] };
     assert.equal(verified({ samples: [farm], firstWin: rare }).title, route.title);
+  }
+});
+
+test("the extended check surfaces assumed tools, time skips, and extended fight horizons", () => {
+  const sample = {
+    kind: "best_setup",
+    wins: 461,
+    trials: 4096,
+    winRate: 461 / 4096,
+    winRateLower95: 0.1,
+    maxSeconds: 1800,
+    horizonExtended: true,
+    waitSeconds: 11520,
+    timeSkipsUsed: 4,
+    timeSkipSeconds: 7920,
+    boosterIds: ["wolly"],
+    erasedIds: ["wolly"],
+    meditation: { id: "awakened_paragon", name: "Awakened Paragon", stats: ["armor", "regen"] },
+    stages: [
+      { id: "tockies", name: "Tockies", from: 0, to: 200, wins: 200 },
+      { id: "awakened_paragon", name: "Awakened Paragon", from: 0, to: 200, wins: 200 },
+    ],
+    purchaseSteps: [
+      { afterStage: 1, waited: 3600, purchases: [{ id: "upgrade_hp_graphite", from: 0, to: 10 }] },
+      { afterStage: 2, waited: 7920, purchases: [{ id: "upgrade_armor_charcoal", from: 0, to: 12 }] },
+    ],
+  };
+  const check = {
+    status: "checked",
+    samples: [sample],
+    targetWinObserved: true,
+    assumedTools: {
+      unlocked: [{ id: "PRE_BATTLE_MEDITATION", name: "Pre-Battle Meditation" }],
+      boosted: [{ id: "wolly", name: "Wally" }],
+      erased: [{ id: "wolly", name: "Wally" }],
+    },
+  };
+  const decision = verified(check, { requestedTargetWinRate: 0.5 });
+  assert.equal(decision.title, "Farm Tockies for Crate Toss");
+  assert.match(decision.detail, /using 4 time skips with a 30 min fight limit/);
+
+  const makeNode = (tag) => {
+    const node = {
+      tag,
+      textContent: "",
+      children: [],
+      get childElementCount() { return this.children.length; },
+      append(...items) { this.children.push(...items); },
+      appendChild(item) { this.children.push(item); return item; },
+    };
+    return node;
+  };
+  const prevDocument = globalThis.document;
+  globalThis.document = { createElement: makeNode };
+  try {
+    const output = makeNode("div");
+    renderFarmVerification(output, check);
+    const lines = [];
+    const walk = (node) => {
+      if (node.textContent) lines.push(node.textContent);
+      for (const child of node.children) walk(child);
+    };
+    walk(output);
+    assert.ok(lines.some(line => /30 min limit/.test(line)));
+    assert.ok(lines.some(line => /Unlock during run: Pre-Battle Meditation/.test(line)));
+    assert.ok(lines.some(line => /Apply Precise Eraser to Wally/.test(line)));
+    assert.ok(lines.some(line => /Apply Reward Booster to Wally/.test(line)));
+    assert.ok(lines.some(line => /Allow 60 min for generators\./.test(line)));
+    assert.ok(lines.some(line => /4 time skips \(132 min\)/.test(line)));
+    const medIndex = lines.findIndex(line => /Hit gold on Awakened Paragon for armor, regen before capping Awakened Paragon/.test(line));
+    const capIndex = lines.findIndex(line => /Awakened Paragon · 0 → 200/.test(line));
+    assert.ok(medIndex >= 0 && capIndex > medIndex);
+    assert.ok(lines.some(line => /extended 30 min limit/.test(line)));
+
+    const waitedZeroOutput = makeNode("div");
+    const waitedZeroSample = {
+      kind: "best_setup",
+      wins: 4096,
+      trials: 4096,
+      winRate: 1,
+      winRateLower95: 0.99,
+      waitSeconds: 3600,
+      stages: [{ id: "heavy", name: "Heavy Helper", from: 0, to: 2, wins: 2 }],
+      purchaseSteps: [{ afterStage: 0, waited: 3600, purchases: [{ id: "attack", from: 0, to: 1 }] }],
+    };
+    const waitedZeroDecision = verified({ status: "checked", samples: [waitedZeroSample], targetWinObserved: true });
+    assert.match(waitedZeroDecision.detail, /^Wait for generators and buy the starting upgrades/);
+    renderFarmVerification(waitedZeroOutput, { status: "checked", samples: [waitedZeroSample], targetWinObserved: true });
+    const zLines = [];
+    const walkZero = (node) => {
+      if (node.textContent) zLines.push(node.textContent);
+      for (const child of node.children) walkZero(child);
+    };
+    walkZero(waitedZeroOutput);
+    const waitIdx = zLines.findIndex(line => /Allow 60 min for generators/.test(line));
+    const buyIdx = zLines.findIndex(line => /Buy attack to level 1/.test(line));
+    const stageIdx = zLines.findIndex(line => /Heavy Helper · 0 → 2/.test(line));
+    assert.ok(waitIdx >= 0 && buyIdx > waitIdx && stageIdx > buyIdx);
+  } finally {
+    globalThis.document = prevDocument;
   }
 });

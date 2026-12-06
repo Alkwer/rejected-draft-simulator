@@ -86,7 +86,7 @@ test("HTTP rejects simulation settings beyond the configured work limits before 
   await expectError("/api/analyze", { strategyOptions: { goalCurrency: "Photon=oops,Gold=200",
     strategyProfile: "typo-profile", strategyMode: "typo-mode" } }, /Photon=oops.*typo-profile.*typo-mode/);
   await expectError("/api/companion/analyze", { trials: 4001 }, /trials/i);
-  await expectError("/api/companion/analyze", { maxSeconds: 601 }, /fight limit/i);
+  await expectError("/api/companion/analyze", { maxSeconds: 1801 }, /fight limit/i);
   await expectError("/api/companion/fight-fixture", { traceSeconds: 121 }, /trace duration/i);
 
   const saveText = fs.readFileSync(new URL("../fixtures/synthetic-save.txt", import.meta.url), "utf8");
@@ -264,11 +264,12 @@ test("active Steam slot and uploaded web save select their own catalogs", async 
   const state = { playerStats: { maxHp: 100, attack: 100, attackSpeed: 1000 }, availableSketches: ["stick man"] };
   const save = { version: 86, meta: { profile: "steam" }, state: { ...state, saveProfile: "steam" } };
   fs.writeFileSync(path.join(steamSaveDir, "slot-4.json"), Buffer.from(JSON.stringify(save)).toString("base64"));
-  for (const maxSeconds of [0, 2, 7, 605, "300", null]) {
+  for (const maxSeconds of [0, 2, 7, 1805, "300", null]) {
     const invalid = await request({ saveSource: "steam", maxSeconds }, { accept: "application/x-ndjson" });
     assert.equal(invalid.status, 400);
     assert.match((await invalid.json()).error, /fight limit/i);
   }
+  assert.equal((await request({ saveSource: "steam", maxSeconds: 1800 })).status, 200);
   assert.equal((await request({ saveSource: "steam" }, { origin: "https://kuzzigames.com" })).status, 403);
   const native = await (await request({ saveSource: "steam" })).json();
   assert.equal(native.ok, true, native.error);
