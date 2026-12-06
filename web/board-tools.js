@@ -175,7 +175,12 @@ export function initBoardTools({ api, requestSettings }) {
     }
 
     appendMeditationCandidates(medBody, plan.candidates, false);
-    medBody.append(element("small", `${deep ? "Deep check" : "Auto preview"} · ${plan.trials.toLocaleString("en-US")} fights/option · gold hits give +${bonus}.`));
+    const configuredLimit = requestSettings?.()?.maxSeconds;
+    const extendedLimit = plan.horizonExtended || (Number.isFinite(configuredLimit) && plan.maxSeconds > configuredLimit);
+    const limitNote = extendedLimit
+      ? ` · ${Number.isInteger(plan.maxSeconds / 60) ? plan.maxSeconds / 60 : (plan.maxSeconds / 60).toFixed(1)} min limit`
+      : "";
+    medBody.append(element("small", `${deep ? "Deep check" : "Auto preview"} · ${plan.trials.toLocaleString("en-US")} fights/option · gold hits give +${bonus}${limitNote}.`));
   }
 
   function appendMeditationCandidates(container, candidates, profile) {
@@ -309,10 +314,12 @@ export function initBoardTools({ api, requestSettings }) {
     medHeadline.textContent = `Running deeper check for ${plan.targetName ?? currentAnalysis.target.name}…`;
     medHeadline.dataset.tone = "neutral";
     try {
+      const settings = requestSettings();
+      const effectiveLimit = Math.max(settings.maxSeconds ?? 300, currentAnalysis?.result?.timeLimit?.effectiveMaxSeconds ?? 0);
       const { plan: deepPlan } = await api("/api/meditation", {
         method: "POST",
         signal,
-        body: JSON.stringify({ ...requestSettings(), targetId: plan.targetId }),
+        body: JSON.stringify({ ...settings, maxSeconds: effectiveLimit, targetId: plan.targetId }),
       });
       if (signal.aborted) return;
       renderMeditation(deepPlan, {

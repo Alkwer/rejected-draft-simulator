@@ -1,4 +1,4 @@
-import { createWinTrial } from "./combat.js";
+import { createSeededFight, createWinTrial } from "./combat.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { createRng } from "./rng.js";
@@ -11,6 +11,10 @@ import { remainingSketchVictories } from "./victory-limit.js";
 const rarityOrder = ["scrap", "rough", "framed", "opus", "masterpiece"];
 const extraDrawUnlocks = ["meditationPrimeUnlocked", "meditationFramedUnlocked", "meditationOpusUnlocked", "meditationMasterpieceUnlocked"];
 const TOTAL_FIGHT_BUDGET = 16000;
+const LONG_FIGHT_MIN_CONFIGURED_SECONDS = 60;
+const LONG_FIGHT_MAX_SECONDS = 1800;
+const LONG_FIGHT_PROBE_TRIALS = 32;
+const LONG_FIGHT_TIMEOUT_RATE = 0.35;
 
 function boardCandidates(state, sketches, board) {
   const visible = visibleFarmSketchIds({ ...state, availableSketches: board }, sketches);
@@ -106,9 +110,47 @@ export function planMeditation({
   const projection = createSteamStatProjection({ ...state, activeMeditationBuffs: [] }, boosted);
   for (const stat of new Set(candidates.flatMap(item => item.stats))) projection.addMeditation(stat, multiplier);
 
-  const settings = { enemy: enemyFromSketch(sketches[targetId]), assumptions: combatAssumptionsFromSave(save), seed, maxSeconds };
-  const baselineTrial = createWinTrial({ ...settings, player: current });
-  const baseline = Array.from({ length: count }, (_, i) => baselineTrial(i));
+  const configuredMaxSeconds = Math.max(1, toNumber(maxSeconds, 300));
+  const baseSettings = { enemy: enemyFromSketch(sketches[targetId]), assumptions: combatAssumptionsFromSave(save), seed };
+  const initialFight = createSeededFight({ ...baseSettings, maxSeconds: configuredMaxSeconds, player: current });
+  let effectiveMaxSeconds = configuredMaxSeconds;
+  let baseline = [];
+  let baselineTimeouts = 0;
+  for (let i = 0; i < count; i++) {
+    const outcome = initialFight(i);
+    baseline.push(outcome.winner === "player");
+    if (outcome.winner === "timeout") baselineTimeouts++;
+  }
+  const initialTimeoutRate = baselineTimeouts / count;
+  if (configuredMaxSeconds >= LONG_FIGHT_MIN_CONFIGURED_SECONDS
+      && configuredMaxSeconds < LONG_FIGHT_MAX_SECONDS
+      && initialTimeoutRate >= LONG_FIGHT_TIMEOUT_RATE) {
+    const probeCount = Math.min(count, LONG_FIGHT_PROBE_TRIALS);
+    let checkedMaxSeconds = configuredMaxSeconds;
+    let probeTimeoutRate = initialTimeoutRate;
+    let bestWindow = null;
+    while (checkedMaxSeconds < LONG_FIGHT_MAX_SECONDS && probeTimeoutRate >= LONG_FIGHT_TIMEOUT_RATE) {
+      checkedMaxSeconds = Math.min(LONG_FIGHT_MAX_SECONDS, Math.max(600, checkedMaxSeconds * 2));
+      const probeFight = createSeededFight({ ...baseSettings, maxSeconds: checkedMaxSeconds, player: current });
+      let probeWins = 0;
+      let probeTimeouts = 0;
+      for (let i = 0; i < probeCount; i++) {
+        const outcome = probeFight(i);
+        if (outcome.winner === "player") probeWins++;
+        else if (outcome.winner === "timeout") probeTimeouts++;
+      }
+      probeTimeoutRate = probeTimeouts / probeCount;
+      if (probeWins > 0 || initialTimeoutRate - probeTimeoutRate >= 0.25) {
+        bestWindow = checkedMaxSeconds;
+      }
+    }
+    if (bestWindow != null) {
+      effectiveMaxSeconds = bestWindow;
+      const extendedBaseline = createWinTrial({ ...baseSettings, maxSeconds: effectiveMaxSeconds, player: current });
+      baseline = Array.from({ length: count }, (_, i) => extendedBaseline(i));
+    }
+  }
+  const settings = { ...baseSettings, maxSeconds: effectiveMaxSeconds };
   const baselineWins = baseline.filter(Boolean).length;
   const baselineWinRate = baselineWins / count;
   for (const candidate of candidates) {
@@ -168,6 +210,7 @@ export function planMeditation({
   candidates.sort((a, b) => b.winRate - a.winRate || a.name.localeCompare(b.name));
   return {
     status: "ranked", ...targetMeta, candidates, baselineWinRate, trials: count, multiplier, cooldownSeconds,
-    activeBuffs, activeSketch,
+    activeBuffs, activeSketch, maxSeconds: effectiveMaxSeconds,
+    ...(effectiveMaxSeconds > configuredMaxSeconds && { horizonExtended: true, configuredMaxSeconds }),
   };
 }

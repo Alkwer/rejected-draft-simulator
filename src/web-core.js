@@ -441,7 +441,7 @@ export function createWebAnalysis({
     targetId: meditationTargetId,
     hiddenSketchIds: [...hidden],
     seed: `${seed}:board-tools`,
-    maxSeconds: Math.min(targetMaxSeconds, 300),
+    maxSeconds: meditationTargetId === resolvedTargetId ? targetMaxSeconds : Math.min(boardLimit, 300),
     trials: Math.min(128, Math.max(48, auxiliaryTrials)),
     maxTotalFights: 1600,
   })) ?? {
@@ -1139,21 +1139,31 @@ function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSec
   });
   let probe = baseline;
   let checkedMaxSeconds = configuredMaxSeconds;
+  let bestExtended = null;
   while (shouldProbeLongFight(probe, checkedMaxSeconds, configuredMaxSeconds)) {
     checkedMaxSeconds = nextLongFightWindow(checkedMaxSeconds);
     probe = simulateTarget({
       target, player, trialsSetting, maxSeconds: checkedMaxSeconds, seed, assumptions,
     });
-    if (isBetterLongFightResult({ baseline, probe })) {
-      return {
-        baseline,
-        effectiveMaxSeconds: checkedMaxSeconds,
-        result: { ...probe, timeLimit: {
-          extended: true, configuredMaxSeconds, effectiveMaxSeconds: checkedMaxSeconds,
-          baseline: summarizeTimeLimitResult(baseline),
-        } },
-      };
+    if (isBetterLongFightResult({ baseline, probe })
+        && (!bestExtended || toNumber(probe.winRate) > toNumber(bestExtended.probe.winRate)
+          || (toNumber(probe.winRate) === toNumber(bestExtended.probe.winRate)
+            && toNumber(probe.timeoutRate) < toNumber(bestExtended.probe.timeoutRate)))) {
+      bestExtended = { maxSeconds: checkedMaxSeconds, probe };
     }
+    if (bestExtended && !shouldProbeLongFight(probe, checkedMaxSeconds, configuredMaxSeconds)) {
+      break;
+    }
+  }
+  if (bestExtended) {
+    return {
+      baseline,
+      effectiveMaxSeconds: bestExtended.maxSeconds,
+      result: { ...bestExtended.probe, timeLimit: {
+        extended: true, configuredMaxSeconds, effectiveMaxSeconds: bestExtended.maxSeconds,
+        baseline: summarizeTimeLimitResult(baseline),
+      } },
+    };
   }
   return {
     baseline,
@@ -1184,8 +1194,7 @@ function shouldProbeLongFight(result, effectiveMaxSeconds, configuredMaxSeconds)
   if (effectiveMaxSeconds >= WEB_LONG_FIGHT_MAX_SECONDS) return false;
   if (configuredMaxSeconds >= WEB_LONG_FIGHT_MAX_SECONDS) return false;
   if (configuredMaxSeconds < WEB_LONG_FIGHT_MIN_CONFIGURED_SECONDS) return false;
-  if (toNumber(result.losses) > 0) return false;
-  if (toNumber(result.timeoutRate) < 0.7) return false;
+  if (toNumber(result.timeoutRate) < 0.35) return false;
   return toNumber(result.p90Seconds) >= effectiveMaxSeconds * 0.95;
 }
 
