@@ -6,22 +6,42 @@ function element(tag, text) {
   return node;
 }
 
+function statLabel(stat) {
+  return stat.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+}
+
 function statsLabel(item, profile) {
-  const names = item.stats.map(stat => stat.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()).join(", ");
+  const names = item.stats.map(statLabel).join(", ");
   if (profile) return "Priority stats: " + names;
   if (item.drawCount === item.stats.length) return "Buffs: " + names;
   return `Rolls ${item.drawCount} of ${item.stats.length}: ${names}`;
 }
 
+function formatRolls(bestRolls = []) {
+  return bestRolls.map(roll => `${roll.stats.map(statLabel).join(" + ")} (${percent(roll.winRate)})`).join(", ");
+}
+
+function formatBuffs(buffs = []) {
+  return buffs.map(buff => `${statLabel(buff.stat)} +${Number(((buff.multiplier - 1) * 100).toFixed(2))}%`).join(", ");
+}
+
 function showCandidates(output, candidates, profile) {
   const first = candidates[0];
   output.append(element("p", statsLabel(first, profile)));
+  if (!profile && first.bestRolls?.length) {
+    output.append(element("p", `Best rolls to keep: ${formatRolls(first.bestRolls)}.`));
+  }
+  if (!profile && first.zeroStats?.length) {
+    output.append(element("p", `Zero in your build now: ${first.zeroStats.map(statLabel).join(", ")} (no effect if rolled).`));
+  }
   if (candidates.length < 2) return;
   const details = document.createElement("details");
   const list = document.createElement("ol");
   for (const item of candidates) {
     const row = element("li", profile ? item.name : `${item.name} · ${percent(item.winRate)} win chance`);
-    row.append(element("small", statsLabel(item, profile)));
+    let detail = statsLabel(item, profile);
+    if (!profile && item.bestRolls?.length) detail += ` · Best: ${formatRolls(item.bestRolls)}`;
+    row.append(element("small", detail));
     list.append(row);
   }
   details.append(element("summary", `Compare ${candidates.length} sketches`), list);
@@ -70,6 +90,10 @@ export function initMeditation({ api, requestSettings }) {
         else if (first.winRate > plan.baselineWinRate) status.textContent = `${first.name} leads the sample for ${target.name}, but the gain is uncertain.`;
         else status.textContent = `Keep your current setup for ${target.name}. No meditation improved the sampled win chance.`;
         output.append(element("p", `Current setup: ${percent(plan.baselineWinRate)} win chance. With ${first.name}: ${percent(first.winRate)}.`));
+        if (plan.activeBuffs?.length) {
+          const fromText = plan.activeSketch ? ` from ${plan.activeSketch.name}` : "";
+          output.append(element("p", `Active now: ${formatBuffs(plan.activeBuffs)}${fromText}.`));
+        }
         showCandidates(output, plan.candidates, false);
         output.append(element("small", `${plan.trials.toLocaleString("en-US")} fights per option, starting from the saved build. Gold hits give +${Number(((plan.multiplier - 1) * 100).toFixed(2))}% to rolled stats and replace current buffs.`));
         if (plan.cooldownSeconds > 0) output.append(element("p", `Cooldown at save time: ${plan.cooldownSeconds} seconds remaining.`));

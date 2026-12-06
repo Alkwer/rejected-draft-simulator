@@ -8,6 +8,7 @@ import { initRedrawWatch } from "./redraw-watch.js";
 import { initFarmCheckpoint } from "./farm-checkpoint.js";
 import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
+import { initBoardTools } from "./board-tools.js";
 import { decisionTone } from "./decision-tone.js";
 import { boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
 
@@ -217,6 +218,7 @@ const checkpoint = initFarmCheckpoint({ api, getPinSettings: () => {
 const longFarm = initLongFarm({ api, requestSettings: boardPlanSettings });
 const clearWhatIf = initWhatIf({ api, requestSettings: boardPlanSettings, storage });
 const meditation = initMeditation({ api, requestSettings: boardPlanSettings });
+const boardTools = initBoardTools({ api, requestSettings: boardPlanSettings });
 init();
 
 async function init() {
@@ -387,6 +389,7 @@ function resetSaveAnalysis() {
   clearWhatIf();
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
+  boardTools.clear();
   state.runKey = null;
   state.refineBoard = false;
   state.seed = null;
@@ -454,6 +457,7 @@ function scheduleAnalyze() {
   clearWhatIf();
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
+  boardTools.clear();
   if (state.isBusy) {
     if (!analysisTargetId()) return;
     state.pendingAnalysis = true;
@@ -626,6 +630,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
   clearWhatIf();
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
+  boardTools.clear();
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
   const controller = new AbortController();
@@ -831,6 +836,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
 function renderAnalysis(analysis, queueWaitMs) {
   longFarm.setAnalysis(analysis);
   meditation.setTarget(analysis.target);
+  boardTools.setAnalysis(analysis);
   renderBundle(analysis.bundle);
   renderResourceStrip(analysis);
   renderCurrentSpecs(analysis);

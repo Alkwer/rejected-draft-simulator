@@ -973,6 +973,37 @@ test("summarizeGameBundle reports counts and important targets", () => {
   ]);
 });
 
+test("createWebAnalysis includes automatic Meditation and Creative Pivot boardTools guidance", () => {
+  const sketches = {
+    boss: { id: "boss", name: "Boss", rarity: "opus", stats: { maxHp: 20, attack: 1000, attackSpeed: 1400 }, rewards: [] },
+    study: { id: "study", name: "Study", rarity: "opus", stats: { maxHp: 500, attack: 500, attackSpeed: 1000, critDmg: 150 }, rewards: [] },
+    junk: { id: "junk", name: "Junk", rarity: "opus", stats: { maxHp: 9999, attack: 9999, attackSpeed: 1000 }, rewards: [{ statName: "armor", amount: -10 }] },
+    pool_helper: { id: "pool_helper", name: "Pool Helper", rarity: "opus", stats: { maxHp: 50, attack: 5, attackSpeed: 1000 }, rewards: [{ statName: "attack", amount: 50 }] },
+  };
+  const save = {
+    meta: { profile: "steam", savedAt: 100000 },
+    state: {
+      availableSketches: ["study", "junk"],
+      preBattleMeditationUnlocked: true,
+      sketchSwapperUnlocked: true,
+      swappedSketchIds: [],
+      sketchVictories: {},
+      activeMeditationBuffs: [],
+      fundamentals: { maxVictories: 200, swapperUses: 0 },
+      playerStats: { maxHp: 50, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, critChance: 100, critDmg: 180 },
+      battleStats: { critDmg: 30 },
+      shopLevels: {},
+    },
+  };
+  const analysis = createWebAnalysis({ save, sketches, targetId: "boss", trials: 64, maxSeconds: 5, includeRedrawFarmPlan: false });
+  assert.equal(analysis.boardTools.meditation.status, "ranked");
+  assert.equal(analysis.boardTools.meditation.candidates[0].id, "study");
+  assert.equal(analysis.boardTools.creativePivot.status, "ranked");
+  assert.equal(analysis.boardTools.creativePivot.action, "pivot");
+  assert.equal(analysis.boardTools.creativePivot.best.id, "junk");
+  assert.equal(analysis.boardTools.creativePivot.best.targetInPool, true);
+});
+
 test("createWebLongFarmPlan runs deep verification on no_reachable_checkpoint when deferred tools or long timeouts exist", () => {
   const starter = {
     id: "starter", name: "Starter", rarity: "scrap",

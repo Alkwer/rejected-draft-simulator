@@ -1,0 +1,333 @@
+const percent = value => `${(value * 100).toFixed(1)}%`;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function statLabel(stat) {
+  return String(stat)
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .replace(/\bhp\b/g, "HP")
+    .replace(/\bdmg\b/g, "damage");
+}
+
+function rarityLabel(rarity) {
+  return rarity ? rarity.charAt(0).toUpperCase() + rarity.slice(1) : "";
+}
+
+function formatBonusPercent(multiplier) {
+  return `${Number(((multiplier - 1) * 100).toFixed(2))}%`;
+}
+
+function formatActiveBuffs(buffs = []) {
+  return buffs.map(buff => `${statLabel(buff.stat)} +${formatBonusPercent(buff.multiplier)}`).join(", ");
+}
+
+function formatRollList(bestRolls = []) {
+  return bestRolls
+    .map(roll => `${roll.stats.map(statLabel).join(" + ")} (${percent(roll.winRate)})`)
+    .join(", ");
+}
+
+function meditationStatsSummary(item, profile) {
+  const names = item.stats.map(statLabel).join(", ");
+  if (profile) return `Priority stats: ${names}`;
+  if (item.drawCount === item.stats.length) return `Guaranteed gold: ${names}`;
+  return `Rolls ${item.drawCount} of ${item.stats.length}: ${names}`;
+}
+
+const meditationUnavailable = {
+  locked: "Unlock Pre-Battle Meditation in the shop to compare sketches.",
+  board_missing: "Load a save with an active board.",
+  steam_demo: "Meditation forecasts require the full Steam edition.",
+  permanent: "Permanent meditation is already active in this universe.",
+  in_progress: "Finish the open meditation in the game and reload the save.",
+  incomplete: "The save is missing meditation or combat data.",
+  no_candidates: "No visible sketch on this board is eligible for a new meditation.",
+};
+
+const pivotUnavailable = {
+  locked: "Creative Pivot is still locked in this run.",
+  no_uses: "All Creative Pivot uses for this run are already spent.",
+  board_missing: "Load a save with an active board.",
+  steam_demo: "Creative Pivot guidance requires the full Steam edition.",
+  incomplete: "This save does not report Creative Pivot unlock state.",
+  no_candidates: "No visible 0-victory, non-guaranteed sketch on this board is eligible to pivot.",
+};
+
+export function initBoardTools({ api, requestSettings }) {
+  const panel = document.querySelector("#boardToolsPanel");
+  const context = document.querySelector("#boardToolsContext");
+  const medHeadline = document.querySelector("#boardMeditationHeadline");
+  const medBody = document.querySelector("#boardMeditationBody");
+  const deepButton = document.querySelector("#boardDeepMeditation");
+  const pivotUses = document.querySelector("#boardPivotUses");
+  const pivotHeadline = document.querySelector("#boardPivotHeadline");
+  const pivotBody = document.querySelector("#boardPivotBody");
+
+  let currentAnalysis = null;
+  let deepController = null;
+
+  function clear() {
+    deepController?.abort();
+    deepController = null;
+    currentAnalysis = null;
+    panel.hidden = true;
+    context.textContent = "";
+    medHeadline.textContent = "";
+    medHeadline.dataset.tone = "";
+    medBody.replaceChildren();
+    deepButton.hidden = true;
+    deepButton.disabled = false;
+    pivotUses.textContent = "";
+    pivotHeadline.textContent = "";
+    pivotHeadline.dataset.tone = "";
+    pivotBody.replaceChildren();
+  }
+
+  function renderMeditation(plan, { deep = false, targetOnBoard = true, goal = "target" } = {}) {
+    medBody.replaceChildren();
+    if (!plan) {
+      medHeadline.textContent = "Meditation unavailable";
+      medHeadline.dataset.tone = "";
+      deepButton.hidden = true;
+      return;
+    }
+
+    const targetName = plan.targetName ?? currentAnalysis?.target?.name ?? "selected target";
+    const first = plan.candidates?.[0];
+    deepButton.hidden = !(plan.status === "ranked" && first && !deep);
+    deepButton.disabled = false;
+
+    if (plan.status === "profile") {
+      medHeadline.dataset.tone = first ? "go" : "";
+      medHeadline.textContent = first ? `Meditate on ${first.name}` : "No priority meditation match";
+      if (first) {
+        medBody.append(element("p", `Ranked by stat priorities for ${targetName}.`));
+        medBody.append(element("p", meditationStatsSummary(first, true)));
+        appendMeditationCandidates(medBody, plan.candidates, true);
+      } else {
+        medBody.append(element("p", "No available sketch on this board matches this target’s stat priorities."));
+      }
+      return;
+    }
+
+    if (plan.status !== "ranked" || !first) {
+      medHeadline.dataset.tone = "";
+      medHeadline.textContent = plan.reason === "permanent" ? "Permanent meditation active" : "No meditation action";
+      medBody.append(element("p", meditationUnavailable[plan.reason] ?? "No eligible meditation is available on this board."));
+      if (plan.activeBuffs?.length) {
+        medBody.append(element("p", `Active now: ${formatActiveBuffs(plan.activeBuffs)}${plan.activeSketch ? ` (${plan.activeSketch.name})` : ""}.`));
+      }
+      return;
+    }
+
+    const deltaPp = (first.winRate - plan.baselineWinRate) * 100;
+    const improves = first.winRate > plan.baselineWinRate;
+    const bonus = formatBonusPercent(plan.multiplier);
+
+    if (first.clearGain) {
+      medHeadline.dataset.tone = "go";
+      medHeadline.textContent = `Meditate on ${first.name}`;
+    } else if (improves) {
+      medHeadline.dataset.tone = "neutral";
+      medHeadline.textContent = `${first.name} leads (uncertain gain)`;
+    } else {
+      medHeadline.dataset.tone = "neutral";
+      medHeadline.textContent = "Keep current setup";
+    }
+
+    const deltaText = deltaPp > 0.05 ? ` (+${deltaPp.toFixed(1)} pp)` : "";
+    if (improves) {
+      medBody.append(element("p", `For ${targetName}: ${percent(plan.baselineWinRate)} now → ${percent(first.winRate)} with ${first.name}${deltaText}.`));
+    } else {
+      medBody.append(element("p", `Current setup is ${percent(plan.baselineWinRate)} against ${targetName} — no eligible sketch improved the sampled win chance.`));
+    }
+
+    if (goal === "target" && !targetOnBoard) {
+      medBody.append(element("p", `${targetName} is not on this board yet — meditate once it appears or before a helper fight.`));
+    }
+
+    if (plan.activeBuffs?.length) {
+      const fromText = plan.activeSketch ? ` from ${plan.activeSketch.name}` : "";
+      medBody.append(element("p", `Active now: ${formatActiveBuffs(plan.activeBuffs)}${fromText}. Meditating replaces current buffs.`));
+    }
+
+    if (improves) {
+      const names = first.stats.map(statLabel).join(", ");
+      if (first.drawCount === first.stats.length) {
+        medBody.append(element("p", `Hit gold on ${first.name} for guaranteed +${bonus} to ${names}.`));
+      } else {
+        const rollGuide = first.bestRolls?.length ? ` Best rolls to keep: ${formatRollList(first.bestRolls)}.` : "";
+        medBody.append(element("p", `Hit gold on ${first.name} (rolls ${first.drawCount} of ${first.stats.length}: ${names}).${rollGuide}`));
+      }
+      if (first.zeroStats?.length) {
+        medBody.append(element("p", `Zero in your build right now: ${first.zeroStats.map(statLabel).join(", ")} (no effect if rolled).`));
+      }
+    }
+
+    if (plan.cooldownSeconds > 0) {
+      medBody.append(element("p", `Cooldown at save time: ${plan.cooldownSeconds} s remaining.`));
+    }
+
+    appendMeditationCandidates(medBody, plan.candidates, false);
+    medBody.append(element("small", `${deep ? "Deep check" : "Auto preview"} · ${plan.trials.toLocaleString("en-US")} fights/option · gold hits give +${bonus}.`));
+  }
+
+  function appendMeditationCandidates(container, candidates, profile) {
+    if (!candidates || candidates.length < 2) return;
+    const details = document.createElement("details");
+    const list = document.createElement("ol");
+    for (const item of candidates.slice(0, 8)) {
+      const row = element("li", profile ? item.name : `${item.name} · ${percent(item.winRate)} win chance`);
+      let detail = meditationStatsSummary(item, profile);
+      if (!profile && item.bestRolls?.length) detail += ` · Best: ${formatRollList(item.bestRolls)}`;
+      row.append(element("small", detail));
+      list.append(row);
+    }
+    details.append(element("summary", `Compare ${candidates.length} sketches`), list);
+    container.append(details);
+  }
+
+  function renderCreativePivot(plan) {
+    pivotBody.replaceChildren();
+    if (!plan) {
+      pivotUses.textContent = "";
+      pivotHeadline.textContent = "Creative Pivot unavailable";
+      pivotHeadline.dataset.tone = "";
+      return;
+    }
+
+    pivotUses.textContent = Number.isFinite(plan.maxUses) && plan.reason !== "locked"
+      ? `${plan.usesRemaining}/${plan.maxUses} left`
+      : "";
+
+    if (plan.status !== "ranked" || !plan.best) {
+      pivotHeadline.dataset.tone = "";
+      pivotHeadline.textContent = plan.reason === "no_uses" ? "No pivots left" : "No Creative Pivot action";
+      pivotBody.append(element("p", pivotUnavailable[plan.reason] ?? "No eligible Creative Pivot target is available on this board."));
+      return;
+    }
+
+    const best = plan.best;
+    const srcRarity = rarityLabel(best.rarity);
+    const dstRarity = rarityLabel(best.destRarity);
+
+    if (plan.action === "pivot") {
+      pivotHeadline.dataset.tone = "go";
+      if (plan.decisionReason === "target_fish") {
+        pivotHeadline.textContent = `Pivot ${best.name} for ${plan.targetName}`;
+      } else if (plan.decisionReason === "rarity_upgrade") {
+        pivotHeadline.textContent = `Pivot ${best.name} → ${dstRarity}`;
+      } else {
+        pivotHeadline.textContent = `Pivot ${best.name}`;
+      }
+
+      if (best.targetInPool) {
+        const attempts = best.targetAttempts ?? plan.usesRemaining;
+        const multi = attempts > 1
+          ? ` · ${percent(best.targetMultiUseChance)} across ${attempts} uses`
+          : "";
+        pivotBody.append(element("p", `Roll chance for ${plan.targetName}: 1/${best.poolSize} (${percent(best.targetHitChance)}) per pivot${multi}.`));
+      } else if (best.upgradesRarity) {
+        pivotBody.append(element("p", `Upgrades a ${srcRarity} slot to ${dstRarity} (${best.poolSize} eligible replacements · ${best.helpfulCount} helpful, ${percent(best.helpfulChance)}).`));
+      } else {
+        pivotBody.append(element("p", `Replaces a ${srcRarity} slot (${best.poolSize} eligible replacements · ${best.helpfulCount} helpful, ${percent(best.helpfulChance)}).`));
+      }
+
+      if (best.replaceReasons?.length) {
+        pivotBody.append(element("p", `Why ${best.name}: ${best.replaceReasons.join(" · ")}.`));
+      }
+
+      const examples = (best.topReplacements ?? []).filter(item => !item.isTarget);
+      if (examples.length) {
+        pivotBody.append(element("p", `${best.targetInPool ? "Other useful rolls" : "Best rolls"}: ${examples.map(item => item.name).join(", ")}.`));
+      }
+      if (best.newGlossaryCount > 0) {
+        pivotBody.append(element("small", `${best.newGlossaryCount} unbeaten glossary ${best.newGlossaryCount === 1 ? "sketch" : "sketches"} in the ${dstRarity} pool.`));
+      }
+    } else {
+      pivotHeadline.dataset.tone = "neutral";
+      pivotHeadline.textContent = "Save Creative Pivot";
+      if (plan.decisionReason === "target_ready") {
+        pivotBody.append(element("p", `${plan.targetName} is already favorable on this board. Save Creative Pivot for a tougher roll.`));
+      } else {
+        const keepNote = best.keepReasons?.length ? ` Least costly option: ${best.name} (${best.keepReasons.join(", ")}).` : "";
+        pivotBody.append(element("p", `Eligible slots on this board are worth keeping or offer little upgrade value.${keepNote}`));
+      }
+    }
+
+    if (plan.candidates.length > 1) {
+      const details = document.createElement("details");
+      const list = document.createElement("ol");
+      for (const item of plan.candidates.slice(0, 8)) {
+        const slot = item.upgradesRarity ? `${rarityLabel(item.rarity)} → ${rarityLabel(item.destRarity)}` : rarityLabel(item.rarity);
+        const odds = item.targetInPool
+          ? `1/${item.poolSize} (${percent(item.targetHitChance)}) for ${plan.targetName}`
+          : `${item.helpfulCount}/${item.poolSize} (${percent(item.helpfulChance)}) helpful`;
+        const row = element("li", `${item.name} · ${slot} · ${odds}`);
+        const notes = [...(item.replaceReasons ?? []), ...(item.keepReasons?.map(r => `keep: ${r}`) ?? [])];
+        if (notes.length) row.append(element("small", notes.join(" · ")));
+        list.append(row);
+      }
+      details.append(element("summary", `Compare ${plan.candidates.length} pivot targets`), list);
+      pivotBody.append(details);
+    }
+  }
+
+  function setAnalysis(analysis) {
+    deepController?.abort();
+    deepController = null;
+    currentAnalysis = analysis;
+    const tools = analysis?.boardTools;
+    if (!tools) {
+      clear();
+      return;
+    }
+    panel.hidden = false;
+    const goalLabels = { target: `Goal: ${analysis.target?.name ?? "target"}`, board: "Goal: board farm", pending_q: "Goal: most Q" };
+    context.textContent = goalLabels[analysis.nextMoveGoal] ?? "";
+    renderMeditation(tools.meditation, {
+      deep: false,
+      targetOnBoard: analysis.targetBoardStatus === "available",
+      goal: analysis.nextMoveGoal,
+    });
+    renderCreativePivot(tools.creativePivot);
+  }
+
+  deepButton.addEventListener("click", async () => {
+    const plan = currentAnalysis?.boardTools?.meditation;
+    if (!plan?.targetId || deepButton.disabled) return;
+    deepController?.abort();
+    deepController = new AbortController();
+    const { signal } = deepController;
+    deepButton.disabled = true;
+    medHeadline.textContent = `Running deeper check for ${plan.targetName ?? currentAnalysis.target.name}…`;
+    medHeadline.dataset.tone = "neutral";
+    try {
+      const { plan: deepPlan } = await api("/api/meditation", {
+        method: "POST",
+        signal,
+        body: JSON.stringify({ ...requestSettings(), targetId: plan.targetId }),
+      });
+      if (signal.aborted) return;
+      renderMeditation(deepPlan, {
+        deep: true,
+        targetOnBoard: currentAnalysis.targetBoardStatus === "available",
+        goal: currentAnalysis.nextMoveGoal,
+      });
+    } catch (error) {
+      if (!signal.aborted) {
+        medHeadline.dataset.tone = "caution";
+        medHeadline.textContent = error.message;
+        deepButton.disabled = false;
+      }
+    }
+  });
+
+  return { setAnalysis, clear };
+}

@@ -40,8 +40,20 @@ function drawStats({ stats, drawCount }, rng) {
   return chosen.sort();
 }
 
+function activeMeditationSummary(state, sketches) {
+  const buffs = Array.isArray(state.activeMeditationBuffs)
+    ? state.activeMeditationBuffs
+      .filter(buff => buff?.stat && Number.isFinite(Number(buff.multiplier)))
+      .map(buff => ({ stat: buff.stat, multiplier: Number(buff.multiplier) }))
+    : [];
+  const sketchId = typeof state.meditationSketchId === "string" && state.meditationSketchId ? state.meditationSketchId : null;
+  const activeSketch = sketchId ? { id: sketchId, name: sketches[sketchId]?.name ?? sketchId } : null;
+  return { activeBuffs: buffs, activeSketch };
+}
+
 function meditationOptions(state, sketches, savedAt) {
-  const unavailable = reason => ({ status: "unavailable", reason });
+  const active = activeMeditationSummary(state, sketches);
+  const unavailable = reason => ({ status: "unavailable", reason, ...active });
   if (!isFullSteamSave(state)) return unavailable("steam_demo");
   if (hasPermanentMeditation(state)) return unavailable("permanent");
   if (state.preBattleMeditationUnlocked === false) return unavailable("locked");
@@ -56,7 +68,7 @@ function meditationOptions(state, sketches, savedAt) {
   if (!candidates.length) return unavailable("no_candidates");
   const readyAt = toNumber(state.meditationCooldownStart) + toNumber(state.fundamentals.meditationCooldownMax) * 1000;
   const cooldownSeconds = state.meditationCooldownStart && savedAt ? Math.max(0, Math.ceil((readyAt - savedAt) / 1000)) : 0;
-  return { status: "ranked", candidates, multiplier: goldMeditationMultiplier(state), cooldownSeconds };
+  return { status: "ranked", candidates, multiplier: goldMeditationMultiplier(state), cooldownSeconds, ...active };
 }
 
 export function guaranteedGoldMeditations(state, sketches) {
@@ -76,13 +88,17 @@ export function projectGoldMeditation({ state, baseStats, meditation }) {
   return { state: { ...state, ...projection.statePatch(), activeMeditationBuffs }, stats };
 }
 
-export function planMeditation({ save, sketches, targetId, seed = "meditation", maxSeconds = 300, trials = 2048 }) {
+export function planMeditation({
+  save, sketches, targetId, seed = "meditation", maxSeconds = 300, trials = 2048, maxTotalFights = TOTAL_FIGHT_BUDGET,
+}) {
   const state = { ...save.state, saveProfile: isFullSteamSave(save) ? "steam" : "steam-demo" };
+  const targetMeta = { targetId, targetName: sketches[targetId]?.name ?? targetId };
   const options = meditationOptions(state, sketches, toNumber(save.meta?.savedAt ?? state.lastSaveTime));
-  if (options.status !== "ranked") return options;
-  const { candidates, multiplier, cooldownSeconds } = options;
+  if (options.status !== "ranked") return { ...options, ...targetMeta };
+  const { candidates, multiplier, cooldownSeconds, activeBuffs, activeSketch } = options;
   const buffs = state.activeMeditationBuffs ?? [];
-  const count = Math.max(1, Math.min(Math.floor(trials), 2048, Math.floor(TOTAL_FIGHT_BUDGET / (1 + candidates.length))));
+  const budget = Math.max(1, Math.floor(toNumber(maxTotalFights, TOTAL_FIGHT_BUDGET)));
+  const count = Math.max(1, Math.min(Math.floor(trials), 2048, Math.floor(budget / (1 + candidates.length))));
   const current = normalizeStats(state.playerStats);
   const clean = { ...current };
   createSteamStatProjection(state, clean).clearMeditation();
@@ -94,29 +110,64 @@ export function planMeditation({ save, sketches, targetId, seed = "meditation", 
   const baselineTrial = createWinTrial({ ...settings, player: current });
   const baseline = Array.from({ length: count }, (_, i) => baselineTrial(i));
   const baselineWins = baseline.filter(Boolean).length;
+  const baselineWinRate = baselineWins / count;
   for (const candidate of candidates) {
     const rng = createRng(`${seed}:meditation:${candidate.stats.join(",")}:${candidate.drawCount}`);
     const fightByRoll = new Map();
+    const rollStats = new Map();
     let gains = 0;
     let losses = 0;
     for (let i = 0; i < count; i++) {
       // A zero stat still consumes a draw, even though multiplying it changes no fight.
       const changed = drawStats(candidate, rng).filter(stat => boosted[stat] !== (clean[stat] ?? 0));
-      if (!buffs.length && !changed.length) continue;
       const key = changed.join(",");
-      if (!fightByRoll.has(key)) {
-        const player = { ...clean };
-        for (const stat of changed) player[stat] = boosted[stat];
-        fightByRoll.set(key, createWinTrial({ ...settings, player }));
+      let win;
+      if (!buffs.length && !changed.length) {
+        win = baseline[i];
+      } else {
+        if (!fightByRoll.has(key)) {
+          const player = { ...clean };
+          for (const stat of changed) player[stat] = boosted[stat];
+          fightByRoll.set(key, createWinTrial({ ...settings, player }));
+        }
+        win = fightByRoll.get(key)(i);
+        if (win && !baseline[i]) gains++;
+        if (!win && baseline[i]) losses++;
       }
-      const win = fightByRoll.get(key)(i);
-      if (win && !baseline[i]) gains++;
-      if (!win && baseline[i]) losses++;
+      if (candidate.drawCount < candidate.stats.length) {
+        let entry = rollStats.get(key);
+        if (!entry) {
+          entry = { stats: changed, wins: 0, baseWins: 0, trials: 0 };
+          rollStats.set(key, entry);
+        }
+        entry.trials++;
+        if (win) entry.wins++;
+        if (baseline[i]) entry.baseWins++;
+      }
     }
     candidate.winRate = (baselineWins + gains - losses) / count;
     // Paired sign test with a conservative Hoeffding bound and a board-wide comparison correction.
     candidate.clearGain = gains - losses > Math.sqrt(2 * (gains + losses) * Math.log(candidates.length / 0.05));
+    candidate.zeroStats = candidate.stats.filter(stat => boosted[stat] === (clean[stat] ?? 0));
+    if (candidate.drawCount < candidate.stats.length) {
+      candidate.bestRolls = [...rollStats.values()]
+        .filter(entry => entry.stats.length > 0 && entry.wins > entry.baseWins)
+        .map(entry => ({
+          stats: entry.stats,
+          winRate: entry.wins / entry.trials,
+          baselineWinRate: entry.baseWins / entry.trials,
+          trials: entry.trials,
+        }))
+        .sort((a, b) => (b.winRate - b.baselineWinRate) - (a.winRate - a.baselineWinRate)
+          || b.winRate - a.winRate || b.trials - a.trials || a.stats.join(",").localeCompare(b.stats.join(",")))
+        .slice(0, 3);
+    } else {
+      candidate.bestRolls = [];
+    }
   }
   candidates.sort((a, b) => b.winRate - a.winRate || a.name.localeCompare(b.name));
-  return { status: "ranked", candidates, baselineWinRate: baselineWins / count, trials: count, multiplier, cooldownSeconds };
+  return {
+    status: "ranked", ...targetMeta, candidates, baselineWinRate, trials: count, multiplier, cooldownSeconds,
+    activeBuffs, activeSketch,
+  };
 }
