@@ -1,7 +1,4 @@
-@media (max-width: 520px) {
-  .sample-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-}
-@media (min-width: 521px) { .sample-short { display: none; } }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 :root {
   color-scheme: dark;
@@ -70,7 +67,7 @@ body {
   margin: 0;
   min-height: 100vh;
   color: var(--text-dark);
-  font: 14px/1.45 "Inter", "Segoe UI", Arial, sans-serif;
+  font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
   isolation: isolate;
 }
 
@@ -367,8 +364,18 @@ label {
   text-transform: uppercase;
 }
 
+/* A field's value is content: keep it at reading size even when its label is a small caption. */
+label :is(select, input:not([type="checkbox"], [type="radio"]), textarea) {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  text-transform: none;
+}
+
 select,
+input:not([type]),
 input[type="text"],
+input[type="search"],
 input[type="number"],
 input[type="file"],
 textarea {
@@ -402,8 +409,7 @@ input[type="file"]::file-selector-button {
   border: 1px solid rgba(255, 255, 255, .28);
   border-radius: 2px;
   background: linear-gradient(180deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .02)), var(--surface-2);
-  font-weight: 900;
-  text-transform: uppercase;
+  font-weight: 700;
 }
 
 dialog,
@@ -538,7 +544,7 @@ button:active {
     linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, 0)),
     var(--charcoal-2);
   box-shadow: 3px 3px 0 rgba(0, 0, 0, .35);
-  font: 800 11px/1.3 "Inter", "Segoe UI", Arial, sans-serif;
+  font: 800 11px/1.3 "Segoe UI", system-ui, sans-serif;
   text-align: left;
   text-transform: none;
   pointer-events: none;
@@ -574,9 +580,22 @@ button:active {
   border: 1px solid rgba(255, 255, 255, .28);
   background: linear-gradient(180deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .02)), var(--surface-2);
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .45);
-  font-weight: 900;
-  text-transform: uppercase;
+  font-weight: 700;
 }
+
+/* Secondary and destructive actions read as links so they never compete with the primary button. */
+.text-button {
+  min-height: 30px;
+  padding: 0 4px;
+  color: var(--muted-dark);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  cursor: pointer;
+}
+
+.text-button:hover { color: var(--ink); }
 
 .icon-button {
   min-height: 42px;
@@ -613,8 +632,8 @@ button:active {
 
 .mini-button {
   min-height: 30px;
-  padding: 0 9px;
-  font-size: 12px;
+  padding: 0 10px;
+  font-size: 13px;
 }
 
 .mini-button:hover,
@@ -791,15 +810,26 @@ button:active {
   text-transform: uppercase;
 }
 
+/* The caption names the question; the explanation under the verdict is prose and reads in sentence case. */
+.metric small {
+  color: var(--muted-dark);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-transform: none;
+}
+
 .metric strong {
   display: block;
-  margin: 8px 0 2px;
+  margin: 8px 0 4px;
   overflow: hidden;
   color: var(--text);
-  font: 900 30px/1 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: 700 24px/1.1 Georgia, serif;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.metric strong::first-letter { text-transform: uppercase; }
 
 .primary-metric strong {
   color: var(--violet);
@@ -1313,12 +1343,15 @@ body[data-density="dense"] td {
   }
 }
 
-.redraw-watch { padding-block: 10px 6px; border-block: 1px solid var(--paper-line); overflow-wrap: anywhere; }
-.watch-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 16px; }
-.watch-heading h2 { font-size: 17px; }
+/* While idle, the watch is one status line so the next move stays the first decision on the page. */
+.redraw-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; padding-block: 4px; border-block: 1px solid var(--paper-line); overflow-wrap: anywhere; }
+.redraw-watch > :is(#watchStatus, #watchStale, .auto-redraw-result), .redraw-watch > details[open] { flex-basis: 100%; }
+.watch-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.watch-heading h2 { font-size: 16px; }
 .watch-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
 .watch-toggle, .watch-picker label { font-size: 13px; font-weight: 500; text-transform: none; color: var(--muted-dark); }
-.watch-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--mint); }
+.watch-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--mint); }
+.auto-redraw-result:not(:has(#autoRedrawStatus:not(:empty), #autoRedrawStop:not([hidden]))) { display: none; }
 #watchStatus { margin: 8px 0 4px; }
 #watchMessage { font-size: 17px; font-weight: 600; }
 #watchBoardMeta { margin-top: 4px; color: var(--muted-dark); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -1362,6 +1395,8 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 .next-action-body { padding: 6px 0 12px; }
 .next-move-settings { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: start; padding: 4px 0 16px; border-bottom: 1px solid var(--paper-line); }
 .next-move-settings label { max-width: 100%; }
+.next-move-settings #nextMoveGoalLabel { color: var(--muted-dark); font-size: 13px; font-weight: 600; text-transform: none; }
+.next-move-settings #nextMoveGoal { min-height: 40px; font-weight: 600; }
 #redrawWindow:not([hidden]) { display: grid; gap: 4px; }
 #redrawError, #pendingQError { max-width: 26ch; color: var(--danger); }
 #redrawError:empty, #pendingQError:empty { display: none; }
@@ -1369,7 +1404,11 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 .next-action-body .q-comparison { width: 100%; margin: 4px 0 8px; }
 .q-comparison th[scope=row] { color: var(--ink); font-size: 14px; font-weight: 600; }
 .q-comparison small { display: block; font-size: 12px; font-weight: normal; color: var(--muted-dark); }
-.next-action-body h2 { margin: 0; color: #a9edba; font: 700 40px/1.08 Georgia, serif; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.next-action-body h2 { margin: 0; color: var(--ink); font: 700 40px/1.08 Georgia, serif; letter-spacing: -.03em; overflow-wrap: anywhere; }
+/* Verdict tone: mint means act, amber means stop or redraw, ink means the decision is still open. */
+.next-action-body [data-tone="go"] h2 { color: #a9edba; }
+.next-action-body [data-tone="caution"] h2 { color: #ffc27a; }
+.next-action-body [data-tone="caution"] > h2::before { content: ""; display: inline-block; width: .32em; height: .32em; margin: 0 .3em .16em 0; border: 2px solid currentColor; transform: rotate(45deg); vertical-align: middle; }
 .next-action-body span { display: block; margin-top: 10px; color: var(--muted-dark); font-size: 16px; }
 .next-action-body > div > span { max-width: 70ch; }
 .next-action-body button { margin-top: 12px; }
@@ -1385,11 +1424,16 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 .board-table th, .board-table td { padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line); white-space: normal; overflow-wrap: anywhere; }
 .board-table thead th { color: var(--muted-dark); font-size: 13px; font-weight: 600; text-transform: none; }
 .board-table :is(th, td):not(:first-child) { text-align: right; }
-.board-table tbody td { font: 600 14px/1.35 Consolas, monospace; }
+.board-table tbody td { font: 600 14px/1.35 Consolas, monospace; font-variant-numeric: tabular-nums; }
 .board-table th[scope=row] { text-transform: none; }
-.board-table button { width: 100%; padding: 7px 2px; text-align: left; color: var(--ink); background: none; font: 600 15px/1.3 "Segoe UI", sans-serif; overflow-wrap: anywhere; }
+.board-table button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 2px; text-align: left; color: var(--ink); background: none; font: 600 15px/1.3 "Segoe UI", sans-serif; overflow-wrap: anywhere; }
 .board-table button:hover { color: var(--mint); text-decoration: underline; }
-.board-pick { display: block; margin: -3px 0 4px 2px; font: 500 12px/1.3 "Segoe UI", sans-serif; color: var(--mint); }
+.board-chevron { flex: none; width: .45em; height: .45em; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-.1em) rotate(-45deg); transition: transform .16s cubic-bezier(.2, .8, .2, 1); }
+.board-table button[aria-expanded="true"] .board-chevron { border-color: currentColor; transform: translateY(-.2em) rotate(45deg); }
+.board-odds { display: block; }
+.board-meter { display: block; width: min(100%, 7rem); height: 3px; margin: 5px 0 0 auto; background: var(--line); }
+.board-meter span { display: block; height: 100%; background: var(--mint); }
+.board-pick { display: block; margin: -3px 0 4px 22px; font: 500 12px/1.3 "Segoe UI", sans-serif; color: var(--mint); }
 .planner-target { grid-column: 1 / -1; padding-top: 12px; color: var(--muted-dark); }
 .planner-target button { padding: 5px 0; margin-right: 10px; background: none; color: var(--mint); text-decoration: underline; }
 .strategy-panel .breakdown-item strong { display: block; }
@@ -1402,7 +1446,6 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 .result-panel { align-self: start; box-shadow: none; background: #1d241f; border: 1px solid #485247; border-radius: 6px; }
 .result-panel .section-head { padding: 18px 20px 0; }
 .forecast-content { padding: 6px 20px 14px; }
-.forecast-content > h3 { margin: 17px 0 8px; }
 .forecast-availability, .forecast-sample, .forecast-content details p { color: #c5cfc3; }
 .forecast-content .result-assumptions { margin: 10px 0; color: var(--orange); }
 .forecast-rate { margin: 12px 0 4px; }
@@ -1428,7 +1471,7 @@ input::placeholder, textarea::placeholder { opacity: 1; color: #b2b7b0; }
 #otherSave { margin-top: 6px; }
 .decision-workspace summary { cursor: pointer; }
 #otherSave > summary, .tool-content details > summary { width: fit-content; padding: 10px 2px; }
-.decision-workspace summary:hover, .board-table button[aria-pressed="true"] { color: var(--mint); }
+.decision-workspace summary:hover, .board-table button[aria-expanded="true"] { color: var(--mint); }
 .export-controls { display: grid; gap: 8px; max-width: 36rem; padding: 6px 0 16px; }
 .export-controls .file-picker { width: fit-content; }
 .export-controls textarea { min-height: 72px; }
@@ -1447,7 +1490,7 @@ body.board-preview :is(#saveSourceLabel, #forecastDetails, .run-summary, #planne
 .board-table .board-inspector { font: 400 15px/1.45 "Segoe UI", sans-serif; }
 #checkpointResult { overflow-wrap: anywhere; }
 .board-inspector[hidden], .board-table[hidden] { display: none; }
-.board-table button[aria-pressed="true"] { text-decoration: underline; }
+.board-table button[aria-expanded="true"] { text-decoration: underline; }
 .disclosure { border-top: 1px solid var(--line); }
 .disclosure > summary { padding: 13px 2px; color: var(--muted-dark); font-weight: 600; }
 .disclosure[open] > summary { color: var(--ink); }
@@ -1458,6 +1501,17 @@ body.board-preview :is(#saveSourceLabel, #forecastDetails, .run-summary, #planne
 .tool-actions a { color: var(--mint); padding: 6px 2px; }
 .forecast-content { max-width: 42rem; }
 #farmOptions > label { display: grid; margin-top: 8px; }
+/* Import feedback sits under the field that caused it. */
+.start-import .message-bar { flex-basis: 100%; margin-top: 10px; max-width: 48rem; }
+#saveInputHint { color: var(--muted-dark); font-size: 13px; }
+.forecast-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 17px 0 4px; }
+.forecast-target h3 { margin: 0; }
+.forecast-availability { margin: 0 0 8px; }
+/* The planner splits into target, route and economy so only one group's controls are open at a time. */
+.planner-group { border-top: 1px solid var(--line); }
+#farmPlanner .planner-group > summary { padding: 12px 2px; font: 700 18px/1.25 Georgia, serif; color: var(--muted-dark); }
+#farmPlanner .planner-group[open] > summary { color: var(--ink); }
+#farmPlanner .planner-group > .tool-content { padding-top: 0; }
 @media (max-width: 620px) {
   .watch-heading { justify-content: start; }
   /* The ID selector keeps these touch targets above the dense-mode control height. */

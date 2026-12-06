@@ -26,7 +26,7 @@
                 <option value="export">Steam save file</option>
               </select></label>
               <p id="captureMode" role="status"></p>
-              <label id="fileLabel" hidden>Steam save file<input id="logFile" type="file" accept=".txt,.json,text/plain,application/json"></label>
+              <label id="fileLabel" class="file-picker" hidden>Steam save file<input id="logFile" type="file" accept=".txt,.json,text/plain,application/json"><span data-file-empty="Choose save file">Choose save file</span></label>
               <details>
                 <summary>Forecast settings</summary>
                 <div class="log-pair">
@@ -108,5 +108,6 @@
       </div>
     </main>
     <script type="module" src="/steam-fights.js"></script>
+    <script type="module" src="/file-picker.js"></script>
   </body>
 </html>

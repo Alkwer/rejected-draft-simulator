@@ -35,13 +35,15 @@
                 <span id="saveFileLabel">Choose save file</span>
               </label>
               <label for="saveInput">Paste a save export</label>
-              <textarea id="saveInput" spellcheck="false" placeholder="Paste your export here"></textarea>
+              <textarea id="saveInput" spellcheck="false" placeholder="Paste your export here" aria-describedby="saveInputHint messageBar"></textarea>
+              <small id="saveInputHint">Paste the text from the game’s export, or a Steam save file’s contents.</small>
               <div class="export-actions">
                 <button id="runAnalyzeButton" type="button" class="mini-button">Load export</button>
-                <button id="clearButton" type="button" class="mini-button">Clear save</button>
+                <button id="clearButton" type="button" class="text-button">Clear save</button>
               </div>
             </div>
           </details>
+          <div id="messageBar" class="message-bar hidden" role="status" aria-live="polite"></div>
         </section>
         <section class="redraw-watch" aria-labelledby="watchTitle">
           <div class="watch-heading">
@@ -86,7 +88,6 @@
             <button id="autoRedrawStop" type="button" class="mini-button" hidden>Stop automatic redraw</button>
           </div>
         </section>
-        <div id="messageBar" class="message-bar hidden" role="status"></div>
         <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
           <p id="nextActionLabel" class="action-label">Next move</p>
           <div class="next-action-body">
@@ -125,8 +126,11 @@
         <details id="forecastDetails" class="disclosure forecast-disclosure">
           <summary id="forecastHeading">Target forecast</summary>
           <div class="forecast-content">
+            <div class="forecast-target">
+              <h3 id="targetLabel">none</h3>
+              <button id="changeForecastTarget" type="button" class="text-button">Change target</button>
+            </div>
             <p id="targetAvailability" class="forecast-availability"></p>
-            <h3 id="targetLabel">none</h3>
             <p id="resultAssumptions" class="result-assumptions" hidden></p>
             <p class="forecast-rate"><strong id="winRate">--</strong> win chance</p>
             <p id="winRateCi" class="forecast-sample">CI --</p>
@@ -154,257 +158,265 @@
         <details id="farmPlanner" class="disclosure">
           <summary>Plan a farm</summary>
           <div class="tool-content">
-            <section class="control-section compact-grid run-target">
-              <label>
-                Target filter
-                <input id="targetFilterInput" type="text" placeholder="name, rarity, reward">
-              </label>
-              <label>
-                Target
-                <select id="targetSelect"></select>
-              </label>
-            </section>
-            <div id="plannerTarget" class="planner-target" hidden>
-              <button id="openTargetForecast" type="button">View target forecast</button>
-              <span id="plannerTargetSummary"></span>
-            </div>
-            <section class="control-section strategy-controls">
-              <h2>Strategy planner</h2>
-              <div id="strategyPresetButtons" class="preset-row">
-                <button type="button" class="mini-button" data-strategy-preset="farm-q" data-tooltip="Compare Framed farming with starting Q production now">Q farm</button>
-                <button type="button" class="mini-button" data-strategy-preset="farm-currency" data-tooltip="Prioritize selected currency income">Currency farm</button>
-                <button type="button" class="mini-button" data-strategy-preset="masterpiece" data-tooltip="Prepare for a Masterpiece target">Masterpiece</button>
-                <button type="button" class="mini-button" data-strategy-preset="paragon" data-tooltip="Prepare for Transcendent Paragon">Paragon</button>
-                <button type="button" class="mini-button" data-strategy-preset="finish-run" data-tooltip="Evaluate the current run">Finish run</button>
-              </div>
-              <details id="farmOptions">
-                <summary>Custom farm settings</summary>
-                <div class="compact-grid">
-                  <label>
-                    Profile
-                    <select id="strategyProfileSelect">
-                      <option value="">custom</option>
-                      <option value="farm-q">farm Q</option>
-                      <option value="farm-photon">farm Photon</option>
-                      <option value="farm-gold-leaf">farm Gold Leaf</option>
-                      <option value="farm-acrylic">farm Acrylic</option>
-                      <option value="3-masterpiece">3 Masterpiece</option>
-                      <option value="4-masterpiece">4 Masterpiece</option>
-                      <option value="transcendent-paragon">Transcendent Paragon</option>
-                    </select>
-                  </label>
-                  <label>
-                    Mode
-                    <select id="strategyModeSelect">
-                      <option value="">auto</option>
-                      <option value="safe-farm">safe farm</option>
-                      <option value="greedy-farm">greedy farm</option>
-                      <option value="boss-approach">boss approach</option>
-                      <option value="redraw-fishing">redraw fishing</option>
-                    </select>
-                  </label>
-                  <label>
-                    Risk preference
-                    <select id="riskTolerance"><option value="">Profile default</option><option value="0">Cautious</option><option value="0.5">Balanced</option><option value="1">Point estimate</option></select>
-                  </label>
-                  <label>
-                    Q goal
-                    <input id="strategyGoalQInput" type="text" inputmode="decimal" placeholder="e.g. 1e230">
-                  </label>
-                  <label>
-                    Softcap (s)
-                    <input id="strategySoftcapSecondsInput" type="number" min="0" step="60" placeholder="e.g. 600">
-                  </label>
-                  <label>
-                    Currency goal
-                    <input id="strategyGoalCurrencyInput" type="text" placeholder="Photon=1e230">
-                  </label>
-                  <label>
-                    Farm window (s)
-                    <input id="strategyFarmSecondsInput" type="number" min="0" max="86400" step="1" value="3600">
-                  </label>
-                  <label>
-                    Target win chance
-                    <select id="strategyWinGoal">
-                      <option value="">Profile default</option>
-                      <option value="0.1">10%</option>
-                      <option value="0.25">25%</option>
-                      <option value="0.5">50%</option>
-                      <option value="0.75">75%</option>
-                      <option value="0.9">90%</option>
-                      <option value="0.95">95%</option>
-                    </select>
-                  </label>
-                </div>
-                <label>
-                  Booster candidates
-                  <input id="strategyBoosterCandidatesInput" type="text" placeholder="old:franklyn,vinchy~new:new_tone,mariline">
-                </label>
-                <label>
-                  Compare profiles
-                  <input id="strategyCompareProfilesInput" type="text" placeholder="farm-q,3-masterpiece,transcendent-paragon">
-                </label>
-              </details>
-              <section id="framedQPlan" aria-labelledby="framedQTitle" hidden>
-                <h3 id="framedQTitle">Framed farming and the next Q softcap</h3>
-                <p></p>
-                <dl></dl>
-                <details><summary>Fight route, earnings and assumptions</summary><ul></ul></details>
-              </section>
-            </section>
-            <section class="control-section active-run-section">
-              <div class="section-head">
-                <h2>Active run</h2>
-                <span id="activeCount" class="counter">0</span>
-              </div>
-              <p id="assumedBudget" hidden></p>
-              <div id="activeSketches" class="sketch-list empty-state">No data</div>
-              <section id="sketchDeltaPanel" aria-labelledby="sketchDeltaName" hidden>
-                <h3 id="sketchDeltaName"></h3>
-                <div id="sketchDeltaBody" class="breakdown-list"></div>
-              </section>
-              <button type="button" id="restoreSketchButton" class="mini-button" hidden>Restore hidden sketch</button>
-            </section>
-
-            <section class="control-section">
-              <div class="section-head">
-                <h2>Route planner</h2>
-                <button id="clearRouteButton" type="button" class="mini-button" data-tooltip="Clear planned route">Clear</button>
-              </div>
-              <p id="routeBudget" aria-live="polite" hidden></p>
-              <div id="routePlannerList" class="breakdown-list empty-state">No route</div>
-              <p id="routePreviewSummary" class="route-summary" hidden></p>
-            </section>
-            <section class="panel strategy-panel">
-              <div class="section-head">
-                <h2>Strategy planner</h2>
-                <span id="strategySummary" class="counter">none</span>
-              </div>
-              <div class="result-grid strategy-grid">
-                <div class="metric">
-                  <span>For your planning target</span>
-                  <strong id="strategyDecision">--</strong>
-                  <small id="strategyReadiness">--</small>
-                </div>
-                <div class="metric">
-                  <span>Wait vs redraw</span>
-                  <strong id="strategySoftcap">--</strong>
-                  <small id="strategySoftcapReason">--</small>
-                </div>
-                <div class="metric">
-                  <span>Farm</span>
-                  <strong id="strategyFarmGoal">--</strong>
-                  <small id="strategyFarmEta">--</small>
-                </div>
-              </div>
-              <div class="split strategy-split">
-                <div>
-                  <h3>Top Opuses</h3>
-                  <div id="strategyOpusList" class="breakdown-list empty-state">No data</div>
-                </div>
-                <div>
-                  <h3>Decisions by goal</h3>
-                  <div id="strategyDecisionsList" class="breakdown-list empty-state">No data</div>
-                </div>
-              </div>
-              <div>
-                <h3>Profile</h3>
-                <div id="strategyProfileList" class="breakdown-list empty-state">No data</div>
-              </div>
-            </section>
-
-            <section id="firstWinPanel" class="panel" aria-labelledby="firstWinTitle">
-              <div class="section-head"><h2 id="firstWinTitle">First win this session</h2><span id="firstWinTarget" class="counter"></span></div>
-              <div class="long-farm-body">
-                <form id="firstWinForm" hidden>
-                  <label>Session length (min)<input id="firstWinMinutes" type="number" min="1" max="1440" step="1" value="20" required></label>
-                  <label>Farm for one win first<select id="firstWinHelper"></select></label>
-                  <button class="mini-button" type="submit">Compare chances</button>
-                </form>
-                <p id="firstWinStatus" role="status">Load a Steam save and choose a target on its board.</p>
-                <div id="firstWinResult"></div>
-              </div>
-            </section>
-
-            <section id="longFarmPanel" class="panel" aria-labelledby="longFarmTitle">
-              <div class="section-head">
-                <h2 id="longFarmTitle" tabindex="-1">Long farm on this board</h2>
-                <span id="longFarmTarget" class="counter"></span>
-              </div>
-              <div class="long-farm-body">
-                <form id="longFarmForm" hidden>
-                  <label>Generator time after farming (min)
-                    <input id="longFarmMinutes" type="number" min="0" max="1440" step="1" value="60" required>
-                  </label>
-                  <label>Additional Reward Booster
-                    <select id="longFarmBooster"><option value="">Use saved boosters</option></select>
-                  </label>
-                  <button class="mini-button" type="submit">Find farm route</button>
-                </form>
-                <p id="longFarmStatus" role="status">Load a Steam save and choose a target on its board.</p>
-                <div id="longFarmResult"></div>
-                <button id="trackFarmRoute" class="mini-button" type="button" hidden>Track route in Steam</button>
-                <p id="farmProgress" role="status"></p>
-              </div>
-            </section>
-
-            <details id="farmCheckpoint" class="disclosure">
-              <summary>Before and after farming</summary>
+            <details id="plannerStrategy" class="planner-group" open>
+              <summary>Target and strategy</summary>
               <div class="tool-content">
-                <p id="checkpointSummary"></p>
-                <div class="preset-row">
-                  <button type="button" class="mini-button" id="pinCheckpoint" disabled>Pin active Steam save</button>
-                  <button type="button" class="mini-button" id="compareCheckpoint" disabled>Compare with active slot</button>
+                <section class="control-section compact-grid run-target">
+                  <label>
+                    Target filter
+                    <input id="targetFilterInput" type="text" placeholder="name, rarity, reward">
+                  </label>
+                  <label>
+                    Target
+                    <select id="targetSelect"></select>
+                  </label>
+                </section>
+                <div id="plannerTarget" class="planner-target" hidden>
+                  <button id="openTargetForecast" type="button">View target forecast</button>
+                  <span id="plannerTargetSummary"></span>
                 </div>
-                <button id="retryCheckpoint" type="button" class="mini-button" hidden>Reload checkpoint</button>
-                <p id="checkpointStatus" role="status"></p>
-                <div id="checkpointResult"></div>
+                <section class="control-section strategy-controls">
+                  <h2>Strategy presets</h2>
+                  <div id="strategyPresetButtons" class="preset-row">
+                    <button type="button" class="mini-button" data-strategy-preset="farm-q" data-tooltip="Compare Framed farming with starting Q production now">Q farm</button>
+                    <button type="button" class="mini-button" data-strategy-preset="farm-currency" data-tooltip="Prioritize selected currency income">Currency farm</button>
+                    <button type="button" class="mini-button" data-strategy-preset="masterpiece" data-tooltip="Prepare for a Masterpiece target">Masterpiece</button>
+                    <button type="button" class="mini-button" data-strategy-preset="paragon" data-tooltip="Prepare for Transcendent Paragon">Paragon</button>
+                    <button type="button" class="mini-button" data-strategy-preset="finish-run" data-tooltip="Evaluate the current run">Finish run</button>
+                  </div>
+                  <details id="farmOptions">
+                    <summary>Custom farm settings</summary>
+                    <div class="compact-grid">
+                      <label>
+                        Profile
+                        <select id="strategyProfileSelect">
+                          <option value="">custom</option>
+                          <option value="farm-q">farm Q</option>
+                          <option value="farm-photon">farm Photon</option>
+                          <option value="farm-gold-leaf">farm Gold Leaf</option>
+                          <option value="farm-acrylic">farm Acrylic</option>
+                          <option value="3-masterpiece">3 Masterpiece</option>
+                          <option value="4-masterpiece">4 Masterpiece</option>
+                          <option value="transcendent-paragon">Transcendent Paragon</option>
+                        </select>
+                      </label>
+                      <label>
+                        Mode
+                        <select id="strategyModeSelect">
+                          <option value="">auto</option>
+                          <option value="safe-farm">safe farm</option>
+                          <option value="greedy-farm">greedy farm</option>
+                          <option value="boss-approach">boss approach</option>
+                          <option value="redraw-fishing">redraw fishing</option>
+                        </select>
+                      </label>
+                      <label>
+                        Risk preference
+                        <select id="riskTolerance"><option value="">Profile default</option><option value="0">Cautious</option><option value="0.5">Balanced</option><option value="1">Point estimate</option></select>
+                      </label>
+                      <label>
+                        Q goal
+                        <input id="strategyGoalQInput" type="text" inputmode="decimal" placeholder="e.g. 1e230">
+                      </label>
+                      <label>
+                        Softcap (s)
+                        <input id="strategySoftcapSecondsInput" type="number" min="0" step="60" placeholder="e.g. 600">
+                      </label>
+                      <label>
+                        Currency goal
+                        <input id="strategyGoalCurrencyInput" type="text" placeholder="Photon=1e230">
+                      </label>
+                      <label>
+                        Farm window (s)
+                        <input id="strategyFarmSecondsInput" type="number" min="0" max="86400" step="1" value="3600">
+                      </label>
+                      <label>
+                        Target win chance
+                        <select id="strategyWinGoal">
+                          <option value="">Profile default</option>
+                          <option value="0.1">10%</option>
+                          <option value="0.25">25%</option>
+                          <option value="0.5">50%</option>
+                          <option value="0.75">75%</option>
+                          <option value="0.9">90%</option>
+                          <option value="0.95">95%</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label>
+                      Booster candidates
+                      <input id="strategyBoosterCandidatesInput" type="text" placeholder="old:franklyn,vinchy~new:new_tone,mariline">
+                    </label>
+                    <label>
+                      Compare profiles
+                      <input id="strategyCompareProfilesInput" type="text" placeholder="farm-q,3-masterpiece,transcendent-paragon">
+                    </label>
+                  </details>
+                  <section id="framedQPlan" aria-labelledby="framedQTitle" hidden>
+                    <h3 id="framedQTitle">Framed farming and the next Q softcap</h3>
+                    <p></p>
+                    <dl></dl>
+                    <details><summary>Fight route, earnings and assumptions</summary><ul></ul></details>
+                  </section>
+                </section>
+                <section class="panel strategy-panel">
+                  <div class="section-head">
+                    <h2>Strategy planner</h2>
+                    <span id="strategySummary" class="counter">none</span>
+                  </div>
+                  <div class="result-grid strategy-grid">
+                    <div class="metric">
+                      <span id="strategyDecisionLabel">For your planning target</span>
+                      <strong id="strategyDecision">--</strong>
+                      <small id="strategyReadiness">--</small>
+                    </div>
+                    <div class="metric">
+                      <span>Wait vs redraw</span>
+                      <strong id="strategySoftcap">--</strong>
+                      <small id="strategySoftcapReason">--</small>
+                    </div>
+                    <div class="metric">
+                      <span>Farm</span>
+                      <strong id="strategyFarmGoal">--</strong>
+                      <small id="strategyFarmEta">--</small>
+                    </div>
+                  </div>
+                  <div class="split strategy-split">
+                    <div>
+                      <h3>Top Opuses</h3>
+                      <div id="strategyOpusList" class="breakdown-list empty-state">No data</div>
+                    </div>
+                    <div>
+                      <h3>Decisions by goal</h3>
+                      <div id="strategyDecisionsList" class="breakdown-list empty-state">No data</div>
+                    </div>
+                  </div>
+                  <div>
+                    <h3>Profile</h3>
+                    <div id="strategyProfileList" class="breakdown-list empty-state">No data</div>
+                  </div>
+                </section>
               </div>
             </details>
-            <section id="redrawFarmPanel" class="panel" aria-labelledby="redrawFarmTitle">
-              <div class="section-head">
-                <h2 id="redrawFarmTitle">Redraw farm plans</h2>
-                <span id="redrawFarmTarget" class="counter"></span>
+            <details id="plannerRoute" class="planner-group">
+              <summary>Farm route</summary>
+              <div class="tool-content">
+                <section id="firstWinPanel" class="panel" aria-labelledby="firstWinTitle">
+                  <div class="section-head"><h2 id="firstWinTitle">First win this session</h2><span id="firstWinTarget" class="counter"></span></div>
+                  <div class="long-farm-body">
+                    <form id="firstWinForm" hidden>
+                      <label>Session length (min)<input id="firstWinMinutes" type="number" min="1" max="1440" step="1" value="20" required></label>
+                      <label>Farm for one win first<select id="firstWinHelper"></select></label>
+                      <button class="mini-button" type="submit">Compare chances</button>
+                    </form>
+                    <p id="firstWinStatus" role="status">Load a Steam save and choose a target on its board.</p>
+                    <div id="firstWinResult"></div>
+                  </div>
+                </section>
+                <section id="longFarmPanel" class="panel" aria-labelledby="longFarmTitle">
+                  <div class="section-head">
+                    <h2 id="longFarmTitle" tabindex="-1">Long farm on this board</h2>
+                    <span id="longFarmTarget" class="counter"></span>
+                  </div>
+                  <div class="long-farm-body">
+                    <form id="longFarmForm" hidden>
+                      <label>Generator time after farming (min)
+                        <input id="longFarmMinutes" type="number" min="0" max="1440" step="1" value="60" required>
+                      </label>
+                      <label>Additional Reward Booster
+                        <select id="longFarmBooster"><option value="">Use saved boosters</option></select>
+                      </label>
+                      <button class="mini-button" type="submit">Find farm route</button>
+                    </form>
+                    <p id="longFarmStatus" role="status">Load a Steam save and choose a target on its board.</p>
+                    <div id="longFarmResult"></div>
+                    <button id="trackFarmRoute" class="mini-button" type="button" hidden>Track route in Steam</button>
+                    <p id="farmProgress" role="status"></p>
+                  </div>
+                </section>
+                <section class="control-section active-run-section">
+                  <div class="section-head">
+                    <h2>Active run</h2>
+                    <span id="activeCount" class="counter">0</span>
+                  </div>
+                  <p id="assumedBudget" hidden></p>
+                  <div id="activeSketches" class="sketch-list empty-state">No data</div>
+                  <section id="sketchDeltaPanel" aria-labelledby="sketchDeltaName" hidden>
+                    <h3 id="sketchDeltaName"></h3>
+                    <div id="sketchDeltaBody" class="breakdown-list"></div>
+                  </section>
+                  <button type="button" id="restoreSketchButton" class="mini-button" hidden>Restore hidden sketch</button>
+                </section>
+                <section class="control-section">
+                  <div class="section-head">
+                    <h2>Route planner</h2>
+                    <button id="clearRouteButton" type="button" class="mini-button" data-tooltip="Clear planned route">Clear</button>
+                  </div>
+                  <p id="routeBudget" aria-live="polite" hidden></p>
+                  <div id="routePlannerList" class="breakdown-list empty-state">No route</div>
+                  <p id="routePreviewSummary" class="route-summary" hidden></p>
+                </section>
+                <details id="farmCheckpoint" class="disclosure">
+                  <summary>Before and after farming</summary>
+                  <div class="tool-content">
+                    <p id="checkpointSummary"></p>
+                    <div class="preset-row">
+                      <button type="button" class="mini-button" id="pinCheckpoint" disabled>Pin active Steam save</button>
+                      <button type="button" class="mini-button" id="compareCheckpoint" disabled>Compare with active slot</button>
+                    </div>
+                    <button id="retryCheckpoint" type="button" class="mini-button" hidden>Reload checkpoint</button>
+                    <p id="checkpointStatus" role="status"></p>
+                    <div id="checkpointResult"></div>
+                  </div>
+                </details>
+                <section id="redrawFarmPanel" class="panel" aria-labelledby="redrawFarmTitle">
+                  <div class="section-head">
+                    <h2 id="redrawFarmTitle">Redraw farm plans</h2>
+                    <span id="redrawFarmTarget" class="counter"></span>
+                  </div>
+                  <p id="redrawFarmSummary" class="redraw-summary">Load a save and choose a target to see possible boards.</p>
+                  <div id="redrawFarmPlans"></div>
+                  <p id="redrawFarmNote" class="redraw-note" hidden></p>
+                </section>
               </div>
-              <p id="redrawFarmSummary" class="redraw-summary">Load a save and choose a target to see possible boards.</p>
-              <div id="redrawFarmPlans"></div>
-              <p id="redrawFarmNote" class="redraw-note" hidden></p>
-            </section>
-
-            <section class="panel">
-              <div class="section-head">
-                <h2>Economy planner</h2>
+            </details>
+            <details id="plannerEconomy" class="planner-group">
+              <summary>Economy and rolls</summary>
+              <div class="tool-content">
+                <section class="panel">
+                  <div class="section-head">
+                    <h2>Economy planner</h2>
+                  </div>
+                  <div class="split strategy-split">
+                    <div>
+                      <h3>Buy now</h3>
+                      <div id="economyBuyList" class="breakdown-list empty-state">No data</div>
+                    </div>
+                    <div>
+                      <h3>Bottlenecks</h3>
+                      <div id="economyBottleneckList" class="breakdown-list empty-state">No data</div>
+                    </div>
+                  </div>
+                  <div class="split strategy-split">
+                    <div>
+                      <h3>Forecasts</h3>
+                      <div id="economyForecastList" class="breakdown-list empty-state">No data</div>
+                    </div>
+                    <div>
+                      <h3>Wasted rewards</h3>
+                      <div id="economyWasteList" class="breakdown-list empty-state">No data</div>
+                    </div>
+                  </div>
+                </section>
+                <section id="rollWishlistPanel" class="panel">
+                  <div class="section-head">
+                    <h2>Roll wishlist</h2>
+                    <span id="rollWishlistSummary" class="counter">none</span>
+                  </div>
+                  <div id="rollWishlistList" class="breakdown-list empty-state">No data</div>
+                </section>
               </div>
-              <div class="split strategy-split">
-                <div>
-                  <h3>Buy now</h3>
-                  <div id="economyBuyList" class="breakdown-list empty-state">No data</div>
-                </div>
-                <div>
-                  <h3>Bottlenecks</h3>
-                  <div id="economyBottleneckList" class="breakdown-list empty-state">No data</div>
-                </div>
-              </div>
-              <div class="split strategy-split">
-                <div>
-                  <h3>Forecasts</h3>
-                  <div id="economyForecastList" class="breakdown-list empty-state">No data</div>
-                </div>
-                <div>
-                  <h3>Wasted rewards</h3>
-                  <div id="economyWasteList" class="breakdown-list empty-state">No data</div>
-                </div>
-              </div>
-            </section>
-
-            <section id="rollWishlistPanel" class="panel">
-              <div class="section-head">
-                <h2>Roll wishlist</h2>
-                <span id="rollWishlistSummary" class="counter">none</span>
-              </div>
-              <div id="rollWishlistList" class="breakdown-list empty-state">No data</div>
-            </section>
-
+            </details>
           </div>
         </details>
 

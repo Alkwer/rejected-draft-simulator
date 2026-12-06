@@ -253,6 +253,46 @@ test("web UI completes priority 19 polish, density controls, and diagnostics", (
   }
 });
 
+test("next move verdicts carry a tone for act, stop and open decisions", async () => {
+  const { decisionTone } = await import("../web/decision-tone.js");
+  assert.equal(decisionTone({ type: "farm", title: "Farm Rex" }), "go");
+  assert.equal(decisionTone({ type: "target", title: "Rematch Artistotle" }), "go");
+  assert.equal(decisionTone({ type: "redraw", title: "Consider redraw" }), "caution");
+  assert.equal(decisionTone({ type: "no_target_farm", title: "No gain found in short farms" }), "caution");
+  assert.equal(decisionTone({ type: "uncertain", title: "Run more trials for Rex" }), "neutral");
+  assert.equal(decisionTone({ title: "Redraw for Marie Blurry" }), "caution");
+  assert.equal(decisionTone({ title: "Keep this board for Marie Blurry" }), "go");
+  assert.equal(decisionTone({ title: "Farm check incomplete" }), "neutral");
+  assert.equal(decisionTone({ title: "Board decision still open" }), "neutral");
+});
+
+test("board win chance uses one format and states the upper bound of a zero sample", async () => {
+  const { boardWinChance, boardWinLabel, boardWinMeter } = await import("../web/board-odds.js");
+  const zero = { winRate: 0, trials: 100, winRateCi95: { lower: 0, upper: 0.037 } };
+  assert.equal(boardWinChance(zero), "0% · ≤3.7%");
+  assert.equal(boardWinLabel(zero), "0 wins in 100 trials. The 95% interval reaches 3.7%.");
+  assert.equal(boardWinChance({ winRate: 0, trials: 100 }), "0%");
+  assert.equal(boardWinChance({ winRate: 0.5734, trials: 100 }), "57.3%");
+  assert.equal(boardWinChance({ winRate: 0.0002, trials: 5000 }), "<0.1%");
+  assert.equal(boardWinChance({ winRate: null }), "—");
+  assert.equal(boardWinLabel({ winRate: 1, trials: 100, winRateCi95: { lower: 0.963, upper: 1 } }), "100.0% win chance, 95% interval 96.3%–100.0%.");
+  assert.equal(boardWinMeter({ winRate: 0.42 }), 42);
+  assert.equal(boardWinMeter({ winRate: null }), null);
+});
+
+test("dashboard puts the decision before optional tools and names one heading per section", () => {
+  const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
+  assert.equal(html.match(/<h2>Strategy planner<\/h2>/g)?.length, 1);
+  assert.ok(html.indexOf('id="messageBar"') < html.indexOf('id="nextActionPanel"'));
+  assert.ok(html.indexOf('id="messageBar"') > html.indexOf('id="saveInput"'));
+  for (const id of ["plannerStrategy", "plannerRoute", "plannerEconomy"]) assert.match(html, new RegExp(`<details id="${id}" class="planner-group"`));
+  assert.doesNotMatch(fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8"), /"Inter"/);
+  for (const page of ["research-library.html", "steam-fights.html"]) {
+    const markup = fs.readFileSync(path.join(projectRoot, "web", page), "utf8");
+    assert.doesNotMatch(markup.replace(/<label[^>]*class="file-picker"[\s\S]*?<\/label>/g, ""), /type="file"/, `${page} keeps native file buttons`);
+  }
+});
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

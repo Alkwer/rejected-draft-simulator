@@ -8,6 +8,8 @@ import { initRedrawWatch } from "./redraw-watch.js";
 import { initFarmCheckpoint } from "./farm-checkpoint.js";
 import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
+import { decisionTone } from "./decision-tone.js";
+import { boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
 
 // Preserve changes for this page when browser storage is blocked or full.
 const sessionStorageFallback = new Map();
@@ -186,7 +188,8 @@ const emptyResultFields = [
   els.stripQ, els.stripQDelta, els.stripTarget, els.stripWin, els.stripWinDetail, els.stripTimeout,
   els.stripTimeDetail, els.stripDecision, els.nextActionBody, els.targetLabel, els.targetAvailability,
   els.winRate, els.winRateCi, els.timeoutRate, els.fightTime, els.forecastConfidenceLabel, els.forecastConfidenceReason,
-  els.failureBreakdown, els.thresholds, els.confidenceBadge,
+  els.failureBreakdown, els.thresholds, els.confidenceBadge, document.querySelector("#forecastHeading"),
+  document.querySelector("#strategyDecisionLabel"),
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
 const redrawWatch = initRedrawWatch({ storage, api, loadedRun: () => ({ slotName: state.slotName, runKey: state.runKey }),
@@ -242,6 +245,11 @@ function bindEvents() {
     analyze({ importing: true });
   });
   document.querySelector("#openTargetForecast").addEventListener("click", openTargetForecast);
+  document.querySelector("#changeForecastTarget").addEventListener("click", () => {
+    document.querySelector("#farmPlanner").open = true;
+    document.querySelector("#plannerStrategy").open = true;
+    els.targetFilterInput.focus();
+  });
   els.boardRows.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-opponent]");
     if (!button) return;
@@ -933,7 +941,7 @@ function renderActiveSketches(items) {
       <input class="assumed-toggle" type="checkbox" title="Assume defeated before target" aria-label="Assume ${escapeHtml(item.name)} defeated before target" ${count > 0 ? "checked" : ""}>
       <button type="button" class="sketch-main" aria-controls="sketchDeltaPanel" aria-label="Inspect rewards for ${escapeHtml(item.name)}">
         <strong>${escapeHtml(item.name)}</strong>
-        <span>${escapeHtml(item.id)} | ${escapeHtml(item.rarity)} | kills ${item.totalVictories}/${item.maxVictories} | left ${maxCount}</span>
+        <span>${escapeHtml(item.rarity)} · ${item.totalVictories}/${item.maxVictories} victories · ${maxCount} left</span>
       </button>
       <span class="kill-controls">
         <input class="kill-count" type="number" min="0" max="${maxCount}" step="1" value="${count}" aria-label="Extra victories against ${escapeHtml(item.name)}" aria-describedby="assumedBudget">
@@ -964,7 +972,6 @@ function renderActiveSketches(items) {
       countInput.value = String(nextCount);
       row.classList.toggle("selected", nextCount > 0);
       row.classList.toggle("inspected", state.selectedSketchId === item.id);
-      row.querySelector(".sketch-main").setAttribute("aria-pressed", String(state.selectedSketchId === item.id));
       row.querySelector(".sketch-main").setAttribute("aria-expanded", String(state.selectedSketchId === item.id));
     };
     row.addEventListener("click", (event) => {
@@ -1019,12 +1026,21 @@ function renderBoard(items, recommendation, preview = false) {
   els.boardInspector.closest("tr")?.remove();
   els.boardRows.innerHTML = items.map((item) => `
     <tr><th scope="row">${preview ? escapeHtml(item.name) : `<button type="button" data-opponent="${escapeHtml(item.id)}"
-      aria-controls="boardInspector" aria-label="Inspect ${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`}
+      aria-controls="boardInspector" aria-expanded="false" aria-label="Inspect ${escapeHtml(item.name)}"><span class="board-chevron" aria-hidden="true"></span>${escapeHtml(item.name)}</button>`}
       ${item.id === preferred ? `<small class="board-pick">${pick}</small>` : ""}</th>
-    <td>${item.winRate === 0 && item.trials > 0 ? `<span class="sample-full">${boardWinChance(item)}</span><span class="sample-short" aria-hidden="true">0/${item.trials}</span>` : boardWinChance(item)}</td><td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td></tr>
+    <td>${boardOddsMarkup(item)}</td><td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td></tr>
   `).join("");
   if (preview) els.boardInspector.hidden = true;
   else renderBoardInspector();
+}
+
+function boardOddsMarkup(item) {
+  const meter = boardWinMeter(item);
+  // Odds still being sampled show a plain dash until the estimate arrives.
+  if (meter == null) return escapeHtml(boardWinChance(item));
+  return `<span class="board-odds" aria-hidden="true">${escapeHtml(boardWinChance(item))}</span>`
+    + `<span class="board-meter" aria-hidden="true"><span style="width: ${meter.toFixed(1)}%"></span></span>`
+    + `<span class="visually-hidden">${escapeHtml(boardWinLabel(item))}</span>`;
 }
 
 function inspectSketch(id) {
@@ -1032,7 +1048,6 @@ function inspectSketch(id) {
   for (const row of els.activeSketches.querySelectorAll("[data-sketch-id]")) {
     const selected = row.dataset.sketchId === id;
     row.classList.toggle("inspected", selected);
-    row.querySelector(".sketch-main").setAttribute("aria-pressed", String(selected));
     row.querySelector(".sketch-main").setAttribute("aria-expanded", String(selected));
   }
   renderBoardInspector();
@@ -1044,7 +1059,6 @@ function renderBoardInspector() {
   let selected;
   for (const button of els.boardRows.querySelectorAll("button")) {
     const active = button.dataset.opponent === item?.id;
-    button.setAttribute("aria-pressed", String(active));
     button.setAttribute("aria-expanded", String(active));
     if (active) selected = button;
   }
@@ -1081,6 +1095,7 @@ function renderResult(analysis) {
   els.targetAvailability.textContent = boardStatuses[analysis.targetBoardStatus] ?? boardStatuses.unknown;
   els.winRate.textContent = percent(result.winRate);
   els.winRateCi.textContent = `${result.wins} wins in ${result.trials} attempts · 95% CI ${confidenceRange(result.winRateCi95)}`;
+  document.querySelector("#forecastHeading").textContent = `Target forecast · ${analysis.target.name} · ${boardWinChance(result)}`;
   els.timeoutRate.textContent = percent(result.timeoutRate ?? 0);
   els.fightTime.textContent = `median ${seconds(result.medianSeconds, result.medianCensored)} | p90 ${seconds(result.p90Seconds, result.p90Censored)}${timeLimitNote(result)}`;
   const confidence = analysis.diagnostics?.confidence;
@@ -1112,7 +1127,7 @@ function renderBreakdown(items) {
   for (const item of items.slice(0, 6)) {
     const row = document.createElement("div");
     row.className = "breakdown-item";
-    row.innerHTML = `<strong>${escapeHtml(item.code)}</strong><span>${item.count} | ${percent(item.rate)}</span>`;
+    row.innerHTML = `<strong>${escapeHtml(compactDecision(item.code))}</strong><span>${item.count} | ${percent(item.rate)}</span>`;
     els.failureBreakdown.append(row);
   }
 }
@@ -1157,7 +1172,8 @@ function renderDiagnostics(diagnostics, queueWaitMs) {
     detail: item.detail ?? item.code,
   })));
   renderSimpleList(els.sanityChecksList, (diagnostics.sanityChecks ?? []).map((item) => ({
-    title: `${item.status}: ${item.title}`,
+    // Titles such as "0% may be suspicious" already carry their status.
+    title: String(item.title ?? "").toLowerCase().includes(String(item.status ?? "").toLowerCase()) ? item.title : `${item.status}: ${item.title}`,
     detail: item.detail,
   })));
   renderSimpleList(els.mechanicWarningsList, (diagnostics.warnings ?? []).map((item) => ({
@@ -1236,6 +1252,7 @@ function renderNextAction(analysis) {
   document.querySelector("#nextActionLabel").textContent = analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move";
   const canCheckRoute = action.type === "no_target_farm" && analysis.targetBoardStatus === "available"
     && Array.isArray(analysis.longFarmBoosters);
+  els.nextActionBody.dataset.tone = canCheckRoute ? "neutral" : decisionTone(action);
   els.nextActionBody.innerHTML = `
     <h2>${escapeHtml(canCheckRoute ? "Check this board before farming" : action.title)}</h2>
     <span>${escapeHtml(action.detail)}</span>
@@ -1278,6 +1295,7 @@ function renderNextAction(analysis) {
     .find((count) => count > action.trials && count >= selectedTrials);
   if (!nextTrials) {
     els.nextActionBody.querySelector("h2").textContent = "Fight odds remain close to 50%";
+    els.nextActionBody.dataset.tone = "neutral";
     return;
   }
   const button = document.createElement("button");
@@ -1314,7 +1332,8 @@ function renderDecisionEvidence(analysis) {
     const p = row.winRateCi95.lower;
     if (p > 0 && p < 1) {
       const losses = Math.ceil(Math.log(0.05) / Math.log1p(-p));
-      if (losses <= 30) evidence.push("Review the setup after " + losses + " consecutive losses. With unchanged odds and independent attempts, that streak has at most a 5% chance at the lower confidence bound.");
+      if (losses <= 30) evidence.push((losses === 1 ? "Review the setup after a loss." : "Review the setup after " + losses + " consecutive losses.")
+        + " With unchanged odds and independent attempts, " + (losses === 1 ? "a loss has" : "that streak has") + " at most a 5% chance at the lower confidence bound.");
     }
   }
   if (recommendation.qPlan?.routesComplete === false) evidence.push("Only part of the Q route search fit the calculation budget.");
@@ -1620,6 +1639,7 @@ function renderStrategyPlan(plan) {
   renderFramedQ(plan?.framedQ);
   if (!plan) {
     els.strategySummary.textContent = "none";
+    document.querySelector("#strategyDecisionLabel").textContent = "For your planning target";
     els.strategyDecision.textContent = "--";
     els.strategyReadiness.textContent = "--";
     els.strategySoftcap.textContent = "--";
@@ -1638,19 +1658,22 @@ function renderStrategyPlan(plan) {
     ? ` | 95% CI ${percent(winRate.ci95Lower)}–${percent(winRate.ci95Upper)}` : "";
   const qGap = plan.approach?.resources?.quintessence;
   const farmGoal = plan.farmPlan?.goal ?? {};
-  els.strategySummary.textContent = plan.profile?.label ?? plan.target?.name ?? "strategy";
+  const targetName = plan.target?.name ?? sketchName(plan.target?.id);
+  els.strategySummary.textContent = plan.profile?.id === "custom"
+    ? (targetName ? `Custom · ${targetName}` : "Custom") : plan.profile?.label ?? targetName ?? "strategy";
+  // Name the target so this verdict is not read as the board-wide next move.
+  document.querySelector("#strategyDecisionLabel").textContent = targetName ? `For ${targetName}` : "For your planning target";
   els.strategyDecision.textContent = compactDecision(plan.approach?.decision);
   els.strategyReadiness.textContent = `win ${percent(winRate?.current)} / ${percent(winRate?.target)}${interval}${qGap?.goal == null ? "" : ` | missing Q ${formatNumber(qGap.missing)}`}`;
   els.strategySoftcap.textContent = compactDecision(plan.softcap?.decision);
   const softcapReason = describeDecisionReason(plan.softcap?.reason);
   els.strategySoftcapReason.textContent = plan.softcap?.secondsToSoftcap == null
-    ? softcapReason : `${seconds(plan.softcap.secondsToSoftcap)} (${plan.softcap.timeSource ?? "estimate"}) | ${softcapReason}`;
+    ? softcapReason : `${seconds(plan.softcap.secondsToSoftcap)} (${compactDecision(plan.softcap.timeSource ?? "estimate")}) · ${softcapReason}`;
   els.strategyFarmGoal.textContent = farmGoal.type === "currency"
     ? farmGoal.currency
     : farmGoal.basis === "pending" ? "Pending Quintessence before redraw" : compactDecision(farmGoal.type);
-  els.strategyFarmEta.textContent = farmGoal.estimatedSeconds == null
-    ? `missing ${formatNumber(farmGoal.missing)}`
-    : `missing ${formatNumber(farmGoal.missing)} | ETA ${seconds(farmGoal.estimatedSeconds)}`;
+  const missing = farmGoal.type === "win_rate" ? `${percent(farmGoal.missing)} win chance short of the goal` : `missing ${formatNumber(farmGoal.missing)}`;
+  els.strategyFarmEta.textContent = farmGoal.estimatedSeconds == null ? missing : `${missing} · ETA ${seconds(farmGoal.estimatedSeconds)}`;
 
   renderSimpleList(
     els.strategyOpusList,
@@ -1669,7 +1692,7 @@ function renderStrategyPlan(plan) {
       detail: `${plan.profile?.id ?? "custom"} | ${plan.profile?.mode?.id ?? "auto"} | ${profileProgressLabel(plan.profileProgress)}`,
     },
     {
-      title: "If farming for the planning target",
+      title: targetName ? `If farming for ${targetName}` : "If farming for the planning target",
       detail: farmRoute ? `Win in order: ${farmRoute}` : `${compactDecision(stop?.decision)} | ${describeDecisionReason(stop?.reason)}`,
     },
     {
@@ -1691,7 +1714,7 @@ function renderStrategyPlan(plan) {
     els.strategyProfileList,
     (plan.profileComparison ?? []).map((item) => ({
       title: `${item.label ?? item.id} | ${item.mode}`,
-      detail: `runs ${nullableNumber(item.estimatedRuns)} | redraws ${nullableNumber(item.estimatedRedraws)} | best ${item.bestSketchId ?? "none"}`
+      detail: `runs ${nullableNumber(item.estimatedRuns)} | redraws ${nullableNumber(item.estimatedRedraws)} | best ${item.bestSketchId ? sketchName(item.bestSketchId) : "none"}`
         + (item.failureCostComparison ? ` · For one win, using p90 fight times, ${item.failureCostComparison.saferId} takes less time than ${item.failureCostComparison.otherId} when recovery exceeds ${formatNumber(item.failureCostComparison.recoverySeconds)} s per failed attempt.` : ""),
     })),
   );
@@ -2031,6 +2054,9 @@ function showMessage(message, kind = "error") {
   els.messageBar.classList.toggle("ok", kind === "ok");
   els.messageBar.classList.toggle("warning", kind === "warning");
   els.messageBar.classList.toggle("error", kind === "error");
+  // Errors interrupt; progress and warnings wait for a pause in speech.
+  els.messageBar.setAttribute("role", kind === "error" ? "alert" : "status");
+  els.messageBar.setAttribute("aria-live", kind === "error" ? "assertive" : "polite");
   els.messageBar.textContent = message;
 }
 
@@ -2043,12 +2069,6 @@ function percent(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return "--";
   return `${(number * 100).toFixed(1)}%`;
-}
-
-function boardWinChance({ winRate, trials }) {
-  if (winRate == null) return "—";
-  if (winRate === 0 && Number.isSafeInteger(trials) && trials > 0) return `0 wins in ${trials} trials`;
-  return winRate > 0 && winRate < 0.0005 ? "<0.1%" : percent(winRate);
 }
 
 function confidenceRange(interval) {
@@ -2175,6 +2195,11 @@ function restoreAnalysisSettings(settings) {
   state.assumed = new Map(Object.entries(settings.assumedVictories));
   state.hiddenSketchIds = new Set(settings.hiddenSketchIds);
   state.selectedSketchId = null;
+}
+
+function sketchName(id) {
+  if (id == null) return null;
+  return state.targetOptions.find((target) => target.id === id)?.name ?? compactDecision(id);
 }
 
 function compactDecision(value) {
