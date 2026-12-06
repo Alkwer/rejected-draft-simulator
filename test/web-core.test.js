@@ -596,6 +596,61 @@ test("rejected long-fight probes preserve the configured timeout and quantiles",
   assert.equal(analysis.targetComparisons[0].p90Censored, true);
 });
 
+test("createWebAnalysis continues probing past mixed loss/timeout windows and passes the extended limit to board-tools meditation", () => {
+  // Player either dies around 450s (~25% of trials via enemy crit) or wins around 750s (~75% of trials).
+  // At 300s: 100% timeout; at 600s: some losses + heavy timeouts; at 1200s: true win rate emerges.
+  const boss = {
+    id: "long_mixed_boss",
+    name: "Long Mixed Boss",
+    rarity: "opus",
+    stats: { maxHp: 7500, attack: 1, attackSpeed: 1000, critChance: 0.1, critDmg: 60000, minDamage: 100, maxDamage: 100 },
+    rewards: [],
+    currencyRewards: [],
+    immunities: [],
+    vulnerability: null,
+  };
+  const study = {
+    id: "study",
+    name: "Study",
+    rarity: "rough",
+    stats: { maxHp: 10, attack: 0, attackSpeed: 3000, critDmg: 150 },
+    rewards: [],
+    currencyRewards: [],
+  };
+  const save = {
+    version: 87,
+    meta: { profile: "steam", gameVersion: "v0.978", savedAt: 100000 },
+    state: {
+      saveProfile: "steam",
+      playerStats: {
+        maxHp: 500, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100,
+        accuracy: 100, critChance: 0, critDmg: 150, regen: 1,
+      },
+      battleStats: { maxHp: 500, attack: 10, attackSpeed: 1000, critDmg: 30 },
+      availableSketches: ["study", "long_mixed_boss"],
+      hiddenSketches: [],
+      sketchVictories: {},
+      sketchRunVictories: {},
+      preBattleMeditationUnlocked: true,
+      fundamentals: { maxVictories: 200, rewardDecay: 0 },
+    },
+  };
+  const analysis = createWebAnalysis({
+    save,
+    sketches: { study, long_mixed_boss: boss },
+    shopUpgrades: {},
+    targetId: "long_mixed_boss",
+    trials: 64,
+    maxSeconds: 300,
+    seed: "mixed-long-window",
+  });
+  assert.equal(analysis.result.timeLimit.extended, true);
+  assert.ok(analysis.result.timeLimit.effectiveMaxSeconds >= 1200);
+  assert.ok(analysis.result.winRate > 0.1);
+  assert.equal(analysis.activeSketches.find(row => row.id === "long_mixed_boss").winRate, analysis.result.winRate);
+  assert.ok(analysis.boardTools.meditation.maxSeconds >= 1200);
+});
+
 test("reward deltas and wishlist use paired trials from the current hypothetical build", () => {
   const boss = { id: "boss", name: "Boss", rarity: "rough",
     stats: { maxHp: 15, attack: 100, attackSpeed: 1500, accuracy: 100, minDamage: 100, maxDamage: 100 } };

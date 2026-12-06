@@ -95,7 +95,10 @@ export function initMeditation({ api, requestSettings }) {
           output.append(element("p", `Active now: ${formatBuffs(plan.activeBuffs)}${fromText}.`));
         }
         showCandidates(output, plan.candidates, false);
-        output.append(element("small", `${plan.trials.toLocaleString("en-US")} fights per option, starting from the saved build. Gold hits give +${Number(((plan.multiplier - 1) * 100).toFixed(2))}% to rolled stats and replace current buffs.`));
+        const limitNote = plan.horizonExtended
+          ? ` Using an extended ${Number.isInteger(plan.maxSeconds / 60) ? plan.maxSeconds / 60 : (plan.maxSeconds / 60).toFixed(1)} min fight limit.`
+          : "";
+        output.append(element("small", `${plan.trials.toLocaleString("en-US")} fights per option, starting from the saved build. Gold hits give +${Number(((plan.multiplier - 1) * 100).toFixed(2))}% to rolled stats and replace current buffs.${limitNote}`));
         if (plan.cooldownSeconds > 0) output.append(element("p", `Cooldown at save time: ${plan.cooldownSeconds} seconds remaining.`));
       } else {
         status.textContent = unavailableReasons[plan.reason] ?? "No eligible meditation is available on this board.";

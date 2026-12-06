@@ -96,3 +96,39 @@ test("reports active meditation buffs, zero stats, and best rolls for partial dr
   assert.ok(mixed.bestRolls.some(roll => roll.stats.includes("critDmg")));
   assert.ok(plan.trials <= 100);
 });
+
+test("planMeditation extends timeout-censored long-fight windows when maxSeconds is at least 60", () => {
+  const sketches = {
+    boss: { id: "boss", name: "Long Boss", rarity: "opus", stats: { maxHp: 7500, attack: 0, attackSpeed: 10000 } },
+    study: { id: "study", name: "Study", rarity: "rough", stats: { critDmg: 150 } },
+  };
+  const save = {
+    meta: { profile: "steam", savedAt: 100000 },
+    state: {
+      availableSketches: ["boss", "study"],
+      preBattleMeditationUnlocked: true,
+      sketchVictories: {},
+      fundamentals: { maxVictories: 200 },
+      battleStats: { critDmg: 30 },
+      playerStats: {
+        maxHp: 1000, attack: 10, attackSpeed: 1000,
+        minDamage: 100, maxDamage: 100, critChance: 100, critDmg: 180,
+      },
+    },
+  };
+  // At 300s (max 5400 dmg without med), baseline times out 100%; extending reaches 1200s where both finish or win.
+  const plan = planMeditation({ save, sketches, targetId: "boss", maxSeconds: 300, trials: 32, seed: "long-med" });
+  assert.equal(plan.status, "ranked");
+  assert.equal(plan.horizonExtended, true);
+  assert.equal(plan.configuredMaxSeconds, 300);
+  assert.ok(plan.maxSeconds >= 600);
+  assert.equal(plan.candidates[0].id, "study");
+  assert.equal(plan.candidates[0].winRate, 1);
+
+  // Short explicit cutoffs (< 60s) are preserved without extending.
+  const shortPlan = planMeditation({ save, sketches, targetId: "boss", maxSeconds: 10, trials: 16, seed: "short-med" });
+  assert.equal(shortPlan.horizonExtended, undefined);
+  assert.equal(shortPlan.maxSeconds, 10);
+  assert.equal(shortPlan.baselineWinRate, 0);
+  assert.equal(shortPlan.candidates[0].winRate, 0);
+});
