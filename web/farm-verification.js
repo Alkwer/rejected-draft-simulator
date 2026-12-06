@@ -1,5 +1,9 @@
 const percent = value => (100 * value).toFixed(1) + "%";
 const score = sample => `${sample.wins}/${sample.trials}`;
+const formatMinutes = seconds => {
+  const minutes = seconds / 60;
+  return Number.isInteger(minutes) ? String(minutes) : minutes.toFixed(1);
+};
 const builds = { farm: "Long farm", risky_rewards: "Alternative farm", best_setup: "Final setup check" };
 const limitations = {
   search_budget: "The extended search also reached its calculation limit.",
@@ -17,7 +21,7 @@ function firstWinLabel(row) {
 }
 
 export function describeVerifiedFarm(plan, name, shortFarm) {
-  const { samples, firstWin, status, targetWinObserved } = plan.verification;
+  const { samples, firstWin, status, targetWinObserved, assumedTools } = plan.verification;
   const best = samples.filter(sample => sample.wins > 0).sort((a, b) => b.winRateLower95 - a.winRateLower95)[0];
   const rows = firstWin?.rows ?? [];
   const quick = rows.find(row => row.id === firstWin.bestId && row.helperId === firstWin.bestHelperId);
@@ -28,13 +32,16 @@ export function describeVerifiedFarm(plan, name, shortFarm) {
   }
   if (best) {
     const first = best.stages[0];
-    const setup = best.meditation || best.purchases?.length || best.waitSeconds;
+    const setup = best.meditation || best.purchases?.length || best.waitSeconds || assumedTools;
     const buyFirst = first && best.purchaseSteps?.some(step => step.afterStage === 0 && !step.waited);
+    const notes = [];
+    if (best.timeSkipsUsed) notes.push(`using ${best.timeSkipsUsed} time skips`);
+    if (best.horizonExtended) notes.push(`with a ${formatMinutes(best.maxSeconds)} min fight limit`);
     return { title: first ? `Farm ${first.name} for ${name}` : setup ? `Prepare for ${name}` : `Try ${name} now`,
       detail: (buyFirst ? "Buy the starting upgrades listed in farm details. " : "")
         + (first?.opening?.meditation ? `Hit gold on ${first.opening.meditation.name}, then take ${first.name} to ${first.to} credited victories. `
           : first ? `Take ${first.name} to ${first.to} credited victories. ` : "")
-        + `The tested setup won ${score(best)} fights against ${name} (${percent(best.winRate)}).`
+        + `The tested setup won ${score(best)} fights against ${name} (${percent(best.winRate)})${notes.length ? ` ${notes.join(" ")}` : ""}.`
         + (best.winRateLower95 < plan.requestedTargetWinRate ? ` This falls short of a confirmed ${percent(plan.requestedTargetWinRate)} win chance.` : "")
         + " See farm details for the steps." };
   }
@@ -51,7 +58,8 @@ export function describeVerifiedFarm(plan, name, shortFarm) {
   }
   const final = samples.at(-1);
   return { title: `Redraw for ${name}`,
-    detail: `No tested route produced a win against ${name}. The final setup won ${score(final)} fights.` };
+    detail: `No tested route produced a win against ${name}. The final setup won ${score(final)} fights`
+      + (final.horizonExtended ? ` (up to ${formatMinutes(final.maxSeconds)} min per fight)` : "") + "." };
 }
 
 export function renderFarmVerification(output, verification) {
@@ -74,28 +82,65 @@ export function renderFarmVerification(output, verification) {
     }
     output.append(details);
   }
+  const assumed = verification.assumedTools;
   for (const sample of verification.samples) {
     const details = document.createElement("details");
-    add(details, "summary", `${builds[sample.kind]} · ${score(sample)} target fights won`);
+    const limitNote = sample.horizonExtended ? ` · ${formatMinutes(sample.maxSeconds)} min limit` : "";
+    add(details, "summary", `${builds[sample.kind]} · ${score(sample)} target fights won${limitNote}`);
     const steps = document.createElement("ol");
-    if (sample.boosterId) add(steps, "li", "Apply Reward Booster to " + sample.boosterId + ".");
+    if (assumed?.unlocked?.length) {
+      add(steps, "li", "Unlock during run: " + assumed.unlocked.map(item => item.name).join(", ") + ".");
+    }
+    const eraserNames = (assumed?.erased ?? []).map(item => item.name);
+    if (eraserNames.length) add(steps, "li", "Apply Precise Eraser to " + eraserNames.join(", ") + ".");
+    const boosterNames = new Map((assumed?.boosted ?? []).map(item => [item.id, item.name]));
+    const boosters = sample.boosterIds?.length ? sample.boosterIds : sample.boosterId ? [sample.boosterId] : [];
+    for (const id of boosters) add(steps, "li", "Apply Reward Booster to " + (boosterNames.get(id) ?? id) + ".");
     const buyAfter = (index, waited) => {
       for (const step of sample.purchaseSteps ?? []) {
         if (step.afterStage === index && Boolean(step.waited) === waited) {
+          if (waited && index < sample.stages.length) {
+            add(steps, "li", `Allow ${formatMinutes(step.waited)} min for generators.`);
+          }
           add(steps, "li", "Buy " + step.purchases.map(item => item.id + " to level " + item.to).join(", ") + ".");
         }
       }
     };
+    const meditationStageIndex = sample.meditation?.id
+      ? sample.stages.findLastIndex(stage => stage.id === sample.meditation.id)
+      : -1;
     buyAfter(0, false);
     for (const [index, stage] of sample.stages.entries()) {
+      if (index === meditationStageIndex) {
+        add(steps, "li", `Hit gold on ${sample.meditation.name} for ${sample.meditation.stats.join(", ")} before capping ${sample.meditation.name}.`);
+      }
       if (stage.opening?.meditation) add(steps, "li", `Hit gold on ${stage.opening.meditation.name}.`);
       add(steps, "li", `${stage.name} · ${stage.from} → ${stage.to} credited victories`
         + (stage.opening ? ` · ${percent(stage.opening.winRate)} chance on the opening fight` : ""));
       buyAfter(index + 1, false);
+      if (index + 1 < sample.stages.length) buyAfter(index + 1, true);
     }
-    if (sample.waitSeconds) add(steps, "li", `Allow ${sample.waitSeconds / 60} min for generators.`);
+    const midWaited = (sample.purchaseSteps ?? [])
+      .filter(step => step.waited && step.afterStage < sample.stages.length)
+      .reduce((sum, step) => sum + step.waited, 0);
+    const tailWait = Math.max(0, (sample.waitSeconds ?? 0) - midWaited);
+    if (tailWait > 0) {
+      const skipSec = Math.min(tailWait, sample.timeSkipSeconds ?? 0);
+      const genSec = tailWait - skipSec;
+      if (sample.timeSkipsUsed && skipSec > 0) {
+        const parts = [];
+        if (genSec > 0) parts.push(`${formatMinutes(genSec)} min for generators`);
+        parts.push(`${sample.timeSkipsUsed} time skips (${formatMinutes(skipSec)} min)`);
+        add(steps, "li", `Allow ${parts.join(" plus ")}.`);
+      } else {
+        add(steps, "li", `Allow ${formatMinutes(tailWait)} min for generators.`);
+      }
+    }
     buyAfter(sample.stages.length, true);
-    if (sample.meditation) add(steps, "li", `Hit gold on ${sample.meditation.name} for ${sample.meditation.stats.join(", ")}.`);
+    if (sample.meditation && meditationStageIndex < 0) {
+      add(steps, "li", `Hit gold on ${sample.meditation.name} for ${sample.meditation.stats.join(", ")}.`);
+    }
+    if (sample.horizonExtended) add(steps, "li", `Target fights checked with an extended ${formatMinutes(sample.maxSeconds)} min limit.`);
     if (steps.childElementCount) details.append(steps);
     output.append(details);
   }

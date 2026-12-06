@@ -12,7 +12,7 @@ import { steamCapRemovesSketch } from "./steam-route-availability.js";
 import { screenRareHelperOpenings } from "./rare-helper-farm.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
 import { DEEP_FARM_SEARCH_TRIALS, exploreLongFarmRoutes } from "./farm-route-check.js";
-import { boosterRestriction, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
+import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, isSketchToolUnlocked } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 const HELPER_TRIALS = 16;
@@ -24,6 +24,24 @@ const MAX_COMBAT_TRIALS = 10000;
 const MAX_STAGE_CREDITS = 250;
 const MAX_PROJECTED_CREDITS = 16000;
 const MAX_REWARD_APPLICATIONS = 32000;
+const EXTENDED_TARGET_MAX_SECONDS = 1800;
+const MIN_ADAPTIVE_HORIZON_SECONDS = 60;
+const PERSISTENT_TOOL_FLAGS = [
+  ["PRE_BATTLE_MEDITATION", "preBattleMeditationUnlocked", "Pre-Battle Meditation"],
+  ["REWARD_BOOSTER", "rewardBoosterUnlocked", "Reward Booster"],
+  ["PRECISE_ERASER", "preciseEraserUnlocked", "Precise Eraser"],
+  ["GRAPHITE_PUMP", "graphiteGeneratorUnlocked", "Graphite Pump"],
+  ["GRAPHITE_PLUS", "graphitePlusUnlocked", "Graphite Plus"],
+  ["WAX_GENERATOR", "waxGeneratorUnlocked", "Wax Generator"],
+  ["WAX_OVERDRIVE", "waxOverdriveUnlocked", "Wax Overdrive"],
+  ["CHARCOAL_OVERDRIVE", "charcoalOverdriveUnlocked", "Charcoal Overdrive"],
+  ["COFFEE_GENERATOR", "coffeeGeneratorUnlocked", "Coffee Generator"],
+  ["INK_GENERATOR", "inkGeneratorUnlocked", "Ink Generator"],
+  ["MARKER_GENERATOR", "markerGeneratorUnlocked", "Marker Generator"],
+  ["ACRYLIC_GENERATOR", "acrylicGeneratorUnlocked", "Acrylic Generator"],
+  ["SPRAY_GENERATOR", "sprayGeneratorUnlocked", "Spray Generator"],
+  ["PHOTON_GENERATOR", "photonGeneratorUnlocked", "Photon Generator"],
+];
 
 export function planLongFarm(options) {
   return runLongFarm(options);
@@ -31,6 +49,77 @@ export function planLongFarm(options) {
 
 export function checkLongFarmRoute(options) {
   return runLongFarm(options, true);
+}
+
+export function hasDeferredRunPotential(state, sketches, targetId, { maxSeconds = 300, waitSeconds = 3600, boosterId = null, plan = null } = {}) {
+  const board = sketchIds(state?.availableSketches);
+  if (!board || !Object.hasOwn(sketches ?? {}, targetId)) return false;
+  const retired = new Set(sketchIds(state?.multiverse?.retiredSketchIds));
+  const prepared = prepareRouteCheckState(state, sketches, board, targetId, boosterId, retired);
+  if (prepared.assumedTools) return true;
+  if (waitSeconds > 0 && prepared.timeSkipSeconds > 0 && STEAM_GENERATORS.some(([flag]) => prepared.state[flag] === true)) return true;
+  const horizon = Math.max(1, Math.min(EXTENDED_TARGET_MAX_SECONDS, toNumber(maxSeconds, 300)));
+  return horizon >= MIN_ADAPTIVE_HORIZON_SECONDS && horizon < EXTENDED_TARGET_MAX_SECONDS
+    && ((plan?.forecast?.timeouts ?? 0) > 0 || (plan?.baseline?.timeouts ?? 0) > 0);
+}
+
+function prepareRouteCheckState(rawState, sketches, board, targetId, boosterId, retired) {
+  const next = { ...rawState, availableSketches: board, erasedSketchIds: [...(sketchIds(rawState.erasedSketchIds) ?? [])] };
+  const unlocked = [];
+  const persistent = new Set(Array.isArray(rawState.persistentToolUnlocks) ? rawState.persistentToolUnlocks : []);
+  for (const [toolId, flag, label] of PERSISTENT_TOOL_FLAGS) {
+    if (!persistent.has(toolId) || next[flag] === true) continue;
+    next[flag] = true;
+    unlocked.push({ id: toolId, flag, name: label });
+  }
+  if (next.preBattleMeditationUnlocked === true && !Array.isArray(next.activeMeditationBuffs)) {
+    next.activeMeditationBuffs = [];
+  }
+
+  const erasedSet = new Set(next.erasedSketchIds);
+  const assumedErasers = [];
+  const maxErasers = 1 + toNumber(next.fundamentals?.preciseEraserUses);
+  if (isSketchToolUnlocked(next, "eraser") && erasedSet.size < maxErasers) {
+    for (const id of sketchIds(next.autoEraserSketches) ?? []) {
+      if (erasedSet.size >= maxErasers) break;
+      if (erasedSet.has(id) || !board.includes(id) || !Object.hasOwn(sketches, id)) continue;
+      const sketch = sketches[id];
+      if (sketchAvailabilityReason(sketch, next, retired)) continue;
+      if (!getPreciseEraserEligibility(sketch, next).eligible) continue;
+      erasedSet.add(id);
+      assumedErasers.push({ id, name: sketch.name ?? id });
+    }
+    if (assumedErasers.length) next.erasedSketchIds = [...erasedSet];
+  }
+
+  const savedBoosters = new Set(sketchIds(next.boostedSketchIds) ?? []);
+  const manualReason = boosterId ? farmBoosterReason(next, sketches, targetId, boosterId, retired) : "none";
+  const manualReserved = boosterId && !manualReason ? 1 : 0;
+  const maxBoosters = 1 + toNumber(next.fundamentals?.rewardBoosterUses);
+  const assumedBoosters = [];
+  if (isSketchToolUnlocked(next, "booster") && savedBoosters.size + manualReserved < maxBoosters) {
+    for (const id of sketchIds(next.autoBoosterSketches) ?? []) {
+      if (savedBoosters.size + manualReserved + assumedBoosters.length >= maxBoosters) break;
+      if (id === targetId || id === boosterId || savedBoosters.has(id) || assumedBoosters.some(item => item.id === id)) continue;
+      if (!board.includes(id) || !Object.hasOwn(sketches, id)) continue;
+      if (farmBoosterReason(next, sketches, targetId, id, retired)) continue;
+      assumedBoosters.push({ id, name: sketches[id].name ?? id });
+    }
+  }
+
+  const timeSkipCharges = toNumber(next.fundamentals?.timeSkipsUnlocked) > 0
+    ? Math.max(0, Math.floor(toNumber(next.timeSkipCharges)))
+    : 0;
+  const timeSkipDurationSeconds = Math.max(0, toNumber(next.fundamentals?.timeSkipDurationMinutes)) * 60;
+  const timeSkipSeconds = timeSkipCharges > 0 && timeSkipDurationSeconds > 0
+    ? timeSkipCharges * timeSkipDurationSeconds
+    : 0;
+
+  const assumedTools = unlocked.length || assumedBoosters.length || assumedErasers.length
+    ? { unlocked, boosted: assumedBoosters, erased: assumedErasers }
+    : null;
+
+  return { state: next, assumedBoosters, assumedErasers, assumedTools, timeSkipCharges, timeSkipSeconds };
 }
 
 function runLongFarm({
@@ -55,7 +144,11 @@ function runLongFarm({
   if (unavailable) return routeCheck
     ? { status: "incomplete", reason: unavailable, samples: [], targetWinObserved: false, combatTrials: 0 }
     : { ...result, reason: unavailable };
-  state = { ...state, availableSketches: board, erasedSketchIds: sketchIds(state.erasedSketchIds) ?? [] };
+  const routePrep = routeCheck
+    ? prepareRouteCheckState(state, sketches, board, targetId, boosterId, retired)
+    : { state: { ...state, availableSketches: board, erasedSketchIds: sketchIds(state.erasedSketchIds) ?? [] },
+      assumedBoosters: [], assumedErasers: [], assumedTools: null, timeSkipCharges: 0, timeSkipSeconds: 0 };
+  state = routePrep.state;
   const trialsForPerfectSample = Math.ceil(1.96 ** 2 * goal / (1 - goal));
   const targetTrials = Math.min(MAX_TARGET_TRIALS, Math.max(MIN_TARGET_TRIALS, trialsForPerfectSample));
 
@@ -112,8 +205,8 @@ function runLongFarm({
     });
     simulation.advanceTo(trials);
     if (!routeCheck) result.combatTrials += newTrials;
-    const { wins, winRate, winRateCi95, winCreditCounts, avgSeconds } = simulation.finish();
-    const summary = { wins, trials, winRate, winRateLower95: winRateCi95.lower };
+    const { wins, timeouts = 0, winRate, winRateCi95, winCreditCounts, avgSeconds } = simulation.finish();
+    const summary = { wins, trials, timeouts, winRate, winRateLower95: winRateCi95.lower };
     if (isTarget) {
       targetSamples.set(player, { simulation, summary });
       if (wins > 0) result.targetWinObserved = true;
@@ -371,7 +464,12 @@ function runLongFarm({
     start, target, sketches, helpers, seed, horizon, generatorWait, enemyFor, fightAssumptions,
     canResetRewards, hasDetrimentalRewards, sketchAvailabilityReason, visibleFarmSketchIds, economyChoices, tryFarmStage,
     sample, requireFiniteEconomy, maxPayout, maxCredits: MAX_PROJECTED_CREDITS,
-    boosterId: result.boosterReason ? null : boosterId, combatState: result,
+    boosterId: result.boosterReason ? null : boosterId,
+    autoBoosterIds: routePrep.assumedBoosters.map(item => item.id),
+    assumedTools: routePrep.assumedTools,
+    timeSkipCharges: routePrep.timeSkipCharges,
+    timeSkipSeconds: generatorWait > 0 ? routePrep.timeSkipSeconds : 0,
+    combatState: result,
     getLimits: () => ({ budgetHit, rewardRangeHit }),
   });
   result.baseline = sample(stats, target, targetTrials);

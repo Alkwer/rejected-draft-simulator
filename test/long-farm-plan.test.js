@@ -526,3 +526,86 @@ test("refines a helper whose initial sample falls between 15% and 25%", () => {
   assert.equal(plan.stages[0].opening.trials, 512);
   assert.ok(plan.stages[0].opening.winRate > 0.15 && plan.stages[0].opening.winRate < 0.25);
 });
+
+test("deep check models deferred persistent unlocks and unapplied auto-tools on a fresh redraw", () => {
+  const helper = sketch("helper", 30, { attack: 0, attackSpeed: 3000, rewards: [{ statName: "attack", amount: 8 }] });
+  helper.stats.armor = 1;
+  const options = settings({
+    helper,
+    target: sketch("target", 40, { attack: 100, attackSpeed: 600 }),
+  }, {
+    playerStats: { ...playerStats, armor: 90, maxHp: 5 },
+    battleStats: { maxHp: 5, attack: 10, armor: 90 },
+    preBattleMeditationUnlocked: false,
+    rewardBoosterUnlocked: false,
+    preciseEraserUnlocked: false,
+    persistentToolUnlocks: ["PRE_BATTLE_MEDITATION", "REWARD_BOOSTER", "PRECISE_ERASER"],
+    autoBoosterSketches: ["helper"],
+    autoEraserSketches: ["helper"],
+    boostedSketchIds: [],
+    erasedSketchIds: [],
+    fundamentals: { maxVictories: 2, rewardDecay: 0, rewardBoosterEffect: 100, rewardBoosterUses: 0, preciseEraserUses: 0 },
+  });
+  const before = structuredClone(options.state);
+  const check = checkLongFarmRoute({ ...options, maxSeconds: 2.5 });
+  assert.equal(check.targetWinObserved, true);
+  assert.deepEqual(check.assumedTools.unlocked.map(item => item.id), ["PRE_BATTLE_MEDITATION", "REWARD_BOOSTER", "PRECISE_ERASER"]);
+  assert.deepEqual(check.assumedTools.erased.map(item => item.id), ["helper"]);
+  assert.deepEqual(check.assumedTools.boosted.map(item => item.id), ["helper"]);
+  const best = check.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(best.wins, 4096);
+  assert.equal(best.meditation.id, "helper");
+  assert.deepEqual(best.boosterIds, ["helper"]);
+  assert.deepEqual(best.erasedIds, ["helper"]);
+  assert.deepEqual(options.state, before);
+});
+
+test("deep check continues farming after generator upgrades and can use saved time skips", () => {
+  const starter = sketch("starter", 1, { currencyRewards: [{ name: "Graphite", amount: 2000 }] });
+  const heavy = sketch("heavy", 25, { rewards: [{ statName: "attack", amount: 12 }] });
+  heavy.stats.armor = 1;
+  const options = settings({
+    starter,
+    heavy,
+    target: sketch("target", 70, { attack: 100, attackSpeed: 600 }),
+  }, {
+    playerStats: { ...playerStats, armor: 90, maxHp: 5 },
+    battleStats: { maxHp: 5, attack: 10, armor: 90 },
+    preBattleMeditationUnlocked: true,
+    graphitePlusUnlocked: true,
+    timeSkipCharges: 2,
+    fundamentals: { maxVictories: 2, rewardDecay: 0, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30 },
+    currencies: { Graphite: 0 },
+    totalBattleEarnedCurrencies: { Graphite: 0 },
+    shopLevels: { attack: 0 },
+    [STEAM_SHOP_CATALOG]: {
+      attack: { id: "attack", statName: "attack", currency: "Graphite", baseCost: 5600, costMultiplier: 10, perLevel: 1.0, maxLevel: 1 },
+    },
+  });
+  const check = checkLongFarmRoute({ ...options, waitSeconds: 3600, maxSeconds: 2.5 });
+  assert.equal(check.targetWinObserved, true);
+  const best = check.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(best.wins, 4096);
+  assert.ok(best.stages.some(stage => stage.id === "heavy"));
+  assert.equal(best.meditation.id, "heavy");
+  assert.equal(best.timeSkipsUsed, 2);
+  assert.equal(best.timeSkipSeconds, 3600);
+});
+
+test("deep check extends the fight horizon to 1800 s when long target fights time out", () => {
+  const slowTarget = sketch("target", 5000, { attack: 0, attackSpeed: 10000 });
+  const options = settings({ target: slowTarget }, {
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
+    fundamentals: { maxVictories: 2, rewardDecay: 0 },
+  });
+  const extended = checkLongFarmRoute({ ...options, maxSeconds: 300 });
+  assert.equal(extended.targetWinObserved, true);
+  const best = extended.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(best.wins, 4096);
+  assert.equal(best.maxSeconds, 1800);
+  assert.equal(best.horizonExtended, true);
+
+  const shortLimit = checkLongFarmRoute({ ...options, maxSeconds: 5 });
+  assert.equal(shortLimit.targetWinObserved, false);
+  assert.equal(shortLimit.samples.find(sample => sample.kind === "best_setup").maxSeconds, 5);
+});

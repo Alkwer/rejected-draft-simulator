@@ -33,8 +33,8 @@ export function validateRequestIdentity(body) {
 
 export function validateFightSettings({ maxSeconds, traceSeconds }, { minSeconds = 1, step = 1 } = {}) {
   if (maxSeconds !== undefined && (!Number.isInteger(maxSeconds) || maxSeconds < minSeconds
-    || maxSeconds > 600 || maxSeconds % step !== 0)) {
-    throw requestError(`Choose a fight limit from ${minSeconds} to 600 seconds${step === 1 ? "" : ` in steps of ${step}`}.`);
+    || maxSeconds > 1800 || maxSeconds % step !== 0)) {
+    throw requestError(`Choose a fight limit from ${minSeconds} to 1800 seconds${step === 1 ? "" : ` in steps of ${step}`}.`);
   }
   if (traceSeconds != null && (!Number.isInteger(traceSeconds) || traceSeconds < 1 || traceSeconds > 120)) {
     throw requestError("Choose a trace duration from 1 to 120 seconds.");

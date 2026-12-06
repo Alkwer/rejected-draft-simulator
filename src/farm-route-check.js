@@ -14,16 +14,19 @@ export const DEEP_FARM_SEARCH_TRIALS = 24000;
 const MAX_STAGE_FIGHTS = 250;
 const MAX_RESERVES = 3;
 const MAX_MEDITATIONS = 24;
-const MAX_SETUPS_PER_CHECKPOINT = 64;
+const MAX_SETUPS_PER_CHECKPOINT = 96;
 const MAX_FINALISTS = 4;
 const FINALIST_TRIALS = 128;
 const FARM_TRIALS = 2048;
 const SETUP_TRIALS = 4096;
+const EXTENDED_HORIZON = 1800;
+const MIN_ADAPTIVE_HORIZON = 60;
 
 export function exploreLongFarmRoutes({
   start, target, sketches, helpers, seed, horizon, generatorWait, enemyFor, fightAssumptions,
   canResetRewards, hasDetrimentalRewards, sketchAvailabilityReason, visibleFarmSketchIds, economyChoices, tryFarmStage,
-  sample, requireFiniteEconomy, maxPayout, maxCredits, boosterId, combatState, getLimits,
+  sample, requireFiniteEconomy, maxPayout, maxCredits, boosterId, autoBoosterIds = [], assumedTools = null,
+  timeSkipCharges = 0, timeSkipSeconds = 0, combatState, getLimits,
 }) {
   const samples = [];
   const enemy = enemyFor(target);
@@ -42,6 +45,7 @@ export function exploreLongFarmRoutes({
       : combatDataMissing ? "combat_data_missing" : !samples.length ? "target_outside_lookahead"
       : !start.state.currencies || !start.state.shopLevels ? "shop_data_missing" : null;
     return { status: reason ? "incomplete" : "checked", ...(reason && { reason }), samples,
+      ...(assumedTools && { assumedTools }),
       targetWinObserved: combatState.targetWinObserved, combatTrials: combatState.combatTrials };
   };
 
@@ -69,11 +73,14 @@ export function exploreLongFarmRoutes({
     return !sketchAvailabilityReason(target, node.state) && visibleIds(node.state).has(target.id);
   }
 
-  function fightTarget(node, trials, phase, { rankDamage = false } = {}) {
+  const canExtendHorizon = (limit) => horizon >= MIN_ADAPTIVE_HORIZON && limit < EXTENDED_HORIZON;
+
+  function fightTarget(node, trials, phase, { rankDamage = false, maxSeconds = horizon } = {}) {
     return safely(() => {
       const options = { player: node.stats, enemy, assumptions: fightAssumptions,
-        maxSeconds: horizon, seed: `${seed}:route-check:${target.id}:${phase}` };
+        maxSeconds, seed: `${seed}:route-check:${target.id}:${phase}` };
       let wins = 0;
+      let timeouts = 0;
       let enemyHp = 0;
       if (rankDamage) {
         const fight = createSeededFight(options);
@@ -83,6 +90,8 @@ export function exploreLongFarmRoutes({
           if (outcome.winner === "player") {
             wins++;
             combatState.targetWinObserved = true;
+          } else if (outcome.winner === "timeout") {
+            timeouts++;
           }
           // Use damage dealt to rank zero-win screens without treating it as a probability.
           enemyHp += Math.min(1, outcome.enemyHp / Math.max(1, enemy.maxHp)) / trials;
@@ -98,7 +107,7 @@ export function exploreLongFarmRoutes({
         }
       }
       const winRate = wins / trials;
-      return { wins, trials, winRate, winRateLower95: confidenceInterval95(winRate, trials).lower, enemyHp };
+      return { wins, trials, timeouts, winRate, winRateLower95: confidenceInterval95(winRate, trials).lower, enemyHp, maxSeconds };
     });
   }
 
@@ -110,7 +119,19 @@ export function exploreLongFarmRoutes({
         searchLimited = true;
         return null;
       }
-      screening.set(key, fightTarget(node, PROBE_TRIALS, "screen", { rankDamage: true }));
+      let screen = fightTarget(node, PROBE_TRIALS, "screen", { rankDamage: true, maxSeconds: horizon });
+      if (screen && screen.timeouts > 0 && canExtendHorizon(horizon)) {
+        if (combatState.combatTrials + PROBE_TRIALS > DEEP_FARM_SEARCH_TRIALS) {
+          searchLimited = true;
+        } else {
+          const extended = fightTarget(node, PROBE_TRIALS, "screen-extended", { rankDamage: true, maxSeconds: EXTENDED_HORIZON });
+          if (extended && (extended.winRate > screen.winRate
+              || (extended.winRate === screen.winRate && (extended.enemyHp < screen.enemyHp || extended.timeouts < screen.timeouts)))) {
+            screen = extended;
+          }
+        }
+      }
+      screening.set(key, screen);
     }
     return screening.get(key);
   }
@@ -151,6 +172,9 @@ export function exploreLongFarmRoutes({
   function addStage(node, projected) {
     const { stage, fights } = projected;
     return { ...projected, stages: [...node.stages, stage], totalWins: node.totalWins + stage.wins,
+      ...(node.meditation && !projected.meditation && { meditation: node.meditation }),
+      ...(node.waitSeconds && !projected.waitSeconds && { waitSeconds: node.waitSeconds }),
+      ...(node.timeSkipsUsed && !projected.timeSkipsUsed && { timeSkipsUsed: node.timeSkipsUsed, timeSkipSeconds: node.timeSkipSeconds }),
       riskyRewards: node.riskyRewards || riskyIds.has(stage.id),
       helperFights: new Map(node.helperFights).set(stage.id, fights + (node.helperFights.get(stage.id) ?? 0)) };
   }
@@ -167,7 +191,7 @@ export function exploreLongFarmRoutes({
     if (!buffed || statsKey(buffed.stats) === statsKey(kept.stats)) return;
     const projected = { ...kept, ...buffed, meditation };
     const option = examine(projected);
-    reserves.push({ id: sketch.id, node: kept, winRate: option?.screen.winRate ?? 0,
+    reserves.push({ id: sketch.id, node: kept, meditation, winRate: option?.screen.winRate ?? 0,
       enemyHp: option?.screen.enemyHp ?? 1, value: meditationValue(kept, meditation) });
     reserves.sort((a, b) => b.winRate - a.winRate || a.enemyHp - b.enemyHp || b.value - a.value);
     if (reserves.length > MAX_RESERVES) reserves.pop();
@@ -229,10 +253,18 @@ export function exploreLongFarmRoutes({
     const visible = visibleIds(node.state);
     const meditations = guaranteedGoldMeditations(node.state, sketches).filter(item => visible.has(item.id));
     meditations.sort((a, b) => meditationValue(node, b) - meditationValue(node, a));
-    for (const seconds of generatorWait ? [generatorWait, 0] : [0]) {
-      const carts = safely(() => economyChoices(node, seconds, node.stages.length)) ?? [];
+    const usedWait = node.waitSeconds ?? 0;
+    const baseRemaining = Math.max(0, generatorWait - usedWait);
+    const skipRemaining = timeSkipSeconds > 0 ? Math.max(0, generatorWait + timeSkipSeconds - usedWait) : 0;
+    const waitOptions = [];
+    if (skipRemaining > baseRemaining) waitOptions.push({ add: skipRemaining, total: usedWait + skipRemaining, skips: timeSkipCharges });
+    if (baseRemaining > 0) waitOptions.push({ add: baseRemaining, total: usedWait + baseRemaining, skips: node.timeSkipsUsed ?? 0 });
+    waitOptions.push({ add: 0, total: usedWait, skips: node.timeSkipsUsed ?? 0 });
+    for (const { add, total, skips } of waitOptions) {
+      const carts = safely(() => economyChoices(node, add, node.stages.length)) ?? [];
       for (const cart of carts) {
-        const option = { ...cart, waitSeconds: seconds };
+        const option = { ...cart, waitSeconds: total, timeSkipsUsed: skips,
+          timeSkipSeconds: skips ? timeSkipSeconds : (node.timeSkipSeconds ?? 0) };
         top = strongest(top, examine(option));
         for (const meditation of meditations.slice(0, MAX_MEDITATIONS)) {
           if (setupCount >= MAX_SETUPS_PER_CHECKPOINT) break;
@@ -249,7 +281,10 @@ export function exploreLongFarmRoutes({
 
   function checkDifficultOpenings(node) {
     const visible = visibleIds(node.state);
-    const meditations = guaranteedGoldMeditations(node.state, sketches).filter(item => visible.has(item.id));
+    const meditations = guaranteedGoldMeditations(node.state, sketches)
+      .filter(item => visible.has(item.id))
+      .sort((a, b) => meditationValue(node, b) - meditationValue(node, a))
+      .slice(0, MAX_MEDITATIONS);
     const difficult = helpers.filter(helper => visible.has(helper.id) && !sketchAvailabilityReason(helper, node.state))
       .map(helper => ({ helper, before: safely(() => sample(node.stats, helper, HELPER_TRIALS)) }))
       .filter(({ before }) => before && before.winRate < MIN_HELPER_WIN_RATE);
@@ -286,25 +321,73 @@ export function exploreLongFarmRoutes({
 
   function report(kind, node, count, screen) {
     if (!node || !targetAvailable(node)) return;
-    const sample = fightTarget(node, count, kind);
+    const evalLimit = screen?.maxSeconds ?? horizon;
+    const sample = fightTarget(node, count, kind, { maxSeconds: evalLimit });
     if (!sample) return;
     const { wins, trials, winRate, winRateLower95 } = sample;
-    const { stages, totalWins, meditation, waitSeconds = 0, purchaseSteps = [] } = node;
+    const { stages, totalWins, meditation, waitSeconds = 0, timeSkipsUsed = 0, timeSkipSeconds: skipSec = 0, purchaseSteps = [] } = node;
     const purchases = Object.keys(node.state.shopLevels ?? {}).flatMap(id => {
       const from = toNumber(start.state.shopLevels?.[id]);
       const to = toNumber(node.state.shopLevels[id]);
       return to > from ? [{ id, from, to }] : [];
     });
-    samples.push({ kind, wins, trials, winRate, winRateLower95, stages, totalWins, ...(meditation && { meditation }),
-      purchases, purchaseSteps, waitSeconds, boosterId: node.state.boostedSketchIds?.includes(boosterId) ? boosterId : null,
+    const appliedBoosters = [...new Set([...(boosterId ? [boosterId] : []), ...autoBoosterIds])]
+      .filter(id => node.state.boostedSketchIds?.includes(id));
+    samples.push({ kind, wins, trials, winRate, winRateLower95, maxSeconds: evalLimit,
+      ...(evalLimit > horizon && { horizonExtended: true }),
+      stages, totalWins, ...(meditation && { meditation }),
+      purchases, purchaseSteps, waitSeconds,
+      ...(timeSkipsUsed > 0 && { timeSkipsUsed, timeSkipSeconds: skipSec }),
+      boosterId: node.state.boostedSketchIds?.includes(boosterId) ? boosterId : null,
+      ...(appliedBoosters.length && { boosterIds: appliedBoosters }),
+      ...(assumedTools?.erased?.length && { erasedIds: assumedTools.erased.map(item => item.id) }),
       ...(screen && { screening: { wins: screen.wins, trials: screen.trials } }) });
   }
 
+  const processedReserves = new Set();
+  function exploreReserves() {
+    for (const { id, node, meditation } of [...reserves]) {
+      if (getLimits().budgetHit || searchLimited) return;
+      const key = `${id}:${node.totalWins}:${node.waitSeconds ?? 0}`;
+      if (processedReserves.has(key)) continue;
+      processedReserves.add(key);
+      setups(walk(node, { reserve: id }));
+      if (meditation && !getLimits().budgetHit && !searchLimited) {
+        const buffed = safely(() => projectGoldMeditation({ state: node.state, baseStats: node.stats, meditation }));
+        if (buffed && statsKey(buffed.stats) !== statsKey(node.stats)) {
+          const carried = walk({ ...node, ...buffed, meditation }, { collectReserves: false });
+          setups(carried);
+        }
+      }
+    }
+  }
+
+  function continueAfterWait(baseNode, targetTotalWait, skipsUsed) {
+    if (getLimits().budgetHit || searchLimited) return;
+    const add = Math.max(0, targetTotalWait - (baseNode.waitSeconds ?? 0));
+    if (add <= 0) return;
+    const [cart] = safely(() => economyChoices(baseNode, add, baseNode.stages.length)) ?? [];
+    if (!cart || statsKey(cart.stats) === statsKey(baseNode.stats)) return;
+    const waited = {
+      ...cart,
+      waitSeconds: targetTotalWait,
+      timeSkipsUsed: Math.max(baseNode.timeSkipsUsed ?? 0, skipsUsed),
+      timeSkipSeconds: skipsUsed ? timeSkipSeconds : (baseNode.timeSkipSeconds ?? 0),
+    };
+    const afterWalk = walk(waited, { collectReserves: true });
+    if (afterWalk.totalWins > waited.totalWins) {
+      setups(afterWalk);
+      exploreReserves();
+    }
+    checkDifficultOpenings(afterWalk);
+  }
+
   let startBuild = { ...start, stages: [], totalWins: 0, helperFights: new Map() };
-  if (boosterId) {
+  const requestedBoosters = [...new Set([...(boosterId ? [boosterId] : []), ...autoBoosterIds])];
+  if (requestedBoosters.length) {
     const boosted = safely(() => {
       const projected = projectVictories({ state: start.state, baseStats: start.stats, sketches,
-        ids: [], boostedIds: [boosterId], requireAvailability: true });
+        ids: [], boostedIds: requestedBoosters, requireAvailability: true });
       requireFiniteEconomy(projected);
       return projected;
     });
@@ -321,9 +404,16 @@ export function exploreLongFarmRoutes({
     if (!risky.riskyRewards) risky = walk(prepared, { allowRisky: true, riskyFirst: true });
     if (risky.riskyRewards) riskySetup = setups(risky);
   }
-  for (const { id, node } of reserves) setups(walk(node, { reserve: id }));
-  checkDifficultOpenings(prepared);
+  if (generatorWait > 0) {
+    continueAfterWait(farm, generatorWait, 0);
+  }
+  exploreReserves();
   if (farm !== prepared) checkDifficultOpenings(farm);
+  if (generatorWait > 0 && timeSkipSeconds > 0 && !combatState.targetWinObserved) {
+    continueAfterWait(farm, generatorWait + timeSkipSeconds, timeSkipCharges);
+  }
+  exploreReserves();
+  checkDifficultOpenings(prepared);
   for (const cart of otherCarts) {
     if (getLimits().budgetHit || searchLimited) break;
     examine(cart);
@@ -336,12 +426,30 @@ export function exploreLongFarmRoutes({
   if (riskySetup) report("risky_rewards", riskySetup.node, FARM_TRIALS, riskySetup.screen);
   let best;
   for (const { node, screen } of finalists) {
-    const refine = fightTarget(node, FINALIST_TRIALS, "refine", { rankDamage: true });
+    const evalLimit = screen.maxSeconds ?? horizon;
+    let refine = fightTarget(node, FINALIST_TRIALS, "refine", { rankDamage: true, maxSeconds: evalLimit });
     if (!refine) continue;
-    const trials = screen.trials + refine.trials;
-    const wins = screen.wins + refine.wins;
-    const enemyHp = (screen.enemyHp * screen.trials + refine.enemyHp * refine.trials) / trials;
-    best = strongest(best, { node, screen: { wins, trials, winRate: wins / trials, enemyHp } });
+    let combined;
+    if (refine.timeouts > 0 && canExtendHorizon(evalLimit)) {
+      const extendedRefine = fightTarget(node, FINALIST_TRIALS, "refine-extended", { rankDamage: true, maxSeconds: EXTENDED_HORIZON });
+      if (extendedRefine && (extendedRefine.winRate > refine.winRate
+          || (extendedRefine.winRate === refine.winRate && extendedRefine.enemyHp < refine.enemyHp))) {
+        combined = {
+          wins: extendedRefine.wins,
+          trials: extendedRefine.trials,
+          winRate: extendedRefine.winRate,
+          enemyHp: extendedRefine.enemyHp,
+          maxSeconds: EXTENDED_HORIZON,
+        };
+      }
+    }
+    if (!combined) {
+      const trials = screen.trials + refine.trials;
+      const wins = screen.wins + refine.wins;
+      const enemyHp = (screen.enemyHp * screen.trials + refine.enemyHp * refine.trials) / trials;
+      combined = { wins, trials, winRate: wins / trials, enemyHp, maxSeconds: evalLimit };
+    }
+    best = strongest(best, { node, screen: combined });
   }
   if (best) report("best_setup", best.node, SETUP_TRIALS, best.screen);
   return result();
@@ -356,7 +464,8 @@ function meditationValue(node, meditation) {
 }
 
 function compareSetups(a, b) {
-  return Number(Boolean(a.meditation)) - Number(Boolean(b.meditation))
+  return (b.timeSkipsUsed ?? 0) - (a.timeSkipsUsed ?? 0)
+    || Number(Boolean(a.meditation)) - Number(Boolean(b.meditation))
     || Number(Boolean(a.purchaseSteps?.length)) - Number(Boolean(b.purchaseSteps?.length))
     || (b.waitSeconds ?? 0) - (a.waitSeconds ?? 0);
 }
