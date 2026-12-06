@@ -8,6 +8,7 @@ import { analyzeTargetedRedrawLimits, parseMinimums } from "./redraw-planner.js"
 import { createRng } from "./rng.js";
 import { simulateRoute } from "./route.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
+import { steamMeditationMultiplier } from "./steam-meditation.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { createSteamStatProjection, RewardProjectionError } from "./steam-stat-projection.js";
 import {
@@ -21,7 +22,7 @@ const MAX_ROUTE_WINS = 8;
 const MAX_COMBAT_TRIALS = 16000;
 const MAX_PAYOUT_ALTERNATIVES = 2;
 const MAX_DRAWS = 8000;
-const SENSITIVITY_STATS = ["attack", "maxHp", "armorPen", "burnDamage", "bleedDamage", "poisonDamage"];
+const SENSITIVITY_STATS = ["attack", "maxHp", "armorPen", "burnDamage", "bleedChance", "poisonChance"];
 const GUARANTEE_RARITIES = ["rough", "framed", "opus", "masterpiece"];
 
 function badRequest(message) {
@@ -242,8 +243,7 @@ function applyMeditation({ loadout, save, sketches, targetId, state, seed, maxSe
     return { error: `Choose exactly ${candidate.drawCount} eligible meditation stats (${candidate.stats.join(", ")}).` };
   }
   createSteamStatProjection(state, player).clearMeditation();
-  const multiplier = selection.zone === "gold" ? check.multiplier : 1 + toNumber(state.fundamentals?.meditationRewardMax, 0.1)
-    + (selection.zone === "teal" ? toNumber(state.fundamentals?.meditationTealZoneBonus) / 100 : 0);
+  const multiplier = selection.zone === "gold" ? check.multiplier : steamMeditationMultiplier(state, selection.zone);
   const unbuffed = { ...state, activeMeditationBuffs: [] };
   const projection = createSteamStatProjection(unbuffed, player);
   for (const stat of selection.stats) projection.addMeditation(stat, multiplier);

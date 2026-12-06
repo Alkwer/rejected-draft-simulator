@@ -80,11 +80,13 @@ export function applyRemedy(rng, combatant, statuses) {
   const before = harmfulStatusSnapshot(statuses);
   const removed = {};
   const removeStacks = (status, stacks) => {
-    const actual = Math.min(statuses[status] ?? 0, stacks);
+    const beforeStacks = statuses[status] ?? 0;
+    const actual = Math.min(beforeStacks, stacks);
     if (actual <= 0) return 0;
     statuses[status] -= actual;
     removed[status] = (removed[status] ?? 0) + actual;
     if (statuses[status] <= 0) clearStatus(statuses, status);
+    else if (status === "Burn" && statuses.BurnDamage > 0) statuses.BurnDamage *= statuses[status] / beforeStacks;
     return actual;
   };
 
