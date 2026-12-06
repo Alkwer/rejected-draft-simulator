@@ -75,7 +75,7 @@ if (workerData === workerName && parentPort) {
 }
 
 // Each runner serializes CPU-heavy work while HTTP and Steam monitoring callbacks run on the main thread.
-export function createAnalysisRunner({ maxQueued = 2 } = {}) {
+export function createAnalysisRunner({ maxQueued = 2, onWorkerError } = {}) {
   if (!Number.isSafeInteger(maxQueued) || maxQueued < 0) throw new RangeError("Invalid analysis queue limit.");
   let worker;
   let active;
@@ -123,6 +123,7 @@ export function createAnalysisRunner({ maxQueued = 2 } = {}) {
         const disconnected = (error) => {
           if (worker !== instance) return;
           worker = undefined;
+          if (!closed) onWorkerError?.(error);
           if (active) finish(active, error);
           dispatch();
         };

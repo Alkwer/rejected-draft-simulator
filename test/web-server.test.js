@@ -928,3 +928,77 @@ test("web server companion endpoint reads a visible combat log snapshot", async 
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("web server logs significant operations and 5xx errors without noisy polling logs", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-web-logger-"));
+  const dataPath = path.join(dir, "artistLinks.js");
+  fs.writeFileSync(dataPath, `
+    export const sketches = [
+      {id:"duct_taped_banana",name:"Duct-Taped Banana",rarity:"masterpiece",stats:{maxHp:10,attack:0,attackSpeed:10000},rewards:[]}
+    ];
+  `);
+  const saveText = JSON.stringify({
+    version: 52,
+    state: {
+      playerStats: { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 },
+      battleStats: { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 },
+      availableSketches: ["duct_taped_banana"],
+      hiddenSketches: [],
+      sketchRunVictories: { duct_taped_banana: 0 },
+      sketchVictories: { duct_taped_banana: 0 },
+      fundamentals: { maxVictories: 2, rewardDecay: 1, rewardBoosterEffect: 50, timeAcceleration: 2 },
+    },
+  });
+
+  const events = [];
+  const logger = {
+    verbose: false,
+    info: (message) => events.push({ level: "info", message }),
+    warn: (message) => events.push({ level: "warn", message }),
+    error: (message, error) => events.push({ level: "error", message, error }),
+    debug: (message) => events.push({ level: "debug", message }),
+  };
+
+  let failImport = false;
+  const server = createWebServer({
+    dataPath,
+    updateDataOnImport: true,
+    updateGameDataImpl: async () => {
+      if (failImport) throw new Error("Simulated catalog failure");
+      return { updated: true, offline: false };
+    },
+    logger,
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+
+  const health = await fetch(`http://127.0.0.1:${port}/api/health`);
+  assert.equal(health.status, 200);
+  assert.equal(events.length, 0);
+
+  const analyzed = await fetch(`http://127.0.0.1:${port}/api/analyze`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ saveText, targetId: "duct_taped_banana", trials: 10, maxSeconds: 10 }),
+  });
+  assert.equal(analyzed.status, 200);
+  assert.ok(events.some((entry) => entry.level === "info" && /^POST \/api\/analyze target=duct_taped_banana ok /.test(entry.message)));
+
+  const imported = await fetch(`http://127.0.0.1:${port}/api/import-bundle`, { method: "POST" });
+  assert.equal(imported.status, 200);
+  assert.ok(events.some((entry) => entry.level === "info" && /^POST \/api\/import-bundle updated /.test(entry.message)));
+
+  failImport = true;
+  const failed = await fetch(`http://127.0.0.1:${port}/api/import-bundle`, { method: "POST" });
+  assert.equal(failed.status, 500);
+  const errorEntry = events.find((entry) => entry.level === "error");
+  assert.ok(errorEntry);
+  assert.match(errorEntry.message, /POST \/api\/import-bundle failed \(500\): Simulated catalog failure/);
+  assert.ok(errorEntry.error instanceof Error);
+
+  logger.verbose = true;
+  const verboseHealth = await fetch(`http://127.0.0.1:${port}/api/health`);
+  assert.equal(verboseHealth.status, 200);
+  assert.ok(events.some((entry) => entry.level === "debug" && /^GET \/api\/health 200 /.test(entry.message)));
+});

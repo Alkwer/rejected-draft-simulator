@@ -1,12 +1,130 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import net from "node:net";
+import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
-import { formatDevServerUrl, maybeOpenBrowser, parseDevServerArgs } from "../src/dev-server-runtime.js";
+import {
+  createConsoleLogger,
+  formatDevServerUrl,
+  formatDurationMs,
+  formatLogTimestamp,
+  formatStartupSummary,
+  maybeOpenBrowser,
+  parseDevServerArgs,
+} from "../src/dev-server-runtime.js";
 
-test("parseDevServerArgs enables browser opening with --open", () => {
-  assert.deepEqual(parseDevServerArgs(["--open"]), { open: true });
-  assert.deepEqual(parseDevServerArgs([]), { open: false });
+test("parseDevServerArgs parses browser opening and verbose logging flags", () => {
+  assert.deepEqual(parseDevServerArgs(["--open"]), { open: true, verbose: false });
+  assert.deepEqual(parseDevServerArgs(["-o", "--verbose"]), { open: true, verbose: true });
+  assert.deepEqual(parseDevServerArgs(["-v"]), { open: false, verbose: true });
+  assert.deepEqual(parseDevServerArgs([]), { open: false, verbose: false });
+});
+
+test("formatLogTimestamp and formatDurationMs produce compact console values", () => {
+  assert.equal(formatLogTimestamp(new Date(2026, 4, 23, 8, 5, 9)), "08:05:09");
+  assert.equal(formatDurationMs(0), "0ms");
+  assert.equal(formatDurationMs(42.4), "42ms");
+  assert.equal(formatDurationMs(1250), "1.3s");
+});
+
+test("createConsoleLogger formats levels and gates debug behind verbose", () => {
+  const entries = [];
+  const fixedNow = () => new Date(2026, 4, 23, 17, 4, 2);
+  const quiet = createConsoleLogger({
+    verbose: false,
+    now: fixedNow,
+    write: (line) => entries.push(["log", line]),
+    writeWarn: (line) => entries.push(["warn", line]),
+    writeError: (line) => entries.push(["error", line]),
+  });
+
+  quiet.info("Started");
+  quiet.warn("Port busy");
+  quiet.debug("Hidden detail");
+  const boom = new Error("Kaboom");
+  quiet.error("Request failed", boom);
+
+  assert.equal(entries.length, 3);
+  assert.deepEqual(entries[0], ["log", "[17:04:02] Started"]);
+  assert.deepEqual(entries[1], ["warn", "[17:04:02] WARN Port busy"]);
+  assert.equal(entries[2][0], "error");
+  assert.match(entries[2][1], /^\[17:04:02\] ERROR Request failed\nError: Kaboom/);
+
+  const verboseEntries = [];
+  const verboseLogger = createConsoleLogger({
+    verbose: true,
+    now: fixedNow,
+    write: (line) => verboseEntries.push(line),
+  });
+  verboseLogger.debug("GET /api/health 200 1ms");
+  assert.deepEqual(verboseEntries, ["[17:04:02] GET /api/health 200 1ms"]);
+});
+
+test("formatStartupSummary summarizes catalog, model, Steam slot, and runtime", () => {
+  assert.equal(
+    formatStartupSummary({
+      catalogName: "steam-catalog.json",
+      gameVersion: "0.9784",
+      sketchCount: 152,
+      modelVersion: 28,
+      steamSlot: "slot-1.json",
+      nodeVersion: "24.23.0",
+      verbose: true,
+    }),
+    "Catalog: steam-catalog.json (v0.9784, 152 sketches) | Model v28 | Steam save: slot-1.json | Node 24.23.0 | verbose",
+  );
+  assert.equal(
+    formatStartupSummary({
+      catalogName: "steam-catalog.json",
+      modelVersion: 28,
+      steamSlot: null,
+      nodeVersion: "24.23.0",
+    }),
+    "Catalog: steam-catalog.json | Model v28 | Steam save: not found | Node 24.23.0",
+  );
+});
+
+test("dev-server logs the UI address, port fallback warning, and startup summary", async (t) => {
+  const blocker = net.createServer();
+  await new Promise((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => blocker.close(resolve)));
+  const busyPort = blocker.address().port;
+
+  const devServerPath = fileURLToPath(new URL("../src/dev-server.js", import.meta.url));
+  const child = spawn(process.execPath, [devServerPath], {
+    env: { ...process.env, HOST: "127.0.0.1", PORT: String(busyPort) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => {
+    if (child.exitCode === null) child.kill();
+  });
+
+  let stdout = "";
+  let stderr = "";
+  const ready = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for dev-server.\nstdout:\n${stdout}\nstderr:\n${stderr}`)), 10000);
+    const check = () => {
+      if (stdout.includes("Rejected Draft Simulator UI:") && stdout.includes("Catalog:") && stderr.includes(`Port ${busyPort} was busy`)) {
+        clearTimeout(timer);
+        resolve({ stdout, stderr });
+      }
+    };
+    child.stdout.on("data", (chunk) => { stdout += chunk.toString("utf8"); check(); });
+    child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); check(); });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`dev-server exited early (${code}).\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+    });
+  });
+
+  const urlLine = ready.stdout.split(/\r?\n/).find((line) => line.startsWith("Rejected Draft Simulator UI:"));
+  assert.match(urlLine, /^Rejected Draft Simulator UI: http:\/\/127\.0\.0\.1:\d+$/);
+  const actualPort = Number(urlLine.split(":").pop());
+  assert.notEqual(actualPort, busyPort);
+  assert.match(ready.stderr, new RegExp(`WARN Port ${busyPort} was busy; serving on port ${actualPort}\\.`));
+  assert.match(ready.stdout, /\[\d\d:\d\d:\d\d\] Catalog: .* \| Model v\d+ \| Steam save: .* \| Node /);
 });
 
 test("formatDevServerUrl formats the local server address", () => {

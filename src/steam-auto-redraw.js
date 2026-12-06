@@ -71,7 +71,7 @@ export function windowsRedrawInput(steamDir) {
 }
 
 export function createAutoRedraw({ read, input, supported = process.platform === "win32", acquire = acquireGame,
-  now = Date.now, pause = (signal) => sleep(2000, undefined, { signal }), flushMs = 10000 } = {}) {
+  now = Date.now, pause = (signal) => sleep(2000, undefined, { signal }), flushMs = 10000, onEvent } = {}) {
   let job;
   let status = { phase: "idle", message: "" };
   function get() { return { ...status, supported }; }
@@ -114,6 +114,7 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
             const hits = targets.filter(id => board.board.has(id));
             if (meets && hits.length) {
               status = { ...status, phase: "matched", hits, message: `Kept redraw #${board.number}.` };
+              onEvent?.({ type: "matched", number: board.number, hits, batches: status.batches });
               return;
             }
             if (after && minimums.some(Boolean) && (!meets || !board.success))
@@ -154,8 +155,12 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
       if (session.signal.aborted) { release(); job = null; return get(); }
       status = { phase: "running", message: "Reading the game's redraw controls…", number: initial.number,
         targets: [...new Set(targets)], minimums: initial.minimums, batches: 0 };
+      onEvent?.({ type: "started", number: initial.number, targets: status.targets, minimums: initial.minimums });
       void run(session, initial).catch(error => {
-        if (!session.signal.aborted) status = { ...status, phase: "error", message: error.message };
+        if (!session.signal.aborted) {
+          status = { ...status, phase: "error", message: error.message };
+          onEvent?.({ type: "error", message: error.message, number: status.number, batches: status.batches });
+        }
       }).finally(() => { release(); job = null; });
       return get();
     },
@@ -163,6 +168,7 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
       if (job) {
         job.abort();
         status = { ...status, phase: "stopped", message: "Stopped. Any redraw already started in the game will finish." };
+        onEvent?.({ type: "stopped", number: status.number, batches: status.batches });
       }
       return get();
     },
