@@ -113,6 +113,30 @@
             </div>
           </div>
         </section>
+        <section id="boardToolsPanel" class="board-tools" aria-labelledby="boardToolsTitle" hidden>
+          <div class="section-head">
+            <h2 id="boardToolsTitle">Meditation &amp; Creative Pivot</h2>
+            <span id="boardToolsContext" class="counter"></span>
+          </div>
+          <div class="board-tools-grid">
+            <article id="boardMeditationCard" class="board-tool-column" aria-labelledby="boardMeditationHeading">
+              <div class="board-tool-head">
+                <h3 id="boardMeditationHeading">Meditation</h3>
+                <button id="boardDeepMeditation" type="button" class="mini-button" hidden>Run deeper check</button>
+              </div>
+              <p id="boardMeditationHeadline" class="board-tool-headline" role="status"></p>
+              <div id="boardMeditationBody" class="board-tool-body"></div>
+            </article>
+            <article id="boardPivotCard" class="board-tool-column" aria-labelledby="boardPivotHeading">
+              <div class="board-tool-head">
+                <h3 id="boardPivotHeading">Creative Pivot</h3>
+                <span id="boardPivotUses" class="counter"></span>
+              </div>
+              <p id="boardPivotHeadline" class="board-tool-headline" role="status"></p>
+              <div id="boardPivotBody" class="board-tool-body"></div>
+            </article>
+          </div>
+        </section>
         <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">
           <div class="section-head"><h2 id="boardTitle" tabindex="-1">Current board</h2><span id="boardCount" class="counter"></span></div>
           <p id="boardEmpty" class="board-empty">Load a save to see available opponents.</p>

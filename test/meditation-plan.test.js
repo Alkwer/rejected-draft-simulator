@@ -78,3 +78,21 @@ test("planMeditation excludes sketches outside lookahead", () => {
   assert.equal(plan.status, "ranked");
   assert.deepEqual(plan.candidates.map(c => c.id), ["study"]);
 });
+
+test("reports active meditation buffs, zero stats, and best rolls for partial draws", () => {
+  const options = example({
+    meditationSketchId: "study",
+    battleStats: { armor: 10, critDmg: 30 },
+    activeMeditationBuffs: [{ stat: "armor", multiplier: 1.15 }],
+  });
+  options.save.state.playerStats.armor = 11.5;
+  options.sketches.study.stats = { regen: 5 };
+  const plan = planMeditation({ ...options, maxTotalFights: 300 });
+  assert.equal(plan.status, "ranked");
+  assert.equal(plan.activeSketch.id, "study");
+  assert.deepEqual(plan.activeBuffs, [{ stat: "armor", multiplier: 1.15 }]);
+  const mixed = plan.candidates.find(c => c.id === "mixed");
+  assert.deepEqual(mixed.zeroStats, ["regen"]);
+  assert.ok(mixed.bestRolls.some(roll => roll.stats.includes("critDmg")));
+  assert.ok(plan.trials <= 100);
+});

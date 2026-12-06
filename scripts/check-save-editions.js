@@ -672,6 +672,31 @@ async function checkMeditation(browser, url) {
     await panel.getByText(/Current setup:.*win chance/).waitFor();
     await panel.locator("summary").press("Enter");
     assert.match(await panel.locator("ol").innerText(), /Plumber/);
+
+    const toolsSave = { meta: { profile: "steam" }, state: {
+      preBattleMeditationUnlocked: true, sketchSwapperUnlocked: true, swappedSketchIds: [],
+      fundamentals: { maxVictories: 200, swapperUses: 1 }, sketchVictories: {}, activeMeditationBuffs: [],
+      availableSketches: ["ed_ink_son", "franklyn"], guaranteedSketchIds: [], bonusSketchIds: [],
+      redrawBanishedSketchIds: [], multiverse: { currentUniverseId: "mv-original", retiredSketchIds: [] },
+      playerStats: { ...save.state.playerStats, hasteChance: 10, armor: 10 },
+      battleStats: { armor: 10, hasteChance: 10 }, shopLevels: {} } };
+    const toolsImport = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#saveFile").setInputFiles({ name: "board-tools.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(toolsSave)) });
+    await completedAnalysis(toolsImport);
+    const toolsPanel = page.locator("#boardToolsPanel");
+    await toolsPanel.waitFor({ state: "visible" });
+    assert.match(await toolsPanel.locator("#boardPivotUses").innerText(), /2\/2 left/);
+    assert.match(await toolsPanel.locator("#boardPivotHeadline").innerText(), /Pivot .* for Marie Blurry/);
+    const deepButton = toolsPanel.locator("#boardDeepMeditation");
+    const deepCheck = page.waitForResponse(r => r.url().endsWith("/api/meditation"));
+    await deepButton.click();
+    await deepCheck;
+    await toolsPanel.locator("#boardMeditationBody").getByText(/Deep check/).waitFor();
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
   } finally {
     await page.close();
   }

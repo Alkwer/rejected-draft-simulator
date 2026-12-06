@@ -12,6 +12,7 @@ import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, ha
 import { planFirstWin } from "./first-win-plan.js";
 import { runMonteCarlo } from "./combat.js";
 import { planMeditation } from "./meditation-plan.js";
+import { planCreativePivot } from "./creative-pivot-plan.js";
 import { analyzeBuildAdvice } from "./build-advisor.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
@@ -60,15 +61,16 @@ const ROLL_WISHLIST_RARITIES = new Set(["rough", "framed", "opus", "masterpiece"
 
 export function createWebMeditationPlan({ save, sketches, shopUpgrades, targetId, hiddenSketchIds, ...options }) {
   if (!Object.hasOwn(sketches, targetId)) throw Object.assign(new Error("Choose a target from this save's catalog."), { status: 400 });
+  const targetMeta = { targetId, targetName: sketches[targetId]?.name ?? targetId };
   const state = { ...save.state, hiddenSketches: [...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)] };
   if (isSteamSave(save)) {
     state[STEAM_SHOP_CATALOG] = shopUpgrades;
     return planMeditation({ ...options, save: { ...save, state }, sketches, targetId });
   }
-  if (!state.availableSketches) return { status: "unavailable", reason: "board_missing" };
-  if (state.preBattleMeditationUnlocked === false) return { status: "unavailable", reason: "locked" };
+  if (!state.availableSketches) return { status: "unavailable", reason: "board_missing", ...targetMeta };
+  if (state.preBattleMeditationUnlocked === false) return { status: "unavailable", reason: "locked", ...targetMeta };
   const advice = analyzeBuildAdvice({ sketches, state, targetId });
-  return { status: "profile", candidates: advice.tools.meditation };
+  return { status: "profile", candidates: advice.tools.meditation, activeBuffs: [], activeSketch: null, ...targetMeta };
 }
 
 function savedFarmBuild({ save, sketches, shopUpgrades, targetId, hiddenSketchIds }) {
@@ -427,6 +429,43 @@ export function createWebAnalysis({
     maxSeconds: targetMaxSeconds, seed,
   })) : null;
   finishStage("redraw");
+  const meditationTargetId = nextMoveGoal !== "target"
+    && recommendation?.targetId
+    && Object.hasOwn(sketches, recommendation.targetId)
+    ? recommendation.targetId
+    : resolvedTargetId;
+  const boardToolsMeditation = optionalProjection("Meditation guidance", () => createWebMeditationPlan({
+    save,
+    sketches,
+    shopUpgrades,
+    targetId: meditationTargetId,
+    hiddenSketchIds: [...hidden],
+    seed: `${seed}:board-tools`,
+    maxSeconds: Math.min(targetMaxSeconds, 300),
+    trials: Math.min(128, Math.max(48, auxiliaryTrials)),
+    maxTotalFights: 1600,
+  })) ?? {
+    status: "unavailable",
+    reason: "incomplete",
+    targetId: meditationTargetId,
+    targetName: sketches[meditationTargetId]?.name ?? meditationTargetId,
+  };
+  const boardToolsPivot = planCreativePivot({
+    save: { ...save, state: { ...save.state, hiddenSketches: [...hidden] } },
+    sketches,
+    targetId: resolvedTargetId,
+    nextMoveGoal,
+    activeSketches,
+    activeDeltas,
+    rollWishlist,
+    recommendation,
+    meditationPlan: boardToolsMeditation,
+  });
+  const boardTools = {
+    meditation: boardToolsMeditation,
+    creativePivot: boardToolsPivot,
+  };
+  finishStage("board_tools");
 
   return {
     ...(replayIdentity && { replayIdentity }),
@@ -449,6 +488,7 @@ export function createWebAnalysis({
     recommendation,
     nextMoveGoal,
     nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
+    boardTools,
     strategicPlan,
     targetComparisons,
     comparisonMaxSeconds: configuredLimit,
