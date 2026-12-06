@@ -671,7 +671,7 @@ function inspectWatch(root, id, slot, watch) {
   return { ...match, speedup: current.speedup };
 }
 
-export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveDir() }) {
+export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveDir(), logger } = {}) {
   const watches = new Map();
   let previousIndex;
   let timer;
@@ -765,6 +765,7 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
           const observation = { ...result, ...match.evidence, recordedAt: new Date().toISOString() };
           publishArchiveEntry(root, id, fightDir(root, id), "result-1", { "steam-observation.json": JSON.stringify(observation) });
         }
+        logger?.info(`Steam fight ${id} (${watch.targetId}) recorded: ${result.outcome} in ${result.elapsedSeconds}s.`);
       } catch (error) {
         if (error.status !== 409) {
           watch.status = "unavailable";
@@ -782,7 +783,8 @@ export function createSteamFightMonitor({ root, steamSaveDir = defaultSteamSaveD
       for (const watch of watches.values()) {
         if (!TERMINAL_WATCH_STATUSES.has(watch.status)) watch.status = "unavailable";
       }
-      console.warn("Steam fight monitor:", error.message);
+      if (logger) logger.warn(`Steam fight monitor: ${error.message}`);
+      else console.warn("Steam fight monitor:", error.message);
     }
   }
   return {

@@ -10,12 +10,12 @@ import { createWebServer } from "../src/web-server.js";
 const targets = ["art_istotle", "marie_blur_ie"], minimums = [0, 23, 12, 1, 0];
 const settings = { targets, minimums };
 
-function harness() {
+function harness({ onEvent } = {}) {
   const b = { scope: "slot-1/original", number: 44, since: 20, savedAt: 20, summary: 40,
     minimums, counts: [...minimums], board: new Set(), summaryEnabled: true, success: true };
   let time = 100, wake, sends = 0, releases = 0;
   const live = { ready: true, summary: 40, pid: 123 };
-  const c = createAutoRedraw({ supported: true, read: () => ({ ...b }), now: () => time, flushMs: 10,
+  const c = createAutoRedraw({ supported: true, read: () => ({ ...b }), now: () => time, flushMs: 10, onEvent,
     acquire: async () => () => releases++,
     pause: signal => new Promise(resolve => {
       wake = () => { signal.removeEventListener("abort", wake); resolve(); };
@@ -149,4 +149,20 @@ test("redraw control API accepts only local explicit control requests", async t 
   assert.equal(starts, 0);
   assert.equal((await request({ "x-redraw-control": "1" })).status, 200);
   assert.equal(starts, 1);
+});
+
+test("auto-redraw reports lifecycle events for console logging", async () => {
+  const events = [];
+  const h = harness({ onEvent: (event) => events.push(event) });
+  h.b.board.add("art_istotle");
+  await h.start();
+  await h.tick();
+  assert.deepEqual(events.map((event) => event.type), ["started", "matched"]);
+  assert.deepEqual(events[1].hits, ["art_istotle"]);
+
+  events.length = 0;
+  h.b.board.clear();
+  await h.start();
+  h.c.stop();
+  assert.deepEqual(events.map((event) => event.type), ["started", "stopped"]);
 });

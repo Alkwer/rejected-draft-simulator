@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { formatDurationMs } from "./dev-server-runtime.js";
 import { DEFAULT_LIBRARY, indexedLibraryOverview, libraryExclusions, libraryTrend, readObservation, readSnapshot, snapshotDecisionMarkdown, storeSnapshot, updateSnapshotAnnotation } from "./research-library.js";
 import { createObservationImporter } from "./research-library-import-worker.js";
 import { checkpointInfo, readFarmCheckpoint, writeFarmCheckpoint } from "./farm-checkpoint.js";
@@ -43,13 +44,23 @@ export function createWebServer({
   updateGameDataImpl = updateGameData,
   requestLimits,
   maxQueuedAnalyses,
-  autoRedraw = createAutoRedraw({ read: () => readRedrawSlot(steamSaveDir), input: windowsRedrawInput(steamDir) }),
+  autoRedraw,
+  logger = null,
 } = {}) {
   const limits = { ...DEFAULT_REQUEST_LIMITS, ...requestLimits };
   if (Object.values(limits).some(limit => !Number.isSafeInteger(limit) || limit < 1)) {
     throw new RangeError("Invalid HTTP request limits.");
   }
-  const monitor = createSteamFightMonitor({ root: fightLogDir, steamSaveDir });
+  const autoRedrawController = autoRedraw ?? createAutoRedraw({
+    read: () => readRedrawSlot(steamSaveDir),
+    input: windowsRedrawInput(steamDir),
+    onEvent: logger ? (event) => logAutoRedrawEvent(logger, event) : undefined,
+  });
+  const warnSteamArchive = (error) => {
+    if (logger) logger.warn(`Steam archive: ${error.message}`);
+    else console.warn("Steam archive:", error.message);
+  };
+  const monitor = createSteamFightMonitor({ root: fightLogDir, steamSaveDir, logger });
   let monitorReady;
   let closed = false;
   function startMonitor() {
@@ -57,17 +68,38 @@ export function createWebServer({
       .catch(error => { monitorReady = undefined; throw error; });
     return monitorReady;
   }
-  const analysisRunner = createAnalysisRunner({ maxQueued: maxQueuedAnalyses });
-  const forecastRunner = createAnalysisRunner({ maxQueued: maxQueuedAnalyses });
+  const analysisRunner = createAnalysisRunner({
+    maxQueued: maxQueuedAnalyses,
+    onWorkerError: logger ? (error) => logger.error(`Analysis worker failed: ${error.message ?? String(error)}`, error) : undefined,
+  });
+  const forecastRunner = createAnalysisRunner({
+    maxQueued: maxQueuedAnalyses,
+    onWorkerError: logger ? (error) => logger.error(`Forecast worker failed: ${error.message ?? String(error)}`, error) : undefined,
+  });
   const pendingCaptures = new Map();
   const importObservations = createObservationImporter(libraryDir);
   const server = http.createServer(async (req, res) => {
+    const startedAt = logger ? performance.now() : 0;
+    let requestLogged = false;
     let url;
     try {
       url = new URL(req.url ?? "/", "http://127.0.0.1");
     } catch {
       return sendJson(res, { ok: false, error: "Invalid request URL." }, 400);
     }
+    if (logger?.verbose) {
+      res.once("finish", () => {
+        if (requestLogged) return;
+        if (url.pathname.startsWith("/api/") || res.statusCode >= 400) {
+          logger.debug(`${req.method} ${url.pathname} ${res.statusCode} ${formatDurationMs(performance.now() - startedAt)}`);
+        }
+      });
+    }
+    const logInfo = (message) => {
+      if (!logger) return;
+      requestLogged = true;
+      logger.info(message);
+    };
     try {
       if (url.pathname.startsWith("/api/companion/") && req.method === "OPTIONS") {
         res.writeHead(204, companionCorsHeaders(req));
@@ -110,15 +142,15 @@ export function createWebServer({
       if (url.pathname === "/api/auto-redraw") {
         res.setHeader("cache-control", "no-store");
         if (!isLocalRequest(req)) throw requestError("Open the simulator on localhost to control redraws.", 403);
-        if (req.method === "GET") return sendJson(res, autoRedraw.get());
+        if (req.method === "GET") return sendJson(res, autoRedrawController.get());
         if (req.method !== "POST") throw requestError("Unsupported redraw operation.", 405);
         if (req.headers["x-redraw-control"] !== "1" || req.headers["content-type"]?.split(";")[0] !== "application/json")
           throw requestError("Start or stop redraws in the local simulator.", 403);
         const body = await readJsonBody(req, 32768);
-        if (body.action === "stop") return sendJson(res, autoRedraw.stop());
+        if (body.action === "stop") return sendJson(res, autoRedrawController.stop());
         if (body.action !== "start") throw requestError("Unknown redraw operation.");
         const { sketches } = readGameBundle(dataPath);
-        return sendJson(res, await autoRedraw.start(body, id => Object.hasOwn(sketches, id)
+        return sendJson(res, await autoRedrawController.start(body, id => Object.hasOwn(sketches, id)
           && ["scrap", "rough", "framed", "opus", "masterpiece"].includes(sketches[id].rarity) && !id.startsWith("training_dummy_")));
       }
       if (url.pathname === "/api/steam-board" && req.method === "GET") {
@@ -151,15 +183,15 @@ export function createWebServer({
         const ready = startMonitor();
         if (req.method === "GET" && url.pathname === "/api/steam-fights" && url.searchParams.has("preview")) {
           // Deliver whichever saved fights the cold scan verified first.
-          void ready.catch(error => console.warn("Steam archive:", error.message));
+          void ready.catch(warnSteamArchive);
           return sendJson(res, { ok: true, ...await previewSteamArchive(fightLogDir, archivePage) });
         }
         if (req.method === "GET" && ["/api/steam-fights", "/api/steam-fights/comparisons"].includes(url.pathname)) await ready;
-        else void ready.catch(error => console.warn("Steam archive:", error.message));
+        else void ready.catch(warnSteamArchive);
         const body = ["POST", "PUT"].includes(req.method) ? await readJsonBody(req, limits.jsonBytes) : {};
         const result = await handleSteamFightRequest({
           root: fightLogDir, dataPath, steamSaveDir, pathname: url.pathname, method: req.method, body, archivePage,
-          calculateForecast: forecastRunner.runSteamForecast, pendingCaptures, onCapture: () => { void ready.then(() => { if (!closed) monitor.captured(); }).catch(error => console.warn("Steam archive:", error.message)); },
+          calculateForecast: forecastRunner.runSteamForecast, pendingCaptures, onCapture: () => { void ready.then(() => { if (!closed) monitor.captured(); }).catch(warnSteamArchive); },
         });
         if (result.download) {
           res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${result.filename}"` });
@@ -167,7 +199,12 @@ export function createWebServer({
           return;
         }
         if (result.fight) {
-          if (req.method === "POST") await ready.then(() => monitor.captured());
+          if (req.method === "POST") {
+            await ready.then(() => monitor.captured());
+            logInfo(`POST /api/steam-fights captured ${result.fight.id} (${result.fight.target?.id ?? "unknown"}) ${formatDurationMs(performance.now() - startedAt)}`);
+          } else if (req.method === "PUT" && result.fight.observation) {
+            logInfo(`PUT ${url.pathname} recorded ${result.fight.observation.outcome} ${formatDurationMs(performance.now() - startedAt)}`);
+          }
           if (result.fight.observation) monitor.recorded(result.fight.id);
           result.monitorStatus = monitor.status(result.fight.id);
         }
@@ -194,6 +231,7 @@ export function createWebServer({
         if (!isFullSteamSave(save)) throw requestError("Choose a full Steam slot.");
         if (compare) {
           const comparison = await analysisRunner.compareCheckpoint(dataPath, { checkpoint: pinned, currentSave: save }, analysisSignal(res));
+          logInfo(`POST /api/farm-checkpoint/compare slot=${slotName} ok ${formatDurationMs(performance.now() - startedAt)}`);
           return sendJson(res, { ok: true, comparison });
         }
         validateTrials(body.trials, 4000);
@@ -216,6 +254,7 @@ export function createWebServer({
         const settings = { seed: body.seed, targetId: body.targetId, maxSeconds: body.maxSeconds, trials: body.trials, freshManual: body.freshManual === true };
         const checkpoint = writeFarmCheckpoint(checkpointPath, { slotName, save, settings, projection,
           modelVersion: ANALYSIS_MODEL_VERSION, targetName: sketches[body.targetId].name ?? body.targetId }, pinned);
+        logInfo(`POST /api/farm-checkpoint pinned slot=${slotName} target=${body.targetId} ${formatDurationMs(performance.now() - startedAt)}`);
         return sendJson(res, { ok: true, checkpoint });
       }
       if (url.pathname === "/api/import-bundle" && req.method === "POST") {
@@ -224,7 +263,10 @@ export function createWebServer({
           ? await updateGameDataImpl({ dataPath, gameUrl, steamDir, offlineFallback: true })
           : { updated: false, offline: false };
         const { sketches, dataMetadata } = readGameBundle(dataPath);
-        return sendJson(res, { ok: true, update, bundle: summarizeGameBundle({ sketches, dataMetadata }) });
+        const bundle = summarizeGameBundle({ sketches, dataMetadata });
+        const statusLabel = update.updated ? "updated" : update.offline ? "offline fallback" : "up-to-date";
+        logInfo(`POST /api/import-bundle ${statusLabel} (${bundle.platform ?? "catalog"} ${bundle.gameVersion ?? "unknown"}, ${bundle.totalSketches} sketches) ${formatDurationMs(performance.now() - startedAt)}`);
+        return sendJson(res, { ok: true, update, bundle });
       }
       if (url.pathname === "/api/sketch-library" && req.method === "GET") {
         const legacy = url.searchParams.get("edition") === "web";
@@ -301,15 +343,24 @@ export function createWebServer({
         if (url.pathname !== "/api/analyze" && resetScenario) {
           return sendJson(res, { ok: false, error: "The active Steam run changed. Reload the active slot to plan this board." }, 409);
         }
+        const logAnalysisDone = (queueWaitMs) => {
+          const parts = [`POST ${url.pathname}`, `target=${body.targetId}`];
+          if (slotName) parts.push(`slot=${slotName}`);
+          parts.push("ok", formatDurationMs(performance.now() - startedAt));
+          if (queueWaitMs > 0) parts.push(`(queue ${queueWaitMs}ms)`);
+          logInfo(parts.join(" "));
+        };
         if (url.pathname === "/api/what-if") {
           validateTrials(body.trials ?? 100, 512);
           const comparison = await analysisRunner.runWhatIf(catalogPath, { ...body, save, maxSeconds, trials: body.trials ?? 100 }, signal);
+          logAnalysisDone();
           return sendJson(res, { ok: true, comparison });
         }
         if (url.pathname === "/api/meditation") {
           const plan = await analysisRunner.runMeditation(catalogPath, {
             ...catalogIdentity, save, targetId: body.targetId, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "meditation", maxSeconds,
           }, signal);
+          logAnalysisDone();
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/first-win") {
@@ -322,6 +373,7 @@ export function createWebServer({
           validateIdList(body.helperIds, "helperIds", 3);
           const plan = await analysisRunner.runFirstWin(catalogPath, { ...catalogIdentity, save, targetId: body.targetId, helperId: body.helperId, helperIds: body.helperIds,
             hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "session", sessionSeconds: body.sessionSeconds, maxSeconds }, signal);
+          logAnalysisDone();
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/farm-progress") {
@@ -331,6 +383,7 @@ export function createWebServer({
           }
           const progress = await analysisRunner.runFarmProgress(catalogPath, { ...catalogIdentity, save, targetId: body.targetId, trials: body.trials,
             maxSeconds, hiddenSketchIds: body.hiddenSketchIds, seed: body.seed ?? "long-farm", forecastKey: body.forecastKey }, signal);
+          logAnalysisDone();
           return sendJson(res, { ok: true, progress });
         }
         const streaming = req.headers.accept === "application/x-ndjson";
@@ -353,7 +406,11 @@ export function createWebServer({
           const result = { ok: true, plan, redrawCount: save.state.redrawCount ?? null, slotName, runKey,
             ...(slotName && { saveHash: serializeSave(save).saveHash }),
             targetCredits: toNumber(save.state.sketchVictories?.[body.targetId]) };
-          if (res.destroyed) return;
+          if (res.destroyed) {
+            logInfo(`POST /api/long-farm target=${body.targetId} canceled after ${formatDurationMs(performance.now() - startedAt)}`);
+            return;
+          }
+          logAnalysisDone(queueWaitMs);
           if (res.headersSent) return res.end(JSON.stringify(result) + "\n");
           return sendJson(res, result);
         }
@@ -396,7 +453,11 @@ export function createWebServer({
           onBoard: streamBoard ? (board, boardDecision) => sendProgress({ board, boardDecision }) : undefined,
         });
         const result = { ok: true, analysis, ...source, queueWaitMs };
-        if (res.destroyed) return;
+        if (res.destroyed) {
+          logInfo(`POST /api/analyze target=${body.targetId} canceled after ${formatDurationMs(performance.now() - startedAt)}`);
+          return;
+        }
+        logAnalysisDone(queueWaitMs);
         if (res.headersSent) return res.end(JSON.stringify(result) + "\n");
         return sendJson(res, result);
       }
@@ -412,6 +473,7 @@ export function createWebServer({
           maxSeconds: body.maxSeconds ?? 120,
           seed: body.seed ?? "game-companion",
         }, true, undefined, analysisSignal(res));
+        logInfo(`POST /api/companion/analyze target=${body.targetId} ok ${formatDurationMs(performance.now() - startedAt)}`);
         return sendJson(res, { ok: true, companion }, 200, companionCorsHeaders(req));
       }
       if (url.pathname === "/api/companion/fight-fixture" && req.method === "POST") {
@@ -428,14 +490,37 @@ export function createWebServer({
           maxSeconds: body.maxSeconds ?? 300,
           traceSeconds: body.traceSeconds ?? 60,
         }, analysisSignal(res));
+        logInfo(`POST /api/companion/fight-fixture target=${body.targetId} ok ${formatDurationMs(performance.now() - startedAt)}`);
         return sendJson(res, { ok: true, fixtureCapture }, 200, companionCorsHeaders(req));
       }
 
       await serveStatic({ res, publicDir, url });
     } catch (error) {
-      if (res.destroyed) return;
-      if (res.headersSent) return res.end(JSON.stringify({ ok: false, error: error.message ?? String(error) }) + "\n");
+      if (res.destroyed) {
+        if (logger && (error?.name === "AbortError" || url.pathname.startsWith("/api/"))) {
+          requestLogged = true;
+          logger.info(`${req.method} ${url.pathname} canceled after ${formatDurationMs(performance.now() - startedAt)}`);
+        }
+        return;
+      }
+      if (res.headersSent) {
+        if (logger) {
+          requestLogged = true;
+          logger.error(`${req.method} ${url.pathname} stream failed: ${error.message ?? String(error)}`, error);
+        }
+        return res.end(JSON.stringify({ ok: false, error: error.message ?? String(error) }) + "\n");
+      }
       const status = error.status ?? 500;
+      if (logger) {
+        requestLogged = true;
+        if (status >= 500) {
+          logger.error(`${req.method} ${url.pathname} failed (${status}): ${error.message ?? String(error)}`, error);
+        } else if (status === 503) {
+          logger.warn(`${req.method} ${url.pathname} rejected (503): ${error.message ?? String(error)}`);
+        } else {
+          logger.debug(`${req.method} ${url.pathname} ${status}: ${error.message ?? String(error)}`);
+        }
+      }
       const headers = url.pathname.startsWith("/api/companion/") ? companionCorsHeaders(req) : {};
       if (status === 413) headers.connection = "close";
       if (status === 503) headers["retry-after"] = "1";
@@ -445,11 +530,23 @@ export function createWebServer({
       }, status, headers);
     }
   });
-  if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(error => console.warn("Steam archive:", error.message)); });
-  server.once("close", () => { closed = true; autoRedraw.stop(); monitor.stop(); });
+  if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(warnSteamArchive); });
+  server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());
   return server;
+}
+
+function logAutoRedrawEvent(logger, event) {
+  if (event.type === "started") {
+    logger.info(`Auto-redraw started at #${event.number} (targets: ${event.targets.join(", ")}).`);
+  } else if (event.type === "matched") {
+    logger.info(`Auto-redraw matched at #${event.number} after ${event.batches} batch(es): ${event.hits.join(", ")}.`);
+  } else if (event.type === "stopped") {
+    logger.info(`Auto-redraw stopped at #${event.number} after ${event.batches} batch(es).`);
+  } else if (event.type === "error") {
+    logger.warn(`Auto-redraw stopped with error: ${event.message}`);
+  }
 }
 
 const COMPANION_ALLOWED_ORIGINS = new Set([
