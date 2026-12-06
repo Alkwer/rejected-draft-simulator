@@ -6,13 +6,13 @@
 <header class="log-heading"><a href="/">← Rejected Draft Simulator</a><h1>Save snapshots and fight observations</h1></header>
 <div class="log-columns">
 <section class="panel log-panel"><h2>Import snapshots</h2>
-<form id="snapshotForm" class="log-fields"><label>Save exports<input id="files" type="file" accept=".txt,.json" multiple required></label>
+<form id="snapshotForm" class="log-fields"><label class="file-picker">Save exports<input id="files" type="file" accept=".txt,.json" multiple required><span data-file-empty="Choose save exports">Choose save exports</span></label>
 <label>Name<input id="label" maxlength="80"></label><label>Slot or run label<input id="snapshotGroup" maxlength="120"></label>
 <label>Tags<input id="tags" maxlength="120" placeholder="farm, before redraw"></label>
 <label>Decision taken<input id="decision" maxlength="500"></label><label>Notes<input id="note" maxlength="1000"></label>
 <button class="mini-button" type="submit">Save snapshots</button></form>
 <h2>Import observations</h2><form id="observationForm" class="log-fields">
-<label>Fight records (JSON, JSONL or CSV)<input id="observations" type="file" accept=".csv,.json,.jsonl" required></label>
+<label class="file-picker">Fight records (JSON, JSONL or CSV)<input id="observations" type="file" accept=".csv,.json,.jsonl" required><span data-file-empty="Choose a fight record file">Choose a fight record file</span></label>
 <label>Associated snapshot<select id="associated"></select></label>
 <button class="mini-button" type="submit">Import fights</button></form>
 <details><summary>Observation fields</summary><p>Include targetId, outcome (win, loss or timeout) and seconds. Use encounterId to identify repeats. For profiles, include buildId, modelVersion, maxSeconds, forecastWinRate (0–1), playerStats, targetStats and combatAssumptions. Include each side’s immunities and vulnerability when known. CSV accepts JSON values for stats, assumptions and modifiers.</p></details>
@@ -57,4 +57,4 @@
 <div id="excluded"></div><div class="library-page" id="excludedPage" hidden>
 <button class="mini-button" type="button" aria-label="Previous exclusions page">Previous</button><span role="status"></span>
 <button class="mini-button" type="button" aria-label="Next exclusions page">Next</button></div></details>
-</section></div></main><script type="module" src="/research-library.js"></script></body></html>
+</section></div></main><script type="module" src="/research-library.js"></script><script type="module" src="/file-picker.js"></script></body></html>

@@ -15,6 +15,10 @@ async function openDetails(page, selector) {
   if (!await details.evaluate((element) => element.open)) {
     await details.locator(":scope > summary").press("Enter");
   }
+  // The planner groups its tools; these checks exercise every group.
+  if (selector === "#farmPlanner") {
+    for (const group of ["#plannerStrategy", "#plannerRoute", "#plannerEconomy"]) await openDetails(page, group);
+  }
 }
 
 async function checkCompanionAndLibrary(browser, base) {
@@ -703,7 +707,7 @@ async function checkLongFarm(browser, dir) {
     const zero = analysis.activeSketches.find(row => row.id !== targetId && row.winRate === 0);
     assert.ok(zero);
     await page.locator("#boardRows tr").filter({ has: page.getByRole("button", { name: "Inspect " + zero.name, exact: true }) })
-      .getByRole("cell", { name: `0 wins in ${zero.trials} trials`, exact: true }).waitFor();
+      .getByRole("cell", { name: new RegExp(`^0 wins in ${zero.trials} trials\\.`) }).waitFor();
     await page.getByText(/up to 25 winning fights against one helper at a time/).waitFor();
     const panel = page.locator("#longFarmPanel");
     const button = panel.getByRole("button", { name: "Find farm route" });
@@ -1448,7 +1452,7 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
     const inspect = page.getByRole("button", { name: "Inspect rewards for Rorschach Bat" });
     await inspect.focus();
     await inspect.press("Enter");
-    assert.equal(await inspect.getAttribute("aria-pressed"), "true");
+    assert.equal(await inspect.getAttribute("aria-expanded"), "true");
     assert.equal(await page.locator("#targetSelect").inputValue(), "little_stapler");
     const batRewards = page.locator('.sketch-row[data-sketch-id="rorschach_bat"] + #sketchDeltaPanel');
     await batRewards.getByRole("heading", { name: /Rorschach Bat/ }).waitFor();
@@ -1456,7 +1460,7 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
     assert.ok(await batRewards.isVisible());
     const inspectStapler = page.getByRole("button", { name: "Inspect rewards for Little Stapler" });
     await inspectStapler.press("Enter");
-    assert.equal(await inspectStapler.getAttribute("aria-pressed"), "true");
+    assert.equal(await inspectStapler.getAttribute("aria-expanded"), "true");
     const staplerRewards = page.locator('.sketch-row[data-sketch-id="little_stapler"] + #sketchDeltaPanel');
     await staplerRewards.getByRole("heading", { name: /Little Stapler/ }).waitFor();
     assert.equal(await batRewards.count(), 0);

@@ -3,6 +3,7 @@ import { initFarmProgress } from "./farm-progress.js";
 import { describeFarmOpening } from "./target-farm-summary.js";
 import { readAnalysisResponse } from "./analysis-response.js";
 import { describeVerifiedFarm, renderFarmVerification } from "./farm-verification.js";
+import { decisionTone } from "./decision-tone.js";
 
 const reasons = {
   steam_only: "Load a full Steam save.",
@@ -79,6 +80,7 @@ export function initLongFarm({ api, requestSettings }) {
   const track = initFarmProgress(api);
 
   function showDecision(title, detail) {
+    decision.dataset.tone = /…$/.test(title) ? "neutral" : decisionTone({ title });
     decision.replaceChildren(element("h2", title), element("span", detail));
     shortAction.hidden = true;
     decision.hidden = false;
@@ -133,6 +135,7 @@ export function initLongFarm({ api, requestSettings }) {
       return;
     }
     document.querySelector("#farmPlanner").open = true;
+    document.querySelector("#plannerRoute").open = true;
     document.querySelector("#longFarmTitle").focus();
     form.reportValidity();
   });
