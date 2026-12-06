@@ -161,6 +161,36 @@ test("the extended check surfaces assumed tools, time skips, and extended fight 
     const buyIdx = zLines.findIndex(line => /Buy attack to level 1/.test(line));
     const stageIdx = zLines.findIndex(line => /Heavy Helper · 0 → 2/.test(line));
     assert.ok(waitIdx >= 0 && buyIdx > waitIdx && stageIdx > buyIdx);
+
+    const perSampleOutput = makeNode("div");
+    renderFarmVerification(perSampleOutput, {
+      status: "checked",
+      targetWinObserved: true,
+      assumedTools: {
+        unlocked: [{ id: "PHOTON_GENERATOR", name: "Photon Generator" }],
+        boosted: [],
+        erased: [],
+      },
+      samples: [
+        { kind: "farm", wins: 0, trials: 2048, winRate: 0, winRateLower95: 0, stages: [] },
+        {
+          kind: "best_setup", wins: 4096, trials: 4096, winRate: 1, winRateLower95: 0.99, stages: [],
+          unlockedTools: [{ id: "PHOTON_GENERATOR", name: "Photon Generator" }],
+        },
+      ],
+    });
+    const perSampleBlocks = perSampleOutput.children.map(block => {
+      const texts = [];
+      const collect = (node) => {
+        if (node.textContent) texts.push(node.textContent);
+        for (const child of node.children) collect(child);
+      };
+      collect(block);
+      return texts.join("\n");
+    });
+    assert.equal(perSampleBlocks.length, 2);
+    assert.doesNotMatch(perSampleBlocks[0], /Unlock during run: Photon Generator/);
+    assert.match(perSampleBlocks[1], /Unlock during run: Photon Generator/);
   } finally {
     globalThis.document = prevDocument;
   }

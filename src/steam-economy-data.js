@@ -50,3 +50,33 @@ export const STEAM_GENERATORS = [
   ["sprayGeneratorUnlocked", "Spray"],
   ["photonOverdriveUnlocked", "Photon"],
 ];
+
+// Shop tools that affect combat, generators, or upgrade prices in Steam build 27080706.
+export const STEAM_RUN_TOOLS = [
+  { id: "GRAPHITE_PUMP", flag: "graphiteGeneratorUnlocked", name: "Graphite Pump", cost: 5, currency: "Wax" },
+  { id: "SOFT_ERASER", flag: "graphiteDiscountUnlocked", name: "Soft Eraser", cost: 5, currency: "Charcoal" },
+  { id: "REWARD_BOOSTER", flag: "rewardBoosterUnlocked", name: "Reward Booster", cost: 50, currency: "Coffee" },
+  { id: "WAX_GENERATOR", flag: "waxGeneratorUnlocked", name: "Wax Generator", cost: 500, currency: "Wax" },
+  { id: "GRAPHITE_PLUS", flag: "graphitePlusUnlocked", name: "Graphite Plus", cost: 1e3, currency: "Charcoal" },
+  { id: "CHARCOAL_OVERDRIVE", flag: "charcoalOverdriveUnlocked", name: "Charcoal Overdrive", cost: 1e6, currency: "Graphite" },
+  { id: "WAX_OVERDRIVE", flag: "waxOverdriveUnlocked", name: "Wax Overdrive", cost: 1e3, currency: "Marker" },
+  { id: "COFFEE_GENERATOR", flag: "coffeeGeneratorUnlocked", name: "Coffee Generator", cost: 1e6, currency: "Wax" },
+  { id: "INK_GENERATOR", flag: "inkGeneratorUnlocked", name: "Ink Generator", cost: 1e6, currency: "Coffee" },
+  { id: "MARKER_GENERATOR", flag: "markerGeneratorUnlocked", name: "Marker Generator", cost: 1e6, currency: "Ink" },
+  { id: "COFFEE_DISCOUNT", flag: "coffeeDiscountUnlocked", name: "Coffee Discount", cost: 1e6, currency: "Marker" },
+  { id: "WAX_DISCOUNT", flag: "waxDiscountUnlocked", name: "Wax Discount", cost: 50, currency: "Acrylic" },
+  { id: "CHARCOAL_DISCOUNT", flag: "charcoalDiscountUnlocked", name: "Charcoal Discount", cost: 1e9, currency: "Coffee" },
+  { id: "INK_DISCOUNT", flag: "inkDiscountUnlocked", name: "Ink Discount", cost: 5e5, currency: "Acrylic" },
+  { id: "PRE_BATTLE_MEDITATION", flag: "preBattleMeditationUnlocked", name: "Pre-Battle Meditation", cost: 10, currency: "Spray" },
+  { id: "MARKER_DISCOUNT", flag: "markerDiscountUnlocked", name: "Marker Discount", cost: 1e3, currency: "Spray" },
+  { id: "PRECISE_ERASER", flag: "preciseEraserUnlocked", name: "Precise Eraser", cost: 5e12, currency: "Coffee" },
+  { id: "ACRYLIC_DISCOUNT", flag: "acrylicDiscountUnlocked", name: "Acrylic Discount", cost: 1e6, currency: "Spray" },
+  { id: "ACRYLIC_GENERATOR", flag: "acrylicGeneratorUnlocked", name: "Acrylic Generator", cost: 1e16, currency: "Marker" },
+  { id: "SPRAY_GENERATOR", flag: "sprayGeneratorUnlocked", name: "Spray Generator", cost: 1e18, currency: "Acrylic" },
+  { id: "PHOTON_GENERATOR", flag: "photonGeneratorUnlocked", name: "Photon Generator", cost: 200, currency: "Photon" },
+  { id: "SPRAY_DISCOUNT", flag: "sprayDiscountUnlocked", name: "Spray Discount", cost: 1e7, currency: "Photon" },
+  { id: "PHOTON_OVERDRIVE", flag: "photonOverdriveUnlocked", name: "Photon Overdrive", cost: 1e20, currency: "Spray" },
+  { id: "GRAPHITE_SUPER_DISCOUNT", flag: "graphiteSuperDiscountUnlocked", name: "Graphite Super Discount", cost: 1e21, currency: "Photon" },
+  { id: "CHARCOAL_SUPER_DISCOUNT", flag: "charcoalSuperDiscountUnlocked", name: "Charcoal Super Discount", cost: 5, currency: "Gold Leaf" },
+  { id: "PHOTON_DISCOUNT", flag: "photonDiscountUnlocked", name: "Photon Discount", cost: 100, currency: "Gold Leaf" },
+];

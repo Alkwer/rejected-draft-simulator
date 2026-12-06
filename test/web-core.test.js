@@ -974,6 +974,11 @@ test("summarizeGameBundle reports counts and important targets", () => {
 });
 
 test("createWebLongFarmPlan runs deep verification on no_reachable_checkpoint when deferred tools or long timeouts exist", () => {
+  const starter = {
+    id: "starter", name: "Starter", rarity: "scrap",
+    stats: { maxHp: 1, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    rewards: [], currencyRewards: [{ name: "Coffee", amount: 5e12 }],
+  };
   const helper = {
     id: "helper", name: "Helper", rarity: "rough",
     stats: { maxHp: 30, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
@@ -991,9 +996,11 @@ test("createWebLongFarmPlan runs deep verification on no_reachable_checkpoint wh
       saveProfile: "steam",
       playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
       battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
-      availableSketches: ["helper", "boss"],
+      availableSketches: ["starter", "helper", "boss"],
       sketchVictories: {},
       sketchRunVictories: {},
+      currencies: { Coffee: 0 },
+      shopLevels: {},
       persistentToolUnlocks: ["PRECISE_ERASER"],
       preciseEraserUnlocked: false,
       autoEraserSketches: ["helper"],
@@ -1003,7 +1010,8 @@ test("createWebLongFarmPlan runs deep verification on no_reachable_checkpoint wh
   };
   const plan = createWebLongFarmPlan({
     save,
-    sketches: { helper, boss },
+    sketches: { starter, helper, boss },
+    shopUpgrades: {},
     targetId: "boss",
     maxSeconds: 2.5,
     waitSeconds: 0,
@@ -1014,4 +1022,17 @@ test("createWebLongFarmPlan runs deep verification on no_reachable_checkpoint wh
   assert.equal(plan.verification.targetWinObserved, true);
   assert.deepEqual(plan.verification.assumedTools.erased.map(item => item.id), ["helper"]);
   assert.equal(plan.verification.samples.find(sample => sample.kind === "best_setup").wins, 4096);
+
+  // Without any Coffee source on the board, a locked Precise Eraser does not falsely unlock.
+  const noCoffeePlan = createWebLongFarmPlan({
+    save: { ...save, state: { ...save.state, availableSketches: ["helper", "boss"] } },
+    sketches: { helper, boss },
+    shopUpgrades: {},
+    targetId: "boss",
+    maxSeconds: 2.5,
+    waitSeconds: 0,
+    seed: "deferred-tools-locked",
+  });
+  assert.equal(noCoffeePlan.reason, "no_reachable_checkpoint");
+  assert.equal(noCoffeePlan.verification, undefined);
 });
