@@ -145,3 +145,26 @@ test("confirms high win goals with enough trials and distinguishes an insufficie
     assert.deepEqual(limited.plans, []);
   }
 });
+
+test("findRedrawFarmRoutes respects fundamentals.lookahead before revealing later sketches", () => {
+  const locked = findRedrawFarmRoutes(options({
+    sketches: {
+      blocker: sketch("blocker", 1e6, 0, 1),
+      target: sketch("target", 5),
+    },
+    state: { fundamentals: { maxVictories: 1, lookahead: 1 } },
+    boards: [["blocker", "target"]],
+  }));
+  assert.equal(locked.status, "not_found");
+
+  const revealed = findRedrawFarmRoutes(options({
+    sketches: {
+      opener: sketch("opener", 5, 0, 1),
+      target: sketch("target", 5),
+    },
+    state: { fundamentals: { maxVictories: 1, lookahead: 1 } },
+    boards: [["opener", "target"]],
+  }));
+  assert.equal(revealed.status, "found");
+  assert.deepEqual(revealed.plans[0].routeIds, ["opener"]);
+});

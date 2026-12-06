@@ -6,8 +6,9 @@ import { addAmounts, readAmount, reportAmount, scaleAmount, subtractAmounts } fr
 import { applyStatReward, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./reward-amounts.js";
 import { createRng } from "./rng.js";
 import { COMBAT_DURATIONS, routeOutcome, summarizeRouteOutcomes } from "./route-payout-forecast.js";
-import { normalizeStats, toNumber } from "./save.js";
+import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
 import { getPlannerPlayerStats } from "./save-analysis.js";
+import { meditationStatPool, steamMeditationMultiplier } from "./steam-meditation.js";
 import { applySteamVictoryAvailability, steamCapRemovesSketch } from "./steam-route-availability.js";
 import {
   areStatUpgradesAvailable, canAffordUpgrade, missingUpgradeSkill, SECRET_STASH_COST, SECRET_STASH_ID, shopUpgradesForState,
@@ -524,6 +525,7 @@ function simulateRoutePath({
       projectedStats: stats,
       projectedState: { ...rewardLedgerState(ledger), shopLevels, boostedSketchIds: [...boostedSet],
         erasedSketchIds: [...erasedSet], swappedSketchIds: [...swapState.swappedSet], projectedSwapMap: swapState.appliedMap,
+        ...(meditationResult.applied && { activeMeditationBuffs: meditationResult.activeMeditationBuffs }),
         ...(ledger.newWins && steamCurrencyPerkWinsRemaining(state) > 0 && {
           currentUniverseBoostedCurrencyWins: toNumber(state.currentUniverseBoostedCurrencyWins) +
             Math.min(ledger.newWins, steamCurrencyPerkWinsRemaining(state)),
@@ -745,8 +747,9 @@ function applyMeditation({ stats, projection, sketch, meditation, fundamentals, 
     };
   }
 
+  const steam = isFullSteamSave(state);
   const requestedStats = normalizeList(meditation.stats);
-  const eligibleStats = meditationEligibleStats(sketch);
+  const eligibleStats = meditationEligibleStats(sketch, state);
   const selectedStats = requestedStats.length > 0
     ? requestedStats.filter((statName) => eligibleStats.includes(statName))
     : pickMeditationStats({
@@ -754,8 +757,12 @@ function applyMeditation({ stats, projection, sketch, meditation, fundamentals, 
       count: meditation.count ?? 1,
       seed: meditation.seed ?? meditation.sketchId,
     });
-  const multiplier = meditationMultiplier({ fundamentals, zone: meditation.zone });
+  const zone = meditation.zone ?? "normal";
+  const multiplier = steam
+    ? steamMeditationMultiplier({ ...state, fundamentals }, zone)
+    : meditationMultiplier({ fundamentals, zone });
 
+  if (selectedStats.length > 0 && projection) projection.clearMeditation();
   for (const statName of selectedStats) {
     if (projection) projection.addMeditation(statName, multiplier);
     else if (statName === "attackSpeed") stats[statName] = toNumber(stats[statName]) / multiplier;
@@ -765,8 +772,9 @@ function applyMeditation({ stats, projection, sketch, meditation, fundamentals, 
   return {
     applied: selectedStats.length > 0,
     sketchId: meditation.sketchId,
-    zone: meditation.zone ?? "normal",
+    zone,
     appliedStats: selectedStats,
+    activeMeditationBuffs: selectedStats.map((stat) => ({ stat, multiplier })),
     multiplier: roundNumber(multiplier),
     cooldownSeconds: roundNumber(
       toNumber(fundamentals.meditationCooldownMax, 300)
@@ -775,8 +783,10 @@ function applyMeditation({ stats, projection, sketch, meditation, fundamentals, 
   };
 }
 
-function meditationEligibleStats(sketch) {
-  return Object.keys(sketch.stats ?? {})
+function meditationEligibleStats(sketch, state = {}) {
+  const keys = Object.keys(sketch.stats ?? {});
+  if (isFullSteamSave(state)) return meditationStatPool(keys, state.fundamentals).sort();
+  return keys
     .filter((statName) => !MEDITATION_EXCLUDED_STATS.has(statName))
     .sort();
 }

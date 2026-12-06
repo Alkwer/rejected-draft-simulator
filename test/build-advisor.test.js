@@ -338,3 +338,31 @@ test("analyzeBuildAdvice does not recommend scrap sketches for guarantee", () =>
 
   assert.ok(!advice.tools.guarantee.some((item) => item.rarity === "scrap"));
 });
+
+test("analyzeBuildAdvice skips armorPen advice on armorPen-immune targets and uses Steam meditation pool", () => {
+  const steamSketches = {
+    boss: {
+      id: "boss", name: "Boss", rarity: "masterpiece",
+      stats: { maxHp: 1000, attack: 10, armor: 1e6, attackSpeed: 1000 },
+      immunities: ["armorPen"],
+    },
+    helper: {
+      id: "helper", name: "Helper", rarity: "rough",
+      stats: { maxHp: 10, attack: 1, attackSpeed: 1000, dodge: 50, accuracy: 50, bleedChance: 25 },
+    },
+  };
+  const advice = analyzeBuildAdvice({
+    sketches: steamSketches,
+    targetId: "boss",
+    baseStats: { maxHp: 1000, attack: 100, armorPen: 0, attackSpeed: 1000 },
+    state: {
+      saveProfile: "steam",
+      availableSketches: ["boss", "helper"],
+      sketchVictories: {},
+      fundamentals: { maxVictories: 10, meditationOffenseUnlocked: 0, meditationDefenseUnlocked: 0 },
+    },
+  });
+  assert.ok(!advice.biggestProblems.some(problem => problem.code === "armor_pen_low"));
+  // Helper's accuracy requires meditationOffenseUnlocked and dodge is excluded from Steam meditation.
+  assert.equal(advice.tools.meditation.length, 0);
+});

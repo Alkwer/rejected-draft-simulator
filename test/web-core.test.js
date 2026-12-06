@@ -1035,4 +1035,34 @@ test("createWebLongFarmPlan runs deep verification on no_reachable_checkpoint wh
   });
   assert.equal(noCoffeePlan.reason, "no_reachable_checkpoint");
   assert.equal(noCoffeePlan.verification, undefined);
+
+  // Even when the primary plan observes a low-rate win below the goal, deferred run potential still triggers verification.
+  const rareBoss = {
+    id: "rare_boss", name: "Rare Boss", rarity: "rough",
+    stats: { maxHp: 20, attack: 100, attackSpeed: 1500, minDamage: 100, maxDamage: 100 },
+    rewards: [], currencyRewards: [],
+  };
+  const rarePlan = createWebLongFarmPlan({
+    save: {
+      ...save,
+      state: {
+        ...save.state,
+        playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, critChance: 10, critDmg: 300 },
+        battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, critChance: 10, critDmg: 300 },
+        availableSketches: ["starter", "rare_boss"],
+        autoEraserSketches: ["rare_boss"],
+      },
+    },
+    sketches: { starter, rare_boss: rareBoss },
+    shopUpgrades: {},
+    targetId: "rare_boss",
+    targetWinRate: 0.9,
+    maxSeconds: 2.5,
+    waitSeconds: 0,
+    seed: "deferred-tools-low-win",
+  });
+  assert.equal(rarePlan.reason, "no_reachable_checkpoint");
+  assert.equal(rarePlan.targetWinObserved, true);
+  assert.ok(rarePlan.verification);
+  assert.equal(rarePlan.verification.samples.find(sample => sample.kind === "best_setup").wins, 4096);
 });

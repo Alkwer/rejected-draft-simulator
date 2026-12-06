@@ -5,6 +5,7 @@ import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { projectVictories } from "../src/route.js";
 import { runMonteCarlo } from "../src/combat.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
+import { rankTargetFarms } from "../src/target-farm.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 
 const player = { maxHp: 100, attack: 1, attackSpeed: 1000, minDamage: 100, maxDamage: 100, accuracy: 100 };
@@ -181,4 +182,52 @@ test("a reward that removes the selected target or leaves its odds unchanged can
   assert.equal(same.action, "no_target_farm");
   assert.equal(same.farm.maxBatchWins, 25);
   assert.match(describeTargetFarm(same).detail, /up to 25 winning fights against one helper at a time/);
+});
+
+test("meditation-assisted rare helper ranking measures gain above meditation alone", () => {
+  const baseStats = { maxHp: 5, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, armor: 90 };
+  const medHelper = {
+    id: "med_helper", name: "Med Helper", rarity: "rough",
+    stats: { maxHp: 10, attack: 100, attackSpeed: 600, minDamage: 100, maxDamage: 100, armor: 1 },
+    rewards: [{ statName: "attack", amount: 1 }],
+  };
+  const plainHelper = {
+    id: "plain_helper", name: "Plain Helper", rarity: "rough",
+    stats: { maxHp: 1, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    rewards: [{ statName: "attack", amount: 10 }],
+  };
+  const target = {
+    id: "target", name: "Target", rarity: "rough",
+    stats: { maxHp: 100, attack: 0, attackSpeed: 10000, minDamage: 100, maxDamage: 100 },
+  };
+  const state = {
+    saveProfile: "steam",
+    playerStats: baseStats,
+    battleStats: { maxHp: 5, attack: 10, armor: 90 },
+    availableSketches: ["med_helper", "plain_helper", "target"],
+    sketchVictories: {},
+    preBattleMeditationUnlocked: true,
+    activeMeditationBuffs: [],
+    fundamentals: { maxVictories: 1, rewardDecay: 0 },
+  };
+  const rows = [
+    { id: "med_helper", name: "Med Helper", winRate: 0, avgSeconds: 1, trials: 100 },
+    { id: "plain_helper", name: "Plain Helper", winRate: 1, avgSeconds: 1, trials: 100 },
+  ];
+  const ranked = rankTargetFarms({
+    rows,
+    state,
+    sketches: { med_helper: medHelper, plain_helper: plainHelper, target },
+    baseStats,
+    targetId: "target",
+    trials: 32,
+    maxSeconds: 5,
+    seed: "med-ppm",
+    assumptions: combatAssumptionsFromSave(state),
+    // Meditation raises target win rate from 0 to 0.80; beating med_helper adds +0.02 (0.82).
+    // Plain helper raises target win rate from 0 to 0.40 (+0.40 gain) in 1s.
+    forecastWinRate: ({ player: p }) => (p.armor > 100 ? (p.attack > 10 ? 0.82 : 0.80) : (p.attack > 10 ? 0.40 : 0)),
+  });
+  assert.equal(ranked.best.id, "plain_helper");
+  assert.ok(ranked.runnerUp.pointsPerMinute < ranked.best.pointsPerMinute);
 });

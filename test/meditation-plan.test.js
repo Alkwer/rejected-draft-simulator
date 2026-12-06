@@ -68,3 +68,13 @@ test("identifies locked, incomplete, in-progress and permanent meditation", () =
   demo.save.meta.profile = "steam-demo";
   assert.equal(planMeditation(demo).reason, "steam_demo");
 });
+
+test("planMeditation excludes sketches outside lookahead", () => {
+  const input = example({
+    fundamentals: { maxVictories: 2, lookahead: 2 },
+    sketchVictories: {},
+  });
+  const plan = planMeditation(input);
+  assert.equal(plan.status, "ranked");
+  assert.deepEqual(plan.candidates.map(c => c.id), ["study"]);
+});

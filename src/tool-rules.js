@@ -1,5 +1,15 @@
-import { isFullSteamSave, toNumber } from "./save.js";
+import { isFullSteamSave, sketchIds, toNumber } from "./save.js";
 import { remainingSketchVictories } from "./victory-limit.js";
+
+export function visibleFarmSketchIds(state, sketches) {
+  const roster = new Set(sketchIds(state?.availableSketches));
+  const lookahead = toNumber(state?.fundamentals?.lookahead, NaN);
+  if (!Number.isSafeInteger(lookahead) || lookahead < 0) return roster;
+  // Steam applies lookahead in catalog order, before hiding or filtering maxed sketches.
+  const ordered = Object.keys(sketches ?? {}).filter(id => roster.has(id));
+  const lastWin = ordered.findLastIndex(id => toNumber(state.sketchVictories?.[id]) > 0);
+  return new Set(ordered.slice(0, lastWin + 1 + lookahead));
+}
 
 export function getSketchFightEligibility(sketch, state = {}) {
   if (!sketch?.id) {

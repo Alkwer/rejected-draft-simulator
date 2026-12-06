@@ -13,9 +13,18 @@ export function meditationStatPool(stats, fundamentals = {}) {
   });
 }
 
+export function steamMeditationMultiplier(state, zone = "gold") {
+  const effect = 1 + toNumber(state.multiverse?.resolvedEffects?.meditationEffectMultiplier);
+  if (zone === "gold") {
+    return 1 + (15 + toNumber(state.fundamentals?.meditationGoldZoneBonus)) * effect / 100;
+  }
+  const basePercent = toNumber(state.fundamentals?.meditationRewardMax, 0.1) * 100
+    + (zone === "teal" ? toNumber(state.fundamentals?.meditationTealZoneBonus) : 0);
+  return 1 + basePercent * effect / 100;
+}
+
 export function goldMeditationMultiplier(state) {
-  return 1 + (15 + toNumber(state.fundamentals?.meditationGoldZoneBonus))
-    * (1 + toNumber(state.multiverse?.resolvedEffects?.meditationEffectMultiplier)) / 100;
+  return steamMeditationMultiplier(state, "gold");
 }
 
 export function hasPermanentMeditation(state) {

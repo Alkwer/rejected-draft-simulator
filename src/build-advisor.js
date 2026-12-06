@@ -1,8 +1,9 @@
 import { targetProfile } from "./target-profile.js";
-import { toNumber } from "./save.js";
+import { isFullSteamSave, toNumber } from "./save.js";
 import { getPlannerPlayerStats } from "./save-analysis.js";
 import { sketchForEncounter } from "./combat/steam-encounter.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
+import { meditationStatPool } from "./steam-meditation.js";
 import { boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, sketchToolUnlockState } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 
@@ -88,7 +89,8 @@ function detectBuildProblems({ stats, target, profile }) {
   if (targetRegen > 0 && attack < targetRegen * 1.5 || targetHp > 0 && attack > 0 && attack < targetHp / 200) {
     problems.push(problem("damage_low", "attack", stats.attack, Math.max(targetRegen * 1.5, targetHp / 200), "Raw damage may be too low for this target's HP/regen."));
   }
-  if (targetArmor > 0 && toNumber(stats.armorPen) < targetArmor * toNumber(profile.minimums.armorPenRatio, 0.5)) {
+  const targetArmorPenImmune = Array.isArray(target.immunities) && target.immunities.includes("armorPen");
+  if (targetArmor > 0 && !targetArmorPenImmune && toNumber(stats.armorPen) < targetArmor * toNumber(profile.minimums.armorPenRatio, 0.5)) {
     problems.push(problem("armor_pen_low", "armorPen", stats.armorPen, targetArmor * toNumber(profile.minimums.armorPenRatio, 0.5), "Armor penetration is behind the target's armor."));
   }
   if (targetAttack > 0 && toNumber(stats.maxHp) < targetAttack * toNumber(profile.minimums.maxHpRatio, 5)) {
@@ -249,16 +251,19 @@ function createMeditationAdvice({ sketches, state, targetId, profile, limit, act
     .filter((id) => id !== targetId && !hidden.has(id))
     .filter((id) => getSketchFightEligibility(sketches[id], state).reason !== "retired_sketch")
     .filter((id) => remainingSketchVictories(state, id) > 0 || toNumber(state.fundamentals?.beyondMaxVictories) > 0)
-    .map((id) => meditationScore({ sketch: sketches[id], profile }))
+    .map((id) => meditationScore({ sketch: sketches[id], profile, state }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 }
 
-function meditationScore({ sketch, profile }) {
+function meditationScore({ sketch, profile, state }) {
   if (!sketch) return { id: null, score: 0, stats: [] };
-  const stats = Object.keys(sketch.stats ?? {})
-    .filter((stat) => !MEDITATION_EXCLUDED_STATS.has(stat))
+  const rawStats = Object.keys(sketch.stats ?? {});
+  const eligible = isFullSteamSave(state)
+    ? meditationStatPool(rawStats, state.fundamentals)
+    : rawStats.filter((stat) => !MEDITATION_EXCLUDED_STATS.has(stat));
+  const stats = eligible
     .filter((stat) => toNumber(profile.statWeights[stat]) > 0)
     .sort((a, b) => toNumber(profile.statWeights[b]) - toNumber(profile.statWeights[a]));
   const score = stats.reduce((sum, stat) => sum + toNumber(profile.statWeights[stat]), 0);

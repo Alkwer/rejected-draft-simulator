@@ -5,7 +5,7 @@ import { buildSteamEnemy, enemyFromSketch } from "../src/combat/steam-encounter.
 import { runMonteCarlo } from "../src/combat.js";
 import { DEEP_FARM_SEARCH_TRIALS } from "../src/farm-route-check.js";
 import { projectVictories } from "../src/route.js";
-import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, planLongFarm, visibleFarmSketchIds } from "../src/long-farm-plan.js";
+import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, hasDeferredRunPotential, planLongFarm, visibleFarmSketchIds } from "../src/long-farm-plan.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 
 const playerStats = { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 };
@@ -716,4 +716,71 @@ test("deep check extends the fight horizon to 1800 s when long target fights tim
   const shortLimit = checkLongFarmRoute({ ...options, maxSeconds: 5 });
   assert.equal(shortLimit.targetWinObserved, false);
   assert.equal(shortLimit.samples.find(sample => sample.kind === "best_setup").maxSeconds, 5);
+});
+
+test("planLongFarm enforces lookahead for both helpers and target visibility", () => {
+  const first = sketch("first", 1, { rewards: [{ statName: "attack", amount: 5 }] });
+  const second = sketch("second", 1, { rewards: [{ statName: "attack", amount: 100 }] });
+  const target = sketch("target", 10);
+  const blocked = planLongFarm(settings({ first: sketch("first", 1e6), second, target }, {
+    fundamentals: { maxVictories: 2, rewardDecay: 0, lookahead: 1 },
+    availableSketches: ["target", "second", "first"],
+  }));
+  assert.equal(blocked.status, "limited");
+  assert.equal(blocked.reason, "target_outside_lookahead");
+  assert.equal(blocked.stages.length, 0);
+
+  const unlocked = planLongFarm(settings({ first, second, target }, {
+    fundamentals: { maxVictories: 2, rewardDecay: 0, lookahead: 1 },
+    availableSketches: ["target", "second", "first"],
+  }));
+  assert.equal(unlocked.status, "found");
+  assert.deepEqual(unlocked.stages.map(stage => stage.id), ["first", "second"]);
+});
+
+test("deep check saves shared currency across helper stages to unlock a deferred run tool", () => {
+  const first = sketch("first", 1, { currencyRewards: [{ name: "Spray", amount: 5 }] });
+  const second = sketch("second", 1, { currencyRewards: [{ name: "Spray", amount: 5 }] });
+  second.stats.armor = 1;
+  const target = sketch("target", 20, { attack: 100, attackSpeed: 600 });
+  const options = settings({ first, second, target }, {
+    playerStats: { ...playerStats, armor: 90, maxHp: 5 },
+    battleStats: { maxHp: 5, attack: 10, armor: 90 },
+    currencies: { Spray: 0 },
+    shopLevels: { spray_hp: 0 },
+    [STEAM_SHOP_CATALOG]: {
+      spray_hp: { id: "spray_hp", statName: "maxHp", currency: "Spray", baseCost: 5, costMultiplier: 2, perLevel: 0.01, maxLevel: 5 },
+    },
+    preBattleMeditationUnlocked: false,
+    fundamentals: { maxVictories: 2, rewardDecay: 0 },
+  });
+  const check = checkLongFarmRoute({ ...options, maxSeconds: 6 });
+  assert.equal(check.targetWinObserved, true);
+  const best = check.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(best.wins, 4096);
+  assert.deepEqual(best.unlockedTools.map(item => item.id), ["PRE_BATTLE_MEDITATION"]);
+  assert.equal(best.meditation.id, "second");
+});
+
+test("saved time skips remain available when waitSeconds is zero", () => {
+  const options = settings({ target: sketch("target", 30, { attack: 100, attackSpeed: 3000 }) }, {
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
+    battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000 },
+    graphitePlusUnlocked: true,
+    timeSkipCharges: 2,
+    currencies: { Graphite: 0 },
+    totalBattleEarnedCurrencies: { Graphite: 5000 },
+    shopLevels: { attack: 0 },
+    [STEAM_SHOP_CATALOG]: {
+      attack: { id: "attack", statName: "attack", currency: "Graphite", baseCost: 1500, costMultiplier: 10, perLevel: 1, maxLevel: 1 },
+    },
+    fundamentals: { maxVictories: 2, rewardDecay: 0, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30 },
+  });
+  assert.equal(hasDeferredRunPotential(options.state, options.sketches, "target", { waitSeconds: 0 }), true);
+  const check = checkLongFarmRoute({ ...options, waitSeconds: 0, maxSeconds: 2.5 });
+  assert.equal(check.targetWinObserved, true);
+  const best = check.samples.find(sample => sample.kind === "best_setup");
+  assert.equal(best.wins, 4096);
+  assert.equal(best.timeSkipsUsed, 2);
+  assert.equal(best.timeSkipSeconds, 3600);
 });

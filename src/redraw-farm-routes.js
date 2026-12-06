@@ -8,7 +8,7 @@ import { isFullSteamSave, toNumber } from "./save.js";
 import { canAffordUpgrade, shopUpgradesForState, upgradeCost } from "./shop-upgrades.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
-import { getSketchFightEligibility } from "./tool-rules.js";
+import { getSketchFightEligibility, visibleFarmSketchIds } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories } from "./victory-limit.js";
 import { victoryPayouts } from "./victory-payout.js";
 
@@ -110,6 +110,8 @@ export function findRedrawFarmRoutes({
   }
 
   function addPlan(node) {
+    const visibleBoards = node.boards.filter(board => visibleFarmSketchIds({ ...node.state, availableSketches: board }, sketches).has(targetId));
+    if (!visibleBoards.length) return false;
     const candidate = forecast(node.stats, targetId, SCREEN_TRIALS, "screen");
     if (!candidate || candidate.winRateCi95.upper < goal) return false;
     const roster = [...node.helperIds].sort();
@@ -148,7 +150,7 @@ export function findRedrawFarmRoutes({
       targetWinRate: confirmation.winRate,
       targetWinRateLower95: confirmation.winRateCi95.lower,
       minHelperWinRate,
-      sampledBoardHits: node.boards.length,
+      sampledBoardHits: visibleBoards.length,
       victoryCredits: steps.reduce((sum, step) => sum + step.credits, 0),
       purchases: node.purchases,
       ...(payoutRequirements.length && { payoutRequirements,
@@ -205,7 +207,8 @@ export function findRedrawFarmRoutes({
   function projectSteps(node, helper, key) {
     const { id, samples, canFundPurchase } = helper;
     const repeated = node.helperIds.includes(id);
-    const availableBoards = repeated ? node.boards : node.boards.filter((board) => samples.has(board));
+    const matchingBoards = repeated ? node.boards : node.boards.filter((board) => samples.has(board));
+    const availableBoards = matchingBoards.filter((board) => visibleFarmSketchIds({ ...node.state, availableSketches: board }, sketches).has(id));
     if (!availableBoards.length) return [];
     const currentState = { ...node.state, availableSketches: availableBoards[0] };
     if (!getSketchFightEligibility(sketches[id], currentState).eligible) return [];

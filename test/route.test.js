@@ -608,3 +608,34 @@ test("p90 comes from probability-weighted durations, with censorship from the sa
   assert.equal(moreTimeouts.p90Seconds, 3);
   assert.equal(moreTimeouts.p90Censored, true);
 });
+
+test("Steam route meditation uses Steam stat pool, replaces previous buffs, and scales with multiverse effect", () => {
+  const sketches = {
+    source: { id: "source", rarity: "rough", stats: { maxHp: 10, attack: 1, attackSpeed: 1000, armor: 1, dodge: 50, blockChance: 10 } },
+  };
+  const state = {
+    saveProfile: "steam",
+    availableSketches: ["source"],
+    sketchVictories: {},
+    battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000, armor: 100, regen: 100, dodge: 20, blockChance: 20 },
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, armor: 100, regen: 120, dodge: 20, blockChance: 20 },
+    activeMeditationBuffs: [{ stat: "regen", multiplier: 1.2 }],
+    fundamentals: { maxVictories: 10, meditationGoldZoneBonus: 5, meditationDefenseUnlocked: 0 },
+    multiverse: { resolvedEffects: { meditationEffectMultiplier: 1 } },
+  };
+  const route = simulateRoute({
+    sketches,
+    state,
+    meditation: { sketchId: "source", zone: "gold", stats: ["armor", "dodge", "blockChance"] },
+    includeProjectedState: true,
+  });
+  // Only armor is eligible (dodge is decay-immune, blockChance requires meditationDefenseUnlocked).
+  // Gold bonus: 1 + (15 + 5) * (1 + 1) / 100 = 1.4. Prior regen buff (1.2x) is cleared back to 100.
+  assert.deepEqual(route.meditation.appliedStats, ["armor"]);
+  assert.equal(route.meditation.multiplier, 1.4);
+  assert.equal(route.finalStats.armor, 140);
+  assert.equal(route.finalStats.regen, 100);
+  assert.equal(route.finalStats.dodge, 20);
+  assert.equal(route.finalStats.blockChance, 20);
+  assert.deepEqual(route.projectedState.activeMeditationBuffs, [{ stat: "armor", multiplier: 1.4 }]);
+});
