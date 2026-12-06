@@ -15,9 +15,9 @@ const watchMessages = {
   superseded: "A newer forecast for this opponent and slot was saved before a result was found.",
 };
 const activeWatchStatuses = new Set(["waiting", "unavailable"]);
-const numbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const timeNumbers = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
-const percentages = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 });
+const numbers = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const timeNumbers = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
+const percentages = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 2 });
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium" });
 const seconds = (value) => `${timeNumbers.format(value)} s`;
 const quantile = (value, censored) => `${censored ? "≥ " : ""}${seconds(value)}`;

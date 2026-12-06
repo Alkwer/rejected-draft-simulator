@@ -22,7 +22,7 @@
 .log-panel details .log-pair { margin-top: 12px; }
 .log-panel .icon-button { width: fit-content; }
 .log-panel .log-status:empty { display: none; }
-.log-panel .log-status[data-error="true"] { color: #ffad9e; }
+.log-panel .log-status[data-error="true"] { color: var(--danger-soft); }
 #fightDetail:not([hidden]) { display: grid; gap: 10px; }
 #archiveComparison[open] > p { margin-block: 10px; }
 #comparisonGroups { display: grid; gap: 18px; }
@@ -30,19 +30,22 @@
 .archive-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .archive-pagination button { min-height: 36px; }
 #unreadableFights { overflow-wrap: anywhere; }
-#unreadableFights p { color: #ffad9e; }
+#unreadableFights p { color: var(--danger-soft); }
 #unreadableFightIds { margin: 4px 0 0; padding-inline-start: 1.25em; }
-#forecastWarnings { color: #ffad9e; margin: 0; padding-inline-start: 1.25em; overflow-wrap: anywhere; }
+#forecastWarnings { color: var(--danger-soft); margin: 0; padding-inline-start: 1.25em; overflow-wrap: anywhere; }
 #forecastWarnings li + li { margin-top: 4px; }
 .log-fight-title { display: flex; gap: 8px 16px; align-items: baseline; flex-wrap: wrap; }
 .log-fight-title span { color: var(--mint); font-size: 13px; }
 .log-table { width: 100%; min-width: 0; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .log-table th, .log-table td { padding: 10px 8px; white-space: normal; overflow-wrap: anywhere; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
-.log-table thead th { color: var(--cyan); }
+.log-table thead th { color: var(--muted-dark); }
 .log-table th:first-child { width: 24%; }
 .log-stats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 5px 16px; }
 .log-stats dt { color: var(--muted-dark); }
-.log-stats dd { margin: 0; overflow-wrap: anywhere; }
+.log-stats dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* Catalog sections stack inside one panel; give each heading room from the block above it. */
+#sketchFacts > h3:not(:first-child) { margin-top: 20px; }
+#sketchFacts > p { max-width: 72ch; line-height: 1.5; }
 #resultForm { display: grid; gap: 10px; margin-top: 6px; }
 .log-panel .log-fields input:invalid:not(:user-invalid),
 .log-panel .log-fields select:invalid:not(:user-invalid) { border-color: var(--paper-line); background: var(--charcoal-2); box-shadow: none; }

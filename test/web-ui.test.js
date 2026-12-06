@@ -19,7 +19,7 @@ test("web UI visible copy is English", () => {
 
   assert.match(html, /<html lang="en">/);
   for (const expected of [
-    "Bundle: loading",
+    "Game data: loading",
     "Refresh Steam data",
     "Use active Steam slot",
     "Load export",
@@ -188,12 +188,51 @@ test("web UI uses the Rejected Draft sketchbook design system", () => {
     assert.match(css, new RegExp(escapeRegExp(token)));
   }
 
-  assert.match(css, /font-family:\s*Georgia/);
+  assert.match(css, /--font-display:\s*Georgia/);
+  assert.match(css, /font-family:\s*var\(--font-display\)/);
   assert.match(css, /\.resource-strip/);
   assert.match(css, /\.decision-workspace/);
   assert.match(css, /\.stat-matrix/);
-  assert.match(css, /\.sketch-frame/);
   assert.match(css, /background-image:[\s\S]*linear-gradient/);
+});
+
+test("dashboard and subpages share one visual system", () => {
+  const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
+  const subpageCss = fs.readFileSync(path.join(projectRoot, "web", "steam-fights.css"), "utf8");
+  // Selectors from the retired two-column layout must not come back as dead weight.
+  for (const retired of [".protocol-rail", ".protocol-card", ".controls-panel", ".main-stack", ".version-ticket", ".sketch-frame", ".status-line", ".result-panel", ".primary-metric"]) {
+    assert.doesNotMatch(css, new RegExp(escapeRegExp(retired) + "\\b"), `${retired} is unused`);
+  }
+  // Density modes act on containers that exist in the page.
+  assert.match(css, /body\[data-density="compact"\] \.tool-content/);
+  assert.match(css, /body\[data-density="dense"\] \.tool-content/);
+  // Captions are sentence case and colors come from tokens, so no page drifts into its own palette.
+  assert.doesNotMatch(css.replace(/::first-letter[^}]*\}/g, ""), /text-transform:\s*uppercase/);
+  assert.doesNotMatch(subpageCss, /#[0-9a-f]{6}\b/i);
+  const literals = css.replace(/:root\s*\{[\s\S]*?\n\}/, "").match(/#[0-9a-f]{6}\b/gi) ?? [];
+  assert.deepEqual(literals, []);
+  assert.doesNotMatch(css, /repeating-linear-gradient/);
+  assert.doesNotMatch(css, /var\(--gold,/);
+});
+
+test("planner verdicts and catalog values read as plain language", async () => {
+  const { describeDecision } = await import("../web/decision-reasons.js");
+  assert.equal(describeDecision("farm_more"), "Not ready yet");
+  assert.equal(describeDecision("unknown"), "Not enough data");
+  assert.equal(describeDecision("redraw"), "Redraw");
+  assert.equal(describeDecision("some_new_code"), "Some new code");
+  assert.equal(describeDecision(null), "--");
+
+  const { formatAmount, statLabel } = await import("../web/stat-format.js");
+  assert.equal(statLabel("maxHp"), "Max HP");
+  assert.equal(statLabel("thornsChance"), "Thorns chance");
+  assert.equal(statLabel("armorPen"), "Armor penetration");
+  assert.equal(statLabel("attackSpeed"), "Attack speed");
+  assert.equal(formatAmount(12000000), "12,000,000");
+  assert.equal(formatAmount(80000000000000), "8.00e13");
+  assert.equal(formatAmount("1e+33"), "1.00e33");
+  assert.equal(formatAmount(0.25), "0.25");
+  assert.equal(formatAmount("n/a"), "n/a");
 });
 
 test("web UI keeps popups and dropdowns in the dark design system", () => {
