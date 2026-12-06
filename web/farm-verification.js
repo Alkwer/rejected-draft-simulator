@@ -34,11 +34,13 @@ export function describeVerifiedFarm(plan, name, shortFarm) {
     const first = best.stages[0];
     const setup = best.meditation || best.purchases?.length || best.waitSeconds || assumedTools;
     const buyFirst = first && best.purchaseSteps?.some(step => step.afterStage === 0 && !step.waited);
+    const waitBuyFirst = !buyFirst && first && best.purchaseSteps?.some(step => step.afterStage === 0 && step.waited);
     const notes = [];
     if (best.timeSkipsUsed) notes.push(`using ${best.timeSkipsUsed} time skips`);
     if (best.horizonExtended) notes.push(`with a ${formatMinutes(best.maxSeconds)} min fight limit`);
     return { title: first ? `Farm ${first.name} for ${name}` : setup ? `Prepare for ${name}` : `Try ${name} now`,
-      detail: (buyFirst ? "Buy the starting upgrades listed in farm details. " : "")
+      detail: (buyFirst ? "Buy the starting upgrades listed in farm details. "
+        : waitBuyFirst ? "Wait for generators and buy the starting upgrades listed in farm details. " : "")
         + (first?.opening?.meditation ? `Hit gold on ${first.opening.meditation.name}, then take ${first.name} to ${first.to} credited victories. `
           : first ? `Take ${first.name} to ${first.to} credited victories. ` : "")
         + `The tested setup won ${score(best)} fights against ${name} (${percent(best.winRate)})${notes.length ? ` ${notes.join(" ")}` : ""}.`
@@ -96,12 +98,29 @@ export function renderFarmVerification(output, verification) {
     const boosterNames = new Map((assumed?.boosted ?? []).map(item => [item.id, item.name]));
     const boosters = sample.boosterIds?.length ? sample.boosterIds : sample.boosterId ? [sample.boosterId] : [];
     for (const id of boosters) add(steps, "li", "Apply Reward Booster to " + (boosterNames.get(id) ?? id) + ".");
+    let remainingSkip = sample.timeSkipsUsed ? Math.min(sample.waitSeconds ?? 0, sample.timeSkipSeconds ?? 0) : 0;
+    let remainingGen = Math.max(0, (sample.waitSeconds ?? 0) - remainingSkip);
+    const addWaitStep = (seconds) => {
+      if (!(seconds > 0)) return;
+      const genUsed = Math.min(seconds, remainingGen);
+      remainingGen -= genUsed;
+      const skipUsed = Math.min(seconds - genUsed, remainingSkip);
+      remainingSkip -= skipUsed;
+      const extraGen = seconds - genUsed - skipUsed;
+      const totalGen = genUsed + extraGen;
+      if (skipUsed > 0) {
+        const parts = [];
+        if (totalGen > 0) parts.push(`${formatMinutes(totalGen)} min for generators`);
+        parts.push(`${sample.timeSkipsUsed} time skips (${formatMinutes(skipUsed)} min)`);
+        add(steps, "li", `Allow ${parts.join(" plus ")}.`);
+      } else {
+        add(steps, "li", `Allow ${formatMinutes(totalGen)} min for generators.`);
+      }
+    };
     const buyAfter = (index, waited) => {
       for (const step of sample.purchaseSteps ?? []) {
         if (step.afterStage === index && Boolean(step.waited) === waited) {
-          if (waited && index < sample.stages.length) {
-            add(steps, "li", `Allow ${formatMinutes(step.waited)} min for generators.`);
-          }
+          if (waited && index < sample.stages.length) addWaitStep(step.waited);
           add(steps, "li", "Buy " + step.purchases.map(item => item.id + " to level " + item.to).join(", ") + ".");
         }
       }
@@ -110,6 +129,7 @@ export function renderFarmVerification(output, verification) {
       ? sample.stages.findLastIndex(stage => stage.id === sample.meditation.id)
       : -1;
     buyAfter(0, false);
+    if (sample.stages.length > 0) buyAfter(0, true);
     for (const [index, stage] of sample.stages.entries()) {
       if (index === meditationStageIndex) {
         add(steps, "li", `Hit gold on ${sample.meditation.name} for ${sample.meditation.stats.join(", ")} before capping ${sample.meditation.name}.`);
@@ -124,18 +144,7 @@ export function renderFarmVerification(output, verification) {
       .filter(step => step.waited && step.afterStage < sample.stages.length)
       .reduce((sum, step) => sum + step.waited, 0);
     const tailWait = Math.max(0, (sample.waitSeconds ?? 0) - midWaited);
-    if (tailWait > 0) {
-      const skipSec = Math.min(tailWait, sample.timeSkipSeconds ?? 0);
-      const genSec = tailWait - skipSec;
-      if (sample.timeSkipsUsed && skipSec > 0) {
-        const parts = [];
-        if (genSec > 0) parts.push(`${formatMinutes(genSec)} min for generators`);
-        parts.push(`${sample.timeSkipsUsed} time skips (${formatMinutes(skipSec)} min)`);
-        add(steps, "li", `Allow ${parts.join(" plus ")}.`);
-      } else {
-        add(steps, "li", `Allow ${formatMinutes(tailWait)} min for generators.`);
-      }
-    }
+    if (tailWait > 0) addWaitStep(tailWait);
     buyAfter(sample.stages.length, true);
     if (sample.meditation && meditationStageIndex < 0) {
       add(steps, "li", `Hit gold on ${sample.meditation.name} for ${sample.meditation.stats.join(", ")}.`);

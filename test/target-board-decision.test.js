@@ -136,6 +136,31 @@ test("the extended check surfaces assumed tools, time skips, and extended fight 
     const capIndex = lines.findIndex(line => /Awakened Paragon · 0 → 200/.test(line));
     assert.ok(medIndex >= 0 && capIndex > medIndex);
     assert.ok(lines.some(line => /extended 30 min limit/.test(line)));
+
+    const waitedZeroOutput = makeNode("div");
+    const waitedZeroSample = {
+      kind: "best_setup",
+      wins: 4096,
+      trials: 4096,
+      winRate: 1,
+      winRateLower95: 0.99,
+      waitSeconds: 3600,
+      stages: [{ id: "heavy", name: "Heavy Helper", from: 0, to: 2, wins: 2 }],
+      purchaseSteps: [{ afterStage: 0, waited: 3600, purchases: [{ id: "attack", from: 0, to: 1 }] }],
+    };
+    const waitedZeroDecision = verified({ status: "checked", samples: [waitedZeroSample], targetWinObserved: true });
+    assert.match(waitedZeroDecision.detail, /^Wait for generators and buy the starting upgrades/);
+    renderFarmVerification(waitedZeroOutput, { status: "checked", samples: [waitedZeroSample], targetWinObserved: true });
+    const zLines = [];
+    const walkZero = (node) => {
+      if (node.textContent) zLines.push(node.textContent);
+      for (const child of node.children) walkZero(child);
+    };
+    walkZero(waitedZeroOutput);
+    const waitIdx = zLines.findIndex(line => /Allow 60 min for generators/.test(line));
+    const buyIdx = zLines.findIndex(line => /Buy attack to level 1/.test(line));
+    const stageIdx = zLines.findIndex(line => /Heavy Helper · 0 → 2/.test(line));
+    assert.ok(waitIdx >= 0 && buyIdx > waitIdx && stageIdx > buyIdx);
   } finally {
     globalThis.document = prevDocument;
   }
