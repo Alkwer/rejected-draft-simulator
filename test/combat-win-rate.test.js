@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createMonteCarloAccumulator, MAX_FIGHT_EVENTS, runMonteCarlo, runMonteCarloWinRate } from "../src/combat.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
-import { createFarmForecastPool } from "../src/farm-forecast-worker.js";
+import { createFarmForecastPool, forecastThreads } from "../src/farm-forecast-worker.js";
 
 const player = { maxHp: 90, attack: 25, attackSpeed: 1000, critChance: 25, poisonChance: 100, accuracy: 10 };
 const enemy = { id: "mixed", source: "catalog", maxHp: 100, attack: 23, attackSpeed: 1000, critChance: 25, dodge: 15 };
@@ -25,6 +25,15 @@ test("parallel farm forecasts reproduce seeded trials and reuse only identical f
     assert.equal(next.forecast(updated), runMonteCarloWinRate(updated));
   }
   assert.equal(cache.size, 7);
+});
+
+test("farm forecasts use a quarter of the processors, at most four, unless SIMULATOR_THREADS overrides it", () => {
+  assert.deepEqual([2, 4, 8, 12, 16, 32].map(parallelism => forecastThreads({ parallelism, env: {} })), [1, 1, 2, 3, 4, 4]);
+  assert.equal(forecastThreads({ parallelism: 16, env: { SIMULATOR_THREADS: "8" } }), 8);
+  assert.equal(forecastThreads({ parallelism: 4, env: { SIMULATOR_THREADS: "12" } }), 4);
+  for (const invalid of ["0", "-2", "1.5", "many", ""]) {
+    assert.equal(forecastThreads({ parallelism: 16, env: { SIMULATOR_THREADS: invalid } }), 4);
+  }
 });
 
 test("rare critical wins have the expected frequency of empty 100-fight samples", () => {

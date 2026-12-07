@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,7 @@ import {
   formatDurationMs,
   formatLogTimestamp,
   formatStartupSummary,
+  lowerProcessPriority,
   maybeOpenBrowser,
   parseDevServerArgs,
 } from "../src/dev-server-runtime.js";
@@ -88,6 +90,25 @@ test("formatStartupSummary summarizes catalog, model, Steam slot, and runtime", 
   );
 });
 
+test("formatStartupSummary reports the simulation CPU budget", () => {
+  assert.equal(
+    formatStartupSummary({ catalogName: "steam-catalog.json", steamSlot: "slot-1.json", priority: "below-normal", simThreads: 4, nodeVersion: "24.23.0" }),
+    "Catalog: steam-catalog.json | Steam save: slot-1.json | below-normal priority, 4 sim threads | Node 24.23.0",
+  );
+  assert.match(formatStartupSummary({ priority: "normal", simThreads: 1, nodeVersion: "24.23.0" }), /\| normal priority, 1 sim thread \| Node/);
+});
+
+test("lowerProcessPriority yields the CPU to the game unless the user opts out", () => {
+  const calls = [];
+  const setPriority = (...args) => calls.push(args);
+  assert.deepEqual(lowerProcessPriority({ env: {}, setPriority }), { priority: "below-normal" });
+  assert.deepEqual(calls, [[0, os.constants.priority.PRIORITY_BELOW_NORMAL]]);
+  assert.deepEqual(lowerProcessPriority({ env: { SIMULATOR_PRIORITY: " Normal " }, setPriority }), { priority: "normal" });
+  assert.equal(calls.length, 1);
+  const denied = new Error("EACCES");
+  assert.deepEqual(lowerProcessPriority({ env: {}, setPriority() { throw denied; } }), { priority: "normal", error: denied });
+});
+
 test("dev-server logs the UI address, port fallback warning, and startup summary", async (t) => {
   const blocker = net.createServer();
   await new Promise((resolve) => blocker.listen(0, "127.0.0.1", resolve));
@@ -126,7 +147,7 @@ test("dev-server logs the UI address, port fallback warning, and startup summary
   const actualPort = Number(urlLine.split(":").pop());
   assert.notEqual(actualPort, busyPort);
   assert.match(ready.stderr, new RegExp(`WARN Port ${busyPort} was busy; serving on port ${actualPort}\\.`));
-  assert.match(ready.stdout, /\[\d\d:\d\d:\d\d\] Catalog: .* \| Model v\d+ \| Steam save: .* \| Node /);
+  assert.match(ready.stdout, /\[\d\d:\d\d:\d\d\] Catalog: .* \| Model v\d+ \| Steam save: .* \| below-normal priority, \d+ sim threads? \| Node /);
 });
 
 test("formatDevServerUrl formats the local server address", () => {
