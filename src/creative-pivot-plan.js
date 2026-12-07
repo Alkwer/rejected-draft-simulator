@@ -145,6 +145,10 @@ export function planCreativePivot({
   const availableSet = new Set(board);
   const glossary = getGlossaryUnlocks(state);
   const masterpieceUnlocked = toNumber(state.fundamentals?.masterpieceSwapper) > 0;
+  const rawPreselected = state.preSelectedPivotSketches;
+  const preselectedPivots = rawPreselected && typeof rawPreselected === "object" && !Array.isArray(rawPreselected)
+    ? rawPreselected
+    : null;
 
   const targetOnBoard = Boolean(target?.id && availableSet.has(target.id) && !hidden.has(target.id));
   const profile = target ? targetProfile(target, target.id) : null;
@@ -167,83 +171,72 @@ export function planCreativePivot({
     return poolCache.get(rarity);
   }
 
-  const poolSummaryCache = new Map();
-  function summarizePool(destRarity) {
-    if (poolSummaryCache.has(destRarity)) return poolSummaryCache.get(destRarity);
-    const pool = getPool(destRarity);
-    const poolSize = pool.length;
-    const targetInPool = Boolean(nextMoveGoal === "target" && target && !targetOnBoard && pool.some(s => s.id === target.id));
-    const targetHitChance = targetInPool && poolSize > 0 ? 1 / poolSize : 0;
-    const newGlossaryCount = glossary ? pool.filter(s => !glossary.has(s.id)).length : 0;
+  const targetFishable = Boolean(nextMoveGoal === "target" && target && !targetOnBoard);
 
-    const scored = pool.map(sketch => {
-      const isDirectTarget = targetInPool && sketch.id === target.id;
-      const wish = wishlistById.get(sketch.id);
-      let score = 0;
-      let helpful = false;
-      let verified = false;
-      if (isDirectTarget) {
-        score = 1000;
+  function scoreReplacement(sketch) {
+    const isDirectTarget = targetFishable && sketch.id === target.id;
+    const wish = wishlistById.get(sketch.id);
+    let score = 0;
+    let helpful = false;
+    let verified = false;
+    if (isDirectTarget) {
+      score = 1000;
+      helpful = true;
+      verified = true;
+    } else if (nextMoveGoal === "target") {
+      if (wish && toNumber(wish.targetWinRateDelta) > 0) {
+        score = 100 + toNumber(wish.targetWinRateDelta) * 100 * (0.35 + 0.65 * toNumber(wish.candidateWinRate));
         helpful = true;
         verified = true;
-      } else if (nextMoveGoal === "target") {
-        if (wish && toNumber(wish.targetWinRateDelta) > 0) {
-          score = 100 + toNumber(wish.targetWinRateDelta) * 100 * (0.35 + 0.65 * toNumber(wish.candidateWinRate));
-          helpful = true;
-          verified = true;
-        } else {
-          const reward = profileRewardScore(sketch, profile);
-          const med = profileMeditationScore(sketch, profile, state);
-          score = reward + med * 0.4;
-          helpful = reward >= 1.5 || med >= 2;
-        }
-      } else if (nextMoveGoal === "pending_q") {
-        score = qSketchScore(sketch);
-        helpful = score >= 3;
       } else {
-        score = boardRewardScore(sketch) + (glossary && !glossary.has(sketch.id) ? 1.5 : 0);
-        helpful = score >= 2;
+        const reward = profileRewardScore(sketch, profile);
+        const med = profileMeditationScore(sketch, profile, state);
+        score = reward + med * 0.4;
+        helpful = reward >= 1.5 || med >= 2;
       }
-      return { sketch, score, helpful, verified, isDirectTarget };
-    });
-
-    const helpfulEntries = scored
-      .filter(entry => entry.helpful)
-      .sort((a, b) => b.score - a.score || (a.sketch.name ?? a.sketch.id).localeCompare(b.sketch.name ?? b.sketch.id));
-
-    const verifiedCount = helpfulEntries.filter(entry => entry.verified && !entry.isDirectTarget).length;
-    const summary = {
-      destRarity,
-      poolSize,
-      targetInPool,
-      targetHitChance,
-      helpfulCount: helpfulEntries.length,
-      verifiedHelpfulCount: verifiedCount,
-      helpfulChance: poolSize > 0 ? helpfulEntries.length / poolSize : 0,
-      newGlossaryCount,
-      topReplacements: helpfulEntries.slice(0, 3).map(entry => ({
-        id: entry.sketch.id,
-        name: entry.sketch.name ?? entry.sketch.id,
-        verified: entry.verified,
-        isTarget: entry.isDirectTarget,
-      })),
-    };
-    poolSummaryCache.set(destRarity, summary);
-    return summary;
+    } else if (nextMoveGoal === "pending_q") {
+      score = qSketchScore(sketch);
+      helpful = score >= 3;
+    } else {
+      score = boardRewardScore(sketch) + (glossary && !glossary.has(sketch.id) ? 1.5 : 0);
+      helpful = score >= 2;
+    }
+    return { sketch, score, helpful, verified, isDirectTarget };
   }
 
-  const candidates = [];
-  for (const id of board) {
-    const sketch = Object.hasOwn(sketches, id) && sketches[id];
-    if (!sketch || !visible.has(id) || hidden.has(id) || retired.has(id)) continue;
-    if (!RARITY_ORDER.includes(sketch.rarity)) continue;
-    if (nextMoveGoal === "target" && id === target?.id) continue;
-    if (swappedIds.has(id)) continue;
-    if (toNumber(state.sketchVictories?.[id]) > 0) continue;
-    if (sketch.rarity === "masterpiece" && !masterpieceUnlocked) continue;
-    if (PARAGON_IDS.has(id) || guaranteed.has(id) || bonus.has(id)) continue;
-    if (sketch.rarity === "scrap" && !canPivotScrap) continue;
+  function rollSummary(entry) {
+    return {
+      id: entry.sketch.id,
+      name: entry.sketch.name ?? entry.sketch.id,
+      helpful: entry.helpful,
+      verified: entry.verified,
+      isTarget: entry.isDirectTarget,
+      isNewGlossary: Boolean(glossary && !glossary.has(entry.sketch.id)),
+    };
+  }
 
+  // The game fixes Creative Pivot results at redraw: each rarity keeps an ordered list in
+  // preSelectedPivotSketches, and a pivot takes the first entry that is not on the board,
+  // banished or retired. It rolls randomly only after that list runs out.
+  function preselectedSequence(destRarity) {
+    if (!preselectedPivots) return [];
+    return (sketchIds(preselectedPivots[destRarity]) ?? []).filter(id =>
+      Object.hasOwn(sketches, id)
+      && !availableSet.has(id)
+      && !banished.has(id)
+      && !retired.has(id));
+  }
+
+  function pivotSlot(id) {
+    const sketch = Object.hasOwn(sketches, id) && sketches[id];
+    if (!sketch || !visible.has(id) || hidden.has(id) || retired.has(id)) return null;
+    if (!RARITY_ORDER.includes(sketch.rarity)) return null;
+    if (nextMoveGoal === "target" && id === target?.id) return null;
+    if (swappedIds.has(id)) return null;
+    if (toNumber(state.sketchVictories?.[id]) > 0) return null;
+    if (sketch.rarity === "masterpiece" && !masterpieceUnlocked) return null;
+    if (PARAGON_IDS.has(id) || guaranteed.has(id) || bonus.has(id)) return null;
+    if (sketch.rarity === "scrap" && !canPivotScrap) return null;
     let destRarity = sketch.rarity;
     let upgradesRarity = false;
     if (higherRarityChance === 1) {
@@ -253,6 +246,90 @@ export function planCreativePivot({
         upgradesRarity = true;
       }
     }
+    return { id, sketch, destRarity, upgradesRarity };
+  }
+
+  const slots = board.map(pivotSlot).filter(Boolean);
+  // A same-rarity slot can be pivoted again after its replacement arrives, so it can use every
+  // remaining pivot. An upgrading slot (mv-hard-5) reaches its destination rarity only once.
+  const upgradeSlotsByDest = new Map();
+  const repeatableDests = new Set();
+  for (const slot of slots) {
+    if (slot.upgradesRarity) upgradeSlotsByDest.set(slot.destRarity, (upgradeSlotsByDest.get(slot.destRarity) ?? 0) + 1);
+    else repeatableDests.add(slot.destRarity);
+  }
+  function pivotAttempts(destRarity) {
+    return repeatableDests.has(destRarity)
+      ? usesRemaining
+      : Math.min(usesRemaining, upgradeSlotsByDest.get(destRarity) ?? 0);
+  }
+
+  const poolSummaryCache = new Map();
+  function summarizePool(destRarity) {
+    if (poolSummaryCache.has(destRarity)) return poolSummaryCache.get(destRarity);
+    const pool = getPool(destRarity);
+    const poolSize = pool.length;
+    const newGlossaryCount = glossary ? pool.filter(s => !glossary.has(s.id)).length : 0;
+    const sequence = preselectedSequence(destRarity);
+
+    let summary;
+    if (sequence.length) {
+      const preselectedRolls = sequence.map(id => rollSummary(scoreReplacement(sketches[id])));
+      const nextRoll = preselectedRolls[0];
+      const attempts = pivotAttempts(destRarity);
+      const targetIndex = preselectedRolls.findIndex(roll => roll.isTarget);
+      const fixedReach = targetIndex >= 0 && targetIndex < attempts;
+      // Once the fixed list is used up, later pivots roll from the remaining pool.
+      const tailAttempts = targetIndex < 0 ? Math.max(0, attempts - sequence.length) : 0;
+      const tailPoolSize = poolSize - pool.filter(s => sequence.includes(s.id)).length;
+      const targetInTail = Boolean(tailAttempts > 0 && tailPoolSize > 0 && targetFishable && pool.some(s => s.id === target.id));
+      const tailChance = targetInTail ? 1 - Math.pow(1 - 1 / tailPoolSize, tailAttempts) : 0;
+      summary = {
+        destRarity,
+        poolSize,
+        rollSource: "preselected",
+        nextRoll,
+        preselectedRolls,
+        targetInPool: fixedReach || targetInTail,
+        targetHitChance: targetIndex === 0 ? 1 : 0,
+        targetPivotNumber: fixedReach ? targetIndex + 1 : null,
+        targetAttempts: fixedReach ? targetIndex + 1 : targetInTail ? attempts : 0,
+        targetMultiUseChance: fixedReach ? 1 : tailChance,
+        randomTailAttempts: targetInTail ? tailAttempts : 0,
+        randomTailPoolSize: targetInTail ? tailPoolSize : 0,
+        helpfulCount: nextRoll.helpful ? 1 : 0,
+        verifiedHelpfulCount: nextRoll.verified && !nextRoll.isTarget ? 1 : 0,
+        helpfulChance: nextRoll.helpful ? 1 : 0,
+        newGlossaryCount,
+        topReplacements: preselectedRolls.filter(roll => roll.helpful),
+      };
+    } else {
+      const targetInPool = Boolean(targetFishable && pool.some(s => s.id === target.id));
+      const helpfulEntries = pool.map(scoreReplacement)
+        .filter(entry => entry.helpful)
+        .sort((a, b) => b.score - a.score || (a.sketch.name ?? a.sketch.id).localeCompare(b.sketch.name ?? b.sketch.id));
+      summary = {
+        destRarity,
+        poolSize,
+        rollSource: "random",
+        nextRoll: null,
+        preselectedRolls: [],
+        targetInPool,
+        targetHitChance: targetInPool && poolSize > 0 ? 1 / poolSize : 0,
+        targetPivotNumber: null,
+        helpfulCount: helpfulEntries.length,
+        verifiedHelpfulCount: helpfulEntries.filter(entry => entry.verified && !entry.isDirectTarget).length,
+        helpfulChance: poolSize > 0 ? helpfulEntries.length / poolSize : 0,
+        newGlossaryCount,
+        topReplacements: helpfulEntries.slice(0, 3).map(rollSummary),
+      };
+    }
+    poolSummaryCache.set(destRarity, summary);
+    return summary;
+  }
+
+  const candidates = [];
+  for (const { id, sketch, destRarity, upgradesRarity } of slots) {
     const poolInfo = summarizePool(destRarity);
     if (poolInfo.poolSize === 0) continue;
 
@@ -309,7 +386,16 @@ export function planCreativePivot({
 
     let upside = 0;
     if (poolInfo.targetInPool) {
-      upside += 120 + poolInfo.targetHitChance * 100;
+      upside += 120 + (poolInfo.rollSource !== "preselected" ? poolInfo.targetHitChance * 100
+        : poolInfo.targetPivotNumber === 1 ? 100
+        : poolInfo.targetPivotNumber ? 50
+        : poolInfo.targetMultiUseChance * 100);
+    } else if (poolInfo.rollSource === "preselected") {
+      const roll = poolInfo.nextRoll;
+      if (roll.helpful) upside += 40 + (roll.verified ? 20 : 0);
+      if (upgradesRarity) upside += 30 + rarityRank(destRarity) * 5;
+      if (roll.isNewGlossary) upside += 8;
+      upside += rarityRank(destRarity) * 2;
     } else {
       upside += poolInfo.helpfulChance * 40;
       if (poolInfo.verifiedHelpfulCount > 0) upside += 15 + Math.min(20, poolInfo.verifiedHelpfulCount * 5);
@@ -360,6 +446,8 @@ export function planCreativePivot({
     upgradingTargetSlots.set(candidate.destRarity, (upgradingTargetSlots.get(candidate.destRarity) ?? 0) + 1);
   }
   for (const candidate of candidates) {
+    // Preselected rolls already account for slot limits and the random tail in summarizePool.
+    if (candidate.rollSource === "preselected") continue;
     if (!candidate.targetInPool || candidate.poolSize <= 0) {
       candidate.targetAttempts = 0;
       candidate.targetMultiUseChance = 0;

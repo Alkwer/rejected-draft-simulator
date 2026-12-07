@@ -208,6 +208,16 @@ export function initBoardTools({ api, requestSettings }) {
     container.append(details);
   }
 
+  function appendPreselectedNotes(best, usesRemaining) {
+    const later = best.preselectedRolls.slice(1, usesRemaining);
+    if (later.length) {
+      pivotBody.append(element("p", `Following ${rarityLabel(best.destRarity)} pivot: ${later.map(roll => roll.name).join(", ")}.`));
+    }
+    if (best.nextRoll.isNewGlossary) {
+      pivotBody.append(element("small", `${best.nextRoll.name} is a new glossary entry.`));
+    }
+  }
+
   function renderCreativePivot(plan) {
     pivotBody.replaceChildren();
     if (!plan) {
@@ -242,7 +252,17 @@ export function initBoardTools({ api, requestSettings }) {
         pivotHeadline.textContent = `Pivot ${best.name}`;
       }
 
-      if (best.targetInPool) {
+      if (best.rollSource === "preselected") {
+        const slot = best.upgradesRarity ? `${srcRarity} slot (upgrades to ${dstRarity})` : `${srcRarity} slot`;
+        if (best.targetInPool && best.targetPivotNumber > 1) {
+          pivotBody.append(element("p", `${plan.targetName} is the preselected ${dstRarity} roll for pivot ${best.targetPivotNumber}. The first pivot gives ${best.nextRoll.name}.`));
+        } else if (best.targetInPool && !best.targetPivotNumber) {
+          const tail = best.randomTailAttempts;
+          pivotBody.append(element("p", `Next ${dstRarity} roll: ${best.nextRoll.name}. After the preselected list runs out, ${plan.targetName} is a 1/${best.randomTailPoolSize} roll (${percent(best.targetMultiUseChance)} across ${tail} more ${tail === 1 ? "pivot" : "pivots"}).`));
+        } else {
+          pivotBody.append(element("p", `Next ${dstRarity} roll: ${best.nextRoll.name}. The game fixed it at redraw, so any eligible ${slot} gets the same sketch.`));
+        }
+      } else if (best.targetInPool) {
         const attempts = best.targetAttempts ?? plan.usesRemaining;
         const multi = attempts > 1
           ? ` · ${percent(best.targetMultiUseChance)} across ${attempts} uses`
@@ -258,12 +278,16 @@ export function initBoardTools({ api, requestSettings }) {
         pivotBody.append(element("p", `Why ${best.name}: ${best.replaceReasons.join(" · ")}.`));
       }
 
-      const examples = (best.topReplacements ?? []).filter(item => !item.isTarget);
-      if (examples.length) {
-        pivotBody.append(element("p", `${best.targetInPool ? "Other useful rolls" : "Best rolls"}: ${examples.map(item => item.name).join(", ")}.`));
-      }
-      if (best.newGlossaryCount > 0) {
-        pivotBody.append(element("small", `${best.newGlossaryCount} unbeaten glossary ${best.newGlossaryCount === 1 ? "sketch" : "sketches"} in the ${dstRarity} pool.`));
+      if (best.rollSource === "preselected") {
+        appendPreselectedNotes(best, plan.usesRemaining);
+      } else {
+        const examples = (best.topReplacements ?? []).filter(item => !item.isTarget);
+        if (examples.length) {
+          pivotBody.append(element("p", `${best.targetInPool ? "Other useful rolls" : "Best possible rolls"}: ${examples.map(item => item.name).join(", ")}.`));
+        }
+        if (best.newGlossaryCount > 0) {
+          pivotBody.append(element("small", `${best.newGlossaryCount} unbeaten glossary ${best.newGlossaryCount === 1 ? "sketch" : "sketches"} in the ${dstRarity} pool.`));
+        }
       }
     } else {
       pivotHeadline.dataset.tone = "neutral";
@@ -274,6 +298,10 @@ export function initBoardTools({ api, requestSettings }) {
         const keepNote = best.keepReasons?.length ? ` Least costly option: ${best.name} (${best.keepReasons.join(", ")}).` : "";
         pivotBody.append(element("p", `Eligible slots on this board are worth keeping or offer little upgrade value.${keepNote}`));
       }
+      if (best.rollSource === "preselected") {
+        pivotBody.append(element("p", `Next ${dstRarity} roll would be ${best.nextRoll.name}${best.nextRoll.helpful ? "" : ", which does not help this goal"}.`));
+        appendPreselectedNotes(best, plan.usesRemaining);
+      }
     }
 
     if (plan.candidates.length > 1) {
@@ -281,9 +309,11 @@ export function initBoardTools({ api, requestSettings }) {
       const list = document.createElement("ol");
       for (const item of plan.candidates.slice(0, 8)) {
         const slot = item.upgradesRarity ? `${rarityLabel(item.rarity)} → ${rarityLabel(item.destRarity)}` : rarityLabel(item.rarity);
-        const odds = item.targetInPool
-          ? `1/${item.poolSize} (${percent(item.targetHitChance)}) for ${plan.targetName}`
-          : `${item.helpfulCount}/${item.poolSize} (${percent(item.helpfulChance)}) helpful`;
+        const odds = item.rollSource === "preselected"
+          ? `next roll ${item.nextRoll.name}${item.nextRoll.helpful ? " (helpful)" : ""}`
+          : item.targetInPool
+            ? `1/${item.poolSize} (${percent(item.targetHitChance)}) for ${plan.targetName}`
+            : `${item.helpfulCount}/${item.poolSize} (${percent(item.helpfulChance)}) helpful`;
         const row = element("li", `${item.name} · ${slot} · ${odds}`);
         const notes = [...(item.replaceReasons ?? []), ...(item.keepReasons?.map(r => `keep: ${r}`) ?? [])];
         if (notes.length) row.append(element("small", notes.join(" · ")));

@@ -693,6 +693,16 @@ async function checkMeditation(browser, url) {
     await deepButton.click();
     await deepCheck;
     await toolsPanel.locator("#boardMeditationBody").getByText(/Deep check/).waitFor();
+    // A save with the game's preselected pivot list shows the fixed next roll, not pool odds.
+    const marieOnly = ["marie_blur_ie"];
+    const preselectedSave = { ...toolsSave, state: { ...toolsSave.state, preSelectedPivotSketches: {
+      rough: marieOnly, framed: marieOnly, opus: marieOnly, masterpiece: marieOnly } } };
+    const preselectedImport = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#saveFile").setInputFiles({ name: "board-tools-preselected.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(preselectedSave)) });
+    await completedAnalysis(preselectedImport);
+    await toolsPanel.locator("#boardPivotBody").getByText(/roll: Marie Blurry\. The game fixed it at redraw/).waitFor();
+    assert.doesNotMatch(await toolsPanel.locator("#boardPivotBody").innerText(), /Roll chance|eligible replacements/);
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
