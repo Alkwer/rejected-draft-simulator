@@ -296,3 +296,114 @@ test("treats negative attackSpeed rewards as beneficial rather than detrimental"
   assert.equal(withSlowCurse.best.id, "slow_curse");
   assert.ok(withSlowCurse.best.replaceReasons.includes("has negative stat rewards"));
 });
+
+const fishingRows = [
+  { id: "weak_opus", winRate: 0 },
+  { id: "helper_opus", winRate: 0.9 },
+  { id: "med_opus", winRate: 0.2 },
+];
+
+test("uses the save's preselected pivot roll instead of random pool odds", () => {
+  // Randomly the off-board target would be a 1/3 roll; the game already fixed the next Opus pivot to Pool Opus B.
+  const plan = planCreativePivot({
+    save: steamSave({ preSelectedPivotSketches: { opus: ["pool_opus_b", "pool_opus_a"] }, fundamentals: { swapperUses: 0 } }),
+    sketches: baseCatalog(),
+    targetId: "target_opus",
+    nextMoveGoal: "target",
+    activeSketches: fishingRows,
+  });
+
+  assert.equal(plan.status, "ranked");
+  assert.equal(plan.best.rollSource, "preselected");
+  assert.equal(plan.best.nextRoll.id, "pool_opus_b");
+  assert.equal(plan.best.nextRoll.helpful, false);
+  assert.equal(plan.best.targetInPool, false);
+  assert.equal(plan.best.targetHitChance, 0);
+  assert.equal(plan.best.helpfulChance, 0);
+  assert.equal(plan.action, "hold");
+  // Every same-rarity slot gets the same fixed roll.
+  assert.ok(plan.candidates.every(candidate => candidate.nextRoll?.id === "pool_opus_b"));
+});
+
+test("skips preselected rolls that are on the board, banished, retired, or missing like the game", () => {
+  const plan = planCreativePivot({
+    save: steamSave({
+      preSelectedPivotSketches: { opus: ["helper_opus", "banished_opus", "retired_opus", "removed_sketch", "target_opus", "pool_opus_a"] },
+      fundamentals: { swapperUses: 0 },
+    }),
+    sketches: baseCatalog(),
+    targetId: "target_opus",
+    nextMoveGoal: "target",
+    activeSketches: fishingRows,
+  });
+
+  assert.equal(plan.action, "pivot");
+  assert.equal(plan.decisionReason, "target_fish");
+  assert.equal(plan.best.id, "weak_opus");
+  assert.equal(plan.best.nextRoll.id, "target_opus");
+  assert.deepEqual(plan.best.preselectedRolls.map(roll => roll.id), ["target_opus", "pool_opus_a"]);
+  assert.equal(plan.best.targetHitChance, 1);
+  assert.equal(plan.best.targetPivotNumber, 1);
+  assert.equal(plan.best.targetAttempts, 1);
+  assert.equal(plan.best.targetMultiUseChance, 1);
+});
+
+test("counts a second preselected target roll only when a second pivot use remains", () => {
+  const options = {
+    sketches: baseCatalog(),
+    targetId: "target_opus",
+    nextMoveGoal: "target",
+    activeSketches: fishingRows,
+  };
+  const preSelectedPivotSketches = { opus: ["pool_opus_a", "target_opus"] };
+  const twoUses = planCreativePivot({ ...options, save: steamSave({ preSelectedPivotSketches, fundamentals: { swapperUses: 1 } }) });
+  assert.equal(twoUses.best.nextRoll.id, "pool_opus_a");
+  assert.equal(twoUses.best.targetInPool, true);
+  assert.equal(twoUses.best.targetHitChance, 0);
+  assert.equal(twoUses.best.targetPivotNumber, 2);
+  assert.equal(twoUses.best.targetAttempts, 2);
+  assert.equal(twoUses.best.targetMultiUseChance, 1);
+
+  const oneUse = planCreativePivot({ ...options, save: steamSave({ preSelectedPivotSketches, fundamentals: { swapperUses: 0 } }) });
+  assert.equal(oneUse.best.targetInPool, false);
+  assert.equal(oneUse.best.targetMultiUseChance, 0);
+  assert.equal(oneUse.best.nextRoll.helpful, true);
+});
+
+test("falls back to random pool odds when the preselected list is missing or used up", () => {
+  for (const preSelectedPivotSketches of [undefined, {}, { opus: ["helper_opus"] }, { framed: ["framed_good"] }]) {
+    const plan = planCreativePivot({
+      save: steamSave({ preSelectedPivotSketches }),
+      sketches: baseCatalog(),
+      targetId: "target_opus",
+      nextMoveGoal: "target",
+      activeSketches: fishingRows,
+    });
+    assert.equal(plan.best.rollSource, "random");
+    assert.equal(plan.best.nextRoll, null);
+    assert.equal(plan.best.poolSize, 3);
+    assert.ok(Math.abs(plan.best.targetHitChance - 1 / 3) < 1e-9);
+  }
+});
+
+test("reads the higher-rarity preselected list for mv-hard-5 upgrades", () => {
+  const plan = planCreativePivot({
+    save: steamSave({
+      availableSketches: ["rough_junk"],
+      multiverse: { currentUniverseId: "mv-hard-5", retiredSketchIds: [] },
+      fundamentals: { swapperUses: 0 },
+      preSelectedPivotSketches: { rough: ["scrap_one"], framed: ["framed_good"] },
+    }),
+    sketches: baseCatalog(),
+    targetId: "framed_good",
+    nextMoveGoal: "target",
+    activeSketches: [{ id: "rough_junk", winRate: 0 }],
+  });
+
+  assert.equal(plan.best.destRarity, "framed");
+  assert.equal(plan.best.rollSource, "preselected");
+  assert.equal(plan.best.nextRoll.id, "framed_good");
+  assert.equal(plan.best.targetHitChance, 1);
+  assert.equal(plan.action, "pivot");
+  assert.equal(plan.decisionReason, "target_fish");
+});
