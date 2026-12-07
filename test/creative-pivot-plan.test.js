@@ -407,3 +407,59 @@ test("reads the higher-rarity preselected list for mv-hard-5 upgrades", () => {
   assert.equal(plan.action, "pivot");
   assert.equal(plan.decisionReason, "target_fish");
 });
+
+test("does not fish for a later preselected target when no slot can reach that pivot in mv-hard-5", () => {
+  // One Rough slot upgrades to Framed once, so the second Framed entry is out of reach despite two uses.
+  const plan = planCreativePivot({
+    save: steamSave({
+      availableSketches: ["rough_junk"],
+      multiverse: { currentUniverseId: "mv-hard-5", retiredSketchIds: [] },
+      fundamentals: { swapperUses: 1 },
+      preSelectedPivotSketches: { framed: ["art_istotle", "framed_good"] },
+    }),
+    sketches: baseCatalog(),
+    targetId: "framed_good",
+    nextMoveGoal: "target",
+    activeSketches: [{ id: "rough_junk", winRate: 0 }],
+  });
+
+  assert.equal(plan.usesRemaining, 2);
+  assert.equal(plan.best.nextRoll.id, "art_istotle");
+  assert.equal(plan.best.targetInPool, false);
+  assert.equal(plan.best.targetPivotNumber, null);
+  assert.equal(plan.best.targetMultiUseChance, 0);
+  assert.notEqual(plan.decisionReason, "target_fish");
+});
+
+test("counts random rolls after the preselected list runs out toward target odds", () => {
+  // Two uses: the first Opus pivot gives Pool Opus B, the second rolls from Target Opus and Pool Opus A.
+  const plan = planCreativePivot({
+    save: steamSave({ preSelectedPivotSketches: { opus: ["pool_opus_b"] }, fundamentals: { swapperUses: 1 } }),
+    sketches: baseCatalog(),
+    targetId: "target_opus",
+    nextMoveGoal: "target",
+    activeSketches: fishingRows,
+  });
+
+  assert.equal(plan.best.rollSource, "preselected");
+  assert.equal(plan.best.nextRoll.id, "pool_opus_b");
+  assert.equal(plan.best.targetInPool, true);
+  assert.equal(plan.best.targetHitChance, 0);
+  assert.equal(plan.best.targetPivotNumber, null);
+  assert.equal(plan.best.randomTailAttempts, 1);
+  assert.equal(plan.best.randomTailPoolSize, 2);
+  assert.equal(plan.best.targetAttempts, 2);
+  assert.ok(Math.abs(plan.best.targetMultiUseChance - 0.5) < 1e-9);
+  assert.equal(plan.action, "pivot");
+  assert.equal(plan.decisionReason, "target_fish");
+
+  const oneUse = planCreativePivot({
+    save: steamSave({ preSelectedPivotSketches: { opus: ["pool_opus_b"] }, fundamentals: { swapperUses: 0 } }),
+    sketches: baseCatalog(),
+    targetId: "target_opus",
+    nextMoveGoal: "target",
+    activeSketches: fishingRows,
+  });
+  assert.equal(oneUse.best.targetInPool, false);
+  assert.equal(oneUse.best.randomTailAttempts, 0);
+});

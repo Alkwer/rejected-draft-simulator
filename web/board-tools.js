@@ -256,6 +256,9 @@ export function initBoardTools({ api, requestSettings }) {
         const slot = best.upgradesRarity ? `${srcRarity} slot (upgrades to ${dstRarity})` : `${srcRarity} slot`;
         if (best.targetInPool && best.targetPivotNumber > 1) {
           pivotBody.append(element("p", `${plan.targetName} is the preselected ${dstRarity} roll for pivot ${best.targetPivotNumber}. The first pivot gives ${best.nextRoll.name}.`));
+        } else if (best.targetInPool && !best.targetPivotNumber) {
+          const tail = best.randomTailAttempts;
+          pivotBody.append(element("p", `Next ${dstRarity} roll: ${best.nextRoll.name}. After the preselected list runs out, ${plan.targetName} is a 1/${best.randomTailPoolSize} roll (${percent(best.targetMultiUseChance)} across ${tail} more ${tail === 1 ? "pivot" : "pivots"}).`));
         } else {
           pivotBody.append(element("p", `Next ${dstRarity} roll: ${best.nextRoll.name}. The game fixed it at redraw, so any eligible ${slot} gets the same sketch.`));
         }

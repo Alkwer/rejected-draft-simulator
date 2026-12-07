@@ -227,6 +227,43 @@ export function planCreativePivot({
       && !retired.has(id));
   }
 
+  function pivotSlot(id) {
+    const sketch = Object.hasOwn(sketches, id) && sketches[id];
+    if (!sketch || !visible.has(id) || hidden.has(id) || retired.has(id)) return null;
+    if (!RARITY_ORDER.includes(sketch.rarity)) return null;
+    if (nextMoveGoal === "target" && id === target?.id) return null;
+    if (swappedIds.has(id)) return null;
+    if (toNumber(state.sketchVictories?.[id]) > 0) return null;
+    if (sketch.rarity === "masterpiece" && !masterpieceUnlocked) return null;
+    if (PARAGON_IDS.has(id) || guaranteed.has(id) || bonus.has(id)) return null;
+    if (sketch.rarity === "scrap" && !canPivotScrap) return null;
+    let destRarity = sketch.rarity;
+    let upgradesRarity = false;
+    if (higherRarityChance === 1) {
+      const promoted = nextRarity(sketch.rarity);
+      if (promoted && getPool(promoted).length > 0) {
+        destRarity = promoted;
+        upgradesRarity = true;
+      }
+    }
+    return { id, sketch, destRarity, upgradesRarity };
+  }
+
+  const slots = board.map(pivotSlot).filter(Boolean);
+  // A same-rarity slot can be pivoted again after its replacement arrives, so it can use every
+  // remaining pivot. An upgrading slot (mv-hard-5) reaches its destination rarity only once.
+  const upgradeSlotsByDest = new Map();
+  const repeatableDests = new Set();
+  for (const slot of slots) {
+    if (slot.upgradesRarity) upgradeSlotsByDest.set(slot.destRarity, (upgradeSlotsByDest.get(slot.destRarity) ?? 0) + 1);
+    else repeatableDests.add(slot.destRarity);
+  }
+  function pivotAttempts(destRarity) {
+    return repeatableDests.has(destRarity)
+      ? usesRemaining
+      : Math.min(usesRemaining, upgradeSlotsByDest.get(destRarity) ?? 0);
+  }
+
   const poolSummaryCache = new Map();
   function summarizePool(destRarity) {
     if (poolSummaryCache.has(destRarity)) return poolSummaryCache.get(destRarity);
@@ -239,17 +276,27 @@ export function planCreativePivot({
     if (sequence.length) {
       const preselectedRolls = sequence.map(id => rollSummary(scoreReplacement(sketches[id])));
       const nextRoll = preselectedRolls[0];
+      const attempts = pivotAttempts(destRarity);
       const targetIndex = preselectedRolls.findIndex(roll => roll.isTarget);
-      const targetInPool = targetIndex >= 0 && targetIndex < usesRemaining;
+      const fixedReach = targetIndex >= 0 && targetIndex < attempts;
+      // Once the fixed list is used up, later pivots roll from the remaining pool.
+      const tailAttempts = targetIndex < 0 ? Math.max(0, attempts - sequence.length) : 0;
+      const tailPoolSize = poolSize - pool.filter(s => sequence.includes(s.id)).length;
+      const targetInTail = Boolean(tailAttempts > 0 && tailPoolSize > 0 && targetFishable && pool.some(s => s.id === target.id));
+      const tailChance = targetInTail ? 1 - Math.pow(1 - 1 / tailPoolSize, tailAttempts) : 0;
       summary = {
         destRarity,
         poolSize,
         rollSource: "preselected",
         nextRoll,
         preselectedRolls,
-        targetInPool,
+        targetInPool: fixedReach || targetInTail,
         targetHitChance: targetIndex === 0 ? 1 : 0,
-        targetPivotNumber: targetInPool ? targetIndex + 1 : null,
+        targetPivotNumber: fixedReach ? targetIndex + 1 : null,
+        targetAttempts: fixedReach ? targetIndex + 1 : targetInTail ? attempts : 0,
+        targetMultiUseChance: fixedReach ? 1 : tailChance,
+        randomTailAttempts: targetInTail ? tailAttempts : 0,
+        randomTailPoolSize: targetInTail ? tailPoolSize : 0,
         helpfulCount: nextRoll.helpful ? 1 : 0,
         verifiedHelpfulCount: nextRoll.verified && !nextRoll.isTarget ? 1 : 0,
         helpfulChance: nextRoll.helpful ? 1 : 0,
@@ -282,26 +329,7 @@ export function planCreativePivot({
   }
 
   const candidates = [];
-  for (const id of board) {
-    const sketch = Object.hasOwn(sketches, id) && sketches[id];
-    if (!sketch || !visible.has(id) || hidden.has(id) || retired.has(id)) continue;
-    if (!RARITY_ORDER.includes(sketch.rarity)) continue;
-    if (nextMoveGoal === "target" && id === target?.id) continue;
-    if (swappedIds.has(id)) continue;
-    if (toNumber(state.sketchVictories?.[id]) > 0) continue;
-    if (sketch.rarity === "masterpiece" && !masterpieceUnlocked) continue;
-    if (PARAGON_IDS.has(id) || guaranteed.has(id) || bonus.has(id)) continue;
-    if (sketch.rarity === "scrap" && !canPivotScrap) continue;
-
-    let destRarity = sketch.rarity;
-    let upgradesRarity = false;
-    if (higherRarityChance === 1) {
-      const promoted = nextRarity(sketch.rarity);
-      if (promoted && getPool(promoted).length > 0) {
-        destRarity = promoted;
-        upgradesRarity = true;
-      }
-    }
+  for (const { id, sketch, destRarity, upgradesRarity } of slots) {
     const poolInfo = summarizePool(destRarity);
     if (poolInfo.poolSize === 0) continue;
 
@@ -358,9 +386,10 @@ export function planCreativePivot({
 
     let upside = 0;
     if (poolInfo.targetInPool) {
-      upside += 120 + (poolInfo.rollSource === "preselected"
-        ? (poolInfo.targetPivotNumber === 1 ? 100 : 50)
-        : poolInfo.targetHitChance * 100);
+      upside += 120 + (poolInfo.rollSource !== "preselected" ? poolInfo.targetHitChance * 100
+        : poolInfo.targetPivotNumber === 1 ? 100
+        : poolInfo.targetPivotNumber ? 50
+        : poolInfo.targetMultiUseChance * 100);
     } else if (poolInfo.rollSource === "preselected") {
       const roll = poolInfo.nextRoll;
       if (roll.helpful) upside += 40 + (roll.verified ? 20 : 0);
@@ -417,20 +446,14 @@ export function planCreativePivot({
     upgradingTargetSlots.set(candidate.destRarity, (upgradingTargetSlots.get(candidate.destRarity) ?? 0) + 1);
   }
   for (const candidate of candidates) {
+    // Preselected rolls already account for slot limits and the random tail in summarizePool.
+    if (candidate.rollSource === "preselected") continue;
     if (!candidate.targetInPool || candidate.poolSize <= 0) {
       candidate.targetAttempts = 0;
       candidate.targetMultiUseChance = 0;
       continue;
     }
-    if (candidate.rollSource === "preselected") {
-      // Known order: the target arrives on this rarity's Nth pivot, so the chance is 0 or 1.
-      const slots = candidate.upgradesRarity
-        ? Math.max(1, upgradingTargetSlots.get(candidate.destRarity) ?? 0)
-        : usesRemaining;
-      const reachable = candidate.targetPivotNumber <= Math.min(usesRemaining, slots);
-      candidate.targetAttempts = reachable ? candidate.targetPivotNumber : 0;
-      candidate.targetMultiUseChance = reachable ? 1 : 0;
-    } else if (candidate.upgradesRarity) {
+    if (candidate.upgradesRarity) {
       const slots = Math.max(1, upgradingTargetSlots.get(candidate.destRarity) ?? 0);
       candidate.targetAttempts = Math.min(usesRemaining, slots);
       candidate.targetMultiUseChance = Math.min(1, candidate.targetAttempts / candidate.poolSize);
