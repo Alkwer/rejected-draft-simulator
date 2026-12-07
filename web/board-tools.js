@@ -208,6 +208,21 @@ export function initBoardTools({ api, requestSettings }) {
     container.append(details);
   }
 
+  function rollOdds(roll) {
+    if (roll?.farmWinRate == null) return "";
+    return ` (${percent(roll.winRate)} win chance now, ${percent(roll.farmWinRate)} after farming the board)`;
+  }
+
+  function appendFarmNote(plan) {
+    const used = plan.candidates.some(item => item.farmWinRate != null || item.nextRoll?.farmWinRate != null);
+    if (!plan.farmOutlook || !used) return;
+    const { helperNames = [], winsPerHelper } = plan.farmOutlook;
+    const shown = helperNames.slice(0, 4);
+    const more = helperNames.length - shown.length;
+    const names = more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(", ");
+    pivotBody.append(element("small", `"After farming the board" assumes up to ${winsPerHelper} wins against each sketch you beat at least half the time and whose rewards lower no stat (${names}), then the best shop upgrades you can afford.`));
+  }
+
   function appendPreselectedNotes(best, usesRemaining) {
     const later = best.preselectedRolls.slice(1, usesRemaining);
     if (later.length) {
@@ -258,9 +273,9 @@ export function initBoardTools({ api, requestSettings }) {
           pivotBody.append(element("p", `${plan.targetName} is the preselected ${dstRarity} roll for pivot ${best.targetPivotNumber}. The first pivot gives ${best.nextRoll.name}.`));
         } else if (best.targetInPool && !best.targetPivotNumber) {
           const tail = best.randomTailAttempts;
-          pivotBody.append(element("p", `Next ${dstRarity} roll: ${best.nextRoll.name}. After the preselected list runs out, ${plan.targetName} is a 1/${best.randomTailPoolSize} roll (${percent(best.targetMultiUseChance)} across ${tail} more ${tail === 1 ? "pivot" : "pivots"}).`));
+          pivotBody.append(element("p", `Next ${dstRarity} roll: ${best.nextRoll.name}${rollOdds(best.nextRoll)}. After the preselected list runs out, ${plan.targetName} is a 1/${best.randomTailPoolSize} roll (${percent(best.targetMultiUseChance)} across ${tail} more ${tail === 1 ? "pivot" : "pivots"}).`));
         } else {
-          pivotBody.append(element("p", `Next ${dstRarity} roll: ${best.nextRoll.name}. The game fixed it at redraw, so any eligible ${slot} gets the same sketch.`));
+          pivotBody.append(element("p", `Next ${dstRarity} roll: ${best.nextRoll.name}${rollOdds(best.nextRoll)}. The game fixed it at redraw, so any eligible ${slot} gets the same sketch.`));
         }
       } else if (best.targetInPool) {
         const attempts = best.targetAttempts ?? plan.usesRemaining;
@@ -299,10 +314,15 @@ export function initBoardTools({ api, requestSettings }) {
         pivotBody.append(element("p", `Eligible slots on this board are worth keeping or offer little upgrade value.${keepNote}`));
       }
       if (best.rollSource === "preselected") {
-        pivotBody.append(element("p", `Next ${dstRarity} roll would be ${best.nextRoll.name}${best.nextRoll.helpful ? "" : ", which does not help this goal"}.`));
+        const rollVerdict = best.nextRoll.helpful ? ""
+          : best.nextRoll.unbeatable ? ". It stays too strong even after farming the board"
+            : ", which does not help this goal";
+        pivotBody.append(element("p", `Next ${dstRarity} roll would be ${best.nextRoll.name}${rollOdds(best.nextRoll)}${rollVerdict}.`));
         appendPreselectedNotes(best, plan.usesRemaining);
       }
     }
+
+    appendFarmNote(plan);
 
     if (plan.candidates.length > 1) {
       const details = document.createElement("details");
@@ -310,7 +330,7 @@ export function initBoardTools({ api, requestSettings }) {
       for (const item of plan.candidates.slice(0, 8)) {
         const slot = item.upgradesRarity ? `${rarityLabel(item.rarity)} → ${rarityLabel(item.destRarity)}` : rarityLabel(item.rarity);
         const odds = item.rollSource === "preselected"
-          ? `next roll ${item.nextRoll.name}${item.nextRoll.helpful ? " (helpful)" : ""}`
+          ? `next roll ${item.nextRoll.name}${item.nextRoll.helpful ? " (helpful)" : item.nextRoll.unbeatable ? " (too strong)" : ""}`
           : item.targetInPool
             ? `1/${item.poolSize} (${percent(item.targetHitChance)}) for ${plan.targetName}`
             : `${item.helpfulCount}/${item.poolSize} (${percent(item.helpfulChance)}) helpful`;
