@@ -186,6 +186,8 @@ export function planCreativePivot({
     let score = 0;
     let helpful = false;
     let verified = false;
+    // Victory rewards need a win; meditation only needs the sketch on the board.
+    let meditationHelpful = false;
     if (isDirectTarget) {
       score = 1000;
       helpful = true;
@@ -199,7 +201,8 @@ export function planCreativePivot({
         const reward = profileRewardScore(sketch, profile);
         const med = profileMeditationScore(sketch, profile, state);
         score = reward + med * 0.4;
-        helpful = reward >= 1.5 || med >= 2;
+        meditationHelpful = med >= 2;
+        helpful = reward >= 1.5 || meditationHelpful;
       }
     } else if (nextMoveGoal === "pending_q") {
       score = qSketchScore(sketch);
@@ -208,23 +211,49 @@ export function planCreativePivot({
       score = boardRewardScore(sketch) + (glossary && !glossary.has(sketch.id) ? 1.5 : 0);
       helpful = score >= 2;
     }
-    return { sketch, score, helpful, verified, isDirectTarget };
+    return { sketch, score, helpful, verified, meditationHelpful, isDirectTarget };
   }
 
-  function rollSummary(entry, withOutlook = false) {
-    const outlook = withOutlook ? farmOutlook?.evaluate(entry.sketch.id) : null;
-    // Fishing for the target only needs it on the board; other rolls must also be beatable.
-    const unbeatable = Boolean(outlook && !entry.isDirectTarget && outlook.farmWinRate < ROLL_FARM_WIN_RATE);
+  function rollSummary(entry) {
     return {
       id: entry.sketch.id,
       name: entry.sketch.name ?? entry.sketch.id,
-      helpful: entry.helpful && !unbeatable,
-      verified: entry.verified && !unbeatable,
+      helpful: entry.helpful,
+      verified: entry.verified,
+      meditationHelpful: entry.meditationHelpful,
       isTarget: entry.isDirectTarget,
       isNewGlossary: Boolean(glossary && !glossary.has(entry.sketch.id)),
-      winRate: outlook?.winRate ?? null,
-      farmWinRate: outlook?.farmWinRate ?? null,
-      unbeatable,
+      winRate: null,
+      farmWinRate: null,
+      unbeatable: false,
+    };
+  }
+
+  // Judge known rolls for the slot being pivoted: its own wins cannot feed the farm that follows.
+  function withRollOutlook(poolInfo, slotId) {
+    if (!farmOutlook || poolInfo.rollSource !== "preselected") return poolInfo;
+    const preselectedRolls = poolInfo.preselectedRolls.map(roll => {
+      const outlook = farmOutlook.evaluate(roll.id, { excludeId: slotId });
+      // Fishing for the target only needs it on the board; victory rewards also need a win.
+      const unbeatable = Boolean(outlook && !roll.isTarget && outlook.farmWinRate < ROLL_FARM_WIN_RATE);
+      return {
+        ...roll,
+        helpful: roll.helpful && (!unbeatable || roll.meditationHelpful),
+        verified: roll.verified && !unbeatable,
+        winRate: outlook?.winRate ?? null,
+        farmWinRate: outlook?.farmWinRate ?? null,
+        unbeatable,
+      };
+    });
+    const nextRoll = preselectedRolls[0];
+    return {
+      ...poolInfo,
+      preselectedRolls,
+      nextRoll,
+      helpfulCount: nextRoll.helpful ? 1 : 0,
+      verifiedHelpfulCount: nextRoll.verified && !nextRoll.isTarget ? 1 : 0,
+      helpfulChance: nextRoll.helpful ? 1 : 0,
+      topReplacements: preselectedRolls.filter(roll => roll.helpful),
     };
   }
 
@@ -287,7 +316,7 @@ export function planCreativePivot({
 
     let summary;
     if (sequence.length) {
-      const preselectedRolls = sequence.map(id => rollSummary(scoreReplacement(sketches[id]), true));
+      const preselectedRolls = sequence.map(id => rollSummary(scoreReplacement(sketches[id])));
       const nextRoll = preselectedRolls[0];
       const attempts = pivotAttempts(destRarity);
       const targetIndex = preselectedRolls.findIndex(roll => roll.isTarget);
@@ -343,8 +372,9 @@ export function planCreativePivot({
 
   const candidates = [];
   for (const { id, sketch, destRarity, upgradesRarity } of slots) {
-    const poolInfo = summarizePool(destRarity);
-    if (poolInfo.poolSize === 0) continue;
+    const pool = summarizePool(destRarity);
+    if (pool.poolSize === 0) continue;
+    const poolInfo = withRollOutlook(pool, id);
 
     const row = rowById.get(id);
     const delta = activeDeltas?.[id];

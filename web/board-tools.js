@@ -220,7 +220,7 @@ export function initBoardTools({ api, requestSettings }) {
     const shown = helperNames.slice(0, 4);
     const more = helperNames.length - shown.length;
     const names = more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(", ");
-    pivotBody.append(element("small", `"After farming the board" assumes up to ${winsPerHelper} wins against each sketch you beat at least half the time and whose rewards lower no stat (${names}), then the best shop upgrades you can afford.`));
+    pivotBody.append(element("small", `"After farming the board" assumes up to ${winsPerHelper} wins against each sketch you beat at least half the time and whose victories lower no stat (${names}), then the best shop upgrades you can afford.`));
   }
 
   function appendPreselectedNotes(best, usesRemaining) {

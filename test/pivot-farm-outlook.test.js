@@ -8,13 +8,13 @@ const wall = { id: "wall", name: "Wall", rarity: "opus", stats: { maxHp: 30, att
 const helperStats = { maxHp: 1, attack: 0, attackSpeed: 10000 };
 const training = { id: "training", statName: "attack", currency: "Wax", baseCost: 10, maxLevel: 1, costMultiplier: 2, perLevel: 100 };
 
-function outlook(helpers, { shop = {}, currencies = {} } = {}) {
+function outlook(helpers, { shop = {}, currencies = {}, extraState = {} } = {}) {
   const sketches = { wall };
-  for (const { id, rewards = [], currencyRewards = [] } of helpers) {
-    sketches[id] = { id, name: id, rarity: "rough", stats: helperStats, rewards, currencyRewards };
+  for (const { id, rewards = [], currencyRewards = [], vulnerability } of helpers) {
+    sketches[id] = { id, name: id, rarity: "rough", stats: helperStats, rewards, currencyRewards, ...(vulnerability && { vulnerability }) };
   }
   const state = { saveProfile: "steam", playerStats: player, availableSketches: Object.keys(sketches),
-    fundamentals: { rewardDecay: 0 }, shopLevels: {}, currencies, [STEAM_SHOP_CATALOG]: shop };
+    fundamentals: { rewardDecay: 0 }, shopLevels: {}, currencies, [STEAM_SHOP_CATALOG]: shop, ...extraState };
   const rows = helpers.map(({ id, winRate = 1, hidden = false }) => ({ id, winRate, hidden }));
   return createPivotFarmOutlook({ state, baseStats: player, sketches, rows, maxSeconds: 5, seed: "outlook" });
 }
@@ -46,4 +46,22 @@ test("farms only visible sketches the build usually beats and whose rewards do n
     { id: "hard", rewards: attack, winRate: 0.4 },
     { id: "cursed", rewards: [...attack, { statName: "armor", amount: -1 }] },
   ]), null);
+});
+
+test("judges a replacement without farming the slot it replaces", () => {
+  const result = outlook([{ id: "helper", rewards: [{ statName: "attack", amount: 2.5 }] }]);
+  const withHelper = result.evaluate("wall");
+  const withoutHelper = result.evaluate("wall", { excludeId: "helper" });
+  assert.equal(withHelper.farmWinRate, 1);
+  assert.equal(withoutHelper.farmWinRate, withoutHelper.winRate);
+  assert.ok(withoutHelper.farmWinRate < 0.5);
+  // Excluding a sketch outside the farm reuses the full projection.
+  assert.equal(result.evaluate("wall", { excludeId: "wall" }), withHelper);
+});
+
+test("skips helpers whose victory resets a stat in the current universe", () => {
+  // mv-hard-2 resets the accumulated reward for the defeated sketch's vulnerability.
+  const result = outlook([{ id: "resetter", rewards: [{ statName: "regen", amount: 1 }], vulnerability: ["attack"] }],
+    { extraState: { multiverse: { currentUniverseId: "mv-hard-2" }, battleStats: { attack: 5 } } });
+  assert.equal(result, null);
 });

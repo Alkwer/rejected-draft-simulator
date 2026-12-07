@@ -17,39 +17,62 @@ function hasDetrimentalReward(sketch) {
   });
 }
 
+function lowersAnyStat(before, after) {
+  return Object.entries(after).some(([stat, value]) => {
+    if (typeof value !== "number") return false;
+    const previous = toNumber(before[stat]);
+    return stat === "attackSpeed" ? value > previous : value < previous;
+  });
+}
+
+function project(args) {
+  try {
+    return projectVictories({ ...args, requireAvailability: true });
+  } catch (error) {
+    if (!(error instanceof RewardProjectionError)) throw error;
+    return null;
+  }
+}
+
 // Creative Pivot asks whether a slot or a known replacement becomes beatable once the player
 // farms the rest of the board. This projects one such farm: up to PIVOT_FARM_WINS wins against
-// each visible sketch the current build beats at least half the time and whose rewards do not
-// lower a stat, then the best affordable shop cart for the sketch being evaluated.
+// each visible sketch the current build beats at least half the time and whose victory lowers no
+// stat (listed rewards and universe resets alike), then the best affordable shop cart for the
+// sketch being evaluated. Farming stays optional, so the estimate never falls below "now".
 export function createPivotFarmOutlook({
   state, baseStats, sketches, rows, maxSeconds, seed, assumptions, trials = OUTLOOK_TRIALS,
 }) {
-  const helpers = (rows ?? []).filter(row => !row.hidden
-    && toNumber(row.winRate) >= PIVOT_FARM_MIN_WIN_RATE
-    && Object.hasOwn(sketches, row.id)
-    && !hasDetrimentalReward(sketches[row.id])
-    && remainingSketchVictories(state, row.id) > 0);
+  const helpers = (rows ?? []).filter(row => {
+    if (row.hidden || toNumber(row.winRate) < PIVOT_FARM_MIN_WIN_RATE || !Object.hasOwn(sketches, row.id)) return false;
+    if (remainingSketchVictories(state, row.id) <= 0 || hasDetrimentalReward(sketches[row.id])) return false;
+    const single = project({ state, baseStats, sketches, ids: [row.id] });
+    return Boolean(single?.appliedIds.length) && !lowersAnyStat(baseStats, single.stats);
+  });
   if (!helpers.length) return null;
-  const ids = helpers.flatMap(row => Array(Math.min(PIVOT_FARM_WINS, remainingSketchVictories(state, row.id))).fill(row.id));
+  const helperIds = helpers.map(row => row.id);
+  const helperSet = new Set(helperIds);
+
+  // A pivot removes its slot, so a replacement is judged without farming the slot it replaces.
   // Project lazily: the planner may stop before it evaluates anything.
-  let projected;
-  function projectFarm() {
-    if (projected === undefined) {
-      try {
-        projected = projectVictories({ state, baseStats, sketches, ids, requireAvailability: true });
-      } catch (error) {
-        if (!(error instanceof RewardProjectionError)) throw error;
-        projected = null;
-      }
+  const projections = new Map();
+  function projectFarm(excludeId) {
+    if (!projections.has(excludeId)) {
+      const ids = helperIds.filter(id => id !== excludeId)
+        .flatMap(id => Array(Math.min(PIVOT_FARM_WINS, remainingSketchVictories(state, id))).fill(id));
+      projections.set(excludeId, ids.length ? project({ state, baseStats, sketches, ids }) : { state, stats: baseStats });
     }
-    return projected;
+    return projections.get(excludeId);
   }
+
   const cache = new Map();
-  function evaluate(id) {
-    if (cache.has(id)) return cache.get(id);
+  function evaluate(id, { excludeId = null } = {}) {
+    const excluded = helperSet.has(excludeId) ? excludeId : null;
+    const key = `${id}\u0000${excluded ?? ""}`;
+    if (cache.has(key)) return cache.get(key);
     const sketch = Object.hasOwn(sketches, id) ? sketches[id] : null;
+    const projected = sketch?.stats ? projectFarm(excluded) : null;
     let result = null;
-    if (sketch?.stats && projectFarm()) {
+    if (projected) {
       const enemy = enemyFromSketch(sketch, id);
       const forecast = player => runMonteCarloWinRate({ player, enemy, maxSeconds, assumptions, trials,
         seed: `${seed}:pivot-outlook:${id}` });
@@ -57,17 +80,15 @@ export function createPivotFarmOutlook({
         const now = forecast(baseStats);
         const after = bestProjectedCart({ state, projected: { state: projected.state, stats: projected.stats }, forecast,
           targetStat: sketch.vulnerability?.[0] });
-        result = { winRate: now, farmWinRate: after.winRate, purchases: after.purchases, trials };
+        result = after.winRate > now
+          ? { winRate: now, farmWinRate: after.winRate, purchases: after.purchases, trials }
+          : { winRate: now, farmWinRate: now, purchases: [], trials };
       } catch (error) {
         if (!(error instanceof RewardProjectionError)) throw error;
       }
     }
-    cache.set(id, result);
+    cache.set(key, result);
     return result;
   }
-  return {
-    helperIds: helpers.map(row => row.id),
-    winsPerHelper: PIVOT_FARM_WINS,
-    evaluate,
-  };
+  return { helperIds, winsPerHelper: PIVOT_FARM_WINS, evaluate };
 }

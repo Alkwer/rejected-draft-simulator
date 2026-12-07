@@ -470,22 +470,26 @@ function stubOutlook(byId) {
     calls,
     helperIds: ["helper_opus"],
     winsPerHelper: 25,
-    evaluate(id) {
-      calls.push(id);
-      return byId[id] ? { purchases: [], trials: 128, ...byId[id] } : null;
+    evaluate(id, { excludeId = null } = {}) {
+      calls.push(excludeId ? `${id} without ${excludeId}` : id);
+      const entry = byId[excludeId ? `${id} without ${excludeId}` : id] ?? byId[id];
+      return entry ? { purchases: [], trials: 128, ...entry } : null;
     },
   };
 }
 
-function outlookPlan(byId, preSelected = ["pool_opus_a"]) {
+function outlookPlan(byId, preSelected = ["pool_opus_a"], { slotWinRate = 0, nextMoveGoal = "target" } = {}) {
   const farmOutlook = stubOutlook(byId);
   const plan = planCreativePivot({
     save: steamSave({ availableSketches: ["med_opus"], fundamentals: { swapperUses: 0 },
       preSelectedPivotSketches: { opus: preSelected } }),
-    sketches: baseCatalog(),
+    sketches: {
+      ...baseCatalog(),
+      regen_opus: { id: "regen_opus", name: "Regen Opus", rarity: "opus", stats: { maxHp: 120, attack: 10, attackSpeed: 1000, regen: 5 }, rewards: [] },
+    },
     targetId: "target_opus",
-    nextMoveGoal: "target",
-    activeSketches: [{ id: "med_opus", winRate: 0 }],
+    nextMoveGoal,
+    activeSketches: [{ id: "med_opus", winRate: slotWinRate }],
     farmOutlook,
   });
   return { plan, farmOutlook };
@@ -535,4 +539,23 @@ test("skips the farm outlook for slots the current build already beats", () => {
     farmOutlook,
   });
   assert.ok(!farmOutlook.calls.includes("med_opus"));
+});
+
+test("judges a known roll without the farm wins from the slot it replaces", () => {
+  // Med Opus is beatable now and would feed the farm, but pivoting it removes those wins.
+  const { plan, farmOutlook } = outlookPlan({
+    "pool_opus_a without med_opus": { winRate: 0, farmWinRate: 0.1 },
+    pool_opus_a: { winRate: 0, farmWinRate: 1 },
+  }, ["pool_opus_a"], { slotWinRate: 0.9 });
+  assert.ok(farmOutlook.calls.includes("pool_opus_a without med_opus"));
+  assert.equal(plan.best.nextRoll.farmWinRate, 0.1);
+  assert.equal(plan.best.nextRoll.unbeatable, true);
+});
+
+test("keeps meditation value from a known roll that is too strong to fight", () => {
+  const { plan } = outlookPlan({ med_opus: { winRate: 0, farmWinRate: 0 }, regen_opus: { winRate: 0, farmWinRate: 0 } }, ["regen_opus"]);
+  assert.equal(plan.best.nextRoll.unbeatable, true);
+  assert.equal(plan.best.nextRoll.meditationHelpful, true);
+  assert.equal(plan.best.nextRoll.helpful, true);
+  assert.equal(plan.action, "pivot");
 });
