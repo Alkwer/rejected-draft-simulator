@@ -1,7 +1,8 @@
 import { STEAM_GENERATORS } from "./steam-economy-data.js";
 
 // Synthesis, milestone thresholds and softcap rules checked against Steam builds 26933131 and 27080706.
-const VERIFIED_STEAM_BUILDS = new Set(["0.9773", "0.978"]);
+// Build 27189221 (v0.9781) matched the projected pending Q rate across consecutive native autosaves.
+const VERIFIED_STEAM_BUILDS = new Set(["0.9773", "0.978", "0.9781"]);
 const CURRENCIES = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
 const FUNDAMENTAL_KEYS = ["graphite", "wax", "charcoal", "coffee", "ink", "marker", "acrylic", "spray", "photon", "goldLeaf"];
 const MILESTONE_THRESHOLDS = ["1618", "16777216", "3.2e9", "1e15", "6.626e34", "1e80",

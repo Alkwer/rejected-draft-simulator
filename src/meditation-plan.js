@@ -52,7 +52,10 @@ function activeMeditationSummary(state, sketches) {
     : [];
   const sketchId = typeof state.meditationSketchId === "string" && state.meditationSketchId ? state.meditationSketchId : null;
   const activeSketch = sketchId ? { id: sketchId, name: sketches[sketchId]?.name ?? sketchId } : null;
-  return { activeBuffs: buffs, activeSketch };
+  // Meditation multiplies a stat, so a buff on a stat that is 0 in the build changes nothing.
+  const stats = normalizeStats(state.playerStats ?? {});
+  const activeZeroStats = [...new Set(buffs.map(buff => buff.stat))].filter(stat => !(toNumber(stats[stat]) > 0));
+  return { activeBuffs: buffs, activeSketch, activeZeroStats };
 }
 
 function meditationOptions(state, sketches, savedAt) {
@@ -99,7 +102,7 @@ export function planMeditation({
   const targetMeta = { targetId, targetName: sketches[targetId]?.name ?? targetId };
   const options = meditationOptions(state, sketches, toNumber(save.meta?.savedAt ?? state.lastSaveTime));
   if (options.status !== "ranked") return { ...options, ...targetMeta };
-  const { candidates, multiplier, cooldownSeconds, activeBuffs, activeSketch } = options;
+  const { candidates, multiplier, cooldownSeconds, activeBuffs, activeSketch, activeZeroStats } = options;
   const buffs = state.activeMeditationBuffs ?? [];
   const budget = Math.max(1, Math.floor(toNumber(maxTotalFights, TOTAL_FIGHT_BUDGET)));
   const count = Math.max(1, Math.min(Math.floor(trials), 2048, Math.floor(budget / (1 + candidates.length))));
@@ -210,7 +213,7 @@ export function planMeditation({
   candidates.sort((a, b) => b.winRate - a.winRate || a.name.localeCompare(b.name));
   return {
     status: "ranked", ...targetMeta, candidates, baselineWinRate, trials: count, multiplier, cooldownSeconds,
-    activeBuffs, activeSketch, maxSeconds: effectiveMaxSeconds,
+    activeBuffs, activeSketch, activeZeroStats, maxSeconds: effectiveMaxSeconds,
     ...(effectiveMaxSeconds > configuredMaxSeconds && { horizonExtended: true, configuredMaxSeconds }),
   };
 }

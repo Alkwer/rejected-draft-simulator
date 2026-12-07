@@ -223,7 +223,7 @@ test("Steam forecast reports unverified and malformed inputs without inventing a
   });
 });
 
-test("both verified Steam builds share pending income, milestone and softcap projections", () => {
+test("verified Steam builds share pending income, milestone and softcap projections", () => {
   const state = steamState({ pendingQuintessence: 900, concepts: { Graphite: 100 },
     graphiteGeneratorUnlocked: true, totalEarnedCurrencies: { Graphite: 16777215 } });
   const { gameVersion: older, ...oldProjection } = estimateSteamQuintessence(state, { horizonSeconds: 10, pendingGoal: 1200 });
@@ -232,6 +232,10 @@ test("both verified Steam builds share pending income, milestone and softcap pro
   assert.equal(older, "v0.9773");
   assert.equal(newer, "v0.978");
   assert.deepEqual(newProjection, oldProjection);
+  const { gameVersion: latest, ...latestProjection } = estimateSteamQuintessence({ ...state, lastOpenedGameVersion: "v0.9781" },
+    { horizonSeconds: 10, pendingGoal: 1200 });
+  assert.equal(latest, "v0.9781");
+  assert.deepEqual(latestProjection, oldProjection);
   close(newProjection.secondsToSoftcap, 1);
   assert.equal(newProjection.projectedConceptMilestones.Graphite, 2);
   assert.ok(newProjection.secondsToPendingGoal > 2 && newProjection.secondsToPendingGoal < 3);

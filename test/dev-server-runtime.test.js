@@ -75,6 +75,8 @@ test("formatStartupSummary summarizes catalog, model, Steam slot, and runtime", 
     }),
     "Catalog: steam-catalog.json (v0.9784, 152 sketches) | Model v28 | Steam save: slot-1.json | Node 24.23.0 | verbose",
   );
+  assert.match(formatStartupSummary({ catalogName: "steam-catalog.json", gameVersion: "v0.9781", sketchCount: 237 }),
+    /^Catalog: steam-catalog\.json \(v0\.9781, 237 sketches\)/);
   assert.equal(
     formatStartupSummary({
       catalogName: "steam-catalog.json",

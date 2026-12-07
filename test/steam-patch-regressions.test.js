@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { diffCatalogs } from "../src/catalog-history.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
+import { hasParryEnemyOverkill } from "../src/combat/steam-encounter.js";
 import { runMonteCarlo, simulateFight } from "../src/combat.js";
 import { readFarmCheckpoint, writeFarmCheckpoint } from "../src/farm-checkpoint.js";
 import { DEFAULT_DATA_PATH, runtimeSteamCatalog } from "../src/game-data-update.js";
@@ -25,10 +26,10 @@ function temporary(t) {
   return dir;
 }
 
-test("reflected enemy damage credits Overkill only in the current Steam patch", () => {
+test("reflected enemy damage credits Overkill from Steam v0.978 onward", () => {
   const player = { maxHp: 300, attack: 0, attackSpeed: 5000, parry: 100, parryDmg: 100 };
   const enemy = { maxHp: 10, attack: 100, minDamage: 100, maxDamage: 100, attackSpeed: 500 };
-  for (const [gameVersion, credits] of [["v0.9772", 1], ["v0.9773", 1], ["v0.978", 10]]) {
+  for (const [gameVersion, credits] of [["v0.9772", 1], ["v0.9773", 1], ["v0.978", 10], ["v0.9781", 10]]) {
     const assumptions = combatAssumptionsFromSave({ meta: { profile: "steam", gameVersion }, state: { fundamentals: { overkillMultiplier: 1 } } });
     const sample = runMonteCarlo({ player, enemy, assumptions, maxSeconds: 3, seed: "parry", trials: 8 });
     assert.deepEqual(sample.winCreditCounts, { [credits]: 8 });
@@ -37,6 +38,15 @@ test("reflected enemy damage credits Overkill only in the current Steam patch", 
     assert.equal(reverse.playerHp, 0);
   }
   assert.match(catalog.combatMechanics.functions.attackImplementation, /^[0-9a-f]{64}$/);
+});
+
+test("Parry Overkill gate compares Steam patch numbers instead of matching one patch", () => {
+  for (const version of ["v0.978", "0.978", "v0.978.0", "v0.9780", "v0.9781", "V0.9784", "v0.98", "v1.0"]) {
+    assert.equal(hasParryEnemyOverkill(version), true, version);
+  }
+  for (const version of ["v0.9772", "v0.9773", "v0.97", "", undefined, null, "main-ClrVWKXz.js", "v0.978-beta"]) {
+    assert.equal(hasParryEnemyOverkill(version), false, String(version));
+  }
 });
 
 test("death cause identifies the finishing Burn while preserving the dominant direct hit", () => {
@@ -59,7 +69,7 @@ test("raw saves, conflicting provenance and unverified scenarios reach the plann
   assert.ok(validateDataCompatibility({ save: conflict, dataMetadata }).some(w => w.code === "conflicting_save_version"));
   assert.equal(projectionStateFromSave(conflict).lastOpenedGameVersion, null);
   const target = { id: "target", name: "Target", rarity: "rough", stats: { maxHp: 1, attack: 0, attackSpeed: 3000 }, rewards: [], currencyRewards: [] };
-  const plan = createWebLongFarmPlan({ save: { state: { ...state, lastOpenedGameVersion: "v0.978", multiverse: { currentUniverseId: "future" } }, version: 99 },
+  const plan = createWebLongFarmPlan({ save: { state: { ...state, lastOpenedGameVersion: dataMetadata.gameVersion, multiverse: { currentUniverseId: "future" } }, version: 99 },
     sketches: { target }, dataMetadata: { ...dataMetadata, buildId: "future" }, targetId: "target", maxSeconds: 5, seed: "conditions" });
   assert.deepEqual(plan.compatibilityWarnings.map(w => w.code), ["unknown_universe","unverified_build","stale_sketch_data"]);
   assert.match(describeBoardDecision(plan, "Target").title, /verification/);

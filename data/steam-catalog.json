@@ -2,16 +2,16 @@
   "metadata": {
     "platform": "steam",
     "appId": "4574820",
-    "buildId": "27080706",
-    "rendererBuildId": "6a4f47450888703ef49c0f09fd61d941954323e5:46826158440:1",
-    "gameVersion": "v0.978",
-    "saveVersion": 87,
-    "asset": "data-sketches-DszkPE3e.js",
-    "mainAsset": "main-BnuMYkA7.js",
-    "storeAsset": "game-store-BeoW6eOa.js",
-    "shopAsset": "data-skill-tree-DUgxpCG_.js",
+    "buildId": "27189221",
+    "rendererBuildId": "5a0372be15c36e0e545fbc89e3e4dbc52813bfb0:47698889615:1",
+    "gameVersion": "v0.9781",
+    "saveVersion": 88,
+    "asset": "data-sketches-DwoCC3zO.js",
+    "mainAsset": "main-ClrVWKXz.js",
+    "storeAsset": "game-store-D8mFWWCK.js",
+    "shopAsset": "data-skill-tree-BYk7PLI9.js",
     "sourceUrl": "https://store.steampowered.com/app/4574820/",
-    "capturedAt": "2026-12-02"
+    "capturedAt": "2026-12-07"
   },
   "sketches": {
     "stick man": {
@@ -7565,8 +7565,8 @@
       "stats": {
         "maxHp": 12000000,
         "attack": 24000,
-        "attackSpeed": 500,
-        "thornsChance": 400000,
+        "attackSpeed": 480,
+        "thornsChance": 480000,
         "poisonChance": 120,
         "bleedChance": 240
       },
@@ -7575,7 +7575,7 @@
       "rewards": [
         {
           "statName": "thornsChance",
-          "amount": 0.4
+          "amount": 0.3
         },
         {
           "statName": "maxHp",
@@ -10242,11 +10242,11 @@
       }
     },
     "functions": {
-      "consolidateCombatTick": "c0e6b4cfb763b4745568fdd6de4bf269fcbce45c90ff2b395cdaa7ace516c67c",
-      "resolveAttack": "0300eedf4dedf7a2abc4caf70b7cf0c6a756781f99015eeee6933b3741eeeadc",
-      "attackImplementation": "e93ef16c20210150644f877ef21b2740fc8c3dce68845ca3114d7ad12fb110ec",
-      "applyRegenerationTick": "58d5134ca342145171cfa701825a08c0e18be97c7df89f71b6dfdbff5ba80283",
-      "applyStatusTick": "da1aacff4b1d5c425c8fa3cd40d66a3447f1854fb71185680a6fde1bee6959a7"
+      "consolidateCombatTick": "013b8a5f830692f3faa0acf7bb8f8afb94739771d6e0dfc1f185c2dc5b66f24d",
+      "resolveAttack": "9134bb623bd109675c610133c0bf74f01b4e0ecfdf44bfbfd48a4ea2c057ca0c",
+      "attackImplementation": "a121e907a0c549e0a578cadcfcc3ec43dd36a29fc20f14dd19f80b8710ef69c8",
+      "applyRegenerationTick": "abcc28784a261a2d94427d44914c9c574c923f1a6bab08085f739c4e5b291cb9",
+      "applyStatusTick": "cd907595784d567a7a6a94c46c4755afdf021d89163f9b95879479c1cd6fa6ef"
     },
     "fixtures": {
       "dark_tater": {

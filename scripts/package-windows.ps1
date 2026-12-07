@@ -26,7 +26,7 @@ try {
   $zip = [IO.Compression.ZipFile]::Open($staging, 'Create')
   try {
     $files = @('Start Simulator.cmd', 'Simulator Status.cmd', 'scripts/launcher-status.ps1', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-      'fixtures/sketch-snapshots.json', 'fixtures/sketch-snapshots-v09773.json',
+      'fixtures/sketch-snapshots.json', 'fixtures/sketch-snapshots-v0978.json', 'fixtures/sketch-snapshots-v09773.json',
       'data/steam-catalog.json', 'data/metadata.json', 'data/game-versions.json', 'data/artistLinks.js')
     # Package the committed sources so local scratch files in these folders never ship.
     $tracked = $null

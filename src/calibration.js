@@ -207,6 +207,8 @@ GAME_DATA_VERSIONS["main-Dmswlyp_.js"] = {
 
 const steamSnapshot = JSON.parse(readFileSync(new URL("../fixtures/sketch-snapshots.json", import.meta.url), "utf8"));
 GAME_DATA_VERSIONS[steamSnapshot.gameVersion] = steamSnapshot;
+const v0978SteamSnapshot = JSON.parse(readFileSync(new URL("../fixtures/sketch-snapshots-v0978.json", import.meta.url), "utf8"));
+GAME_DATA_VERSIONS[v0978SteamSnapshot.gameVersion] = v0978SteamSnapshot;
 const previousSteamSnapshot = JSON.parse(readFileSync(new URL("../fixtures/sketch-snapshots-v09773.json", import.meta.url), "utf8"));
 GAME_DATA_VERSIONS[previousSteamSnapshot.gameVersion] = previousSteamSnapshot;
 // The two older builds shipped identical sentinel records and the same save schema.

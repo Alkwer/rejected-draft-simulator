@@ -27,6 +27,16 @@ function formatActiveBuffs(buffs = []) {
   return buffs.map(buff => `${statLabel(buff.stat)} +${formatBonusPercent(buff.multiplier)}`).join(", ");
 }
 
+export function formatZeroBuffNote(stats = []) {
+  if (!stats.length) return "";
+  const labels = stats.map(statLabel);
+  const list = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}` : labels[0];
+  const subject = list.charAt(0).toUpperCase() + list.slice(1);
+  return labels.length > 1
+    ? ` ${subject} are 0 in your build, so those buffs have no effect.`
+    : ` ${subject} is 0 in your build, so that buff has no effect.`;
+}
+
 function formatRollList(bestRolls = []) {
   return bestRolls
     .map(roll => `${roll.stats.map(statLabel).join(" + ")} (${percent(roll.winRate)})`)
@@ -121,7 +131,7 @@ export function initBoardTools({ api, requestSettings }) {
       medHeadline.textContent = plan.reason === "permanent" ? "Permanent meditation active" : "No meditation action";
       medBody.append(element("p", meditationUnavailable[plan.reason] ?? "No eligible meditation is available on this board."));
       if (plan.activeBuffs?.length) {
-        medBody.append(element("p", `Active now: ${formatActiveBuffs(plan.activeBuffs)}${plan.activeSketch ? ` (${plan.activeSketch.name})` : ""}.`));
+        medBody.append(element("p", `Active now: ${formatActiveBuffs(plan.activeBuffs)}${plan.activeSketch ? ` (${plan.activeSketch.name})` : ""}.${formatZeroBuffNote(plan.activeZeroStats)}`));
       }
       return;
     }
@@ -154,7 +164,7 @@ export function initBoardTools({ api, requestSettings }) {
 
     if (plan.activeBuffs?.length) {
       const fromText = plan.activeSketch ? ` from ${plan.activeSketch.name}` : "";
-      medBody.append(element("p", `Active now: ${formatActiveBuffs(plan.activeBuffs)}${fromText}. Meditating replaces current buffs.`));
+      medBody.append(element("p", `Active now: ${formatActiveBuffs(plan.activeBuffs)}${fromText}.${formatZeroBuffNote(plan.activeZeroStats)} Meditating replaces current buffs.`));
     }
 
     if (improves) {

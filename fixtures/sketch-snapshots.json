@@ -1,9 +1,9 @@
 {
   "platform": "steam",
-  "gameVersion": "v0.978",
-  "buildId": "27080706",
-  "capturedAt": "2026-12-02",
-  "saveVersion": 87,
+  "gameVersion": "v0.9781",
+  "buildId": "27189221",
+  "capturedAt": "2026-12-07",
+  "saveVersion": 88,
   "targets": {
     "duct_taped_banana": {
       "name": "Duct-Taped Banana",
@@ -123,8 +123,8 @@
       "stats": {
         "maxHp": 12000000,
         "attack": 24000,
-        "attackSpeed": 500,
-        "thornsChance": 400000,
+        "attackSpeed": 480,
+        "thornsChance": 480000,
         "poisonChance": 120,
         "bleedChance": 240
       },
