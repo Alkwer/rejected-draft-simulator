@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import os from "node:os";
 
 export function parseDevServerArgs(args = []) {
   return {
@@ -50,6 +51,8 @@ export function formatStartupSummary({
   sketchCount,
   modelVersion,
   steamSlot,
+  priority,
+  simThreads,
   nodeVersion = process.versions.node,
   verbose = false,
 } = {}) {
@@ -60,9 +63,24 @@ export function formatStartupSummary({
   }
   if (modelVersion != null) parts.push(`Model v${modelVersion}`);
   parts.push(`Steam save: ${steamSlot ?? "not found"}`);
+  const load = [priority && `${priority} priority`, Number.isSafeInteger(simThreads) && `${simThreads} sim thread${simThreads === 1 ? "" : "s"}`].filter(Boolean);
+  if (load.length) parts.push(load.join(", "));
   parts.push(`Node ${nodeVersion}`);
   if (verbose) parts.push("verbose");
   return parts.join(" | ");
+}
+
+// Simulations share the CPU with the game. Below-normal priority lets the game,
+// browser and desktop run first; idle cores still finish the simulation at full
+// speed. Worker threads inherit the process priority. SIMULATOR_PRIORITY=normal opts out.
+export function lowerProcessPriority({ env = process.env, setPriority = os.setPriority } = {}) {
+  if (env.SIMULATOR_PRIORITY?.trim().toLowerCase() === "normal") return { priority: "normal" };
+  try {
+    setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL);
+    return { priority: "below-normal" };
+  } catch (error) {
+    return { priority: "normal", error };
+  }
 }
 
 export function formatDevServerUrl({ host, port }) {

@@ -5,9 +5,11 @@ import {
   createConsoleLogger,
   formatDevServerUrl,
   formatStartupSummary,
+  lowerProcessPriority,
   maybeOpenBrowser,
   parseDevServerArgs,
 } from "./dev-server-runtime.js";
+import { forecastThreads } from "./farm-forecast-worker.js";
 import { runtimeSteamCatalog } from "./game-data-update.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { findActiveSteamSave } from "./save.js";
@@ -18,6 +20,7 @@ const startPort = Number(process.env.PORT ?? 5173);
 const options = parseDevServerArgs(process.argv.slice(2));
 const logger = createConsoleLogger({ verbose: options.verbose });
 const dataPath = runtimeSteamCatalog();
+const { priority, error: priorityError } = lowerProcessPriority();
 
 listen(startPort);
 
@@ -44,6 +47,8 @@ function logStartupContext() {
     sketchCount,
     modelVersion: ANALYSIS_MODEL_VERSION,
     steamSlot,
+    priority,
+    simThreads: forecastThreads(),
     verbose: options.verbose,
   }));
 }
@@ -65,6 +70,7 @@ function listen(port) {
     if (actualPort !== startPort) {
       logger.warn(`Port ${startPort} was busy; serving on port ${actualPort}.`);
     }
+    if (priorityError) logger.warn(`Could not lower process priority: ${priorityError.message}`);
     logStartupContext();
     maybeOpenBrowser(url, options).catch((error) => {
       logger.warn(`Could not open browser automatically: ${error.message}`);

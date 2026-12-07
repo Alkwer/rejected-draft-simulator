@@ -29,10 +29,17 @@ function processChunks({ options, counts, chunkSize }) {
 
 if (workerData === WORKER_NAME) parentPort.on("message", processChunks);
 
-// One pool per dashboard request. Keep capacity for the running game and
-// avoid starting helpers for inexpensive plans.
+// Leave most cores to the running game: a quarter of the logical processors,
+// at most four. SIMULATOR_THREADS overrides the count, up to every processor.
+export function forecastThreads({ parallelism = availableParallelism(), env = process.env } = {}) {
+  const requested = Number(env.SIMULATOR_THREADS);
+  if (Number.isSafeInteger(requested) && requested > 0) return Math.min(requested, parallelism);
+  return Math.max(1, Math.min(4, Math.floor(parallelism / 4)));
+}
+
+// One pool per dashboard request. Avoid starting helpers for inexpensive plans.
 export function createFarmForecastPool({
-  concurrency = Math.min(6, Math.floor(availableParallelism() / 2)),
+  concurrency = forecastThreads(),
   startupThresholdMs = 60,
   cache = new Map(),
 } = {}) {
