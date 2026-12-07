@@ -231,3 +231,27 @@ test("meditation-assisted rare helper ranking measures gain above meditation alo
   assert.equal(ranked.best.id, "plain_helper");
   assert.ok(ranked.runnerUp.pointsPerMinute < ranked.best.pointsPerMinute);
 });
+
+test("a favorable target can defer the farm search without changing the fight decision", () => {
+  const sketches = { boss, helper: { id: "helper", name: "helper", rarity: "rough", stats: boss.stats, rewards: damage } };
+  const state = { saveProfile: "steam", playerStats: player, availableSketches: ["boss", "helper"],
+    fundamentals: { rewardDecay: 0 }, shopLevels: {}, currencies: {}, [STEAM_SHOP_CATALOG]: {} };
+  const targets = ["boss", "helper"].map(id => ({ id, name: id, winRate: 1, winRateCi95: { lower: 0.96, upper: 1 },
+    avgSeconds: 5, trials: 100 }));
+  let forecasts = 0;
+  const options = { targetId: "boss", currentRun: { targets }, rewardContext: { sketches, baseStats: player, state },
+    targetFarmOptions: { seed: "paired:boss", boardSeed: "paired", trials: 32, maxSeconds: 5,
+      forecastWinRate: () => { forecasts++; return 1; } } };
+
+  const deferred = createRunRecommendation({ ...options, deferFavorableTargetFarm: true });
+  assert.equal(forecasts, 0);
+  assert.equal(deferred.action, "fight_target");
+  assert.equal(deferred.farmDeferred, true);
+  assert.equal(deferred.farm, undefined);
+
+  const full = createRunRecommendation(options);
+  assert.ok(forecasts > 0);
+  const { farm, ...decision } = full;
+  assert.ok(farm);
+  assert.deepEqual({ ...decision, farmDeferred: true }, deferred);
+});

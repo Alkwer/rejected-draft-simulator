@@ -262,16 +262,17 @@ export function createWebAnalysis({
     state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: redrawInSeconds, pendingQGoal,
     trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
   });
-  const recommendation = qPlan ? {
-    action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
-    targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
-  } : boardRecommendation ?? createRunRecommendation({
+  const targetRecommendationOptions = {
     ...runOptions, targetId: resolvedTargetId,
     targetFarmOptions: { forecastWinRate, trials: trialsSetting.trials ?? trialsSetting.initialTrials,
-      currentTargetResult: currentSimulation.result,
-      maxSeconds: currentSimulation.effectiveMaxSeconds, helperMaxSeconds: boardLimit,
+      currentTargetResult: currentSimulation?.result,
+      maxSeconds: currentSimulation?.effectiveMaxSeconds, helperMaxSeconds: boardLimit,
       seed: `${seed}:${resolvedTargetId}`, boardSeed: seed, assumptions: combatAssumptions },
-  });
+  };
+  let recommendation = qPlan ? {
+    action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
+    targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
+  } : boardRecommendation ?? createRunRecommendation({ ...targetRecommendationOptions, deferFavorableTargetFarm: true });
   const targetSimulation = earlyForecast ?? simulateTargetWithAdaptiveLimit(forecastOptions, sharedBaseline);
   const result = targetSimulation.result;
   const targetMaxSeconds = targetSimulation.effectiveMaxSeconds;
@@ -293,6 +294,11 @@ export function createWebAnalysis({
     const now = performance.now();
     stagesMs[name] = Math.round((now - stageStart) * 10) / 10;
     stageStart = now;
+  }
+  // The primary result already shows the fight decision. Add the farm details to the full result.
+  if (recommendation.farmDeferred) {
+    recommendation = createRunRecommendation(targetRecommendationOptions);
+    finishStage("target_farm");
   }
   const assumptionComparisons = createModelAssumptionComparisons({
     target,
