@@ -230,7 +230,8 @@ export function createCurrentRunReport({
   };
 }
 
-export function createRunRecommendation({ currentRun, targetId = null, rewardContext, targetFarmOptions } = {}) {
+export function createRunRecommendation({ currentRun, targetId = null, rewardContext, targetFarmOptions,
+  deferFavorableTargetFarm = false } = {}) {
   const targets = (currentRun?.targets ?? []).filter((item) => !item.hidden && item.remainingToMax !== 0)
     .sort((a, b) => b.winRate - a.winRate);
   const target = targetId ? targets.find((item) => item.id === targetId) : null;
@@ -263,6 +264,12 @@ export function createRunRecommendation({ currentRun, targetId = null, rewardCon
 
   const favorable = (item) => (recommendationInterval(item)?.lower ?? item.winRate) >= 0.5;
   if (targetFarmOptions && rewardContext?.sketches[targetId]?.stats) {
+    // A favorable target is fought regardless of the farm search, which can take minutes on a
+    // close board. Callers that show the decision first can ask for it before the farm details.
+    if (deferFavorableTargetFarm && target && favorable(target)) return {
+      action: "fight_target", targetId, reason: "target_present_and_favorable", confidence: confidenceForEstimate(target),
+      hideCandidates, farmDeferred: true,
+    };
     const farm = rankTargetFarms({ ...rewardContext, ...targetFarmOptions, targetId, rows: targets });
     const common = { farm, hideCandidates };
     if (target && favorable(target)) return {

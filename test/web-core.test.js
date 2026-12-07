@@ -111,7 +111,17 @@ test("next move names the missing planning target and recognizes a saved rematch
     assert.deepEqual(primary.nextAction, completed.nextAction);
     assert.deepEqual(primary.recommendation, completed.recommendation);
   }
-  assert.equal(analyze({ ...board, sketchVictories: { [targetId]: 5 } }).nextAction.title, "Fight Duct-Taped Banana");
+  let favorablePrimary;
+  const favorable = analyze({ ...board, sketchVictories: { [targetId]: 5 } }, sample => { favorablePrimary = sample; });
+  assert.equal(favorable.nextAction.title, "Fight Duct-Taped Banana");
+  // The fight decision streams before the slow farm search; the full result adds the farm details.
+  assert.equal(favorablePrimary.recommendation.action, "fight_target");
+  assert.equal(favorablePrimary.recommendation.farmDeferred, true);
+  assert.equal(favorablePrimary.recommendation.farm, undefined);
+  assert.equal(favorablePrimary.nextAction.title, "Fight Duct-Taped Banana");
+  assert.equal(favorable.recommendation.action, "fight_target");
+  assert.equal(favorable.recommendation.farmDeferred, undefined);
+  assert.ok(favorable.recommendation.farm);
   let primary;
   const rematch = analyze({ ...board, sketchVictories: { [targetId]: 6 }, sketchRunVictories: { [targetId]: 1 } },
     sample => { primary = sample; });
