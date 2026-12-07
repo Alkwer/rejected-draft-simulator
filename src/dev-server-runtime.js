@@ -55,7 +55,7 @@ export function formatStartupSummary({
 } = {}) {
   const parts = [];
   if (catalogName) {
-    const details = [gameVersion ? `v${gameVersion}` : null, Number.isFinite(sketchCount) ? `${sketchCount} sketches` : null].filter(Boolean);
+    const details = [gameVersion ? `v${String(gameVersion).replace(/^v/i, "")}` : null, Number.isFinite(sketchCount) ? `${sketchCount} sketches` : null].filter(Boolean);
     parts.push(`Catalog: ${catalogName}${details.length ? ` (${details.join(", ")})` : ""}`);
   }
   if (modelVersion != null) parts.push(`Model v${modelVersion}`);

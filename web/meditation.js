@@ -1,3 +1,5 @@
+import { formatZeroBuffNote } from "./board-tools.js";
+
 const percent = value => (value * 100).toFixed(1) + "%";
 
 function element(tag, text) {
@@ -92,7 +94,7 @@ export function initMeditation({ api, requestSettings }) {
         output.append(element("p", `Current setup: ${percent(plan.baselineWinRate)} win chance. With ${first.name}: ${percent(first.winRate)}.`));
         if (plan.activeBuffs?.length) {
           const fromText = plan.activeSketch ? ` from ${plan.activeSketch.name}` : "";
-          output.append(element("p", `Active now: ${formatBuffs(plan.activeBuffs)}${fromText}.`));
+          output.append(element("p", `Active now: ${formatBuffs(plan.activeBuffs)}${fromText}.${formatZeroBuffNote(plan.activeZeroStats)}`));
         }
         showCandidates(output, plan.candidates, false);
         const limitNote = plan.horizonExtended

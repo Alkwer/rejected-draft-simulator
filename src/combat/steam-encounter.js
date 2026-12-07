@@ -31,12 +31,23 @@ export function steamUniverse(universeId) {
   return Object.hasOwn(STEAM_UNIVERSES, universeId) ? STEAM_UNIVERSES[universeId] : STEAM_UNIVERSES["mv-original"];
 }
 
+// Steam patch numbers are decimal fractions: v0.9773 < v0.978 < v0.9781.
+function steamPatchNumber(version) {
+  const match = /^v?(\d+\.\d+)(?:\.0)?$/i.exec(String(version ?? "").trim());
+  return match ? Number(match[1]) : Number.NaN;
+}
+
+// v0.978 stopped clamping enemy HP after reflected Parry damage. v0.9781 (build 27189221) keeps that rule.
+export function hasParryEnemyOverkill(version) {
+  return steamPatchNumber(version) >= 0.978;
+}
+
 export function steamEncounterContext(state, version = state.lastOpenedGameVersion) {
   const multiverse = state.multiverse ?? {};
   const eraserEffect = Math.max(0, toNumber(multiverse.resolvedEffects?.preciseEraserMultiplier));
   const seppuku = state.seppukuConfig;
   return {
-    ...(/^v?0\.978(?:\.0)?$/.test(version) && { parryEnemyOverkill: true }),
+    ...(hasParryEnemyOverkill(version) && { parryEnemyOverkill: true }),
     universeId: multiverse.currentUniverseId ?? "mv-original",
     erasedSketchIds: sketchIds(state.erasedSketchIds) ?? [],
     eraserDivisor: 2 * (1 - 4 * Math.expm1(-eraserEffect / 4)),

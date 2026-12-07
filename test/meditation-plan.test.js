@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { planMeditation } from "../src/meditation-plan.js";
+import { formatZeroBuffNote } from "../web/board-tools.js";
 
 function example(state = {}) {
   const sketches = {
@@ -95,6 +96,25 @@ test("reports active meditation buffs, zero stats, and best rolls for partial dr
   assert.deepEqual(mixed.zeroStats, ["regen"]);
   assert.ok(mixed.bestRolls.some(roll => roll.stats.includes("critDmg")));
   assert.ok(plan.trials <= 100);
+});
+
+test("flags active meditation buffs on stats that are zero in the build", () => {
+  const options = example({
+    battleStats: { armor: 10, leapChance: 0, critDmg: 30 },
+    activeMeditationBuffs: [{ stat: "armor", multiplier: 1.21 }, { stat: "leapChance", multiplier: 1.21 },
+      { stat: "critDmg", multiplier: 1.21 }],
+  });
+  Object.assign(options.save.state.playerStats, { armor: 12.1, leapChance: "0" });
+  const plan = planMeditation({ ...options, maxTotalFights: 300 });
+  assert.equal(plan.status, "ranked");
+  assert.deepEqual(plan.activeZeroStats, ["leapChance"]);
+  const unavailable = planMeditation({ ...options, save: { ...options.save, state: { ...options.save.state, isMeditationModalOpen: true } } });
+  assert.equal(unavailable.reason, "in_progress");
+  assert.deepEqual(unavailable.activeZeroStats, ["leapChance"]);
+  assert.equal(formatZeroBuffNote([]), "");
+  assert.equal(formatZeroBuffNote(["leapChance"]), " Leap chance is 0 in your build, so that buff has no effect.");
+  assert.equal(formatZeroBuffNote(["leapChance", "curseChance", "maxHp"]),
+    " Leap chance, curse chance and max HP are 0 in your build, so those buffs have no effect.");
 });
 
 test("planMeditation extends timeout-censored long-fight windows when maxSeconds is at least 60", () => {
