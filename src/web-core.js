@@ -13,6 +13,7 @@ import { planFirstWin } from "./first-win-plan.js";
 import { runMonteCarlo } from "./combat.js";
 import { planMeditation } from "./meditation-plan.js";
 import { planCreativePivot } from "./creative-pivot-plan.js";
+import { createPivotFarmOutlook } from "./pivot-farm-outlook.js";
 import { analyzeBuildAdvice } from "./build-advisor.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
@@ -456,6 +457,10 @@ export function createWebAnalysis({
     targetId: meditationTargetId,
     targetName: sketches[meditationTargetId]?.name ?? meditationTargetId,
   };
+  const pivotFarmOutlook = createPivotFarmOutlook({
+    state, baseStats, sketches, rows: activeSketches, maxSeconds: boardLimit,
+    seed: `${seed}:board-tools`, assumptions: combatAssumptions,
+  });
   const boardToolsPivot = planCreativePivot({
     save: { ...save, state: { ...save.state, hiddenSketches: [...hidden] } },
     sketches,
@@ -466,6 +471,7 @@ export function createWebAnalysis({
     rollWishlist,
     recommendation,
     meditationPlan: boardToolsMeditation,
+    farmOutlook: pivotFarmOutlook,
   });
   const boardTools = {
     meditation: boardToolsMeditation,

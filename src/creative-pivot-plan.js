@@ -12,6 +12,12 @@ const CURRENCY_TIERS = new Map([
 ]);
 const Q_PRIORITY_IDS = new Set(["art_istotle", "marie_blur_ie"]);
 const HIGHER_RARITY_PIVOT_UNIVERSES = new Set(["mv-hard-5"]);
+// A slot counts as worth keeping when the build after farming the board beats it this often.
+const SLOT_FARM_WIN_RATE = 0.5;
+// A replacement's rewards count only when the build after farming the board can collect them.
+const ROLL_FARM_WIN_RATE = 0.25;
+
+const formatPercent = value => `${(value * 100).toFixed(1)}%`;
 
 function nextRarity(rarity) {
   const index = RARITY_ORDER.indexOf(rarity);
@@ -100,6 +106,7 @@ export function planCreativePivot({
   rollWishlist = null,
   recommendation = null,
   meditationPlan = null,
+  farmOutlook = null,
 } = {}) {
   const rawState = save?.state ?? save ?? {};
   const isSteam = isFullSteamSave(save ?? rawState);
@@ -179,6 +186,8 @@ export function planCreativePivot({
     let score = 0;
     let helpful = false;
     let verified = false;
+    // Victory rewards need a win; meditation only needs the sketch on the board.
+    let meditationHelpful = false;
     if (isDirectTarget) {
       score = 1000;
       helpful = true;
@@ -192,7 +201,8 @@ export function planCreativePivot({
         const reward = profileRewardScore(sketch, profile);
         const med = profileMeditationScore(sketch, profile, state);
         score = reward + med * 0.4;
-        helpful = reward >= 1.5 || med >= 2;
+        meditationHelpful = med >= 2;
+        helpful = reward >= 1.5 || meditationHelpful;
       }
     } else if (nextMoveGoal === "pending_q") {
       score = qSketchScore(sketch);
@@ -201,7 +211,7 @@ export function planCreativePivot({
       score = boardRewardScore(sketch) + (glossary && !glossary.has(sketch.id) ? 1.5 : 0);
       helpful = score >= 2;
     }
-    return { sketch, score, helpful, verified, isDirectTarget };
+    return { sketch, score, helpful, verified, meditationHelpful, isDirectTarget };
   }
 
   function rollSummary(entry) {
@@ -210,8 +220,40 @@ export function planCreativePivot({
       name: entry.sketch.name ?? entry.sketch.id,
       helpful: entry.helpful,
       verified: entry.verified,
+      meditationHelpful: entry.meditationHelpful,
       isTarget: entry.isDirectTarget,
       isNewGlossary: Boolean(glossary && !glossary.has(entry.sketch.id)),
+      winRate: null,
+      farmWinRate: null,
+      unbeatable: false,
+    };
+  }
+
+  // Judge known rolls for the slot being pivoted: its own wins cannot feed the farm that follows.
+  function withRollOutlook(poolInfo, slotId) {
+    if (!farmOutlook || poolInfo.rollSource !== "preselected") return poolInfo;
+    const preselectedRolls = poolInfo.preselectedRolls.map(roll => {
+      const outlook = farmOutlook.evaluate(roll.id, { excludeId: slotId });
+      // Fishing for the target only needs it on the board; victory rewards also need a win.
+      const unbeatable = Boolean(outlook && !roll.isTarget && outlook.farmWinRate < ROLL_FARM_WIN_RATE);
+      return {
+        ...roll,
+        helpful: roll.helpful && (!unbeatable || roll.meditationHelpful),
+        verified: roll.verified && !unbeatable,
+        winRate: outlook?.winRate ?? null,
+        farmWinRate: outlook?.farmWinRate ?? null,
+        unbeatable,
+      };
+    });
+    const nextRoll = preselectedRolls[0];
+    return {
+      ...poolInfo,
+      preselectedRolls,
+      nextRoll,
+      helpfulCount: nextRoll.helpful ? 1 : 0,
+      verifiedHelpfulCount: nextRoll.verified && !nextRoll.isTarget ? 1 : 0,
+      helpfulChance: nextRoll.helpful ? 1 : 0,
+      topReplacements: preselectedRolls.filter(roll => roll.helpful),
     };
   }
 
@@ -330,8 +372,9 @@ export function planCreativePivot({
 
   const candidates = [];
   for (const { id, sketch, destRarity, upgradesRarity } of slots) {
-    const poolInfo = summarizePool(destRarity);
-    if (poolInfo.poolSize === 0) continue;
+    const pool = summarizePool(destRarity);
+    if (pool.poolSize === 0) continue;
+    const poolInfo = withRollOutlook(pool, id);
 
     const row = rowById.get(id);
     const delta = activeDeltas?.[id];
@@ -343,6 +386,13 @@ export function planCreativePivot({
     const isNewGlossary = Boolean(glossary && !glossary.has(id));
     const qValue = qSketchScore(sketch);
     const profileValue = profileRewardScore(sketch, profile);
+    const outlook = farmOutlook && winRate != null && winRate < SLOT_FARM_WIN_RATE ? farmOutlook.evaluate(id) : null;
+    const farmWinRate = outlook?.farmWinRate ?? null;
+    const beatableAfterFarm = farmWinRate != null && farmWinRate >= SLOT_FARM_WIN_RATE;
+    const lostCause = farmWinRate != null ? farmWinRate < 0.05 : winRate === 0;
+    // Quote "now" from the same paired sample as the farm estimate so the two compare directly.
+    const afterFarm = farmWinRate != null
+      ? ` (${formatPercent(outlook.winRate)} now, ${formatPercent(farmWinRate)} after farming the board)` : "";
 
     let keepCost = 0;
     const keepReasons = [];
@@ -368,13 +418,20 @@ export function planCreativePivot({
       keepCost += 12;
       keepReasons.push("beatable new glossary entry");
     }
+    if (beatableAfterFarm && !detrimental) {
+      keepCost += 25;
+      keepReasons.push(`beatable after farming the board (${formatPercent(farmWinRate)})`);
+    }
     if (!detrimental && winRate != null && winRate >= 0.5 && keepCost === 0 && (nextMoveGoal === "board" ? boardRewardScore(sketch) > 1.5 : profileValue > 2)) {
       keepCost += 8;
       keepReasons.push("easy positive rewards");
     }
 
-    if (winRate === 0) replaceReasons.push("0% win chance now");
-    else if (winRate != null && winRate < 0.15) replaceReasons.push(`low win chance (${(winRate * 100).toFixed(1)}%)`);
+    if (!beatableAfterFarm) {
+      if (afterFarm && winRate < 0.15) replaceReasons.push(`low win chance${afterFarm}`);
+      else if (winRate === 0) replaceReasons.push("0% win chance now");
+      else if (winRate != null && winRate < 0.15) replaceReasons.push(`low win chance (${formatPercent(winRate)})`);
+    }
     if (winRateDelta < 0) replaceReasons.push("hurts target odds");
     else if (detrimental) replaceReasons.push("has negative stat rewards");
     else if (nextMoveGoal === "target" && delta && winRateDelta === 0 && !isBestMeditation) {
@@ -403,12 +460,12 @@ export function planCreativePivot({
       if (poolInfo.newGlossaryCount > 0) upside += Math.min(8, (poolInfo.newGlossaryCount / poolInfo.poolSize) * 10);
       upside += rarityRank(destRarity) * 2;
     }
-    if (winRate === 0) upside += 10;
+    if (lostCause) upside += 10;
     if (detrimental || winRateDelta < 0) upside += 12;
 
     const score = Number((upside - keepCost).toFixed(3));
     const lowCost = keepCost < 20;
-    const lowValueForGoal = winRate === 0 || detrimental
+    const lowValueForGoal = lostCause || detrimental
       || (nextMoveGoal === "target" && Boolean(delta) && winRateDelta <= 0)
       || (nextMoveGoal === "pending_q" && qValue === 0)
       || (nextMoveGoal === "board" && boardRewardScore(sketch) <= 0);
@@ -423,6 +480,7 @@ export function planCreativePivot({
       destRarity,
       upgradesRarity,
       winRate,
+      farmWinRate,
       winRateDelta: delta ? winRateDelta : null,
       score,
       keepCost: Number(keepCost.toFixed(1)),
@@ -488,6 +546,11 @@ export function planCreativePivot({
     maxUses,
     usesRemaining,
     upgradesRarity: higherRarityChance === 1,
+    farmOutlook: farmOutlook ? {
+      helperCount: farmOutlook.helperIds.length,
+      helperNames: farmOutlook.helperIds.map(id => sketches[id]?.name ?? id),
+      winsPerHelper: farmOutlook.winsPerHelper,
+    } : null,
     best,
     candidates,
     ...targetMeta,

@@ -124,6 +124,30 @@ function purchaseOrders(state, targetStat, unsupportedPrices) {
   return orders;
 }
 
+// Best affordable cart for a projected wallet. The catalog and starting shop levels come from
+// the unprojected save, as in createTargetFarmShop.
+export function bestProjectedCart({ state, projected, forecast, targetStat }) {
+  if (![state.currencies, state.shopLevels].every(value => value && typeof value === "object" && !Array.isArray(value))
+      || !areStatUpgradesAvailable(state)) {
+    return { winRate: forecast(projected.stats), purchases: [] };
+  }
+  const orders = purchaseOrders(state, targetStat);
+  const balances = projected.state.currencies ?? {};
+  const currencies = [...new Set((orders[0] ?? []).map(({ upgrade }) => upgrade.currency))];
+  const wallet = Object.fromEntries(currencies.map(currency => [currency,
+    Object.hasOwn(balances, currency) ? reportAmount(readAmount(balances[currency])) : 0]));
+  const carts = [];
+  const seen = new Set();
+  for (const order of orders) {
+    const { purchases } = affordableCart(state, wallet, order);
+    const key = cartKey(purchases);
+    if (!purchases.length || seen.has(key)) continue;
+    seen.add(key);
+    carts.push({ wallet, purchases });
+  }
+  return bestCart(projected, forecast, () => ({ carts }));
+}
+
 // Reuse the short farm's strategies with the current wallet and shop levels.
 export function targetPurchaseOrders(state, targetStat) {
   if (!state.shopLevels || !state.currencies || !areStatUpgradesAvailable(state)) return [];
