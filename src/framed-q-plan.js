@@ -413,7 +413,8 @@ function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal
     wins, credits: steps.reduce((sum, step) => sum + step.credits, 0),
     fightSeconds: average(path => path.preparationSeconds), resources, ...(stepIndex > 0 && { steps }),
     ...(sampledPaths && { sampledPaths }), ...(combatSample && { combatSample }),
-    ...(softcapProbability != null && { softcapProbability }) };
+    ...(softcapProbability != null && { softcapProbability }),
+    manualMilestones: projection.manualMilestones ?? [], nextMilestone: projection.nextMilestone ?? null };
 }
 
 function switchOptions({ candidates, prefixes, rows, horizonSeconds, trials, goal }) {
@@ -516,6 +517,8 @@ export function compareBoardQ({ state, sketches = {}, baseStats = state?.playerS
   result.baseline = baseline.projectedPendingQuintessence;
   if (goal != null) result.baselineGoalChance = Number(reachesGoal(result.baseline, goal));
   result.baselineSecondsToSoftcap = baseline.secondsToSoftcap;
+  result.baselineManualMilestones = baseline.manualMilestones ?? [];
+  result.baselineNextMilestone = baseline.nextMilestone ?? null;
   if (state.availableSketches == null && !rows.length) return { ...result, reason: "missing_board" };
   const candidates = boardCandidates(state, sketches, rows);
   if (candidates.length && (!baseStats || !Number.isFinite(toNumber(baseStats.maxHp, NaN)))) {

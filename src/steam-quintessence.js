@@ -250,7 +250,18 @@ function generatorRates(simulation) {
   });
 }
 
+// Steam autosynthesizes a level only with the Conceptual Bridge and below the
+// best level reached before. Other levels wait for the player to buy them.
+function isAutosynthesized(simulation, index) {
+  return simulation.bridge && simulation.milestones[index] < simulation.bestMilestones[index];
+}
+
 function upgradeMilestone(simulation, index) {
+  const level = simulation.milestones[index] + 1;
+  if (!isAutosynthesized(simulation, index)) {
+    simulation.manualMilestones.push({ currency: CURRENCIES[index], level, seconds: simulation.elapsed });
+  }
+  simulation.bestMilestones[index] = Math.max(simulation.bestMilestones[index], level);
   if (simulation.milestones[index]++ === 0) simulation.concepts[index] = simulation.concepts[index].plus(ONE);
 }
 
@@ -324,6 +335,7 @@ function getProjectionState(state, milestonePolicy) {
     fundamentals: { ...state.fundamentals },
     elapsed: 0,
     hit: null,
+    manualMilestones: [],
   };
 }
 
@@ -460,6 +472,31 @@ function advance(simulation, duration) {
   }
 }
 
+// Report what the horizon leaves out of the forecast: levels already earned
+// but held back by the policy, and the first level generators reach afterwards.
+function milestoneOutlook(simulation) {
+  const generators = generatorRates(simulation);
+  const unboughtMilestones = [];
+  let nextMilestone = null;
+  for (let index = 0; index < CURRENCIES.length; index++) {
+    if (index > 0 && simulation.universe === "mv-easy-4") continue;
+    const level = simulation.milestones[index];
+    const required = MILESTONE_AMOUNTS[level];
+    if (!required) continue;
+    const currency = CURRENCIES[index];
+    if (simulation.totalEarned[index].compare(required) >= 0) {
+      unboughtMilestones.push({ currency, level: level + 1 });
+      continue;
+    }
+    if (!generators[index].m) continue;
+    const seconds = simulation.elapsed + required.minus(simulation.totalEarned[index]).div(generators[index]).asNumber();
+    if (Number.isFinite(seconds) && (!nextMilestone || seconds < nextMilestone.seconds)) {
+      nextMilestone = { currency, level: level + 1, seconds, automatic: isAutosynthesized(simulation, index) };
+    }
+  }
+  return { manualMilestones: simulation.manualMilestones, unboughtMilestones, nextMilestone };
+}
+
 function pendingRate(simulation) {
   if (simulation.runTime + simulation.elapsed >= simulation.qTimeCap) return ZERO;
   return simulation.concepts[0].times(synthesisRates(simulation)[0]).times(softcapPenalty(simulation));
@@ -470,6 +507,9 @@ function pendingRate(simulation) {
  * game for its offline gain and time-to-goal estimates. Phase effects are
  * applied at the end of each phase. The comparison target is the next tier
  * in the starting save and the horizon covers preparation and waiting.
+ * The "affordable" milestone policy buys every reachable level at once and
+ * lists the purchases Steam leaves to the player in manualMilestones; "bridge"
+ * applies only the levels Steam autosynthesizes.
  */
 export function estimateSteamQuintessence(state, {
   phases = [], horizonSeconds, maxWaitSeconds = 1800, milestonePolicy = "affordable", pendingGoal,
@@ -532,6 +572,7 @@ export function estimateSteamQuintessence(state, {
       projectedQuintessencePerSecond: pendingRate(simulation).toString(),
       projectedTier: simulation.tier,
       projectedConceptMilestones: Object.fromEntries(CURRENCIES.map((currency, index) => [currency, simulation.milestones[index]])),
+      ...milestoneOutlook(simulation),
     };
   } catch (error) {
     if (!(error instanceof InvalidProjection)) throw error;
@@ -557,6 +598,28 @@ export function averageSteamQuintessence(paths) {
   };
   const meanNumber = (key, entries, weightTotal) => entries.length && entries.every(({ result }) => result[key] != null)
     ? entries.reduce((sum, { weight, result }) => sum + result[key] * (weight / weightTotal), 0) : null;
+  // List a milestone the forecast buys or leaves unbought on any path, at the
+  // weighted mean time of the paths that reach it. Report the next level only
+  // when every path agrees on it.
+  const sameLevel = (milestone) => (other) => other.currency === milestone.currency && other.level === milestone.level;
+  const mergeMilestones = (list) => {
+    const merged = [];
+    for (const { result } of paths) {
+      for (const milestone of list(result)) if (!merged.some(sameLevel(milestone))) merged.push(milestone);
+    }
+    return merged.map(milestone => {
+      if (milestone.seconds == null) return milestone;
+      const reached = paths.filter(({ result }) => list(result).some(sameLevel(milestone)));
+      const weight = reached.reduce((sum, path) => sum + path.weight, 0);
+      return { ...milestone, seconds: reached.reduce((sum, path) =>
+        sum + list(path.result).find(sameLevel(milestone)).seconds * (path.weight / weight), 0) };
+    });
+  };
+  const nextLevel = result => result.nextMilestone ? [result.nextMilestone] : [];
+  const [nextMilestone = null] = paths.every(({ result }) => first.nextMilestone && nextLevel(result).some(sameLevel(first.nextMilestone)))
+    ? mergeMilestones(nextLevel) : [];
+  const manualMilestones = mergeMilestones(result => result.manualMilestones ?? []);
+  const unboughtMilestones = mergeMilestones(result => result.unboughtMilestones ?? []);
   const projectedConceptMilestones = Object.fromEntries(CURRENCIES.map(currency => {
     const level = first.projectedConceptMilestones[currency];
     return [currency, paths.every(({ result }) => result.projectedConceptMilestones[currency] === level) ? level : null];
@@ -578,5 +641,8 @@ export function averageSteamQuintessence(paths) {
     projectedQuintessencePerSecond: meanAmount("projectedQuintessencePerSecond"),
     projectedTier: paths.every(({ result }) => result.projectedTier === first.projectedTier) ? first.projectedTier : null,
     projectedConceptMilestones,
+    manualMilestones,
+    unboughtMilestones,
+    nextMilestone,
   };
 }

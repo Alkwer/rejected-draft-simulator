@@ -167,7 +167,9 @@ export function createStrategyPlan({
     maxSoftcapWaitSeconds,
     currentRows,
     runEV,
-  }), timeSource: timing.timeSource };
+  }), timeSource: timing.timeSource,
+    ...(steamWait?.status && steamWait.status !== "unsupported" && {
+      manualMilestones: steamWait.manualMilestones ?? [], nextMilestone: steamWait.nextMilestone ?? null }) };
   const profileGoal = createProfileGoal({
     profile: profileConfig,
     state,

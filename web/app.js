@@ -3,7 +3,8 @@ import { initWhatIf } from "./what-if.js";
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecision, describeDecisionReason } from "./decision-reasons.js";
-import { boardQDigits, boardQReason, boardWins, describeBoardQSwitch, describeFramedQ, formatPendingQ, formatReportedNumber } from "./framed-q-summary.js";
+import { boardQDigits, boardQReason, boardWins, describeBoardQSwitch, describeFramedQ, describeMilestoneOutlook, formatPendingQ,
+  formatReportedNumber } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
 import { initFarmCheckpoint } from "./farm-checkpoint.js";
 import { initLongFarm } from "./long-farm.js";
@@ -1675,8 +1676,10 @@ function renderStrategyPlan(plan) {
   els.strategyReadiness.textContent = `Win chance ${percent(winRate?.current)} of ${percent(winRate?.target)} goal${interval}${qGap?.goal == null ? "" : ` · missing Q ${formatNumber(qGap.missing)}`}`;
   els.strategySoftcap.textContent = describeDecision(plan.softcap?.decision);
   const softcapReason = describeDecisionReason(plan.softcap?.reason);
-  els.strategySoftcapReason.textContent = plan.softcap?.secondsToSoftcap == null
-    ? softcapReason : `${seconds(plan.softcap.secondsToSoftcap)} (${compactDecision(plan.softcap.timeSource ?? "estimate")}) · ${softcapReason}`;
+  const softcapMilestones = describeMilestoneOutlook(plan.softcap ?? {});
+  els.strategySoftcapReason.textContent = (plan.softcap?.secondsToSoftcap == null
+    ? softcapReason : `${seconds(plan.softcap.secondsToSoftcap)} (${compactDecision(plan.softcap.timeSource ?? "estimate")}) · ${softcapReason}`)
+    + (softcapMilestones ? ` · ${softcapMilestones}` : "");
   // The metric shows the remaining gap; the caption names what is being farmed.
   const winGap = farmGoal.type === "win_rate";
   els.strategyFarmGoal.textContent = farmGoal.type === "currency"

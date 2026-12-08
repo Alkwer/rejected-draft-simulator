@@ -514,6 +514,9 @@ async function checkNextMoveQ(browser, url) {
     await body.getByRole("heading", { name: "Farm Pickle-Oh" }).waitFor();
     const pickle = analysis.recommendation.qPlan.rows.find(row => row.id === "pickle_oh");
     assert.ok((await body.innerText()).includes(`2152 pending Q${pickle.sampledPaths ? " on average" : ""} at redraw in 1 h`));
+    // The first Graphite milestone needs a purchase, so the forecast names it.
+    assert.match(await body.innerText(), /Assumes you buy Graphite 1 at .+ by hand once affordable/);
+    if (process.env.AUDIT_SCREENSHOTS) await body.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "q-milestones.png") });
     await page.locator("#boardRows tr").filter({ hasText: "Pickle-Oh" }).getByText("Recommended fight").waitFor();
     await body.getByText("Compare pending Q at redraw").press("Enter");
     const rows = body.getByRole("table").locator("tbody tr");
