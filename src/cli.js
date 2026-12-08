@@ -2,7 +2,7 @@
 import { DEFAULT_LIBRARY, importObservations, libraryOverview } from "./research-library.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
-import { describeFramedQ, formatReportedNumber } from "../web/framed-q-summary.js";
+import { describeFramedQ, describeMilestoneOutlook, formatReportedNumber } from "../web/framed-q-summary.js";
 import { parseArgs, wantsJsonOutput, wantsMarkdownOutput, isPositiveIntegerArgument } from "./cli-options.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -882,6 +882,8 @@ function printStrategyPlan({ target, statSource, strategicPlan }) {
   console.log(`  Decision: ${strategicPlan.softcap.decision}`);
   console.log(`  Reason: ${strategicPlan.softcap.reason}`);
   if (strategicPlan.softcap.secondsToSoftcap != null) console.log(`  Seconds to softcap: ${formatNumber(strategicPlan.softcap.secondsToSoftcap)} (${strategicPlan.softcap.timeSource})`);
+  const softcapMilestones = describeMilestoneOutlook(strategicPlan.softcap);
+  if (softcapMilestones) console.log(`  Milestones: ${softcapMilestones}`);
   console.log("");
 
   console.log("Farm plan:");

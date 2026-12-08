@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
+import { averageSteamQuintessence, estimateSteamQuintessence } from "../src/steam-quintessence.js";
 
 function steamState(overrides = {}) {
   return {
@@ -246,4 +246,58 @@ test("verified Steam builds share pending income, milestone and softcap projecti
   assert.deepEqual(estimateSteamQuintessence({ ...state, lastOpenedGameVersion: undefined }), {
     status: "unsupported", reason: "unknown_steam_build",
   });
+});
+
+
+test("Steam forecasts name the milestone purchases left to the player and the next level after the horizon", () => {
+  const state = steamState({
+    concepts: {},
+    conceptMilestones: {},
+    totalEarnedCurrencies: { Graphite: "1617" },
+    graphiteGeneratorUnlocked: true,
+  });
+  const manual = estimateSteamQuintessence(state, { horizonSeconds: 10 });
+  assert.equal(manual.projectedConceptMilestones.Graphite, 1);
+  assert.deepEqual(manual.manualMilestones.map(({ currency, level }) => [currency, level]), [["Graphite", 1]]);
+  const arrival = manual.manualMilestones[0].seconds;
+  assert.ok(arrival > 0 && arrival < 10);
+  assert.deepEqual(manual.unboughtMilestones, []);
+
+  // A zero-length forecast leaves the same level out and dates it from the generator.
+  const upcoming = estimateSteamQuintessence(state, { horizonSeconds: 0 });
+  assert.equal(upcoming.nextMilestone.currency, "Graphite");
+  assert.equal(upcoming.nextMilestone.level, 1);
+  assert.equal(upcoming.nextMilestone.automatic, false);
+  close(upcoming.nextMilestone.seconds, arrival);
+
+  // The Conceptual Bridge restores levels up to the best one reached before.
+  const bridged = { ...state, conceptualBridgeUnlocked: true, maxReachedConceptMilestones: { Graphite: 1 } };
+  const automatic = estimateSteamQuintessence(bridged, { horizonSeconds: 10 });
+  assert.deepEqual(automatic.manualMilestones, []);
+  assert.equal(automatic.projectedPendingQuintessence, manual.projectedPendingQuintessence);
+  assert.equal(estimateSteamQuintessence(bridged, { horizonSeconds: 0 }).nextMilestone.automatic, true);
+
+  // Without the Bridge the game waits for the purchase, so the bridge policy holds the level back.
+  const held = estimateSteamQuintessence(state, { horizonSeconds: 10, milestonePolicy: "bridge" });
+  assert.equal(held.projectedPendingQuintessence, "0");
+  assert.deepEqual(held.manualMilestones, []);
+  assert.deepEqual(held.unboughtMilestones, [{ currency: "Graphite", level: 1 }]);
+});
+
+test("averaged Steam forecasts list every manual milestone and only a shared next level", () => {
+  const base = estimateSteamQuintessence(steamState({ concepts: { Graphite: "1" } }), { horizonSeconds: 1 });
+  const milestone = (level, seconds) => ({ currency: "Wax", level, seconds });
+  const path = (weight, manual, next) => ({ weight, result: { ...base, manualMilestones: manual, nextMilestone: next } });
+  const shared = averageSteamQuintessence([
+    path(1, [milestone(2, 4), milestone(3, 6)], { ...milestone(4, 10), automatic: true }),
+    path(3, [milestone(2, 8)], { ...milestone(4, 30), automatic: true }),
+  ]);
+  // Wax 3 is reached only on the first path, so its time comes from that path alone.
+  assert.deepEqual(shared.manualMilestones, [milestone(2, 7), milestone(3, 6)]);
+  assert.deepEqual(shared.nextMilestone, { ...milestone(4, 25), automatic: true });
+  const split = averageSteamQuintessence([
+    path(1, [], { ...milestone(4, 10), automatic: true }),
+    path(1, [], { ...milestone(5, 10), automatic: true }),
+  ]);
+  assert.equal(split.nextMilestone, null);
 });

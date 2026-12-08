@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compareBoardQ, compareFramedQ } from "../src/framed-q-plan.js";
-import { describeFramedQ } from "../web/framed-q-summary.js";
+import { describeBoardQ, describeFramedQ, describeMilestoneOutlook } from "../web/framed-q-summary.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { createStrategyPlan } from "../src/strategy-planner.js";
 
@@ -170,4 +170,35 @@ test("strategy profile excludes hidden, maxed and non-Framed sketches and handle
   assert.equal(compare({ ...save, saveProfile: "web" }).status, "steam_only");
   assert.equal(compare({ ...save, concepts: undefined }).status, "unavailable");
   assert.equal(compare(save, { farmSeconds: -1 }).status, "invalid_window");
+});
+
+
+test("Q summaries name manual milestone purchases and the next milestone outside the window", () => {
+  const plan = compare();
+  assert.deepEqual(plan.direct.manualMilestones, []);
+  assert.deepEqual(plan.framed.manualMilestones.map(({ currency, level }) => [currency, level]), [["Graphite", 1], ["Graphite", 2]]);
+  assert.ok(describeFramedQ(plan).details.includes("Farm Framed first · Assumes you buy Graphite 1 at 0.5 s, Graphite 2 at 0.5 s"
+    + " by hand once affordable; Steam does not autosynthesize these levels."));
+  const bridged = compare({ ...save, conceptualBridgeUnlocked: true, maxReachedConceptMilestones: { Graphite: 3 } });
+  assert.deepEqual(bridged.framed.manualMilestones, []);
+  assert.ok(!describeFramedQ(bridged).details.some(detail => detail.includes("by hand")));
+  const board = compareBoardQ({ state: save, sketches, rows, baseStats: player, assumptions: combatAssumptionsFromSave(save),
+    farmSeconds: 10, trials: 12, maxSeconds: 5 });
+  assert.match(describeBoardQ(board).detail, /Assumes you buy Graphite 1 at 0.5 s, Graphite 2 at 0.5 s by hand/);
+
+  // The strategy's softcap forecast reports the first level its window leaves out.
+  const waiting = { ...save, concepts: { Graphite: "1" }, conceptMilestones: { Graphite: 1 }, graphiteGeneratorUnlocked: true,
+    conceptualBridgeUnlocked: true, maxReachedConceptMilestones: { Graphite: 2 }, totalEarnedCurrencies: { Graphite: "1e6" } };
+  const { softcap } = createStrategyPlan({ state: waiting, sketches, targetId: "helper", strategyProfile: "farm-q", trials: 5, maxSeconds: 2 });
+  assert.deepEqual(softcap.manualMilestones, []);
+  assert.equal(softcap.nextMilestone.currency, "Graphite");
+  assert.equal(softcap.nextMilestone.level, 2);
+  assert.equal(softcap.nextMilestone.automatic, true);
+
+  assert.equal(describeMilestoneOutlook({ manualMilestones: [{ currency: "Wax", level: 6, seconds: 0 }],
+    nextMilestone: { currency: "Wax", level: 7, seconds: 37800, automatic: true } }),
+  "Assumes you buy Wax 6 now by hand once affordable; Steam does not autosynthesize this level."
+    + " Next Concept milestone after this forecast: Wax 7 in 10.5 h, autosynthesized.");
+  assert.equal(describeMilestoneOutlook({ nextMilestone: { currency: "Charcoal", level: 5, seconds: 9.5e9, automatic: false } }), "");
+  assert.equal(describeMilestoneOutlook(), "");
 });
