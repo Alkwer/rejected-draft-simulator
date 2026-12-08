@@ -709,7 +709,7 @@ test("checkPatchSanity validates versioned Duct, Rose and Mobius snapshots", () 
 });
 
 test("checkPatchSanity identifies Steam builds with identical sentinel records", () => {
-  for (const [gameVersion, buildId] of [["v0.9772", "26885190"], ["v0.9773", "26933131"]]) {
+  for (const [gameVersion, buildId] of [["v0.9772", "26885190"], ["v0.9773", "26933131"], ["v0.9781", "27189221"], ["v0.9782", "27222381"]]) {
     const sketches = GAME_DATA_VERSIONS[gameVersion].targets;
     assert.equal(checkPatchSanity({ sketches, dataMetadata: { gameVersion, buildId } }).ok, true);
     assert.equal(checkPatchSanity({ sketches, dataMetadata: { gameVersion, buildId: "unknown" } }).failures[0].code,

@@ -1,8 +1,8 @@
 {
   "platform": "steam",
-  "gameVersion": "v0.9781",
-  "buildId": "27189221",
-  "capturedAt": "2026-12-07",
+  "gameVersion": "v0.9782",
+  "buildId": "27222381",
+  "capturedAt": "2026-12-08",
   "saveVersion": 88,
   "targets": {
     "duct_taped_banana": {

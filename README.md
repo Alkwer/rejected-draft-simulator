@@ -1,6 +1,6 @@
 # Rejected Draft Simulator
 
-Local Monte Carlo combat simulator for the full Steam edition of Rejected Draft. The included catalog covers **v0.9781, Steam build 27189221, save schema 88**. It contains 233 sketches, four training dummies and 53 stat upgrades.
+Local Monte Carlo combat simulator for the full Steam edition of Rejected Draft. The included catalog covers **v0.9782, Steam build 27222381, save schema 88**. It contains 233 sketches, four training dummies and 53 stat upgrades.
 
 The Steam edition is the maintenance target. The original browser game and its companion are archived. The local browser dashboard remains the interface for Steam saves.
 
@@ -125,7 +125,7 @@ For the model 30 calibration results, complete event logs and recorder instructi
 
 ## Compare a Steam fight
 
-1. For automatic results from the 233 named opponents in the v0.9781 full Steam catalog, unlock the **Combat Log** and enable **Victory** and **Defeat** in the game's notification settings. Save the active Steam slot just before starting the fight.
+1. For automatic results from the 233 named opponents in the v0.9782 full Steam catalog, unlock the **Combat Log** and enable **Victory** and **Defeat** in the game's notification settings. Save the active Steam slot just before starting the fight.
 2. Open **Advanced settings and tools → Steam fight log**, select your opponent and click **Save pre-fight state**. The simulator copies the slot from disk and stores a forecast alongside it. You can also choose an exported Steam save. The default forecast runs 1,000 fights with a 300-second limit.
 3. Fight that opponent with the captured setup and keep the simulator server running. After Steam writes its next save, the simulator reads the original slot and fills in **Steam result**. You can close the simulator tab while playing. The entry shows the start time and the source of the result.
 

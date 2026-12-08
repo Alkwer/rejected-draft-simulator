@@ -31,13 +31,13 @@ export function steamUniverse(universeId) {
   return Object.hasOwn(STEAM_UNIVERSES, universeId) ? STEAM_UNIVERSES[universeId] : STEAM_UNIVERSES["mv-original"];
 }
 
-// Steam patch numbers are decimal fractions: v0.9773 < v0.978 < v0.9781.
+// Steam patch numbers are decimal fractions: v0.9773 < v0.978 < v0.9781 < v0.9782.
 function steamPatchNumber(version) {
   const match = /^v?(\d+\.\d+)(?:\.0)?$/i.exec(String(version ?? "").trim());
   return match ? Number(match[1]) : Number.NaN;
 }
 
-// v0.978 stopped clamping enemy HP after reflected Parry damage. v0.9781 (build 27189221) keeps that rule.
+// v0.978 stopped clamping enemy HP after reflected Parry damage. v0.9781 (build 27189221) and v0.9782 (build 27222381) keep that rule.
 export function hasParryEnemyOverkill(version) {
   return steamPatchNumber(version) >= 0.978;
 }
