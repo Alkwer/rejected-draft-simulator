@@ -29,7 +29,7 @@ function temporary(t) {
 test("reflected enemy damage credits Overkill from Steam v0.978 onward", () => {
   const player = { maxHp: 300, attack: 0, attackSpeed: 5000, parry: 100, parryDmg: 100 };
   const enemy = { maxHp: 10, attack: 100, minDamage: 100, maxDamage: 100, attackSpeed: 500 };
-  for (const [gameVersion, credits] of [["v0.9772", 1], ["v0.9773", 1], ["v0.978", 10], ["v0.9781", 10]]) {
+  for (const [gameVersion, credits] of [["v0.9772", 1], ["v0.9773", 1], ["v0.978", 10], ["v0.9781", 10], ["v0.9782", 10]]) {
     const assumptions = combatAssumptionsFromSave({ meta: { profile: "steam", gameVersion }, state: { fundamentals: { overkillMultiplier: 1 } } });
     const sample = runMonteCarlo({ player, enemy, assumptions, maxSeconds: 3, seed: "parry", trials: 8 });
     assert.deepEqual(sample.winCreditCounts, { [credits]: 8 });
@@ -41,7 +41,7 @@ test("reflected enemy damage credits Overkill from Steam v0.978 onward", () => {
 });
 
 test("Parry Overkill gate compares Steam patch numbers instead of matching one patch", () => {
-  for (const version of ["v0.978", "0.978", "v0.978.0", "v0.9780", "v0.9781", "V0.9784", "v0.98", "v1.0"]) {
+  for (const version of ["v0.978", "0.978", "v0.978.0", "v0.9780", "v0.9781", "v0.9782", "V0.9784", "v0.98", "v1.0"]) {
     assert.equal(hasParryEnemyOverkill(version), true, version);
   }
   for (const version of ["v0.9772", "v0.9773", "v0.97", "", undefined, null, "main-ClrVWKXz.js", "v0.978-beta"]) {

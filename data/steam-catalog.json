@@ -2,16 +2,16 @@
   "metadata": {
     "platform": "steam",
     "appId": "4574820",
-    "buildId": "27189221",
-    "rendererBuildId": "5a0372be15c36e0e545fbc89e3e4dbc52813bfb0:47698889615:1",
-    "gameVersion": "v0.9781",
+    "buildId": "27222381",
+    "rendererBuildId": "913881b79b1faf302290bbf6b2157ab56695bdd4:47985067196:1",
+    "gameVersion": "v0.9782",
     "saveVersion": 88,
-    "asset": "data-sketches-DwoCC3zO.js",
-    "mainAsset": "main-ClrVWKXz.js",
-    "storeAsset": "game-store-D8mFWWCK.js",
-    "shopAsset": "data-skill-tree-BYk7PLI9.js",
+    "asset": "data-sketches-DrHiziB_.js",
+    "mainAsset": "main-DjE1rhGN.js",
+    "storeAsset": "game-store-DiFjafl_.js",
+    "shopAsset": "data-skill-tree-07A2UYDx.js",
     "sourceUrl": "https://store.steampowered.com/app/4574820/",
-    "capturedAt": "2026-12-07"
+    "capturedAt": "2026-12-08"
   },
   "sketches": {
     "stick man": {
@@ -10242,11 +10242,11 @@
       }
     },
     "functions": {
-      "consolidateCombatTick": "013b8a5f830692f3faa0acf7bb8f8afb94739771d6e0dfc1f185c2dc5b66f24d",
-      "resolveAttack": "9134bb623bd109675c610133c0bf74f01b4e0ecfdf44bfbfd48a4ea2c057ca0c",
-      "attackImplementation": "a121e907a0c549e0a578cadcfcc3ec43dd36a29fc20f14dd19f80b8710ef69c8",
-      "applyRegenerationTick": "abcc28784a261a2d94427d44914c9c574c923f1a6bab08085f739c4e5b291cb9",
-      "applyStatusTick": "cd907595784d567a7a6a94c46c4755afdf021d89163f9b95879479c1cd6fa6ef"
+      "consolidateCombatTick": "10c6fe743f881d1f3c4f6a978de82a17d99f25531381fc11c70ea00ad633e757",
+      "resolveAttack": "e1a212b6cc4b196130c830e6e32fffe402c37f788ac94713efe62e0fe09752e2",
+      "attackImplementation": "4fe9e59cbfeb3bc26e0e49fc0780d0a3c6632911800f7319b63937795f5ac214",
+      "applyRegenerationTick": "b2b1a6fe4f85224fa043e7341536837fae0528e3ce9dd0a43730928b7afab08d",
+      "applyStatusTick": "be4af755082fce7f44a589fb4246bf880045ff03fc60bc3f25e9418ec4ac0ed6"
     },
     "fixtures": {
       "dark_tater": {

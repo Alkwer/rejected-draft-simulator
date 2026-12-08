@@ -236,6 +236,10 @@ test("verified Steam builds share pending income, milestone and softcap projecti
     { horizonSeconds: 10, pendingGoal: 1200 });
   assert.equal(latest, "v0.9781");
   assert.deepEqual(latestProjection, oldProjection);
+  const { gameVersion: current, ...currentProjection } = estimateSteamQuintessence({ ...state, lastOpenedGameVersion: "v0.9782" },
+    { horizonSeconds: 10, pendingGoal: 1200 });
+  assert.equal(current, "v0.9782");
+  assert.deepEqual(currentProjection, oldProjection);
   close(newProjection.secondsToSoftcap, 1);
   assert.equal(newProjection.projectedConceptMilestones.Graphite, 2);
   assert.ok(newProjection.secondsToPendingGoal > 2 && newProjection.secondsToPendingGoal < 3);
