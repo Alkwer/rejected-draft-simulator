@@ -27,7 +27,7 @@ import { RewardProjectionError } from "./rewards.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
-import { compareBoardQ } from "./framed-q-plan.js";
+import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { catalogFingerprint, matchesCatalogFingerprint } from "./catalog-identity.js";
@@ -472,6 +472,10 @@ export function createWebAnalysis({
     recommendation,
     meditationPlan: boardToolsMeditation,
     farmOutlook: pivotFarmOutlook,
+    ...(qPlan && { qOutlook: createPivotQOutlook({
+      state, sketches, baseStats, assumptions: combatAssumptions, qPlan,
+      maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
+    }) }),
   });
   const boardTools = {
     meditation: boardToolsMeditation,

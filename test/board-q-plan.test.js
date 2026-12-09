@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareBoardQ } from "../src/framed-q-plan.js";
+import { planCreativePivot } from "../src/creative-pivot-plan.js";
+import { compareBoardQ, createPivotQOutlook } from "../src/framed-q-plan.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { comparePendingQuintessence, estimateSteamQuintessence } from "../src/steam-quintessence.js";
 
@@ -18,6 +19,65 @@ function compare(board, overrides = {}, options = {}) {
   const state = { ...steam, availableSketches: Object.keys(sketches), ...overrides };
   return compareBoardQ({ state, sketches, farmSeconds: 10, trials: 4, maxSeconds: 8, seed: "test", ...options });
 }
+
+function pivotForecast({ farmSeconds = 10, pendingQGoal = null, keepHp = 1e9, pivotHidden = false,
+  protectCurrent = false } = {}) {
+  const crateToss = { ...sketch("crate_toss", "framed", keepHp, [
+    { name: "Graphite", amount: 3.2e9 }, { name: "Ink", amount: 1e7 },
+  ]), name: "Crate Toss" };
+  const charryCzar = { ...sketch("charry_czar", "framed", 1, [{ name: "Graphite", amount: 1 }]), name: "Charry Czar" };
+  const sketches = { crate_toss: crateToss, charry_czar: charryCzar };
+  const state = {
+    ...steam, redrawCount: 1, totalQuintessenceGained: "1000", sketchSwapperUnlocked: true, availableSketches: ["crate_toss"],
+    concepts: { ...steam.concepts, Ink: "1" }, conceptMilestones: { ...steam.conceptMilestones, Ink: 1 },
+    hiddenSketches: pivotHidden ? ["charry_czar"] : [],
+    preSelectedPivotSketches: { framed: ["charry_czar"] },
+    fundamentals: { maxVictories: 2, quintessencePinnacle: 1 },
+  };
+  const options = { state, sketches, baseStats: playerStats, farmSeconds, pendingQGoal, trials: 4, maxSeconds: 8, seed: "pivot-q-test" };
+  const qPlan = compareBoardQ(options);
+  const qOutlook = createPivotQOutlook({ ...options, qPlan });
+  const recommendation = protectCurrent ? { action: "farm_for_q", targetId: "crate_toss" } : null;
+  return planCreativePivot({ save: state, sketches, nextMoveGoal: "pending_q", qOutlook, recommendation });
+}
+
+test("Most Q pivots Crate Toss for Charry Czar when low-tier rewards and Pinnacle improve Q", () => {
+  const result = pivotForecast();
+  assert.equal(result.action, "pivot");
+  assert.equal(result.decisionReason, "more_pending_q");
+  assert.equal(result.best.id, "crate_toss");
+  assert.equal(result.best.nextRoll.id, "charry_czar");
+  assert.equal(result.best.nextRoll.helpful, false); // The old reward heuristic missed this roll.
+  const { keep, pivot } = result.best.qComparison;
+  assert.equal(keep.credits, 0);
+  assert.equal(pivot.credits, 2);
+  assert.ok(comparePendingQuintessence(pivot.pendingQ, keep.pendingQ) > 0);
+
+  const withGoal = pivotForecast({ pendingQGoal: pivot.pendingQ }).best.qComparison;
+  assert.equal(withGoal.keep.goalChance, 0);
+  assert.equal(withGoal.pivot.goalChance, 1);
+});
+
+test("Most Q keeps the slot when the new fight misses redraw or the old fight pays more", () => {
+  const tooLate = pivotForecast({ farmSeconds: 0.1 });
+  assert.equal(tooLate.action, "hold");
+  assert.deepEqual(tooLate.best.qComparison.keep, tooLate.best.qComparison.pivot);
+
+  const stronger = pivotForecast({ keepHp: 1 });
+  assert.equal(stronger.action, "hold");
+  const { keep, pivot } = stronger.best.qComparison;
+  assert.ok(comparePendingQuintessence(keep.pendingQ, pivot.pendingQ) > 0);
+});
+
+test("Most Q reports an unavailable known roll and protects its current recommended fight", () => {
+  const hidden = pivotForecast({ pivotHidden: true });
+  assert.equal(hidden.action, "hold");
+  assert.equal(hidden.best.qComparison, null);
+  const protectedFight = pivotForecast({ protectCurrent: true });
+  assert.equal(protectedFight.action, "hold");
+  assert.equal(protectedFight.best.qComparison.improves, true);
+  assert.ok(protectedFight.best.keepReasons.includes("recommended fight"));
+});
 
 const overkillStats = { maxHp: 100, attack: 10, attackSpeed: 5000, minDamage: 100, maxDamage: 100,
   accuracy: 100, critDmg: 300, critChance: 50 };

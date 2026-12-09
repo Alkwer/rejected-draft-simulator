@@ -8,7 +8,7 @@ import { projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { averageSteamQuintessence, comparePendingQuintessence, estimateSteamQuintessence } from "./steam-quintessence.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
-import { getSketchFightEligibility } from "./tool-rules.js";
+import { getSketchFightEligibility, visibleFarmSketchIds } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 // Re-sample after a few fights so earlier stat rewards can unlock harder targets.
@@ -16,6 +16,7 @@ const FIGHTS_PER_SAMPLE = 8;
 const MAX_PROJECTED_FIGHTS = 4096;
 const MAX_COMBAT_TRIALS_PER_COMPARISON = 24_000;
 const MAX_COMBAT_TRIALS_FOR_SWITCHES = 12_000;
+const MAX_COMBAT_TRIALS_FOR_PIVOTS = 12_000;
 const MAX_SWITCH_ROUTES = 32;
 const MIN_RARE_COMBAT_TRIALS = 384;
 const MAX_RARE_COMBAT_TRIALS = 2048;
@@ -503,6 +504,78 @@ function compareGoalRows(a, b) {
 
 function preferBoardRow(a, b) {
   return Number(Boolean(a.switchAfter)) - Number(Boolean(b.switchAfter)) || a.id.localeCompare(b.id);
+}
+
+function replacePivotSlot(state, sketches, fromId, toId) {
+  const from = sketches[fromId];
+  const to = sketches[toId];
+  const board = sketchIds(state.availableSketches);
+  if (!from || !to?.stats || !board.includes(fromId) || board.includes(toId)) return null;
+  const counts = state.availableSketchCountsByRarity;
+  const changedRarity = from.rarity !== to.rarity && counts;
+  return {
+    ...state,
+    availableSketches: board.map(id => id === fromId ? toId : id),
+    ...(changedRarity && {
+      availableSketchCountsByRarity: {
+        ...counts,
+        [from.rarity]: Math.max(0, toNumber(counts[from.rarity]) - 1),
+        [to.rarity]: toNumber(counts[to.rarity]) + 1,
+      },
+    }),
+  };
+}
+
+function forecastablePivotRow(row, goal) {
+  return row?.pendingQ != null && ["ok", "outside_window", "no_sampled_win"].includes(row.status)
+    && (!goal || row.goalChance != null);
+}
+
+// Compare farming either occupant of a known slot through the same redraw deadline.
+// The keep forecast is already computed by Most Q. Each new forecast gets its own
+// share of the combat budget, independent of how difficult the other slots are.
+export function createPivotQOutlook({ state, sketches, baseStats, qPlan,
+  assumptions = combatAssumptionsFromSave(state), maxSeconds = 300, seed = "board-q" }) {
+  const horizonSeconds = qPlan.horizonSeconds;
+  const goal = qPlan.goalAmount == null ? null : readAmount(qPlan.goalAmount);
+  const rows = new Map(qPlan.rows.map(row => [row.id, row]));
+  const compare = (a, b) => (goal ? a.goalChance - b.goalChance : 0)
+    || comparePendingQuintessence(a.pendingQ, b.pendingQ, Q_RELATIVE_TOLERANCE);
+  const best = (fight, idle) => compare(fight, idle) > 0 ? fight : idle;
+  const idle = (pendingQ, goalChance) => ({ pendingQ, goalChance, credits: 0, fightSeconds: 0 });
+
+  return {
+    compare,
+    evaluate(fromId, toId, slots) {
+      const current = rows.get(fromId);
+      if (!forecastablePivotRow(current, goal)) return null;
+      const pivotState = replacePivotSlot(state, sketches, fromId, toId);
+      if (!pivotState || !getSketchFightEligibility(sketches[toId], pivotState).eligible
+          || !visibleFarmSketchIds(pivotState, sketches).has(toId)) return null;
+      const baseline = projectQ(pivotState, { horizonSeconds });
+      if (baseline.projectedPendingQuintessence == null) return null;
+      const trialBudget = Math.floor(MAX_COMBAT_TRIALS_FOR_PIVOTS / slots);
+      const sampleTrials = Math.min(12, Math.floor(trialBudget / 2));
+      if (sampleTrials < 1) return null;
+      const sketch = sketches[toId];
+      const replacement = projectBoardCandidate({
+        candidate: { id: toId, name: sketch.name ?? toId, rarity: sketch.rarity, sketch },
+        state: pivotState, sketches, baseStats, assumptions, horizonSeconds,
+        trials: sampleTrials, maxSeconds, seed: `${seed}:board-q`, trialBudget, baseline, goal,
+      });
+      if (!forecastablePivotRow(replacement, goal)) return null;
+      const keep = best(current, idle(qPlan.baseline, qPlan.baselineGoalChance));
+      const pivot = best(replacement, idle(baseline.projectedPendingQuintessence,
+        goal ? Number(reachesGoal(baseline.projectedPendingQuintessence, goal)) : null));
+      return {
+        horizonSeconds,
+        improves: compare(pivot, keep) > 0,
+        goalAmount: qPlan.goalAmount,
+        keep: { pendingQ: keep.pendingQ, goalChance: keep.goalChance, credits: keep.credits },
+        pivot: { pendingQ: pivot.pendingQ, goalChance: pivot.goalChance, credits: pivot.credits },
+      };
+    },
+  };
 }
 
 export function compareBoardQ({ state, sketches = {}, baseStats = state?.playerStats, rows = [],

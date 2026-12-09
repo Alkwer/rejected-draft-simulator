@@ -7,7 +7,7 @@ const decisions = {
   same_time: "Both routes reach the next softcap at about the same time.",
 };
 
-function duration(seconds) {
+export function duration(seconds) {
   if (seconds > 0 && seconds < 0.1) return `${Number(seconds.toPrecision(2))} s`;
   if (seconds < 60) return `${Number(seconds.toFixed(1))} s`;
   if (seconds < 3600) return `${Number((seconds / 60).toFixed(1))} min`;
