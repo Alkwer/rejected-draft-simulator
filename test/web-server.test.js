@@ -125,10 +125,12 @@ test("other websites and rebound host names cannot call the simulator API", asyn
   assert.equal(await send("/api/analyze", { host: `localhost:${port}` }), 400);
   assert.equal(await send("/api/analyze", { host: `192.168.1.20:${port}` }), 400);
   assert.equal(await send("/api/health", { host: `[::1]:${port}` }, "GET"), 200);
-  // The Companion accepts the archived game and userscript managers only.
+  // The Companion and its health discovery accept the archived game and userscript managers only.
   for (const origin of ["https://kuzzigames.com", "chrome-extension://abc", "moz-extension://0f1e"]) {
+    assert.equal(await send("/api/health", { host: local, origin }, "GET"), 200);
     assert.equal(await send("/api/companion/analyze", { host: local, origin }), 400);
   }
+  assert.equal(await send("/api/health", { host: local, origin: "https://example.com" }, "GET"), 403);
   assert.equal(await send("/api/companion/analyze", { host: local, origin: "https://example.com" }), 403);
 });
 

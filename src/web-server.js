@@ -573,8 +573,9 @@ function isLocalRequest(req) {
 
 // Other websites must not start simulations here. A host name other than
 // localhost or an IP literal points to DNS rebinding, and a foreign Origin to a
-// cross-site request. The Companion API also accepts the archived web game and
-// the userscript manager, whose requests may carry an extension origin.
+// cross-site request. The Companion API and its health discovery also accept the
+// archived web game and the userscript manager, whose requests may carry an
+// extension origin.
 const LOCAL_HOST_HEADER = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\])(?::\d+)?$/i;
 const EXTENSION_ORIGIN = /^(?:chrome-extension|moz-extension|safari-web-extension):\/\/[^/]+$/i;
 
@@ -583,7 +584,8 @@ function isTrustedApiRequest(req, pathname) {
   if (!LOCAL_HOST_HEADER.test(host)) return false;
   const origin = req.headers.origin;
   if (origin == null || origin === `http://${host}`) return true;
-  return pathname.startsWith("/api/companion/") && (COMPANION_ALLOWED_ORIGINS.has(origin) || EXTENSION_ORIGIN.test(origin));
+  const companionPath = pathname === "/api/health" || pathname.startsWith("/api/companion/");
+  return companionPath && (COMPANION_ALLOWED_ORIGINS.has(origin) || EXTENSION_ORIGIN.test(origin));
 }
 
 function insideDirectory(root, file) {
