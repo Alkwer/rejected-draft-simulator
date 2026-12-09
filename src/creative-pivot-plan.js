@@ -107,6 +107,7 @@ export function planCreativePivot({
   recommendation = null,
   meditationPlan = null,
   farmOutlook = null,
+  qOutlook = null,
 } = {}) {
   const rawState = save?.state ?? save ?? {};
   const isSteam = isFullSteamSave(save ?? rawState);
@@ -169,6 +170,7 @@ export function planCreativePivot({
   const recommendedFightId = ["fight_target", "finish_first", "farm_current_run", "farm_for_q"].includes(recommendation?.action)
     ? recommendation.targetId
     : null;
+  const recommendedRoute = recommendation?.qPlan?.routes?.find(route => route.id === recommendation.qPlan.bestId);
 
   const poolCache = new Map();
   function getPool(rarity) {
@@ -371,6 +373,7 @@ export function planCreativePivot({
   }
 
   const candidates = [];
+  const qSlots = qOutlook ? slots.filter(slot => preselectedSequence(slot.destRarity).length).length : 0;
   for (const { id, sketch, destRarity, upgradesRarity } of slots) {
     const pool = summarizePool(destRarity);
     if (pool.poolSize === 0) continue;
@@ -381,7 +384,7 @@ export function planCreativePivot({
     const winRate = row?.winRate ?? null;
     const winRateDelta = toNumber(delta?.winRateDelta);
     const detrimental = hasDetrimentalReward(sketch);
-    const isRecommendedFight = id === recommendedFightId;
+    const isRecommendedFight = id === recommendedFightId || Boolean(recommendedRoute?.steps.some(step => step.id === id));
     const isBestMeditation = id === meditationTopId;
     const isNewGlossary = Boolean(glossary && !glossary.has(id));
     const qValue = qSketchScore(sketch);
@@ -469,7 +472,10 @@ export function planCreativePivot({
       || (nextMoveGoal === "target" && Boolean(delta) && winRateDelta <= 0)
       || (nextMoveGoal === "pending_q" && qValue === 0)
       || (nextMoveGoal === "board" && boardRewardScore(sketch) <= 0);
-    const worthPivoting = poolInfo.targetInPool
+    const compareQ = qOutlook && poolInfo.rollSource === "preselected";
+    const qComparison = compareQ ? qOutlook.evaluate(id, poolInfo.nextRoll.id, qSlots) : null;
+    const worthPivoting = compareQ ? Boolean(qComparison?.improves && !isRecommendedFight && !isBestMeditation)
+      : poolInfo.targetInPool
       ? !isRecommendedFight && !isBestMeditation && winRateDelta <= 0.02
       : lowCost && (upgradesRarity || (poolInfo.helpfulCount > 0 && lowValueForGoal));
 
@@ -487,6 +493,7 @@ export function planCreativePivot({
       worthPivoting,
       keepReasons,
       replaceReasons,
+      ...(compareQ && { qComparison }),
       ...poolInfo,
     });
   }
@@ -524,6 +531,8 @@ export function planCreativePivot({
   candidates.sort((a, b) =>
     Number(b.worthPivoting) - Number(a.worthPivoting)
     || Number(b.targetInPool) - Number(a.targetInPool)
+    || Number(Boolean(b.qComparison)) - Number(Boolean(a.qComparison))
+    || (a.qComparison && b.qComparison ? qOutlook.compare(b.qComparison.pivot, a.qComparison.pivot) : 0)
     || b.score - a.score
     || a.keepCost - b.keepCost
     || rarityRank(b.destRarity) - rarityRank(a.destRarity)
@@ -534,6 +543,7 @@ export function planCreativePivot({
   const action = !targetAlreadyReady && best.worthPivoting ? "pivot" : "hold";
   const decisionReason = action === "hold"
     ? (targetAlreadyReady ? "target_ready" : "keep_current_board")
+    : best.qComparison ? "more_pending_q"
     : best.targetInPool ? "target_fish"
     : best.upgradesRarity ? "rarity_upgrade"
     : "replace_low_value";

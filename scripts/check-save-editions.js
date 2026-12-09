@@ -475,6 +475,47 @@ async function checkFramedQ(browser, url) {
   }
 }
 
+async function checkPivotQ(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const state = {
+    lastOpenedGameVersion: "v0.978", redrawCount: 1, totalQuintessenceGained: "1000", pendingQuintessence: "10",
+    concepts: { Graphite: "1" }, conceptMilestones: { Graphite: 1 },
+    playerStats: { attack: 5e7, maxHp: 5e7, attackSpeed: 500 },
+    availableSketches: ["crate_toss"], glossaryUnlocks: ["crate_toss"], sketchSwapperUnlocked: true,
+    fundamentals: { maxVictories: 1, quintessencePinnacle: 1 },
+    preSelectedPivotSketches: { framed: ["charry_czar"] },
+  };
+  const response = () => page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+  const pivotBody = page.locator("#boardPivotBody");
+  try {
+    await page.goto(url);
+    const loaded = response();
+    await page.locator("#saveFile").setInputFiles({ name: "pivot-q.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
+    await completedAnalysis(loaded);
+    await openDetails(page, "#farmPlanner");
+    const compared = response();
+    await page.getByLabel("Goal", { exact: true }).selectOption("pending_q");
+    await completedAnalysis(compared);
+    const pivotStatus = page.locator("#boardPivotHeadline");
+    await page.getByText("Pivot Crate Toss → Charry Czar", { exact: true }).waitFor();
+    assert.match(await pivotBody.innerText(), /Expected Q in 1 h\. Keep: .+ pending Q · Pivot: .+ pending Q/);
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.ok(await pivotStatus.isVisible());
+    }
+
+    const shortened = response();
+    await page.getByLabel("Redraw in (minutes)").fill("0.001");
+    await completedAnalysis(shortened);
+    await page.getByText("Save Creative Pivot", { exact: true }).waitFor();
+    await pivotBody.getByText(/Replacing Crate Toss with Charry Czar shows no Q gain/).waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
 // Pending Q forecasts spend Temporal Skip charges and name them in the next move.
 async function checkTimeSkipNote(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -1903,6 +1944,7 @@ const scenarios = [
   ["Meditation", (browser, server, url, testDir) => checkMeditation(browser, url)],
   ["FramedQ", (browser, server, url, testDir) => checkFramedQ(browser, url)],
   ["NextMoveQ", (browser, server, url, testDir) => checkNextMoveQ(browser, url)],
+  ["PivotQ", (browser, server, url) => checkPivotQ(browser, url)],
   ["TimeSkipNote", (browser, server, url) => checkTimeSkipNote(browser, url)],
   ["RedrawWatch", (browser, server, url, testDir) => checkRedrawWatch(browser, url, testDir)],
   ["AutomaticRedraw", (browser, server, url) => checkAutomaticRedraw(browser, url)],

@@ -1,3 +1,5 @@
+import { duration, formatPendingQ } from "./framed-q-summary.js";
+
 const percent = value => `${(value * 100).toFixed(1)}%`;
 
 function element(tag, text, className) {
@@ -233,6 +235,16 @@ export function initBoardTools({ api, requestSettings }) {
     }
   }
 
+  function pivotQSummary({ keep, pivot, goalAmount }) {
+    let digits = 4;
+    while (digits < 13 && keep.pendingQ !== pivot.pendingQ
+      && formatPendingQ(keep.pendingQ, digits) === formatPendingQ(pivot.pendingQ, digits)) digits++;
+    const amounts = `Keep: ${formatPendingQ(keep.pendingQ, digits)} pending Q · Pivot: ${formatPendingQ(pivot.pendingQ, digits)} pending Q.`;
+    return goalAmount
+      ? `${amounts} Chance to reach ${formatPendingQ(goalAmount)} Q: ${percent(keep.goalChance)} if you keep, ${percent(pivot.goalChance)} if you pivot.`
+      : amounts;
+  }
+
   function renderCreativePivot(plan) {
     pivotBody.replaceChildren();
     if (!plan) {
@@ -256,8 +268,27 @@ export function initBoardTools({ api, requestSettings }) {
     const best = plan.best;
     const srcRarity = rarityLabel(best.rarity);
     const dstRarity = rarityLabel(best.destRarity);
+    const knownQRoll = Object.hasOwn(best, "qComparison");
 
-    if (plan.action === "pivot") {
+    if (knownQRoll) {
+      const { qComparison, nextRoll } = best;
+      const shouldPivot = plan.action === "pivot";
+      pivotHeadline.dataset.tone = shouldPivot ? "go" : "neutral";
+      pivotHeadline.textContent = shouldPivot ? `Pivot ${best.name} → ${nextRoll.name}`
+        : qComparison ? "Save Creative Pivot" : "Creative Pivot Q forecast unavailable";
+      if (qComparison) {
+        pivotBody.append(element("p", `Expected Q in ${duration(qComparison.horizonSeconds)}. ${pivotQSummary(qComparison)}`));
+        if (!shouldPivot && qComparison.improves) {
+          pivotBody.append(element("p", `Keep ${best.name} for the current plan (${best.keepReasons.join(", ")}).`));
+        } else if (!shouldPivot) {
+          pivotBody.append(element("p", `Replacing ${best.name} with ${nextRoll.name} shows no Q gain in this window.`));
+        }
+        pivotBody.append(element("small", `Each forecast considers farming just ${shouldPivot ? "the outgoing sketch or its replacement" : "one sketch in this slot"}, or letting Concept Synthesis run for the whole window.`));
+      } else {
+        pivotBody.append(element("p", `The next ${dstRarity} roll is ${nextRoll.name}. The simulator could not compare its Q with ${best.name} in this window.`));
+      }
+      appendPreselectedNotes(best, plan.usesRemaining);
+    } else if (plan.action === "pivot") {
       pivotHeadline.dataset.tone = "go";
       if (plan.decisionReason === "target_fish") {
         pivotHeadline.textContent = `Pivot ${best.name} for ${plan.targetName}`;
@@ -322,19 +353,23 @@ export function initBoardTools({ api, requestSettings }) {
       }
     }
 
-    appendFarmNote(plan);
+    if (!knownQRoll) appendFarmNote(plan);
 
     if (plan.candidates.length > 1) {
       const details = document.createElement("details");
       const list = document.createElement("ol");
       for (const item of plan.candidates.slice(0, 8)) {
         const slot = item.upgradesRarity ? `${rarityLabel(item.rarity)} → ${rarityLabel(item.destRarity)}` : rarityLabel(item.rarity);
-        const odds = item.rollSource === "preselected"
+        const odds = Object.hasOwn(item, "qComparison") ? `next roll ${item.nextRoll.name}`
+          : item.rollSource === "preselected"
           ? `next roll ${item.nextRoll.name}${item.nextRoll.helpful ? " (helpful)" : item.nextRoll.unbeatable ? " (too strong)" : ""}`
           : item.targetInPool
             ? `1/${item.poolSize} (${percent(item.targetHitChance)}) for ${plan.targetName}`
             : `${item.helpfulCount}/${item.poolSize} (${percent(item.helpfulChance)}) helpful`;
         const row = element("li", `${item.name} · ${slot} · ${odds}`);
+        if (Object.hasOwn(item, "qComparison")) {
+          row.append(element("small", item.qComparison ? pivotQSummary(item.qComparison) : "Q forecast unavailable."));
+        }
         const notes = [...(item.replaceReasons ?? []), ...(item.keepReasons?.map(r => `keep: ${r}`) ?? [])];
         if (notes.length) row.append(element("small", notes.join(" · ")));
         list.append(row);
