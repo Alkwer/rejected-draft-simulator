@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compareBoardQ, compareFramedQ } from "../src/framed-q-plan.js";
-import { describeBoardQ, describeFramedQ, describeMilestoneOutlook } from "../web/framed-q-summary.js";
+import { describeBoardQ, describeFramedQ, describeMilestoneOutlook, describeTimeSkips } from "../web/framed-q-summary.js";
 import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { createStrategyPlan } from "../src/strategy-planner.js";
 
@@ -201,4 +201,33 @@ test("Q summaries name manual milestone purchases and the next milestone outside
     + " Next Concept milestone after this forecast: Wax 7 in 10.5 h, autosynthesized.");
   assert.equal(describeMilestoneOutlook({ nextMilestone: { currency: "Charcoal", level: 5, seconds: 9.5e9, automatic: false } }), "");
   assert.equal(describeMilestoneOutlook(), "");
+});
+
+test("Q planners spend Temporal Skip charges on every compared route and say so", () => {
+  // One Graphite Concept makes 1 pending Q per second; each skip adds a minute of it.
+  const state = { ...save, concepts: { Graphite: "1" }, conceptMilestones: { Graphite: 1 }, timeSkipCharges: 2,
+    fundamentals: { ...save.fundamentals, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 1, timeSkipChargeHours: 1000 } };
+  const plan = compare(state);
+  assert.equal(plan.direct.timeSkipsUsed, 2);
+  assert.equal(plan.framed.timeSkipsUsed, 2);
+  assert.ok(Math.abs(Number(plan.direct.projectedPendingQuintessence) - 130) < 1e-9);
+  assert.ok(describeFramedQ(plan).details.some(detail => detail.includes("Assumes you use 2 Temporal Skips, each as soon as it is ready (+2 min of production).")));
+
+  const board = compareBoardQ({ state, sketches, rows, baseStats: player, assumptions: combatAssumptionsFromSave(state),
+    farmSeconds: 10, trials: 12, maxSeconds: 5 });
+  assert.equal(board.baselineNotes.timeSkipsUsed, 2);
+  assert.ok(board.rows.every(row => row.timeSkipsUsed === 2));
+  assert.match(describeBoardQ(board).detail, /Assumes you use 2 Temporal Skips/);
+
+  // The softcap at 1000 Q arrives two skipped minutes early.
+  const { softcap } = createStrategyPlan({ state, sketches, targetId: "helper", strategyProfile: "farm-q", trials: 5, maxSeconds: 2 });
+  assert.equal(softcap.timeSkipsUsed, 2);
+  assert.equal(softcap.timeSkipSeconds, 120);
+  assert.ok(Math.abs(softcap.secondsToSoftcap - 880) < 1e-6);
+
+  assert.equal(describeTimeSkips({ timeSkipsUsed: 7, timeSkipSeconds: 14280 }),
+    "Assumes you use 7 Temporal Skips, each as soon as it is ready (+3.97 h of production).");
+  assert.equal(describeTimeSkips({ timeSkipsUsed: 1, timeSkipSeconds: 1800 }), "Assumes you use 1 Temporal Skip as soon as it is ready (+30 min of production).");
+  assert.equal(describeTimeSkips({ timeSkipsUsed: 4.75, timeSkipSeconds: 8550 }), "Assumes you use 4.8 Temporal Skips on average, each as soon as it is ready (+2.38 h of production).");
+  assert.equal(describeTimeSkips({ timeSkipsUsed: 0 }), "");
 });

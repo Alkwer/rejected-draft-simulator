@@ -63,9 +63,10 @@ export function quintessencePerSecond(state) {
     ?? state.pendingQuintessencePerSecond ?? state.conceptualSynthesis?.quintessencePerSecond ?? 0);
 }
 
+// Planner forecasts assume the player spends Temporal Skip charges as they refill.
 export function forecastQuintessence(state, seconds, pendingGoal) {
   if (isFullSteamSave(state)) {
-    const projection = estimateSteamQuintessence(state, { horizonSeconds: seconds, pendingGoal });
+    const projection = estimateSteamQuintessence(state, { horizonSeconds: seconds, pendingGoal, timeSkips: true });
     return { projection, rate: readAmount(projection.quintessencePerSecond),
       accrued: subtractAmounts(readAmount(projection.projectedPendingQuintessence), readAmount(projection.pendingQuintessence)) };
   }

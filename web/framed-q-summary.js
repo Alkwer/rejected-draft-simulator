@@ -33,6 +33,19 @@ export function describeMilestoneOutlook({ manualMilestones = [], nextMilestone 
   return notes.join(" ");
 }
 
+// Charges average across sampled paths, so a count can be fractional.
+export function describeTimeSkips({ timeSkipsUsed = 0, timeSkipSeconds = 0 } = {}) {
+  if (!(timeSkipsUsed > 0)) return "";
+  const count = Number(timeSkipsUsed.toFixed(1));
+  const skips = count === 1 ? "1 Temporal Skip as soon as it is ready"
+    : `${count} Temporal Skips${Number.isInteger(count) ? "" : " on average"}, each as soon as it is ready`;
+  return `Assumes you use ${skips} (+${duration(timeSkipSeconds)} of production).`;
+}
+
+export function describeForecastNotes(projection = {}) {
+  return [describeTimeSkips(projection), describeMilestoneOutlook(projection)].filter(Boolean).join(" ");
+}
+
 // Reported Q outside the finite Number range travels through JSON as scientific notation.
 export function formatReportedNumber(value, formatFinite) {
   if (value == null) return "unknown";
@@ -89,7 +102,7 @@ export function describeBoardQ(plan) {
     ? ` ${describeCombatSample(sample)} ${best
       ? "Rare wins make the projected advantage uncertain." : "Rare wins could change which option leads."}`
     : "";
-  const milestones = describeMilestoneOutlook(best ?? { manualMilestones: plan.baselineManualMilestones, nextMilestone: plan.baselineNextMilestone });
+  const milestones = describeForecastNotes(best ?? plan.baselineNotes);
   return { type: best ? "farm_for_q" : "synthesis_only", title: best ? `Farm ${best.name}` : "Synthesize until redraw",
     detail: `${detail} ${comparison}${evidence}${plan.complete ? "" : " Some routes could not be fully evaluated."}${milestones ? " " + milestones : ""}` };
 }
@@ -167,8 +180,8 @@ export function describeFramedQ(plan) {
   details.push("Both routes synthesize affordable milestones immediately and keep current upgrades. Fight times include estimated retries and exclude player input delays.");
   if (framed.reachedDuringPreparation) details.push("The farming route reaches the softcap during preparation.");
   if (framed.reason === "quintessence_time_cap") details.push("This universe limits Q production to the first hour of the redraw.");
-  const directMilestones = describeMilestoneOutlook(direct);
-  const framedMilestones = describeMilestoneOutlook(framed);
+  const directMilestones = describeForecastNotes(direct);
+  const framedMilestones = describeForecastNotes(framed);
   if (directMilestones && directMilestones === framedMilestones) details.push(directMilestones);
   else {
     if (directMilestones) details.push(`Start Q now · ${directMilestones}`);

@@ -301,3 +301,61 @@ test("averaged Steam forecasts list every manual milestone and only a shared nex
   ]);
   assert.equal(split.nextMilestone, null);
 });
+
+test("Steam forecasts spend Temporal Skip charges as soon as they are whole", () => {
+  // One Graphite Concept at milestone 1 makes 1 pending Q per second.
+  const state = steamState({
+    timeSkipCharges: 1.5,
+    fundamentals: { timeSkipsUnlocked: 1, timeSkipDurationMinutes: 1, timeSkipChargeHours: 0.01, maxTimeSkips: 2 },
+  });
+  const plain = estimateSteamQuintessence(state, { horizonSeconds: 100 });
+  close(plain.projectedPendingQuintessence, 100);
+  assert.equal(plain.timeSkipsUsed, undefined);
+
+  // Charges are used at 0 s, then refill to one charge at 18 s, 54 s and 90 s.
+  const skipped = estimateSteamQuintessence(state, { horizonSeconds: 100, timeSkips: true });
+  assert.equal(skipped.timeSkipsUsed, 4);
+  assert.equal(skipped.timeSkipSeconds, 240);
+  close(skipped.projectedPendingQuintessence, 340);
+  assert.equal(skipped.quintessencePerSecond, plain.quintessencePerSecond);
+
+  // Steam stops refilling only at the cap, so stored charges above it are all spendable.
+  const stocked = estimateSteamQuintessence({ ...state, timeSkipCharges: 3 }, { horizonSeconds: 10, timeSkips: true });
+  assert.equal(stocked.timeSkipsUsed, 3);
+  close(stocked.projectedPendingQuintessence, 190);
+
+  const locked = estimateSteamQuintessence({ ...state, fundamentals: { ...state.fundamentals, timeSkipsUnlocked: 0 } },
+    { horizonSeconds: 100, timeSkips: true });
+  close(locked.projectedPendingQuintessence, 100);
+  assert.equal(locked.timeSkipsUsed, undefined);
+  assert.deepEqual(estimateSteamQuintessence(state, { timeSkips: "yes" }), {
+    status: "unsupported", reason: "invalid_projection_options",
+  });
+});
+
+test("a Temporal Skip pays out when used and checks milestones only afterwards", () => {
+  const skips = { timeSkipsUnlocked: 1, timeSkipDurationMinutes: 1, timeSkipChargeHours: 1000 };
+  const softcap = estimateSteamQuintessence(steamState({ pendingQuintessence: "950", timeSkipCharges: 1, fundamentals: skips }),
+    { horizonSeconds: 10, pendingGoal: 980, timeSkips: true });
+  assert.equal(softcap.secondsToSoftcap, 0);
+  assert.equal(softcap.secondsToPendingGoal, 0);
+  close(softcap.projectedPendingQuintessence, 1000 + 20 / 2);
+
+  // The generator crosses Graphite 1 a second into the skip, but Steam synthesizes it after the skip.
+  const state = steamState({ concepts: {}, conceptMilestones: {}, totalEarnedCurrencies: { Graphite: "1617" },
+    graphiteGeneratorUnlocked: true, timeSkipCharges: 1, fundamentals: skips });
+  const skipped = estimateSteamQuintessence(state, { horizonSeconds: 0, timeSkips: true });
+  assert.equal(skipped.projectedPendingQuintessence, "0");
+  assert.equal(skipped.projectedConceptMilestones.Graphite, 1);
+  assert.deepEqual(skipped.manualMilestones, [{ currency: "Graphite", level: 1, seconds: 0 }]);
+  assert.ok(Number(estimateSteamQuintessence(state, { horizonSeconds: 60 }).projectedPendingQuintessence) > 0);
+});
+
+test("averaged Steam forecasts weight the Temporal Skips each path uses", () => {
+  const base = estimateSteamQuintessence(steamState(), { horizonSeconds: 1, timeSkips: true });
+  const path = (weight, used) => ({ weight, result: { ...base, projectedPendingQuintessence: String(used),
+    timeSkipsUsed: used, timeSkipSeconds: used * 60 } });
+  const averaged = averageSteamQuintessence([path(1, 4), path(3, 5)]);
+  assert.equal(averaged.timeSkipsUsed, 4.75);
+  assert.equal(averaged.timeSkipSeconds, 285);
+});

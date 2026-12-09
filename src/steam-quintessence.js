@@ -290,7 +290,23 @@ function getMilestones(milestones) {
   });
 }
 
-function getProjectionState(state, milestonePolicy) {
+// Steam stores fractional Temporal Skip charges. They refill in real time up to
+// the cap; each whole charge grants the configured minutes of offline gains.
+function getTimeSkips(state, enabled) {
+  if (!enabled || !(scalar(state.fundamentals.timeSkipsUnlocked, 0) > 0)) return null;
+  return { charges: scalar(state.timeSkipCharges, 0), used: 0, seconds: 0 };
+}
+
+function timeSkipSettings(simulation) {
+  const { fundamentals } = simulation;
+  return {
+    duration: (scalar(fundamentals.timeSkipDurationMinutes, 0) || 30) * 60,
+    recharge: (scalar(fundamentals.timeSkipChargeHours, 0) || 6) * 3600,
+    cap: scalar(fundamentals.maxTimeSkips, 0) || 4,
+  };
+}
+
+function getProjectionState(state, milestonePolicy, timeSkips) {
   if (!isRecord(state) || !isRecord(state.concepts) || !isRecord(state.conceptMilestones) ||
       !isRecord(state.fundamentals) || state.redrawCount == null || state.pendingQuintessence == null) {
     throw new InvalidProjection("missing_synthesis_state");
@@ -336,6 +352,7 @@ function getProjectionState(state, milestonePolicy) {
     elapsed: 0,
     hit: null,
     manualMilestones: [],
+    timeSkips: getTimeSkips(state, timeSkips),
   };
 }
 
@@ -414,8 +431,10 @@ function solveArrival(coefficients, target, duration) {
   return high;
 }
 
-function growPending(simulation, coefficients, duration) {
+// An instant interval is a Temporal Skip: its gains arrive when the skip is used.
+function growPending(simulation, coefficients, duration, instant = false) {
   const qSeconds = Math.min(duration, Math.max(0, simulation.qTimeCap - simulation.runTime - simulation.elapsed));
+  const arrival = (raw) => simulation.elapsed + (instant ? 0 : solveArrival(coefficients, raw, qSeconds));
   let rawRemaining = integratedPolynomial(coefficients, qSeconds);
   let rawSpent = ZERO;
   let target = simulation.base.times(Amount.powerOfTwo(simulation.tier));
@@ -425,9 +444,7 @@ function growPending(simulation, coefficients, duration) {
     const rawToTarget = target.minus(simulation.pending).div(penalty);
     if (simulation.pendingGoal && simulation.goalArrival == null && simulation.pendingGoal.compare(target) <= 0) {
       const rawToGoal = simulation.pendingGoal.minus(simulation.pending).div(penalty);
-      if (rawRemaining.compare(rawToGoal) >= 0) {
-        simulation.goalArrival = simulation.elapsed + solveArrival(coefficients, rawSpent.plus(rawToGoal), qSeconds);
-      }
+      if (rawRemaining.compare(rawToGoal) >= 0) simulation.goalArrival = arrival(rawSpent.plus(rawToGoal));
     }
     if (rawRemaining.compare(rawToTarget) < 0) {
       simulation.pending = simulation.pending.plus(rawRemaining.times(penalty));
@@ -435,10 +452,34 @@ function growPending(simulation, coefficients, duration) {
     }
     rawRemaining = rawRemaining.minus(rawToTarget);
     rawSpent = rawSpent.plus(rawToTarget);
-    if (simulation.hit == null) simulation.hit = simulation.elapsed + solveArrival(coefficients, rawSpent, qSeconds);
+    if (simulation.hit == null) simulation.hit = arrival(rawSpent);
     simulation.pending = target;
     simulation.tier++;
     target = target.times(TWO);
+  }
+}
+
+function produce(simulation, generators, interval, instant = false) {
+  const rates = synthesisRates(simulation);
+  const polynomials = synthesisPolynomials(simulation.concepts, rates);
+  growPending(simulation, polynomials.pending, interval, instant);
+  simulation.concepts = polynomials.concepts.map((coefficients) => integratedPolynomial(coefficients, interval));
+  simulation.totalEarned = simulation.totalEarned.map((amount, index) =>
+    amount.plus(generators[index].times(Amount.from(interval))));
+}
+
+// Use each whole charge at once: production does not depend on the clock, so
+// an earlier skip loses nothing and keeps the charges below the refill cap.
+// Steam keeps milestone levels fixed during the skip and checks them after it.
+function useTimeSkips(simulation) {
+  const skips = simulation.timeSkips;
+  while (skips && skips.charges >= 1) {
+    const { duration } = timeSkipSettings(simulation);
+    skips.charges -= 1;
+    skips.used++;
+    skips.seconds += duration;
+    produce(simulation, generatorRates(simulation), duration, true);
+    synthesizeAvailableMilestones(simulation);
   }
 }
 
@@ -457,18 +498,24 @@ function advance(simulation, duration) {
       interval = seconds;
       arrivals.push({ index, required });
     }
-    const rates = synthesisRates(simulation);
-    const polynomials = synthesisPolynomials(simulation.concepts, rates);
-    growPending(simulation, polynomials.pending, interval);
-    simulation.concepts = polynomials.concepts.map((coefficients) => integratedPolynomial(coefficients, interval));
-    simulation.totalEarned = simulation.totalEarned.map((amount, index) =>
-      amount.plus(generators[index].times(Amount.from(interval))));
+    const skips = simulation.timeSkips;
+    const { recharge, cap } = skips ? timeSkipSettings(simulation) : {};
+    const refills = skips && skips.charges < cap;
+    const charged = refills && Math.min(1, cap) - skips.charges <= interval / recharge;
+    if (charged) {
+      const seconds = (Math.min(1, cap) - skips.charges) * recharge;
+      if (seconds < interval) arrivals.length = 0;
+      interval = Math.min(interval, seconds);
+    }
+    produce(simulation, generators, interval);
     simulation.elapsed = Math.min(end, simulation.elapsed + interval);
+    if (refills) skips.charges = charged ? Math.min(1, cap) : Math.min(cap, skips.charges + interval / recharge);
     // Set event thresholds directly to avoid rounding a crossing below its milestone.
     for (const { index, required } of arrivals) {
       if (simulation.totalEarned[index].compare(required) < 0) simulation.totalEarned[index] = required;
     }
     synthesizeAvailableMilestones(simulation);
+    useTimeSkips(simulation);
   }
 }
 
@@ -509,21 +556,22 @@ function pendingRate(simulation) {
  * in the starting save and the horizon covers preparation and waiting.
  * The "affordable" milestone policy buys every reachable level at once and
  * lists the purchases Steam leaves to the player in manualMilestones; "bridge"
- * applies only the levels Steam autosynthesizes.
+ * applies only the levels Steam autosynthesizes. With timeSkips, the forecast
+ * uses every unlocked Temporal Skip charge as soon as it is whole.
  */
 export function estimateSteamQuintessence(state, {
-  phases = [], horizonSeconds, maxWaitSeconds = 1800, milestonePolicy = "affordable", pendingGoal,
+  phases = [], horizonSeconds, maxWaitSeconds = 1800, milestonePolicy = "affordable", pendingGoal, timeSkips = false,
 } = {}) {
   try {
     const horizon = scalar(horizonSeconds ?? maxWaitSeconds, 1800);
     if (!["affordable", "bridge", "fixed"].includes(milestonePolicy) || !Array.isArray(phases) ||
-        phases.some((phase) => !isRecord(phase) || phase.seconds == null)) {
+        phases.some((phase) => !isRecord(phase) || phase.seconds == null) || typeof timeSkips !== "boolean") {
       throw new InvalidProjection("invalid_projection_options");
     }
     const durations = phases.map((phase) => scalar(phase.seconds, 0));
     const preparationSeconds = durations.reduce((total, seconds) => total + seconds, 0);
     if (!Number.isFinite(preparationSeconds)) throw new InvalidProjection("invalid_projection_options");
-    const simulation = getProjectionState(state, milestonePolicy);
+    const simulation = getProjectionState(state, milestonePolicy, timeSkips);
     const startPending = simulation.pending;
     if (pendingGoal != null) {
       simulation.pendingGoal = Amount.from(pendingGoal);
@@ -533,6 +581,7 @@ export function estimateSteamQuintessence(state, {
     const threshold = simulation.base.times(Amount.powerOfTwo(currentTier));
     const quintessencePerSecond = pendingRate(simulation).toString();
     synthesizeAvailableMilestones(simulation);
+    useTimeSkips(simulation);
 
     for (let index = 0; index < phases.length; index++) {
       const duration = durations[index];
@@ -573,6 +622,7 @@ export function estimateSteamQuintessence(state, {
       projectedTier: simulation.tier,
       projectedConceptMilestones: Object.fromEntries(CURRENCIES.map((currency, index) => [currency, simulation.milestones[index]])),
       ...milestoneOutlook(simulation),
+      ...(simulation.timeSkips && { timeSkipsUsed: simulation.timeSkips.used, timeSkipSeconds: simulation.timeSkips.seconds }),
     };
   } catch (error) {
     if (!(error instanceof InvalidProjection)) throw error;
@@ -644,5 +694,9 @@ export function averageSteamQuintessence(paths) {
     manualMilestones,
     unboughtMilestones,
     nextMilestone,
+    ...(first.timeSkipsUsed != null && {
+      timeSkipsUsed: meanNumber("timeSkipsUsed", paths, totalWeight),
+      timeSkipSeconds: meanNumber("timeSkipSeconds", paths, totalWeight),
+    }),
   };
 }

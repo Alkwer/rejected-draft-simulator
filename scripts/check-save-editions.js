@@ -475,6 +475,38 @@ async function checkFramedQ(browser, url) {
   }
 }
 
+// Pending Q forecasts spend Temporal Skip charges and name them in the next move.
+async function checkTimeSkipNote(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const state = { lastOpenedGameVersion: "v0.9782", redrawCount: 0, pendingQuintessence: "10", concepts: { Graphite: "1" },
+    conceptMilestones: { Graphite: 1 }, playerStats: { attack: 1e12, maxHp: 1e12, attackSpeed: 500 },
+    availableSketches: ["stick man"], glossaryUnlocks: ["stick man"], timeSkipCharges: 2.5,
+    fundamentals: { maxVictories: 2, overkillMultiplier: 1, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 6 } };
+  const body = page.locator("#nextActionBody");
+  const response = () => page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+  const finish = async pending => {
+    const result = await completedAnalysis(pending);
+    await page.waitForFunction(() => !document.querySelector("#startSteamButton").disabled && document.body.classList.contains("has-analysis"));
+    return result;
+  };
+  try {
+    await page.goto(url);
+    const loaded = response();
+    await page.locator("#saveFile").setInputFiles({ name: "q-skips.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
+    await finish(loaded);
+    await openDetails(page, "#farmPlanner");
+    const [compared] = await Promise.all([response(), page.getByRole("combobox", { name: "Goal", exact: true }).selectOption("pending_q")]);
+    const { analysis } = await finish(compared);
+    // The one-hour window spends the two stored charges at once.
+    assert.equal(analysis.recommendation.qPlan.baselineNotes.timeSkipsUsed, 2);
+    await body.getByText("Assumes you use 2 Temporal Skips, each as soon as it is ready (+1 h of production).", { exact: false }).waitFor();
+    if (process.env.AUDIT_SCREENSHOTS) await body.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "q-time-skips.png") });
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkNextMoveQ(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const state = { lastOpenedGameVersion: "v0.978", redrawCount: 0, pendingQuintessence: "10", totalEarnedCurrencies: { Graphite: 1500 },
@@ -1871,6 +1903,7 @@ const scenarios = [
   ["Meditation", (browser, server, url, testDir) => checkMeditation(browser, url)],
   ["FramedQ", (browser, server, url, testDir) => checkFramedQ(browser, url)],
   ["NextMoveQ", (browser, server, url, testDir) => checkNextMoveQ(browser, url)],
+  ["TimeSkipNote", (browser, server, url) => checkTimeSkipNote(browser, url)],
   ["RedrawWatch", (browser, server, url, testDir) => checkRedrawWatch(browser, url, testDir)],
   ["AutomaticRedraw", (browser, server, url) => checkAutomaticRedraw(browser, url)],
 ];
