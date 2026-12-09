@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { averageSteamQuintessence, estimateSteamQuintessence } from "../src/steam-quintessence.js";
+import { averageSteamQuintessence, estimateSteamQuintessence, refillTimeSkipCharges, TIME_SKIP_DEFAULTS } from "../src/steam-quintessence.js";
 
 function steamState(overrides = {}) {
   return {
@@ -358,4 +358,28 @@ test("averaged Steam forecasts weight the Temporal Skips each path uses", () => 
   const averaged = averageSteamQuintessence([path(1, 4), path(3, 5)]);
   assert.equal(averaged.timeSkipsUsed, 4.75);
   assert.equal(averaged.timeSkipSeconds, 285);
+});
+
+test("each Temporal Skip in a Q time cap universe uses the cap left at that moment", () => {
+  // Steam v0.9782 caps a skip's Q seconds by activeTime + offlineTime, and the
+  // skip itself does not add offline time. Four skips each pay the 100 s left.
+  const state = steamState({
+    multiverse: { currentUniverseId: "mv-brutal-1" }, activeTime: 3400, offlineTime: 100, timeSkipCharges: 4,
+    fundamentals: { timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 6, maxTimeSkips: 4 },
+  });
+  const skipped = estimateSteamQuintessence(state, { horizonSeconds: 10, timeSkips: true });
+  assert.equal(skipped.timeSkipsUsed, 4);
+  close(skipped.projectedPendingQuintessence, 4 * 100 + 10);
+  const capped = estimateSteamQuintessence({ ...state, activeTime: 3500 }, { horizonSeconds: 10, timeSkips: true });
+  close(capped.projectedPendingQuintessence, 0);
+  assert.equal(capped.reason, "quintessence_time_cap");
+});
+
+test("Temporal Skip charges refill to the cap and keep a stored count above it", () => {
+  const rules = { rechargeSeconds: 3600, cap: 4 };
+  assert.equal(refillTimeSkipCharges(1.5, 1800, rules), 2);
+  assert.equal(refillTimeSkipCharges(3.5, 7200, rules), 4);
+  assert.equal(refillTimeSkipCharges(5, 7200, rules), 5);
+  assert.equal(refillTimeSkipCharges(1, -60, rules), 1);
+  assert.deepEqual(TIME_SKIP_DEFAULTS, { durationMinutes: 30, chargeHours: 6, cap: 4 });
 });

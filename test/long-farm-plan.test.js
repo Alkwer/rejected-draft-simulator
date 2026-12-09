@@ -784,3 +784,33 @@ test("saved time skips remain available when waitSeconds is zero", () => {
   assert.equal(best.timeSkipsUsed, 2);
   assert.equal(best.timeSkipSeconds, 3600);
 });
+
+test("deep checks use Steam's Temporal Skip defaults and refill charges during the wait", () => {
+  const options = (state) => settings({ target: sketch("target", 30, { attack: 100, attackSpeed: 3000 }) }, {
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100 },
+    battleStats: { maxHp: 100, attack: 10, attackSpeed: 1000 },
+    graphitePlusUnlocked: true,
+    currencies: { Graphite: 0 },
+    totalBattleEarnedCurrencies: { Graphite: 5000 },
+    shopLevels: { attack: 0 },
+    [STEAM_SHOP_CATALOG]: {
+      attack: { id: "attack", statName: "attack", currency: "Graphite", baseCost: 1500, costMultiplier: 10, perLevel: 1, maxLevel: 1 },
+    },
+    ...state,
+  });
+  const best = (state, waitSeconds) => checkLongFarmRoute({ ...options(state), waitSeconds, maxSeconds: 2.5 })
+    .samples.find(sample => sample.kind === "best_setup");
+
+  // Steam grants 30 minutes per charge when the save omits the duration.
+  const defaults = best({ timeSkipCharges: 2, fundamentals: { maxVictories: 2, rewardDecay: 0, timeSkipsUnlocked: 1 } }, 0);
+  assert.equal(defaults.timeSkipsUsed, 2);
+  assert.equal(defaults.timeSkipSeconds, 3600);
+
+  // 1.9 charges with a one-hour recharge become two whole charges after a 6-minute wait.
+  // One charge alone cannot fund the upgrade, so the route without a wait skips none.
+  const fundamentals = { maxVictories: 2, rewardDecay: 0, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 1 };
+  const refilled = best({ timeSkipCharges: 1.9, fundamentals }, 360);
+  assert.equal(refilled.timeSkipsUsed, 2);
+  assert.equal(refilled.timeSkipSeconds, 3600);
+  assert.equal(best({ timeSkipCharges: 1.9, fundamentals }, 0).timeSkipsUsed ?? 0, 0);
+});
