@@ -290,6 +290,16 @@ function getMilestones(milestones) {
   });
 }
 
+// Steam v0.9782 replaces a missing or zero Temporal Skip setting with these values.
+export const TIME_SKIP_DEFAULTS = Object.freeze({ durationMinutes: 30, chargeHours: 6, cap: 4 });
+
+// Steam refills fractional charges in real time up to the cap and never trims a
+// stored count above it.
+export function refillTimeSkipCharges(charges, seconds, { rechargeSeconds, cap }) {
+  if (charges >= cap) return charges;
+  return Math.min(cap, charges + Math.max(0, seconds) / rechargeSeconds);
+}
+
 // Steam stores fractional Temporal Skip charges. They refill in real time up to
 // the cap; each whole charge grants the configured minutes of offline gains.
 function getTimeSkips(state, enabled) {
@@ -300,9 +310,9 @@ function getTimeSkips(state, enabled) {
 function timeSkipSettings(simulation) {
   const { fundamentals } = simulation;
   return {
-    duration: (scalar(fundamentals.timeSkipDurationMinutes, 0) || 30) * 60,
-    recharge: (scalar(fundamentals.timeSkipChargeHours, 0) || 6) * 3600,
-    cap: scalar(fundamentals.maxTimeSkips, 0) || 4,
+    duration: (scalar(fundamentals.timeSkipDurationMinutes, 0) || TIME_SKIP_DEFAULTS.durationMinutes) * 60,
+    recharge: (scalar(fundamentals.timeSkipChargeHours, 0) || TIME_SKIP_DEFAULTS.chargeHours) * 3600,
+    cap: scalar(fundamentals.maxTimeSkips, 0) || TIME_SKIP_DEFAULTS.cap,
   };
 }
 

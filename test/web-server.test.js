@@ -62,8 +62,9 @@ test("HTTP rejects simulation settings beyond the configured work limits before 
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const origin = "https://kuzzigames.com";
   const expectError = async (route, fields, message) => {
+    const companion = route.startsWith("/api/companion/");
     const response = await fetch(baseUrl + route, {
-      method: "POST", headers: { accept: "application/x-ndjson", origin },
+      method: "POST", headers: { accept: "application/x-ndjson", ...(companion && { origin }) },
       body: JSON.stringify({ targetId: "duct", streamBoard: true, ...fields }),
     });
     assert.equal(response.status, 400);
@@ -97,6 +98,40 @@ test("HTTP rejects simulation settings beyond the configured work limits before 
   const payload = await valid.json();
   assert.equal(valid.status, 200, payload.error);
   assert.deepEqual(payload.analysis.routePreview.routeIds, ["duct_taped_banana", "rose_window"]);
+});
+
+test("other websites and rebound host names cannot call the simulator API", async t => {
+  const server = createWebServer();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = server.address().port;
+  const send = (route, headers = {}, method = "POST") => new Promise((resolve, reject) => {
+    const request = http.request({ host: "127.0.0.1", port, path: route, method, headers }, response => {
+      response.resume();
+      response.on("end", () => resolve(response.statusCode));
+    });
+    request.on("error", reject);
+    request.end(method === "POST" ? JSON.stringify({ targetId: "duct", trials: 0 }) : undefined);
+  });
+  const local = `127.0.0.1:${port}`;
+  // A plain-text POST from another site would otherwise start a simulation.
+  assert.equal(await send("/api/analyze", { host: local, origin: "https://example.com", "content-type": "text/plain" }), 403);
+  assert.equal(await send("/api/analyze", { host: local, origin: "https://kuzzigames.com" }), 403);
+  // DNS rebinding keeps the Origin and Host consistent but names a foreign host.
+  assert.equal(await send("/api/analyze", { host: `rebind.example:${port}`, origin: `http://rebind.example:${port}` }), 403);
+  assert.equal(await send("/api/health", { host: `rebind.example:${port}` }, "GET"), 403);
+  // The dashboard itself, tools without an Origin and LAN addresses keep working.
+  assert.equal(await send("/api/analyze", { host: local, origin: `http://${local}` }), 400);
+  assert.equal(await send("/api/analyze", { host: `localhost:${port}` }), 400);
+  assert.equal(await send("/api/analyze", { host: `192.168.1.20:${port}` }), 400);
+  assert.equal(await send("/api/health", { host: `[::1]:${port}` }, "GET"), 200);
+  // The Companion and its health discovery accept the archived game and userscript managers only.
+  for (const origin of ["https://kuzzigames.com", "chrome-extension://abc", "moz-extension://0f1e"]) {
+    assert.equal(await send("/api/health", { host: local, origin }, "GET"), 200);
+    assert.equal(await send("/api/companion/analyze", { host: local, origin }), 400);
+  }
+  assert.equal(await send("/api/health", { host: local, origin: "https://example.com" }, "GET"), 403);
+  assert.equal(await send("/api/companion/analyze", { host: local, origin: "https://example.com" }), 403);
 });
 
 test("a full analysis queue returns 503 before sending NDJSON records", async t => {

@@ -4,6 +4,7 @@ import { createMonteCarloAccumulator, runMonteCarloWinRate } from "./combat.js";
 import { currencyFundamentalKey, STEAM_GENERATORS } from "./currency-generators.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
 import { readAmount, reportAmount, scaleAmount, subtractAmounts } from "./quintessence-amount.js";
+import { refillTimeSkipCharges, TIME_SKIP_DEFAULTS } from "./steam-quintessence.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { STEAM_RUN_TOOLS, steamShopUpgrades } from "./steam-economy-data.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
@@ -169,7 +170,7 @@ export function hasDeferredRunPotential(state, sketches, targetId, { maxSeconds 
   const board = sketchIds(state?.availableSketches);
   if (!board || !Object.hasOwn(sketches ?? {}, targetId)) return false;
   const retired = new Set(sketchIds(state?.multiverse?.retiredSketchIds));
-  const prepared = prepareRouteCheckState(state, sketches, board, targetId, boosterId, retired);
+  const prepared = prepareRouteCheckState(state, sketches, board, targetId, boosterId, retired, Math.max(0, toNumber(waitSeconds, 3600)));
   if (prepared.assumedTools) return true;
   if (potentiallyUnlockableTools(prepared.state, sketches, board, targetId, retired).length) return true;
   if (prepared.timeSkipSeconds > 0 && hasActiveGenerator(prepared.state)) return true;
@@ -178,7 +179,7 @@ export function hasDeferredRunPotential(state, sketches, targetId, { maxSeconds 
     && ((plan?.forecast?.timeouts ?? 0) > 0 || (plan?.baseline?.timeouts ?? 0) > 0);
 }
 
-function prepareRouteCheckState(rawState, sketches, board, targetId, boosterId, retired) {
+function prepareRouteCheckState(rawState, sketches, board, targetId, boosterId, retired, waitSeconds) {
   const base = { ...rawState, availableSketches: board, erasedSketchIds: [...(sketchIds(rawState.erasedSketchIds) ?? [])] };
   const initial = unlockAffordableRunTools(base, null, sketches, board, targetId, boosterId, retired, {
     applyBoosters: false, unlockTools: false,
@@ -188,10 +189,18 @@ function prepareRouteCheckState(rawState, sketches, board, targetId, boosterId, 
   const assumedErasers = initial.erased;
   const assumedBoosters = initial.boosted;
 
-  const timeSkipCharges = toNumber(next.fundamentals?.timeSkipsUnlocked) > 0
-    ? Math.max(0, Math.floor(toNumber(next.timeSkipCharges)))
+  // Match Steam: defaults replace missing settings, and charges keep refilling
+  // while the route waits for its generators.
+  const fundamentals = next.fundamentals ?? {};
+  const skipRules = {
+    rechargeSeconds: (Math.max(0, toNumber(fundamentals.timeSkipChargeHours)) || TIME_SKIP_DEFAULTS.chargeHours) * 3600,
+    cap: Math.max(0, toNumber(fundamentals.maxTimeSkips)) || TIME_SKIP_DEFAULTS.cap,
+  };
+  const timeSkipCharges = toNumber(fundamentals.timeSkipsUnlocked) > 0
+    ? Math.floor(refillTimeSkipCharges(Math.max(0, toNumber(next.timeSkipCharges)), waitSeconds, skipRules))
     : 0;
-  const timeSkipDurationSeconds = Math.max(0, toNumber(next.fundamentals?.timeSkipDurationMinutes)) * 60;
+  const timeSkipDurationSeconds = (Math.max(0, toNumber(fundamentals.timeSkipDurationMinutes))
+    || TIME_SKIP_DEFAULTS.durationMinutes) * 60;
   const timeSkipSeconds = timeSkipCharges > 0 && timeSkipDurationSeconds > 0
     ? timeSkipCharges * timeSkipDurationSeconds
     : 0;
@@ -226,7 +235,7 @@ function runLongFarm({
     ? { status: "incomplete", reason: unavailable, samples: [], targetWinObserved: false, combatTrials: 0 }
     : { ...result, reason: unavailable };
   const routePrep = routeCheck
-    ? prepareRouteCheckState(state, sketches, board, targetId, boosterId, retired)
+    ? prepareRouteCheckState(state, sketches, board, targetId, boosterId, retired, wait)
     : { state: { ...state, availableSketches: board, erasedSketchIds: sketchIds(state.erasedSketchIds) ?? [] },
       assumedBoosters: [], assumedErasers: [], assumedTools: null, unlockedTools: [], timeSkipCharges: 0, timeSkipSeconds: 0 };
   state = routePrep.state;

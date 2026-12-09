@@ -101,6 +101,9 @@ export function createWebServer({
       logger.info(message);
     };
     try {
+      if (url.pathname.startsWith("/api/") && !isTrustedApiRequest(req, url.pathname)) {
+        return sendJson(res, { ok: false, error: "Open the simulator at its local address to use the API." }, 403);
+      }
       if (url.pathname.startsWith("/api/companion/") && req.method === "OPTIONS") {
         res.writeHead(204, companionCorsHeaders(req));
         res.end();
@@ -566,6 +569,23 @@ function isLocalRequest(req) {
   const loopback = ["::1", "127.0.0.1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
   return loopback && /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) &&
     (!req.headers.origin || req.headers.origin === `http://${host}`);
+}
+
+// Other websites must not start simulations here. A host name other than
+// localhost or an IP literal points to DNS rebinding, and a foreign Origin to a
+// cross-site request. The Companion API and its health discovery also accept the
+// archived web game and the userscript manager, whose requests may carry an
+// extension origin.
+const LOCAL_HOST_HEADER = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\])(?::\d+)?$/i;
+const EXTENSION_ORIGIN = /^(?:chrome-extension|moz-extension|safari-web-extension):\/\/[^/]+$/i;
+
+function isTrustedApiRequest(req, pathname) {
+  const host = req.headers.host ?? "";
+  if (!LOCAL_HOST_HEADER.test(host)) return false;
+  const origin = req.headers.origin;
+  if (origin == null || origin === `http://${host}`) return true;
+  const companionPath = pathname === "/api/health" || pathname.startsWith("/api/companion/");
+  return companionPath && (COMPANION_ALLOWED_ORIGINS.has(origin) || EXTENSION_ORIGIN.test(origin));
 }
 
 function insideDirectory(root, file) {
