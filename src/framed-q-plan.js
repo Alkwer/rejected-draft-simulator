@@ -21,6 +21,8 @@ const MIN_RARE_COMBAT_TRIALS = 384;
 const MAX_RARE_COMBAT_TRIALS = 2048;
 const PATHS_PER_TRIAL = 8;
 const Q_RELATIVE_TOLERANCE = 1e-11;
+// Every compared path spends Temporal Skip charges as they become whole.
+const projectQ = (state, options) => estimateSteamQuintessence(state, { ...options, timeSkips: true });
 
 function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, seed }) {
   const enemy = enemyFromSketch(sketch);
@@ -92,7 +94,7 @@ function instantClear({ state, baseStats, sketches, route, horizonSeconds }) {
     projected = result.state;
     baseStats = result.stats;
   }
-  return estimateSteamQuintessence(state, { phases, horizonSeconds });
+  return projectQ(state, { phases, horizonSeconds });
 }
 
 function sampleOrder(size, seed, attempt) {
@@ -276,7 +278,7 @@ function summarizeFightPaths({ paths, state, baseline, horizonSeconds, goal }) {
   const resources = Object.fromEntries([...new Set(paths.flatMap(path => Object.keys(path.resources)))].map(name =>
     [name, average(path => path.resources[name] ?? 0)]));
   const projections = paths.map(path => ({ weight: path.lanes.length,
-    result: path.phases.length ? estimateSteamQuintessence(state, { phases: path.phases, horizonSeconds }) : baseline }));
+    result: path.phases.length ? projectQ(state, { phases: path.phases, horizonSeconds }) : baseline }));
   const forecast = averageSteamQuintessence(projections);
   let goalChance = null;
   if (goal != null && !paths.some(path => path.limit) &&
@@ -298,7 +300,7 @@ export function compareFramedQ({ state, sketches, baseStats, rows, assumptions, 
   if (!isFullSteamSave(state)) return { status: "steam_only" };
   const horizonSeconds = Number(farmSeconds);
   if (!Number.isFinite(horizonSeconds) || horizonSeconds < 0) return { status: "invalid_window" };
-  const direct = estimateSteamQuintessence(state, { horizonSeconds });
+  const direct = projectQ(state, { horizonSeconds });
   if (direct.threshold == null) return { status: "unavailable", reason: direct.reason, direct };
   const initialRoute = rows.filter(row => row.rarity === "framed")
     .sort((a, b) => b.winRate - a.winRate || (a.p90Seconds ?? Infinity) - (b.p90Seconds ?? Infinity))
@@ -391,6 +393,11 @@ function projectBoardCandidate({ candidate, state, sketches, baseStats, assumpti
   return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 0 });
 }
 
+function forecastNotes(projection) {
+  return { manualMilestones: projection.manualMilestones ?? [], nextMilestone: projection.nextMilestone ?? null,
+    timeSkipsUsed: projection.timeSkipsUsed ?? 0, timeSkipSeconds: projection.timeSkipSeconds ?? 0 };
+}
+
 function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex }) {
   const { average, resources, forecast: projection, sampledPaths, combatSample, goalChance } =
     summarizeFightPaths({ paths, state, baseline, horizonSeconds, goal });
@@ -414,7 +421,7 @@ function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal
     fightSeconds: average(path => path.preparationSeconds), resources, ...(stepIndex > 0 && { steps }),
     ...(sampledPaths && { sampledPaths }), ...(combatSample && { combatSample }),
     ...(softcapProbability != null && { softcapProbability }),
-    manualMilestones: projection.manualMilestones ?? [], nextMilestone: projection.nextMilestone ?? null };
+    ...forecastNotes(projection) };
 }
 
 function switchOptions({ candidates, prefixes, rows, horizonSeconds, trials, goal }) {
@@ -512,13 +519,12 @@ export function compareBoardQ({ state, sketches = {}, baseStats = state?.playerS
   if (!Number.isFinite(horizonSeconds) || horizonSeconds <= 0) return { ...result, reason: "invalid_window" };
   if (hasGoal && goal == null) return { ...result, reason: "invalid_pending_q_goal" };
 
-  const baseline = estimateSteamQuintessence(state, { horizonSeconds });
+  const baseline = projectQ(state, { horizonSeconds });
   if (baseline.projectedPendingQuintessence == null) return { ...result, reason: baseline.reason };
   result.baseline = baseline.projectedPendingQuintessence;
   if (goal != null) result.baselineGoalChance = Number(reachesGoal(result.baseline, goal));
   result.baselineSecondsToSoftcap = baseline.secondsToSoftcap;
-  result.baselineManualMilestones = baseline.manualMilestones ?? [];
-  result.baselineNextMilestone = baseline.nextMilestone ?? null;
+  result.baselineNotes = forecastNotes(baseline);
   if (state.availableSketches == null && !rows.length) return { ...result, reason: "missing_board" };
   const candidates = boardCandidates(state, sketches, rows);
   if (candidates.length && (!baseStats || !Number.isFinite(toNumber(baseStats.maxHp, NaN)))) {

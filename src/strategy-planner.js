@@ -169,7 +169,8 @@ export function createStrategyPlan({
     runEV,
   }), timeSource: timing.timeSource,
     ...(steamWait?.status && steamWait.status !== "unsupported" && {
-      manualMilestones: steamWait.manualMilestones ?? [], nextMilestone: steamWait.nextMilestone ?? null }) };
+      manualMilestones: steamWait.manualMilestones ?? [], nextMilestone: steamWait.nextMilestone ?? null,
+      timeSkipsUsed: steamWait.timeSkipsUsed ?? 0, timeSkipSeconds: steamWait.timeSkipSeconds ?? 0 }) };
   const profileGoal = createProfileGoal({
     profile: profileConfig,
     state,
