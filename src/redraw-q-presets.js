@@ -1,7 +1,7 @@
 import { runMonteCarlo } from "./combat.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { addFarmGeneratorIncome, farmSeconds } from "./farm-timing.js";
-import { freshFarmAssumptions, prepareFarmTools } from "./long-farm-plan.js";
+import { freshFarmAssumptions, prepareFarmTools, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { analyzeTargetedRedrawLimits, formatMinimums } from "./redraw-planner.js";
@@ -22,9 +22,14 @@ const MAX_FARM_PASSES = 14;
 const MAX_SEARCH_OPUS = 3;
 const MAX_BOARD_DRAWS = 200_000;
 
-/** The loadout a preset file or the save defines. Missing fields keep the save's values. */
+/** The loadout fields a preset file or a save defines. */
 export function loadoutFromPreset(preset = {}) {
   return Object.fromEntries(LOADOUT_FIELDS.filter(field => preset[field] != null).map(field => [field, preset[field]]));
+}
+
+/** The save's loadout with a preset's fields replacing it. Missing fields keep the save's values. */
+export function presetLoadout(state, preset = {}) {
+  return { ...loadoutFromPreset(state), ...loadoutFromPreset(preset) };
 }
 
 function presetState(state, loadout, minimums) {
@@ -46,7 +51,6 @@ export function allowedMinimumFrontier({ sketches, state }) {
   const points = [];
   for (let opus = 0; opus <= Math.min(MAX_SEARCH_OPUS, max.opus); opus++) {
     for (let framed = 0; framed <= max.framed; framed++) {
-      if (!framed && !opus) continue;
       let low = -1;
       let high = max.rough;
       while (low < high) {
@@ -88,6 +92,8 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, tr
   const shop = (nextState, nextStats, wait = 0) => projectRouteEconomy({
     state: nextState, baseStats: nextStats, waitSeconds: wait, buyUpgradeIds: shopIds,
   });
+  // Steam reveals sketches in catalog order, up to the lookahead past the last one beaten.
+  const order = Object.keys(sketches).filter(id => board.includes(id));
   const maxed = [];
   let seconds = 0;
   let waited = false;
@@ -98,20 +104,25 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, tr
       if (!(error instanceof RewardProjectionError)) throw error;
     }
     let progress = false;
-    for (const id of board) {
+    for (const id of order) {
       const sketch = sketches[id];
-      const wins = sketch ? remainingSketchVictories(state, id) : 0;
-      if (!(wins > 0) || !getSketchFightEligibility(sketch, state).eligible) continue;
+      const wins = remainingSketchVictories(state, id);
+      if (!(wins > 0) || !getSketchFightEligibility(sketch, state).eligible || !visibleFarmSketchIds(state, sketches).has(id)) continue;
       const row = fightRow({ sketches, state, stats, id, trials, maxSeconds, seed: `${seed}:${id}:${pass}` });
       if (row.winRate < MIN_FARM_WIN_RATE) continue;
+      // Overkill can pay several victory credits per win; count fights at the smallest sampled payout.
+      const payout = Math.max(1, Math.min(...Object.keys(row.winCreditCounts ?? { 1: 1 }).map(Number)));
+      const fights = Math.ceil(wins / payout);
       let won;
       try {
-        won = projectVictories({ state, baseStats: stats, sketches, ids: Array(wins).fill(id), requireAvailability: false });
+        won = projectVictories({ state, baseStats: stats, sketches, ids: Array(fights).fill(id), requireAvailability: false,
+          steamVictoriesPerFight: payout });
       } catch (error) {
         if (!(error instanceof RewardProjectionError)) throw error;
         continue;
       }
-      const time = farmSeconds(row, state, wins);
+      if (remainingSketchVictories(won.state, id) > 0) continue;
+      const time = farmSeconds(row, state, fights);
       const income = addFarmGeneratorIncome({ state: won.state, stats: won.stats, seconds: time, ratesFrom: state });
       const bought = shop(income.state, won.stats);
       state = bought.state;
@@ -191,7 +202,7 @@ export function planRedrawQPresets({
   const start = nextRedrawStart(state, baseStats);
   const rows = [];
   for (const preset of presets) {
-    const loadout = loadoutFromPreset(preset.loadout);
+    const loadout = presetLoadout(state, preset.loadout);
     const settings = candidates ?? allowedMinimumFrontier({ sketches, state: presetState(state, loadout, {}) })
       .map(minimums => ({ name: minimumKey(minimums), minimums }));
     for (const candidate of settings) {

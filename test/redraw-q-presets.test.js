@@ -7,7 +7,7 @@ import test from "node:test";
 import { redrawQPresetsFixture } from "../fixtures/redraw-q-presets.js";
 import { nextRedrawStart } from "../src/redraw-farm-plan.js";
 import { analyzeTargetedRedrawLimits } from "../src/redraw-planner.js";
-import { allowedMinimumFrontier, farmFreshBoard, farmQMultipliers, planRedrawQPresets } from "../src/redraw-q-presets.js";
+import { allowedMinimumFrontier, farmFreshBoard, farmQMultipliers, planRedrawQPresets, presetLoadout } from "../src/redraw-q-presets.js";
 import { pinnacleMultiplier, rarityVictoryConceptMultiplier } from "../src/steam-quintessence.js";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
@@ -28,6 +28,16 @@ test("the minimum frontier keeps only the highest settings Targeted Redraw allow
   // A Framed guarantee makes higher minimums reachable.
   const guaranteed = allowedMinimumFrontier({ sketches, state: { ...state, ...guarantee("f1") } });
   assert.ok(guaranteed.some(point => point.framed === 3 && point.rough > 4));
+  // Without Framed sketches only Rough minimums remain.
+  const roughOnly = { ...state, fundamentals: { ...state.fundamentals, framedRarity: 0 } };
+  assert.deepEqual(allowedMinimumFrontier({ sketches, state: roughOnly }), [{ rough: 6, framed: 0, opus: 0, masterpiece: 0 }]);
+});
+
+test("presets replace only the loadout fields they define", () => {
+  const state = { autoEraserSketches: ["x"], autoBoosterSketches: ["y"], ...guarantee("f1"), banishedSketchSelections: { rough: ["r1"] } };
+  assert.deepEqual(presetLoadout(state, { autoBoosterSketches: ["z"], r1: 3 }), { ...guarantee("f1"),
+    banishedSketchSelections: { rough: ["r1"] }, autoBoosterSketches: ["z"], autoEraserSketches: ["x"] });
+  assert.deepEqual(presetLoadout(state), presetLoadout(state, {}));
 });
 
 test("a fresh board farm maxes every sketch it wins and skips walls", () => {
@@ -38,6 +48,30 @@ test("a fresh board farm maxes every sketch it wins and skips walls", () => {
   assert.equal(farm.size, 3);
   assert.deepEqual(farm.maxedByRarity, { scrap: 0, rough: 1, framed: 1, opus: 0, masterpiece: 0 });
   assert.deepEqual(farm.victoriesByRarity, { scrap: 0, rough: 2, framed: 2, opus: 0, masterpiece: 0 });
+});
+
+test("a fresh board farm fights only sketches the lookahead reveals", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const saved = { ...state, fundamentals: { ...state.fundamentals, lookahead: 1 } };
+  const start = nextRedrawStart(saved, saved.playerStats);
+  const farm = board => farmFreshBoard({ sketches, start, saved, board, maxSeconds: 5, waitSeconds: 0 }).maxed;
+  // Catalog order puts the wall before f1, and the wall can never be beaten.
+  assert.deepEqual(farm(["rough_wall", "f1"]), []);
+  assert.deepEqual(farm(["r1", "f1", "rough_wall"]), ["r1"]);
+  assert.deepEqual(farm(["r1", "r2", "f1"]), ["r1", "r2", "f1"]);
+});
+
+test("overkill payouts shorten the farm instead of adding a fight per victory credit", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const farm = overkillMultiplier => {
+    const saved = { ...state, fundamentals: { ...state.fundamentals, maxVictories: 50, overkillMultiplier } };
+    return farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats), saved, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+  };
+  const single = farm(0);
+  const overkill = farm(1000);
+  assert.deepEqual([single.maxed, overkill.maxed], [["r1"], ["r1"]]);
+  assert.equal(overkill.victoriesByRarity.rough, 50);
+  assert.ok(overkill.seconds < single.seconds / 5, `${overkill.seconds} vs ${single.seconds}`);
 });
 
 test("farm Q multipliers combine Pinnacle with the unlocked rarity victory boosts", () => {
