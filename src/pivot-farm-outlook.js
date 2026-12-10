@@ -1,5 +1,6 @@
 import { runMonteCarloWinRate } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
+import { addFarmGeneratorIncome, farmSeconds } from "./farm-timing.js";
 import { projectVictories } from "./route.js";
 import { toNumber } from "./save.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
@@ -57,11 +58,24 @@ export function createPivotFarmOutlook({
   const projections = new Map();
   function projectFarm(excludeId) {
     if (!projections.has(excludeId)) {
-      const ids = helperIds.filter(id => id !== excludeId)
-        .flatMap(id => Array(Math.min(PIVOT_FARM_WINS, remainingSketchVictories(state, id))).fill(id));
-      projections.set(excludeId, ids.length ? project({ state, baseStats, sketches, ids }) : { state, stats: baseStats });
+      const farmed = helpers.filter(row => row.id !== excludeId)
+        .map(row => ({ row, wins: Math.min(PIVOT_FARM_WINS, remainingSketchVictories(state, row.id)) }));
+      const ids = farmed.flatMap(({ row, wins }) => Array(wins).fill(row.id));
+      const projected = ids.length ? project({ state, baseStats, sketches, ids }) : { state, stats: baseStats };
+      projections.set(excludeId, projected && withGeneratorIncome(projected, farmed));
     }
     return projections.get(excludeId);
+  }
+
+  // Generators keep producing while those fights run, at the odds and fight length sampled now.
+  function withGeneratorIncome(projected, farmed) {
+    const seconds = farmed.reduce((total, { row, wins }) => total + farmSeconds(row, state, wins), 0);
+    try {
+      return addFarmGeneratorIncome({ state: projected.state, stats: projected.stats, seconds, ratesFrom: state });
+    } catch (error) {
+      if (!(error instanceof RewardProjectionError)) throw error;
+      return projected;
+    }
   }
 
   const cache = new Map();

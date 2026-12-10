@@ -516,6 +516,37 @@ async function checkPivotQ(browser, url) {
   }
 }
 
+// The Creative Pivot farm note says generator income during the projected farm pays for upgrades.
+async function checkPivotFarmNote(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const state = {
+    lastOpenedGameVersion: "v0.9782", redrawCount: 1, totalQuintessenceGained: "1000", pendingQuintessence: "10",
+    concepts: { Graphite: "1" }, conceptMilestones: { Graphite: 1 }, waxGeneratorUnlocked: true,
+    playerStats: { attack: 1e6, maxHp: 1e7, attackSpeed: 500 },
+    availableSketches: ["crate_toss", "stick man"], glossaryUnlocks: ["crate_toss", "stick man"], sketchSwapperUnlocked: true,
+    fundamentals: { maxVictories: 30, quintessencePinnacle: 1 }, preSelectedPivotSketches: { framed: ["charry_czar"] },
+  };
+  const response = () => page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+  const pivotBody = page.locator("#boardPivotBody");
+  try {
+    await page.goto(url);
+    const loaded = response();
+    await page.locator("#saveFile").setInputFiles({ name: "pivot-farm.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
+    await completedAnalysis(loaded);
+    const note = pivotBody.getByText(/"After farming the board" assumes up to 25 wins .*\(Stick Man\), then the best shop upgrades you can afford with those rewards and the generator income earned while the fights run\./);
+    await note.waitFor();
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.ok(await note.isVisible());
+      if (process.env.AUDIT_SCREENSHOTS) await pivotBody.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, `pivot-farm-note-${width}.png`) });
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 // Pending Q forecasts spend Temporal Skip charges and name them in the next move.
 async function checkTimeSkipNote(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -1945,6 +1976,7 @@ const scenarios = [
   ["FramedQ", (browser, server, url, testDir) => checkFramedQ(browser, url)],
   ["NextMoveQ", (browser, server, url, testDir) => checkNextMoveQ(browser, url)],
   ["PivotQ", (browser, server, url) => checkPivotQ(browser, url)],
+  ["PivotFarmNote", (browser, server, url) => checkPivotFarmNote(browser, url)],
   ["TimeSkipNote", (browser, server, url) => checkTimeSkipNote(browser, url)],
   ["RedrawWatch", (browser, server, url, testDir) => checkRedrawWatch(browser, url, testDir)],
   ["AutomaticRedraw", (browser, server, url) => checkAutomaticRedraw(browser, url)],
