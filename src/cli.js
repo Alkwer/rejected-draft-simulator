@@ -616,11 +616,31 @@ function reportSettings(ids) {
     appliedIds: ids, options: args, warnings: analysis.warnings };
 }
 
+function presetEntry(item) {
+  const separator = item.indexOf("=");
+  const file = separator > 0 ? item.slice(separator + 1) : item;
+  return { file, name: separator > 0 ? item.slice(0, separator) : path.basename(file, path.extname(file)) };
+}
+
+// Files are separated by ~, which Windows short paths such as C:\Users\RUNNER~1 also contain,
+// so a ~ stays inside an entry until the entry names an existing file.
+function splitPresetList(value) {
+  const items = [];
+  let current = null;
+  for (const part of String(value).split("~")) {
+    current = current == null ? part : `${current}~${part}`;
+    if (fs.existsSync(presetEntry(current.trim()).file)) {
+      items.push(current.trim());
+      current = null;
+    }
+  }
+  if (current?.trim()) items.push(current.trim());
+  return items.filter(Boolean);
+}
+
 function readPresetFiles(value) {
-  return String(value).split("~").map(item => item.trim()).filter(Boolean).map(item => {
-    const separator = item.indexOf("=");
-    const file = separator > 0 ? item.slice(separator + 1) : item;
-    const name = separator > 0 ? item.slice(0, separator) : path.basename(file, path.extname(file));
+  return splitPresetList(value).map(item => {
+    const { file, name } = presetEntry(item);
     try {
       return { name, loadout: JSON.parse(fs.readFileSync(file, "utf8")) };
     } catch (error) {

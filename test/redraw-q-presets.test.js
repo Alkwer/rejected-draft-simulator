@@ -88,7 +88,8 @@ test("CLI compares preset files for the most Q without a target", () => {
     const { sketches, state } = redrawQPresetsFixture();
     const catalog = path.join(dir, "sketches.json");
     const save = path.join(dir, "save.json");
-    const preset = path.join(dir, "Auto-F1.json");
+    // Windows short paths contain ~, the separator between preset files.
+    const preset = path.join(dir, "Auto~F1.json");
     fs.writeFileSync(catalog, JSON.stringify({ sketches }));
     fs.writeFileSync(save, JSON.stringify({ meta: { profile: "steam" }, state }));
     fs.writeFileSync(preset, JSON.stringify({ r1: 1, ...guarantee("f1") }));
@@ -99,7 +100,7 @@ test("CLI compares preset files for the most Q without a target", () => {
     assert.equal(json.status, 0, json.stderr);
     const plan = JSON.parse(json.stdout).redrawQPresets;
     assert.deepEqual(plan.rows.map(row => [row.preset, row.minimums, row.allowed]), [
-      ["Auto-F1", "2/1/0/0", true], ["wall", "2/1/0/0", true], ["Auto-F1", "9/9/0/0", false], ["wall", "9/9/0/0", false],
+      ["Auto~F1", "2/1/0/0", true], ["wall", "2/1/0/0", true], ["Auto~F1", "9/9/0/0", false], ["wall", "9/9/0/0", false],
     ]);
     const text = run();
     assert.equal(text.status, 0, text.stderr);
