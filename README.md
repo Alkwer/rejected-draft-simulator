@@ -247,6 +247,16 @@ npm.cmd run simulate -- --save "C:\path\to\save.txt" --target duct_taped_banana 
 
 With saved Steam rarity chances, the redraw planners sample ordinary boards of variable size. They apply guarantees, discovery rolls, the Paragon chain, retirement and banishment. Targeted Redraw reports how many boards met the requested minimums and estimates the target chance among those boards. Find New Sketches follows the active Exploratory Exclusion rarity, including Scrap when eligible. An explicit fixed-size or weighted scenario uses the approximate planner.
 
+Compare Targeted Redraw settings and loadout presets for the most Q:
+
+```powershell
+npm.cmd run simulate -- --save latest --plan-q-presets --preset-files "Auto-Max-Q.json~old=Auto-Teslah.json" --boards 12
+```
+
+No target is needed. Each preset file replaces the save's guarantees, banishes, auto Reward Boosters and auto Precise Erasers; without `--preset-files` the save's own loadout is used. With `--redraw-candidates` only those minimums are compared. Otherwise, for each Framed and Opus minimum, the planner takes the highest Rough minimum that Targeted Redraw allows. A setting is blocked when its chance is below the game's threshold or its guarantees exceed the unlocked slots.
+
+Every allowed setting farms the same number of boards drawn for the next redraw, with the same seeds for every setting. A farm starts from the next redraw's stats and locked run tools. Each pass maxes every sketch it wins at least half the time, then buys shop upgrades with the rewards and the generator income earned during those fights. Settings are ranked by the Q production multipliers at the end of the farm: Pinnacle for each maxed sketch, and the unlocked rarity victory boosts, which also carry into later redraws. Farm time and Concept milestones are not compared. A full Q forecast needs the synthesis state of the run being forecast, which a future redraw does not have yet.
+
 Useful redraw planner options:
 
 - `--redraw-minimums 38/15/7/1` means Rough/Framed/Opus/Masterpiece minimums.

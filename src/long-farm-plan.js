@@ -141,6 +141,13 @@ function unlockAffordableRunTools(rawState, baseStats, sketches, board, targetId
   return { state, stats, unlocked, erased, boosted };
 }
 
+// A farm with no target buys the run tools its currencies afford, then spends auto
+// Precise Erasers and Reward Boosters on the listed sketches on its board.
+export function prepareFarmTools(state, stats, sketches, board) {
+  const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds));
+  return unlockAffordableRunTools(state, stats, sketches, board, null, null, retired);
+}
+
 function potentiallyUnlockableTools(state, sketches, board, targetId, retired) {
   if (!isRecord(state.currencies)) return [];
   const earnable = new Set();

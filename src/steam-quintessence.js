@@ -9,12 +9,15 @@ const MILESTONE_THRESHOLDS = ["1618", "16777216", "3.2e9", "1e15", "6.626e34", "
   "1e150", "1.79769e308", "1e616", "1e1024", "1e1618"];
 const MILESTONE_PRODUCTION_EXPONENTS = [0, 0, 3, 6, 9, 15, 21, 27, 36, 45, 54, 66];
 const GENERATORS_BY_CURRENCY = CURRENCIES.map(currency => STEAM_GENERATORS.filter(([, name]) => name === currency));
-const VICTORY_BOOSTS = {
-  Wax: { rarity: "rough", rate: 1e-5 },
-  Charcoal: { rarity: "framed", rate: 3e-5 },
-  Coffee: { rarity: "opus", rate: 5e-5 },
-  Ink: { rarity: "masterpiece", rate: 1e-4 },
-};
+// Unlocked rarity victory boosts multiply a Concept's production by 1 + victories * rate.
+// The victory counts persist across redraws.
+const VICTORY_BOOSTS = Object.freeze({
+  Wax: Object.freeze({ rarity: "rough", rate: 1e-5 }),
+  Charcoal: Object.freeze({ rarity: "framed", rate: 3e-5 }),
+  Coffee: Object.freeze({ rarity: "opus", rate: 5e-5 }),
+  Ink: Object.freeze({ rarity: "masterpiece", rate: 1e-4 }),
+});
+export { VICTORY_BOOSTS as RARITY_VICTORY_BOOSTS };
 const RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
 const SOFTCAP_FACTORS = { "mv-easy-1": 2, "mv-medium-1": 3, "mv-hard-1": 4, "mv-brutal-3": 5 };
 const KNOWN_UNIVERSE = /^mv-(?:original|(?:easy|medium|hard)-[1-5]|brutal-[1-3])$/;
@@ -157,6 +160,20 @@ function count(value, fallback = 0) {
   return number;
 }
 
+// Pinnacle multiplies Q production by (1 + (victory cap + 100) / 10000) for each sketch
+// maxed in the current redraw.
+export function pinnacleMultiplier(fundamentals, maxedSketches) {
+  const cap = scalar(fundamentals?.maxVictories, 0);
+  const pinnacle = scalar(fundamentals?.quintessencePinnacle, 0);
+  return cap > 0 && pinnacle > 0 ? Math.max(1, (1 + (cap + 100) / 10000) ** maxedSketches) : 1;
+}
+
+export function rarityVictoryConceptMultiplier(fundamentals, currency, victories) {
+  const boost = VICTORY_BOOSTS[currency];
+  const key = FUNDAMENTAL_KEYS[CURRENCIES.indexOf(currency)];
+  return boost && fundamentals?.[`${key}RarityVictoryConceptBoost`] > 0 ? 1 + victories * boost.rate : 1;
+}
+
 function amountOrZero(value) {
   return value == null ? ZERO : Amount.from(value);
 }
@@ -217,10 +234,7 @@ function synthesisRates(simulation) {
     if (index === 0) return multiplier.times(qMultiplier(simulation));
 
     const key = FUNDAMENTAL_KEYS[index];
-    const boost = VICTORY_BOOSTS[currency];
-    const rarityMultiplier = boost && fundamentals[`${key}RarityVictoryConceptBoost`] > 0
-      ? 1 + victoryBoostCounts[currency] * boost.rate
-      : 1;
+    const rarityMultiplier = rarityVictoryConceptMultiplier(fundamentals, currency, victoryBoostCounts[currency]);
     const multiverseBoost = index === CURRENCIES.length - 1
       ? 1 : Math.max(1e-4, 1 + scalar(effects[`${key}ConceptProductionMultiplier`], 0, -Infinity));
     const collectibleKey = `concept:${currency}`;
@@ -397,11 +411,7 @@ function applyPhase(simulation, phase) {
   const addedMaxed = count(maxedSketches);
   simulation.maxedSketches += addedMaxed;
   if (addedMaxed || fundamentals?.maxVictories != null || fundamentals?.quintessencePinnacle != null) {
-    const cap = scalar(simulation.fundamentals.maxVictories, 0);
-    const pinnacle = scalar(simulation.fundamentals.quintessencePinnacle, 0);
-    simulation.pinnacle = Amount.from(cap > 0 && pinnacle > 0
-      ? Math.max(1, (1 + (cap + 100) / 10000) ** simulation.maxedSketches)
-      : 1);
+    simulation.pinnacle = Amount.from(pinnacleMultiplier(simulation.fundamentals, simulation.maxedSketches));
   }
   if (phase.glossaryMultiplier != null) simulation.glossaryMultiplier = Amount.from(phase.glossaryMultiplier);
   if (RARITIES.includes(victoryRarity) && addedMaxed) {
