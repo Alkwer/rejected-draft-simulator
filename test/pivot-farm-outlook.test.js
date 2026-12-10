@@ -15,7 +15,7 @@ function outlook(helpers, { shop = {}, currencies = {}, extraState = {} } = {}) 
   }
   const state = { saveProfile: "steam", playerStats: player, availableSketches: Object.keys(sketches),
     fundamentals: { rewardDecay: 0 }, shopLevels: {}, currencies, [STEAM_SHOP_CATALOG]: shop, ...extraState };
-  const rows = helpers.map(({ id, winRate = 1, hidden = false }) => ({ id, winRate, hidden }));
+  const rows = helpers.map(({ id, winRate = 1, hidden = false, avgSeconds }) => ({ id, winRate, hidden, avgSeconds }));
   return createPivotFarmOutlook({ state, baseStats: player, sketches, rows, maxSeconds: 5, seed: "outlook" });
 }
 
@@ -37,6 +37,19 @@ test("spends currency from the projected farm on the best affordable shop cart",
   assert.ok(wallOutlook.winRate < 0.5);
   assert.equal(wallOutlook.farmWinRate, 1);
   assert.deepEqual(wallOutlook.purchases.map(({ id, from, to }) => [id, from, to]), [["training", 0, 1]]);
+});
+
+test("credits generator income earned while the projected farm runs", () => {
+  // 25 wins at 2 s each give the 0.5 Wax/s generator 50 s, enough for the 10 Wax upgrade.
+  const options = { shop: { training }, currencies: { Wax: 0 }, extraState: { waxGeneratorUnlocked: true } };
+  const timed = outlook([{ id: "helper", avgSeconds: 2 }], options).evaluate("wall");
+  assert.ok(timed.winRate < 0.5);
+  assert.equal(timed.farmWinRate, 1);
+  assert.deepEqual(timed.purchases.map(({ id, from, to }) => [id, from, to]), [["training", 0, 1]]);
+  // Without a fight length the farm time is unknown, so no generator income is assumed.
+  const untimed = outlook([{ id: "helper" }], options).evaluate("wall");
+  assert.deepEqual(untimed.purchases, []);
+  assert.equal(untimed.farmWinRate, untimed.winRate);
 });
 
 test("farms only visible sketches the build usually beats and whose rewards do not lower a stat", () => {

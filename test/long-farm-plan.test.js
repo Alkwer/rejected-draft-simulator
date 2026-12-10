@@ -53,13 +53,38 @@ test("deep check validates a reachable capped farm and a separate detrimental-re
   ]);
   assert.deepEqual(farm.stages.map(stage => stage.id), Object.keys(helpers));
   assert.ok(farm.stages.every(stage => stage.from === 0 && stage.to === 200));
-  assert.equal(farm.waitSeconds, 3600);
+  // Generators produce while the helper fights run, so the farm pays for the upgrade without the wait.
+  assert.equal(farm.waitSeconds, 0);
+  assert.deepEqual(farm.purchaseSteps, [{ afterStage: 5, waited: 0, purchases: [{ id: "attack", from: 0, to: 1 }] }]);
   assert.deepEqual(farm.purchases, [{ id: "attack", from: 0, to: 1 }]);
   assert.deepEqual(risky.stages.slice(0, -1), farm.stages);
   assert.equal(risky.stages.at(-1).id, "harmful");
   assert.equal(risky.stages.at(-1).to, 200);
   assert.deepEqual(best.stages, farm.stages);
   assert.deepEqual(options.state, stateBefore);
+});
+
+test("planLongFarm credits generator income earned during a stage's fights", () => {
+  const plan = (waxGeneratorUnlocked) => planLongFarm({
+    sketches: {
+      target: { id: "target", name: "target", rarity: "opus", stats: { maxHp: 30, attack: 0, attackSpeed: 10000 } },
+      helper: { id: "helper", name: "helper", rarity: "rough", stats: { maxHp: 1, attack: 0, attackSpeed: 10000 },
+        rewards: [], currencyRewards: [] },
+    },
+    targetId: "target", maxSeconds: 5, waitSeconds: 0,
+    state: { saveProfile: "steam", playerStats: { ...playerStats, attack: 1, accuracy: 100 },
+      availableSketches: ["target", "helper"], fundamentals: { maxVictories: 50, rewardDecay: 0 }, sketchVictories: {},
+      waxGeneratorUnlocked, currencies: { Wax: 0 }, shopLevels: { training: 0 },
+      [STEAM_SHOP_CATALOG]: { training: { id: "training", statName: "attack", currency: "Wax", baseCost: 10,
+        maxLevel: 1, costMultiplier: 2, perLevel: 100 } } },
+  });
+  // The helper rewards nothing, so only the 0.5 Wax/s generator running during its fights pays for the upgrade.
+  const funded = plan(true);
+  assert.equal(funded.status, "found");
+  assert.equal(funded.waitSeconds, 0);
+  assert.deepEqual(funded.stages.map(stage => stage.id), ["helper"]);
+  assert.deepEqual(funded.purchaseSteps, [{ afterStage: 1, waited: 0, purchases: [{ id: "training", from: 0, to: 1 }] }]);
+  assert.equal(plan(false).status, "limited");
 });
 
 test("deep check can stop below cap to retain a guaranteed gold meditation", () => {

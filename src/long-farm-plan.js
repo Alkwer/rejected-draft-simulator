@@ -11,7 +11,7 @@ import { targetPurchaseOrders } from "./target-farm-shop.js";
 import { GLOSSARY_GAINS, RewardProjectionError } from "./steam-stat-projection.js";
 import { steamCapRemovesSketch } from "./steam-route-availability.js";
 import { screenRareHelperOpenings } from "./rare-helper-farm.js";
-import { expectedSecondsPerWin } from "./farm-timing.js";
+import { addFarmGeneratorIncome, expectedSecondsPerWin, farmSeconds } from "./farm-timing.js";
 import { DEEP_FARM_SEARCH_TRIALS, exploreLongFarmRoutes } from "./farm-route-check.js";
 import {
   boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, isSketchToolUnlocked, visibleFarmSketchIds,
@@ -468,9 +468,14 @@ function runLongFarm({
     const after = credit(endState, sketch, 1, end.creditsPerWin, creditsLeft(endState));
     if (!after) return null;
     const to = toNumber(after.state.sketchVictories[sketch.id]);
+    // Each segment of the stage runs at the odds and fight length sampled at its start.
+    const seconds = farmSeconds(opening, node.state, middle)
+      + farmSeconds(mid, midState.state, fights - middle - 1) + farmSeconds(end, endState.state, 1);
+    const income = addFarmGeneratorIncome({ state: after.state, stats: after.stats, seconds, ratesFrom: node.state });
     return {
       ...economy({
         ...after,
+        state: income.state,
         purchaseSteps: node.purchaseSteps,
         unlockedTools: node.unlockedTools,
         erasedTools: node.erasedTools,
@@ -545,7 +550,10 @@ function runLongFarm({
       const payout = Math.min(...Object.keys(row.winCreditCounts ?? { 1: 1 }).map(Number));
       const paid = credit({ state: build, stats }, sketch, 1, payout, available);
       if (!paid) continue;
-      const after = economy({ ...paid, purchaseSteps: node.purchaseSteps }, 0, result.stages.length + 1);
+      const openingSeconds = expectedSecondsPerWin(row, build) + (meditation?.cooldownSeconds ?? 0);
+      const income = addFarmGeneratorIncome({ state: paid.state, stats: paid.stats, ratesFrom: build,
+        seconds: Number.isFinite(openingSeconds) ? openingSeconds : 0 });
+      const after = economy({ ...paid, state: income.state, purchaseSteps: node.purchaseSteps }, 0, result.stages.length + 1);
       const from = toNumber(build.sketchVictories[sketch.id]);
       const to = toNumber(after.state.sketchVictories[sketch.id]);
       const done = Boolean(sketchAvailabilityReason(sketch, after.state, retired));
@@ -554,7 +562,7 @@ function runLongFarm({
       const reachesGoal = meetsGoal(ready?.forecast, goal);
       if (!reachesGoal && !done && !meetsRate(followUp, MIN_HELPER_WIN_RATE)) continue;
       const opening = { winRate: row.winRate, trials: row.trials, afterFirstWinRate: followUp?.winRate ?? null,
-        seconds: expectedSecondsPerWin(row, build) + (meditation?.cooldownSeconds ?? 0), meditation };
+        seconds: openingSeconds, meditation };
       const candidate = { after, followUp, ready, stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
         winRate: row.winRate, openingWinRate: row.winRate, opening } };
       if (reachesGoal) return { bestSetup, first: candidate };
