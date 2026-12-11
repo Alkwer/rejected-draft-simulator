@@ -156,10 +156,16 @@ if (args["plan-q-presets"]) {
     console.error("--plan-q-presets needs a full Steam save.");
     process.exit(1);
   }
+  const qHorizonHours = args["q-horizon-hours"] === undefined ? 24 : Number(args["q-horizon-hours"]);
+  if (args["q-horizon-hours"] === true || !Number.isFinite(qHorizonHours) || qHorizonHours <= 0) {
+    console.error("--q-horizon-hours must be a positive, finite number.");
+    process.exit(1);
+  }
   const presets = args["preset-files"] ? readPresetFiles(args["preset-files"]) : [{ name: "save", loadout: {} }];
   const redrawQPresets = planRedrawQPresets({ sketches, state: projectionStateFromSave(save), baseStats: player, presets,
     candidates: args["redraw-candidates"] ? parseCandidateSettings(args["redraw-candidates"]) : null,
-    boards: Number(args.boards ?? 12), trials: trialsSetting.mode === "fixed" ? trials : 24, maxSeconds, seed: args.seed ?? "redraw-q-presets",
+    boards: Number(args.boards ?? 12), trials: trialsSetting.mode === "fixed" ? trials : 24, maxSeconds,
+    qHorizonSeconds: qHorizonHours * 3600, seed: args.seed ?? "redraw-q-presets",
     onProgress: wantsJsonOutput(args) ? null : row => console.error(`  farmed ${row.preset} ${row.minimums}`) });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ redrawQPresets }, null, 2));
   else printRedrawQPresets(redrawQPresets);
@@ -650,9 +656,27 @@ function readPresetFiles(value) {
   });
 }
 
+function formatCompactAmount(value) {
+  const match = String(value ?? "").match(/^(\d+(?:\.\d+)?)e([+-]?\d+)$/i);
+  if (!match) return String(value ?? "0");
+  return `${Number(match[1]).toFixed(2)}e${Number(match[2])}`;
+}
+
+function formatQVersusBest(row, best) {
+  if (row === best) return "best";
+  if (row.qBasis === "synthesis" && row.qRatioToBest != null && row.qRatioToBest < 0.5) {
+    if (row.qRatioToBest === 0) return "0x Q";
+    if (row.qRatioToBest >= 0.01 || row.qLog10 == null || best.qLog10 == null) return `${row.qRatioToBest.toFixed(2)}x Q`;
+    return `10^${(row.qLog10 - best.qLog10).toFixed(2)}x Q`;
+  }
+  return `${(100 * row.qVersusBest).toFixed(1)}% Q`;
+}
+
 function printRedrawQPresets(plan) {
   const threshold = (100 * plan.minimumChanceThreshold).toFixed(2);
-  console.log(`Most Q redraw settings · ${plan.boardsPerSetting} boards each · Targeted Redraw needs ${threshold}%`);
+  const horizonHours = (plan.qHorizonSeconds ?? 86_400) / 3600;
+  const horizonLabel = plan.qBasis === "synthesis" ? ` · ${Number.isInteger(horizonHours) ? horizonHours : horizonHours.toFixed(1)}h synthesis Q` : "";
+  console.log(`Most Q redraw settings · ${plan.boardsPerSetting} boards each${horizonLabel} · Targeted Redraw needs ${threshold}%`);
   if (plan.status !== "ranked") console.log("  No allowed setting could be farmed.");
   for (const row of plan.rows) {
     const label = `  ${row.preset.padEnd(18)} ${row.minimums.padEnd(12)} ${(100 * row.minimumChance).toFixed(2).padStart(6)}%`;
@@ -667,12 +691,22 @@ function printRedrawQPresets(plan) {
     const byRarity = ["rough", "framed", "opus", "masterpiece"].filter(rarity => row.maxedByRarity[rarity] > 0)
       .map(rarity => `${rarity[0].toUpperCase()} ${row.maxedByRarity[rarity].toFixed(1)}`).join(" ");
     const spread = row.maxedStandardError == null ? "" : ` ±${row.maxedStandardError.toFixed(1)}`;
-    const versus = row === plan.best ? "best" : `${(100 * row.qVersusBest).toFixed(1)}% Q`;
-    console.log(`${label}  maxed ${row.maxed.toFixed(1)}${spread} of ${row.boardSize.toFixed(1)} (${byRarity})  ${versus}`);
+    const versus = formatQVersusBest(row, plan.best);
+    if (row.qBasis === "synthesis") {
+      const softcap = row.softcapSeconds == null ? "no softcap" : `softcap ${(row.softcapSeconds / 3600).toFixed(1)}h`;
+      const milestones = row.avgMilestones == null ? "" : ` M ${row.avgMilestones.toFixed(1)}`;
+      console.log(`${label}  maxed ${row.maxed.toFixed(1)}${spread} of ${row.boardSize.toFixed(1)} (${byRarity})  Q ${formatCompactAmount(row.geometricMeanQ)} (${softcap}${milestones})  ${versus}`);
+    } else {
+      console.log(`${label}  maxed ${row.maxed.toFixed(1)}${spread} of ${row.boardSize.toFixed(1)} (${byRarity})  ${versus}`);
+    }
   }
   if (plan.best) {
     console.log(`Best: ${plan.best.preset} with ${plan.best.minimums} (Rough/Framed/Opus/Masterpiece).`);
-    console.log("Q compares the Pinnacle and rarity victory boost multipliers at the end of each farm.");
+    if (plan.qBasis === "synthesis") {
+      console.log(`Q forecasts full synthesis over ${Number.isInteger(horizonHours) ? horizonHours : horizonHours.toFixed(1)}h with Concept milestones, Temporal Skips and softcap (ranked by geometric mean Q).`);
+    } else {
+      console.log("Q compares the Pinnacle and rarity victory boost multipliers at the end of each farm.");
+    }
   }
 }
 
@@ -745,6 +779,7 @@ Options:
                          Uses --redraw-candidates, or every highest setting Targeted Redraw allows.
   --preset-files <x>     Loadout preset JSON files separated by ~, optionally name=file. Default: the save's loadout.
   --boards <n>           Boards farmed per setting for --plan-q-presets. Default: 12.
+  --q-horizon-hours <n>  Synthesis Q horizon in hours for --plan-q-presets. Default: 24.
   --target-win-rate <p>  Target win probability after farming (e.g. 0.5).
   --find-new-sketches    Estimate Find New Sketches mode instead of Targeted Redraw.
   --redraw-minimums <x>  Rarity minimums, for example 38/15/7/1 or rough=38,opus=7.

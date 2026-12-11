@@ -7,7 +7,9 @@ import test from "node:test";
 import { redrawQPresetsFixture } from "../fixtures/redraw-q-presets.js";
 import { nextRedrawStart } from "../src/redraw-farm-plan.js";
 import { analyzeTargetedRedrawLimits } from "../src/redraw-planner.js";
-import { allowedMinimumFrontier, farmFreshBoard, farmQMultipliers, planRedrawQPresets, presetLoadout } from "../src/redraw-q-presets.js";
+import {
+  allowedMinimumFrontier, estimateFarmQuintessence, farmFreshBoard, farmQMultipliers, planRedrawQPresets, presetLoadout,
+} from "../src/redraw-q-presets.js";
 import { pinnacleMultiplier, rarityVictoryConceptMultiplier } from "../src/steam-quintessence.js";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
@@ -142,8 +144,244 @@ test("CLI compares preset files for the most Q without a target", () => {
     assert.match(text.stdout, /9\/9\/0\/0 .* blocked/);
     assert.match(text.stdout, /Best: save with 2\/1\/0\/0/);
     assert.equal(run("--boards", "0").status, 1);
+    assert.equal(run("--q-horizon-hours", "0").status, 1);
     assert.equal(run("--preset-files", path.join(dir, "missing.json")).status, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function synthesisFixture() {
+  const { sketches, state } = redrawQPresetsFixture();
+  const currencies = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
+  const zeros = Object.fromEntries(currencies.map(name => [name, "0"]));
+  const zeroMilestones = Object.fromEntries(currencies.map(name => [name, 0]));
+  const sketch = (id, rarity, maxHp, currencyRewards = [], rewards = []) => ({
+    id, name: id, rarity, rewards, currencyRewards,
+    stats: { maxHp, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+  });
+  const extendedSketches = {
+    ...sketches,
+    r1: sketch("r1", "rough", 1, [{ name: "Graphite", amount: 5000 }, { name: "Wax", amount: 5000 }]),
+    r2: sketch("r2", "rough", 1, [{ name: "Graphite", amount: 5000 }]),
+    f1: sketch("f1", "framed", 1, [{ name: "Graphite", amount: 5000 }]),
+    f2: sketch("f2", "framed", 1, [{ name: "Graphite", amount: 5000 }]),
+    f_milestone: sketch("f_milestone", "framed", 1, [{ name: "Wax", amount: 1e16 }]),
+  };
+  const extendedState = {
+    ...state,
+    lastOpenedGameVersion: "0.9782",
+    gameMode: "standard",
+    glossaryUnlocks: Object.keys(extendedSketches),
+    glossaryMultiplier: 1,
+    totalQuintessenceGained: "1e30",
+    pendingQuintessence: "0",
+    conceptualBridgeUnlocked: true,
+    concepts: zeros,
+    conceptMilestones: zeroMilestones,
+    maxReachedConceptMilestones: { ...zeroMilestones, Graphite: 2, Wax: 4 },
+    totalEarnedCurrencies: zeros,
+    totalBattleEarnedCurrencies: zeros,
+    availableSketchCountsByRarity: { scrap: 0, rough: 6, framed: 4, opus: 0, masterpiece: 0 },
+    graphiteGeneratorUnlocked: true,
+    waxGeneratorUnlocked: true,
+    fundamentals: {
+      ...state.fundamentals,
+      framedSketches: 2,
+      timeSkipsUnlocked: 0,
+      generatorMultiplier: 1,
+      timeAcceleration: 1,
+      waxConceptBoost: 0,
+    },
+  };
+  return { sketches: extendedSketches, state: extendedState };
+}
+
+test("full synthesis Q ranks Concept milestone unlocks ahead of raw Pinnacle count", () => {
+  const { sketches, state } = synthesisFixture();
+  const plan = planRedrawQPresets({
+    sketches, state, baseStats: state.playerStats, boards: 12, maxSeconds: 5, waitSeconds: 0,
+    qHorizonSeconds: 3600, seed: "synth-rank",
+    candidates: [{ name: "c", minimums: { rough: 2, framed: 2 } }],
+    presets: [
+      { name: "more-pinnacle", loadout: guarantee("f1", "f2") },
+      { name: "milestone", loadout: guarantee("f_milestone", "framed_wall") },
+    ],
+  });
+  assert.equal(plan.status, "ranked");
+  assert.equal(plan.qBasis, "synthesis");
+  assert.equal(plan.best.preset, "milestone");
+  const [winner, runnerUp] = plan.rows;
+  assert.ok(winner.maxed < runnerUp.maxed, `expected milestone preset to max fewer sketches (${winner.maxed} vs ${runnerUp.maxed})`);
+  assert.ok(winner.avgMilestones > runnerUp.avgMilestones);
+  assert.ok(winner.qLog10 > runnerUp.qLog10 + 1);
+  assert.ok(runnerUp.qRatioToBest < 0.1);
+  assert.ok(winner.geometricMeanQ && winner.expectedQ);
+  // Direct estimateFarmQuintessence check on a single board confirms Wax reaches milestone 4.
+  const start = nextRedrawStart(state, state.playerStats);
+  const farm = farmFreshBoard({ sketches, start, saved: state, board: ["r1", "f_milestone"], maxSeconds: 5, waitSeconds: 0 });
+  const forecast = estimateFarmQuintessence(state, farm, { sketches, horizonSeconds: 3600 });
+  assert.ok(forecast && forecast.projectedConceptMilestones.Wax >= 4);
+});
+
+test("slow fights above the adaptive floor re-probe up to 1800s within a time budget", () => {
+  const { sketches, state } = synthesisFixture();
+  // Starting Steam stats are 1 ATK / 3000ms attackSpeed, so 30 HP takes ~90s: times out at 60s, wins 100% at 1800s.
+  const slowSketches = {
+    ...sketches,
+    slow_boss: {
+      id: "slow_boss", name: "slow_boss", rarity: "opus",
+      rewards: [], currencyRewards: [{ name: "Wax", amount: 1e16 }],
+      stats: { maxHp: 30, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    },
+  };
+  const saved = {
+    ...state,
+    glossaryUnlocks: Object.keys(slowSketches),
+    fundamentals: { ...state.fundamentals, maxVictories: 50 },
+  };
+  const start = nextRedrawStart(saved, saved.playerStats);
+  // Below the 60s floor, slow_boss is skipped quickly without probing 1800s.
+  const skipped = farmFreshBoard({ sketches: slowSketches, start, saved, board: ["slow_boss"], trials: 4, maxSeconds: 5, waitSeconds: 0 });
+  assert.deepEqual(skipped.maxed, []);
+  assert.deepEqual(skipped.partial, []);
+  // At 60s, the adaptive 1800s probe wins and caps fights to the 30-minute budget (~18 wins, not 50).
+  const farmed = farmFreshBoard({ sketches: slowSketches, start, saved, board: ["slow_boss"], trials: 4, maxSeconds: 60, waitSeconds: 0 });
+  assert.deepEqual(farmed.maxed, []);
+  assert.deepEqual(farmed.partial, ["slow_boss"]);
+  assert.ok(farmed.victoriesByRarity.opus >= 1 && farmed.victoriesByRarity.opus < 50);
+  assert.ok(farmed.seconds <= 2000, `expected slow boss farm capped near 1800s, got ${farmed.seconds}`);
+  assert.ok(farmed.phases.some(phase => phase.currencyGains?.Wax));
+});
+
+test("attack-slowing sketches are deferred until after normal sketches", () => {
+  const { state } = redrawQPresetsFixture();
+  const ordered = {
+    slow_debuff: {
+      id: "slow_debuff", name: "slow_debuff", rarity: "rough",
+      rewards: [{ statName: "attackSpeed", amount: 50000 }], currencyRewards: [],
+      stats: { maxHp: 1, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    },
+    dps_check: {
+      id: "dps_check", name: "dps_check", rarity: "rough",
+      rewards: [], currencyRewards: [],
+      // Starting Steam stats are 1 ATK / 3000ms (0.75-1.25 dmg): 1 HP takes <=6s (beats 8s limit), but after +50000ms it times out.
+      stats: { maxHp: 1, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    },
+  };
+  const saved = { ...state, glossaryUnlocks: Object.keys(ordered), fundamentals: { ...state.fundamentals, lookahead: 5 } };
+  const start = nextRedrawStart(saved, saved.playerStats);
+  const farm = farmFreshBoard({ sketches: ordered, start, saved, board: ["slow_debuff", "dps_check"], trials: 8, maxSeconds: 8, waitSeconds: 0 });
+  assert.deepEqual(farm.maxed, ["dps_check", "slow_debuff"]);
+});
+
+test("CLI prints synthesis Q metrics and honors --q-horizon-hours", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-q-synth-"));
+  try {
+    const { sketches, state } = synthesisFixture();
+    const catalog = path.join(dir, "sketches.json");
+    const save = path.join(dir, "save.json");
+    fs.writeFileSync(catalog, JSON.stringify({ sketches }));
+    fs.writeFileSync(save, JSON.stringify({ meta: { profile: "steam" }, state }));
+    const res = spawnSync(process.execPath, ["src/cli.js", "--save", save, "--data", catalog,
+      "--plan-q-presets", "--boards", "4", "--max-seconds", "5", "--q-horizon-hours", "12",
+      "--redraw-candidates", "2/2/0/0"], { cwd: projectRoot, encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /12h synthesis Q/);
+    assert.match(res.stdout, /Q \d+\.\d{2}e\d+ \(.* M \d+\.\d\)/);
+    assert.match(res.stdout, /ranked by geometric mean Q/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("zero-Q synthesis forecasts stay on the synthesis scale and rank below small positive Q", () => {
+  const { sketches, state } = synthesisFixture();
+  const smallSketches = {
+    ...sketches,
+    f1: { ...sketches.f1, currencyRewards: [{ name: "Graphite", amount: 1618 }] },
+    f2: { ...sketches.f2, currencyRewards: [] },
+  };
+  const saved = {
+    ...state,
+    multiverse: { currentUniverseId: "mv-original", resolvedEffects: { quintessenceSquaredMultiplier: -0.99 } },
+    fundamentals: { ...state.fundamentals, roughRarity: 0, framedRarity: 0, framedSketches: 1 },
+  };
+  const plan = planRedrawQPresets({
+    sketches: smallSketches, state: saved, baseStats: saved.playerStats, boards: 4, maxSeconds: 8, waitSeconds: 0,
+    qHorizonSeconds: 20, seed: "zero-q-scale",
+    candidates: [{ name: "one", minimums: { rough: 0, framed: 1 } }],
+    presets: [
+      { name: "zero-q", loadout: guarantee("f2") },
+      { name: "tiny-q", loadout: guarantee("f1") },
+    ],
+  });
+  assert.equal(plan.qBasis, "synthesis");
+  assert.equal(plan.best.preset, "tiny-q");
+  const [tiny, zero] = plan.rows;
+  assert.equal(zero.qBasis, "synthesis");
+  assert.equal(zero.qLog10, null);
+  assert.equal(zero.geometricMeanQ, "0");
+  assert.equal(zero.qRatioToBest, 0);
+  // tiny-q earns < 1 Q (negative log10Q) and still beats zero-q on the synthesis scale.
+  assert.ok(tiny.qLog10 != null && tiny.qLog10 < 0, `expected sub-1 Q log10, got ${tiny.qLog10}`);
+});
+
+test("synthesis forecasts include pending redraw Q in the next run's lifetime softcap base", () => {
+  const { sketches, state } = synthesisFixture();
+  const firstRun = {
+    ...state,
+    redrawCount: 0,
+    totalQuintessenceGained: "0",
+    pendingQuintessence: "1000",
+  };
+  const start = nextRedrawStart(firstRun, firstRun.playerStats);
+  const farm = farmFreshBoard({ sketches, start, saved: firstRun, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+  const forecast = estimateFarmQuintessence(firstRun, farm, { sketches, horizonSeconds: 3600 });
+  assert.ok(forecast, "first-run redraw with pending Q should produce a valid synthesis forecast");
+  assert.equal(forecast.threshold, "1e3");
+});
+
+test("synthesis phases propagate new glossary discoveries in mv-easy-4", () => {
+  const { sketches, state } = synthesisFixture();
+  const mvEasy4 = {
+    ...state,
+    glossaryUnlocks: [],
+    glossaryMultiplier: 1,
+    multiverse: { currentUniverseId: "mv-easy-4", resolvedEffects: {} },
+  };
+  const start = nextRedrawStart(mvEasy4, mvEasy4.playerStats);
+  const farm = farmFreshBoard({ sketches, start, saved: mvEasy4, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+  const withDiscovery = estimateFarmQuintessence(mvEasy4, farm, { sketches, horizonSeconds: 3600 });
+  const withoutDiscovery = estimateFarmQuintessence(mvEasy4, {
+    ...farm,
+    phases: farm.phases.map(({ glossaryMultiplier: _omit, ...rest }) => rest),
+  }, { sketches, horizonSeconds: 3600 });
+  assert.ok(withDiscovery && withoutDiscovery);
+  assert.ok(withDiscovery.log10Q > withoutDiscovery.log10Q + 1,
+    `expected glossary discovery boost in mv-easy-4 (${withDiscovery.log10Q} vs ${withoutDiscovery.log10Q})`);
+});
+
+test("synthesis phases reflect mv-medium-2 culled sketches in empty-gallery Q bonuses", () => {
+  const { sketches, state } = synthesisFixture();
+  const mvMedium2 = {
+    ...state,
+    fundamentals: { ...state.fundamentals, attack: 100 },
+    multiverse: {
+      currentUniverseId: "mv-medium-2",
+      resolvedEffects: { emptyGalleryQuintessenceMultiplier: 1 },
+    },
+  };
+  const start = nextRedrawStart(mvMedium2, mvMedium2.playerStats);
+  // Beating f1 (Framed) culls rough_wall (Rough) on first victory, emptying the 2-sketch gallery.
+  const farm = farmFreshBoard({ sketches, start, saved: mvMedium2, board: ["f1", "rough_wall"], maxSeconds: 20, waitSeconds: 0 });
+  const withCull = estimateFarmQuintessence(mvMedium2, farm, { sketches, horizonSeconds: 3600 });
+  const withoutCull = estimateFarmQuintessence(mvMedium2, {
+    ...farm,
+    phases: farm.phases.map(({ availableSketchCountsByRarity: _omit, ...rest }) => rest),
+  }, { sketches, horizonSeconds: 3600 });
+  assert.ok(withCull && withoutCull);
+  // emptyGalleryQuintessenceMultiplier = 1 doubles Q (+log10(2) ≈ +0.301).
+  assert.ok(withCull.log10Q > withoutCull.log10Q + 0.25,
+    `expected culled empty gallery to boost Q (${withCull.log10Q} vs ${withoutCull.log10Q})`);
 });
