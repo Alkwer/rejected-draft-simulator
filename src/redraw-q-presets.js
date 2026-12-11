@@ -8,8 +8,10 @@ import { analyzeTargetedRedrawLimits, formatMinimums } from "./redraw-planner.js
 import { createRng } from "./rng.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
-import { STEAM_RUN_TOOLS, steamShopUpgrades } from "./steam-economy-data.js";
-import { pinnacleMultiplier, RARITY_VICTORY_BOOSTS, rarityVictoryConceptMultiplier } from "./steam-quintessence.js";
+import { STEAM_GENERATORS, STEAM_RUN_TOOLS, steamShopUpgrades } from "./steam-economy-data.js";
+import {
+  Amount, estimateSteamQuintessence, pinnacleMultiplier, RARITY_VICTORY_BOOSTS, rarityVictoryConceptMultiplier,
+} from "./steam-quintessence.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
@@ -17,10 +19,19 @@ import { remainingSketchVictories } from "./victory-limit.js";
 export const LOADOUT_FIELDS = Object.freeze(["guaranteedSketchSelections", "banishedSketchSelections",
   "autoBoosterSketches", "autoEraserSketches"]);
 const FARM_RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
+const SYNTHESIS_CURRENCIES = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
 const MIN_FARM_WIN_RATE = 0.5;
 const MAX_FARM_PASSES = 14;
-const MAX_SEARCH_OPUS = 3;
 const MAX_BOARD_DRAWS = 200_000;
+const MIN_ADAPTIVE_MAX_SECONDS = 60;
+const EXTENDED_FARM_MAX_SECONDS = 1800;
+const EXTENDED_FARM_TRIALS = 12;
+const LONG_FIGHT_TIMEOUT_RATE = 0.35;
+const FAST_PASS_SKETCH_SECONDS = 300;
+const PRE_WAIT_SKETCH_SECONDS = 1800;
+const SLOW_SKETCH_BUDGET_SECONDS = 3600;
+const EXTENDED_SKETCH_BUDGET_SECONDS = 1800;
+export const DEFAULT_Q_HORIZON_SECONDS = 86_400;
 
 /** The loadout fields a preset file or a save defines. */
 export function loadoutFromPreset(preset = {}) {
@@ -49,7 +60,8 @@ export function allowedMinimumFrontier({ sketches, state }) {
   const max = sampler.maxByRarity;
   const allowed = (minimums) => analyzeTargetedRedrawLimits({ sketches, state, minimums }).enabled;
   const points = [];
-  for (let opus = 0; opus <= Math.min(MAX_SEARCH_OPUS, max.opus); opus++) {
+  for (let opus = 0; opus <= max.opus; opus++) {
+    if (opus > 0 && !allowed({ rough: 0, framed: 0, opus, masterpiece: 0 })) break;
     for (let framed = 0; framed <= max.framed; framed++) {
       let low = -1;
       let high = max.rough;
@@ -79,10 +91,66 @@ function fightRow({ sketches, state, stats, id, trials, maxSeconds, seed }) {
   return runMonteCarlo({ player: stats, enemy, assumptions, maxSeconds, trials, seed });
 }
 
+function currencyDelta(before = {}, after = {}) {
+  const gains = {};
+  for (const [currency, value] of Object.entries(after)) {
+    const afterAmount = Amount.from(value ?? 0);
+    const beforeAmount = Amount.from(before?.[currency] ?? 0);
+    const diff = afterAmount.minus(beforeAmount);
+    if (diff.m > 0) gains[currency] = diff.toString();
+  }
+  return gains;
+}
+
+function generatorDelta(before, after) {
+  const unlocked = {};
+  for (const [flag] of STEAM_GENERATORS) {
+    if (after?.[flag] === true && before?.[flag] !== true) unlocked[flag] = true;
+  }
+  return Object.keys(unlocked).length ? unlocked : null;
+}
+
+function amountLog10(value) {
+  const amount = Amount.from(value);
+  return amount.m > 0 ? Math.log10(amount.m) + amount.e : null;
+}
+
+function amountFromLog10(log10) {
+  const exponent = Math.floor(log10);
+  return new Amount(10 ** (log10 - exponent), exponent);
+}
+
+function meanAmount(values) {
+  if (!values.length) return null;
+  const total = values.reduce((sum, value) => sum.plus(Amount.from(value)), new Amount(0));
+  return total.div(Amount.from(values.length)).toString();
+}
+
+function meanWinCredits(row) {
+  const entries = Object.entries(row?.winCreditCounts ?? {});
+  if (!entries.length) return 1;
+  let totalCredits = 0;
+  let totalWins = 0;
+  for (const [credits, count] of entries) {
+    const c = Number(credits);
+    const n = Number(count);
+    if (c > 0 && n > 0) {
+      totalCredits += c * n;
+      totalWins += n;
+    }
+  }
+  return totalWins > 0 ? Math.max(1, Math.floor(totalCredits / totalWins)) : 1;
+}
+
+function slowsPlayerAttacks(sketch) {
+  return (sketch?.rewards ?? []).some(reward => reward?.statName === "attackSpeed" && toNumber(reward.amount) > 0);
+}
+
 /**
- * Farm one drawn board: each pass maxes every sketch won at least half the time, then buys
- * shop upgrades with the rewards and the generator income earned during those fights.
- * When a pass maxes nothing the farm waits once for generator income before giving up.
+ * Farm one drawn board: fast passes clear quick sketches first so upgrades and run tools
+ * unlock before slower bosses are attempted; later passes handle slower sketches, timed-out
+ * fights re-probed up to 1800s, and attack-slowing sketches last. When a pass makes no
+ * progress the farm waits once for generator income before finishing.
  */
 export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, trials = 24, maxSeconds = 300,
   waitSeconds = 3600, seed = "fresh-board" }) {
@@ -95,24 +163,59 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, tr
   // Steam reveals sketches in catalog order, up to the lookahead past the last one beaten.
   const order = Object.keys(sketches).filter(id => board.includes(id));
   const maxed = [];
+  const partial = [];
+  const cappedSlowIds = new Set();
+  const phases = [];
   let seconds = 0;
   let waited = false;
-  for (let pass = 0; pass < MAX_FARM_PASSES; pass++) {
+  let allowSlow = false;
+  let allowAttackSlowing = false;
+
+  const unlockTools = () => {
+    const prevState = state;
     try {
       ({ state, stats } = prepareFarmTools(state, stats, sketches, board));
     } catch (error) {
       if (!(error instanceof RewardProjectionError)) throw error;
     }
+    const unlocked = generatorDelta(prevState, state);
+    if (unlocked) phases.push({ seconds: 0, generatorUnlocks: unlocked });
+  };
+
+  for (let pass = 0; pass < MAX_FARM_PASSES; pass++) {
+    unlockTools();
     let progress = false;
     for (const id of order) {
+      if (cappedSlowIds.has(id)) continue;
       const sketch = sketches[id];
+      if (!allowAttackSlowing && slowsPlayerAttacks(sketch)) continue;
       const wins = remainingSketchVictories(state, id);
       if (!(wins > 0) || !getSketchFightEligibility(sketch, state).eligible || !visibleFarmSketchIds(state, sketches).has(id)) continue;
-      const row = fightRow({ sketches, state, stats, id, trials, maxSeconds, seed: `${seed}:${id}:${pass}` });
+      let row = fightRow({ sketches, state, stats, id, trials, maxSeconds, seed: `${seed}:${id}:${pass}` });
+      let extended = false;
+      if (allowSlow && (waited || !(waitSeconds > 0)) && row.winRate < MIN_FARM_WIN_RATE
+          && (row.timeoutRate ?? 0) >= LONG_FIGHT_TIMEOUT_RATE
+          && maxSeconds >= MIN_ADAPTIVE_MAX_SECONDS && maxSeconds < EXTENDED_FARM_MAX_SECONDS) {
+        const probe = fightRow({ sketches, state, stats, id, trials: Math.min(trials, EXTENDED_FARM_TRIALS),
+          maxSeconds: EXTENDED_FARM_MAX_SECONDS, seed: `${seed}:${id}:${pass}:extended` });
+        if (probe.winRate >= MIN_FARM_WIN_RATE) {
+          row = probe;
+          extended = true;
+        }
+      }
       if (row.winRate < MIN_FARM_WIN_RATE) continue;
-      // Overkill can pay several victory credits per win; count fights at the smallest sampled payout.
-      const payout = Math.max(1, Math.min(...Object.keys(row.winCreditCounts ?? { 1: 1 }).map(Number)));
-      const fights = Math.ceil(wins / payout);
+      const payout = meanWinCredits(row);
+      let fights = Math.ceil(wins / payout);
+      const fullTime = farmSeconds(row, state, fights);
+      if (!allowSlow && fullTime > FAST_PASS_SKETCH_SECONDS) continue;
+      if (allowSlow && !waited && waitSeconds > 0 && fullTime > PRE_WAIT_SKETCH_SECONDS) continue;
+      let capped = false;
+      const budget = extended ? EXTENDED_SKETCH_BUDGET_SECONDS : SLOW_SKETCH_BUDGET_SECONDS;
+      if (fullTime > budget && maxSeconds >= MIN_ADAPTIVE_MAX_SECONDS) {
+        const perWin = Math.max(1, farmSeconds(row, state, 1));
+        fights = Math.max(1, Math.min(fights, Math.floor(budget / perWin)));
+        capped = fights * payout < wins;
+      }
       let won;
       try {
         won = projectVictories({ state, baseStats: stats, sketches, ids: Array(fights).fill(id), requireAvailability: false,
@@ -121,24 +224,52 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, tr
         if (!(error instanceof RewardProjectionError)) throw error;
         continue;
       }
-      if (remainingSketchVictories(won.state, id) > 0) continue;
+      const isMaxed = remainingSketchVictories(won.state, id) === 0;
+      if (!capped && !isMaxed) continue;
+      const credited = Math.max(0, toNumber(won.state.sketchVictories?.[id]) - toNumber(state.sketchVictories?.[id]));
+      const currencyGains = currencyDelta(state.totalBattleEarnedCurrencies, won.state.totalBattleEarnedCurrencies);
       const time = farmSeconds(row, state, fights);
       const income = addFarmGeneratorIncome({ state: won.state, stats: won.stats, seconds: time, ratesFrom: state });
       const bought = shop(income.state, won.stats);
       state = bought.state;
       stats = bought.stats;
       seconds += time;
-      maxed.push(id);
+      phases.push({
+        seconds: time,
+        victoryRarity: sketch.rarity,
+        victories: credited,
+        maxedSketches: Number(isMaxed),
+        ...(Object.keys(currencyGains).length && { currencyGains }),
+      });
+      if (isMaxed) maxed.push(id);
+      else {
+        cappedSlowIds.add(id);
+        partial.push(id);
+      }
       progress = true;
     }
     if (progress) continue;
-    if (waited || !(waitSeconds > 0)) break;
-    const bought = shop(state, stats, waitSeconds);
-    state = bought.state;
-    stats = bought.stats;
-    seconds += waitSeconds;
-    waited = true;
+    if (!allowSlow) {
+      allowSlow = true;
+      continue;
+    }
+    if (!waited && waitSeconds > 0) {
+      const bought = shop(state, stats, waitSeconds);
+      state = bought.state;
+      stats = bought.stats;
+      seconds += waitSeconds;
+      phases.push({ seconds: waitSeconds });
+      unlockTools();
+      waited = true;
+      continue;
+    }
+    if (!allowAttackSlowing) {
+      allowAttackSlowing = true;
+      continue;
+    }
+    break;
   }
+  unlockTools();
   const maxedByRarity = Object.fromEntries(FARM_RARITIES.map(rarity => [rarity, 0]));
   const victoriesByRarity = Object.fromEntries(FARM_RARITIES.map(rarity => [rarity, 0]));
   for (const id of maxed) {
@@ -146,7 +277,61 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, tr
     maxedByRarity[rarity] = (maxedByRarity[rarity] ?? 0) + 1;
     victoriesByRarity[rarity] = (victoriesByRarity[rarity] ?? 0) + toNumber(state.sketchVictories?.[id]);
   }
-  return { size: board.length, maxed, maxedByRarity, victoriesByRarity, seconds, stats };
+  for (const id of partial) {
+    const rarity = sketches[id].rarity;
+    victoriesByRarity[rarity] = (victoriesByRarity[rarity] ?? 0) + toNumber(state.sketchVictories?.[id]);
+  }
+  return { size: board.length, board, maxed, partial, maxedByRarity, victoriesByRarity, seconds, stats, phases };
+}
+
+/**
+ * Forecast pending Q for a freshly farmed board using Steam's continuous synthesis model,
+ * including Concept milestones, generators, Temporal Skips and softcap penalties.
+ * Returns null when the save lacks the synthesis state needed for a full forecast.
+ */
+export function estimateFarmQuintessence(saved, farm, {
+  sketches = null, horizonSeconds = DEFAULT_Q_HORIZON_SECONDS, timeSkips = true,
+} = {}) {
+  const zeroCurrencies = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, "0"]));
+  const zeroMilestones = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, 0]));
+  const lockedGenerators = Object.fromEntries(STEAM_GENERATORS.map(([flag]) => [flag, false]));
+  const galleryCounts = sketches && Array.isArray(farm.board)
+    ? FARM_RARITIES.reduce((counts, rarity) => {
+      counts[rarity] = farm.board.filter(id => sketches[id]?.rarity === rarity).length;
+      return counts;
+    }, {})
+    : { ...saved.availableSketchCountsByRarity };
+  const freshState = {
+    ...saved,
+    ...lockedGenerators,
+    redrawCount: toNumber(saved.redrawCount) + 1,
+    activeTime: 0,
+    offlineTime: 0,
+    pendingQuintessence: "0",
+    redrawVictories: 0,
+    maxedSketchesThisRedraw: 0,
+    quintessencePinnacleMultiplier: 1,
+    glossaryMultiplier: toNumber(saved.glossaryMultiplier, 1)
+      * (saved.multiverse?.currentUniverseId === "mv-hard-5" ? 0.99 : 1),
+    availableSketchCountsByRarity: galleryCounts,
+    concepts: zeroCurrencies,
+    conceptMilestones: zeroMilestones,
+    totalEarnedCurrencies: zeroCurrencies,
+    totalBattleEarnedCurrencies: zeroCurrencies,
+    timeSkipCharges: saved.fundamentals?.timeSkipsUnlocked > 0 ? toNumber(saved.timeSkipCharges, 0) : 0,
+  };
+  const forecast = estimateSteamQuintessence(freshState, {
+    phases: farm.phases ?? [],
+    horizonSeconds,
+    timeSkips,
+    milestonePolicy: "affordable",
+  });
+  if (forecast.status === "unsupported") return null;
+  const log10Q = amountLog10(forecast.projectedPendingQuintessence);
+  if (log10Q == null) return null;
+  const milestoneTotal = Object.values(forecast.projectedConceptMilestones ?? {})
+    .reduce((sum, level) => sum + toNumber(level), 0);
+  return { ...forecast, log10Q, milestoneTotal };
 }
 
 /**
@@ -191,11 +376,13 @@ function drawBoards({ sampler, count, seed }) {
 /**
  * Compare Targeted Redraw minimums and loadout presets for the Most Q goal. Each allowed
  * setting farms the same number of boards drawn from the next redraw, with the same seeds
- * for every setting, and ranks by the Q multipliers the farms leave.
+ * for every setting, and ranks by full synthesis Q when the save provides synthesis state
+ * (falling back to Pinnacle and rarity victory multipliers otherwise).
  */
 export function planRedrawQPresets({
   sketches, state, baseStats, presets = [{ name: "save", loadout: {} }], candidates = null, boards = 12,
-  trials = 24, maxSeconds = 300, waitSeconds = 3600, seed = "redraw-q-presets", onProgress = null,
+  trials = 24, maxSeconds = 300, waitSeconds = 3600, qHorizonSeconds = DEFAULT_Q_HORIZON_SECONDS,
+  seed = "redraw-q-presets", onProgress = null,
 }) {
   if (!isFullSteamSave(state)) return { status: "steam_only", rows: [] };
   const threshold = toNumber(state.fundamentals?.targetedRedrawMinChance, 0);
@@ -219,22 +406,42 @@ export function planRedrawQPresets({
       const farms = drawn.boards.map((board, index) => farmFreshBoard({ sketches, start, saved: state, loadout, board,
         trials, maxSeconds, waitSeconds, seed: `${seed}:${index}` }));
       onProgress?.(row);
-      const q = farms.map(farm => farmQMultipliers(state, farm));
+      const multipliers = farms.map(farm => farmQMultipliers(state, farm));
+      const synthesis = farms.map(farm => estimateFarmQuintessence(state, farm, { sketches, horizonSeconds: qHorizonSeconds }));
+      const useSynthesis = farms.length > 0 && synthesis.every(Boolean);
+      const qValues = useSynthesis ? synthesis.map(item => item.log10Q) : multipliers.map(item => item.total);
+      const qLog10 = mean(qValues);
       Object.assign(row, {
         boards: farms.length,
         boardSize: mean(farms.map(farm => farm.size)),
         maxed: mean(farms.map(farm => farm.maxed.length)),
         maxedStandardError: standardError(farms.map(farm => farm.maxed.length)),
         maxedByRarity: Object.fromEntries(FARM_RARITIES.map(rarity => [rarity, mean(farms.map(farm => farm.maxedByRarity[rarity]))])),
-        qLog10: mean(q.map(item => item.total)),
-        pinnacleLog10: mean(q.map(item => item.pinnacle)),
-        conceptLog10: mean(q.map(item => item.concepts)),
+        qBasis: useSynthesis ? "synthesis" : "multipliers",
+        qLog10,
+        qStandardError: standardError(qValues),
+        pinnacleLog10: mean(multipliers.map(item => item.pinnacle)),
+        conceptLog10: mean(multipliers.map(item => item.concepts)),
       });
+      if (useSynthesis) {
+        const softcaps = synthesis.filter(item => item.secondsToSoftcap != null);
+        Object.assign(row, {
+          geometricMeanQ: amountFromLog10(qLog10).toString(),
+          expectedQ: meanAmount(synthesis.map(item => item.projectedPendingQuintessence)),
+          avgMilestones: mean(synthesis.map(item => item.milestoneTotal)),
+          softcapRate: softcaps.length / synthesis.length,
+          softcapSeconds: softcaps.length ? mean(softcaps.map(item => item.secondsToSoftcap)) : null,
+        });
+      }
     }
   }
   const ranked = rows.filter(row => row.boards > 0).sort((a, b) => b.qLog10 - a.qLog10);
   const best = ranked[0] ?? null;
-  for (const row of ranked) row.qVersusBest = 10 ** (row.qLog10 - best.qLog10) - 1;
+  for (const row of ranked) {
+    row.qRatioToBest = 10 ** (row.qLog10 - best.qLog10);
+    row.qVersusBest = row.qRatioToBest - 1;
+  }
+  const qBasis = ranked.length && ranked.every(row => row.qBasis === "synthesis") ? "synthesis" : "multipliers";
   return { status: best ? "ranked" : "no_allowed_setting", minimumChanceThreshold: threshold, boardsPerSetting: boards,
-    basis: start.basis, best, rows: [...ranked, ...rows.filter(row => !(row.boards > 0))] };
+    basis: start.basis, qBasis, qHorizonSeconds, best, rows: [...ranked, ...rows.filter(row => !(row.boards > 0))] };
 }
