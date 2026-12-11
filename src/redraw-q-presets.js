@@ -10,7 +10,8 @@ import { projectRouteEconomy, projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { STEAM_GENERATORS, STEAM_RUN_TOOLS, steamShopUpgrades } from "./steam-economy-data.js";
 import {
-  Amount, estimateSteamQuintessence, pinnacleMultiplier, RARITY_VICTORY_BOOSTS, rarityVictoryConceptMultiplier,
+  Amount, comparePendingQuintessence, estimateSteamQuintessence, InvalidProjection,
+  pinnacleMultiplier, RARITY_VICTORY_BOOSTS, rarityVictoryConceptMultiplier,
 } from "./steam-quintessence.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
@@ -77,11 +78,19 @@ export function allowedMinimumFrontier({ sketches, state }) {
     && other.rough >= point.rough && other.framed >= point.framed && other.opus >= point.opus));
 }
 
-function startingFarmState(start, saved, loadout, board) {
+function boardCountsByRarity(board, sketches) {
+  return FARM_RARITIES.reduce((counts, rarity) => {
+    counts[rarity] = board.filter(id => sketches[id]?.rarity === rarity).length;
+    return counts;
+  }, {});
+}
+
+function startingFarmState(start, saved, loadout, board, sketches) {
   // A redraw locks the run tools again; they unlock when the board's rewards pay for them.
   const lockedTools = Object.fromEntries(STEAM_RUN_TOOLS.filter(tool => saved[tool.flag] != null)
     .map(tool => [tool.flag, false]));
   return { ...start.state, ...lockedTools, ...loadout, availableSketches: board,
+    availableSketchCountsByRarity: boardCountsByRarity(board, sketches),
     erasedSketchIds: [], boostedSketchIds: [], timeSkipCharges: 0 };
 }
 
@@ -154,7 +163,7 @@ function slowsPlayerAttacks(sketch) {
  */
 export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, trials = 24, maxSeconds = 300,
   waitSeconds = 3600, seed = "fresh-board" }) {
-  let state = startingFarmState(start, saved, loadout, board);
+  let state = startingFarmState(start, saved, loadout, board, sketches);
   let stats = start.stats;
   const shopIds = Object.keys(steamShopUpgrades(state));
   const shop = (nextState, nextStats, wait = 0) => projectRouteEconomy({
@@ -239,6 +248,8 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, tr
         victoryRarity: sketch.rarity,
         victories: credited,
         maxedSketches: Number(isMaxed),
+        ...(won.state.glossaryMultiplier != null && { glossaryMultiplier: won.state.glossaryMultiplier }),
+        ...(won.state.availableSketchCountsByRarity && { availableSketchCountsByRarity: { ...won.state.availableSketchCountsByRarity } }),
         ...(Object.keys(currencyGains).length && { currencyGains }),
       });
       if (isMaxed) maxed.push(id);
@@ -296,17 +307,26 @@ export function estimateFarmQuintessence(saved, farm, {
   const zeroMilestones = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, 0]));
   const lockedGenerators = Object.fromEntries(STEAM_GENERATORS.map(([flag]) => [flag, false]));
   const galleryCounts = sketches && Array.isArray(farm.board)
-    ? FARM_RARITIES.reduce((counts, rarity) => {
-      counts[rarity] = farm.board.filter(id => sketches[id]?.rarity === rarity).length;
-      return counts;
-    }, {})
+    ? boardCountsByRarity(farm.board, sketches)
     : { ...saved.availableSketchCountsByRarity };
+  let nextLifetimeQ = saved.totalQuintessenceGained;
+  if (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null) {
+    try {
+      nextLifetimeQ = Amount.from(saved.totalQuintessenceGained ?? 0)
+        .plus(Amount.from(saved.pendingQuintessence ?? 0))
+        .toString();
+    } catch (error) {
+      if (error instanceof InvalidProjection) return null;
+      throw error;
+    }
+  }
   const freshState = {
     ...saved,
     ...lockedGenerators,
     redrawCount: toNumber(saved.redrawCount) + 1,
     activeTime: 0,
     offlineTime: 0,
+    totalQuintessenceGained: nextLifetimeQ,
     pendingQuintessence: "0",
     redrawVictories: 0,
     maxedSketchesThisRedraw: 0,
@@ -328,7 +348,6 @@ export function estimateFarmQuintessence(saved, farm, {
   });
   if (forecast.status === "unsupported") return null;
   const log10Q = amountLog10(forecast.projectedPendingQuintessence);
-  if (log10Q == null) return null;
   const milestoneTotal = Object.values(forecast.projectedConceptMilestones ?? {})
     .reduce((sum, level) => sum + toNumber(level), 0);
   return { ...forecast, log10Q, milestoneTotal };
@@ -409,8 +428,10 @@ export function planRedrawQPresets({
       const multipliers = farms.map(farm => farmQMultipliers(state, farm));
       const synthesis = farms.map(farm => estimateFarmQuintessence(state, farm, { sketches, horizonSeconds: qHorizonSeconds }));
       const useSynthesis = farms.length > 0 && synthesis.every(Boolean);
-      const qValues = useSynthesis ? synthesis.map(item => item.log10Q) : multipliers.map(item => item.total);
-      const qLog10 = mean(qValues);
+      const positiveLogs = useSynthesis ? synthesis.map(item => item.log10Q).filter(value => value != null) : [];
+      const allPositive = useSynthesis && positiveLogs.length === synthesis.length;
+      const qValues = useSynthesis ? (allPositive ? positiveLogs : []) : multipliers.map(item => item.total);
+      const qLog10 = qValues.length ? mean(qValues) : null;
       Object.assign(row, {
         boards: farms.length,
         boardSize: mean(farms.map(farm => farm.size)),
@@ -426,7 +447,7 @@ export function planRedrawQPresets({
       if (useSynthesis) {
         const softcaps = synthesis.filter(item => item.secondsToSoftcap != null);
         Object.assign(row, {
-          geometricMeanQ: amountFromLog10(qLog10).toString(),
+          geometricMeanQ: qLog10 == null ? "0" : amountFromLog10(qLog10).toString(),
           expectedQ: meanAmount(synthesis.map(item => item.projectedPendingQuintessence)),
           avgMilestones: mean(synthesis.map(item => item.milestoneTotal)),
           softcapRate: softcaps.length / synthesis.length,
@@ -435,11 +456,34 @@ export function planRedrawQPresets({
       }
     }
   }
-  const ranked = rows.filter(row => row.boards > 0).sort((a, b) => b.qLog10 - a.qLog10);
+  const ranked = rows.filter(row => row.boards > 0).sort((a, b) => {
+    if (a.qLog10 != null && b.qLog10 != null) return b.qLog10 - a.qLog10;
+    if (a.qLog10 != null || b.qLog10 != null) return a.qLog10 != null ? -1 : 1;
+    if (a.expectedQ != null && b.expectedQ != null) {
+      const order = comparePendingQuintessence(b.expectedQ, a.expectedQ);
+      if (order) return order;
+    }
+    return b.maxed - a.maxed;
+  });
   const best = ranked[0] ?? null;
   for (const row of ranked) {
-    row.qRatioToBest = 10 ** (row.qLog10 - best.qLog10);
-    row.qVersusBest = row.qRatioToBest - 1;
+    if (row === best) {
+      row.qRatioToBest = 1;
+      row.qVersusBest = 0;
+    } else if (row.qLog10 != null && best.qLog10 != null) {
+      row.qRatioToBest = 10 ** (row.qLog10 - best.qLog10);
+      row.qVersusBest = row.qRatioToBest - 1;
+    } else if (best.qLog10 != null) {
+      row.qRatioToBest = 0;
+      row.qVersusBest = -1;
+    } else if (row.expectedQ != null && best.expectedQ != null && Amount.from(best.expectedQ).m > 0) {
+      const ratio = Amount.from(row.expectedQ).div(Amount.from(best.expectedQ));
+      row.qRatioToBest = ratio.m > 0 ? ratio.asNumber() : 0;
+      row.qVersusBest = row.qRatioToBest - 1;
+    } else {
+      row.qRatioToBest = 1;
+      row.qVersusBest = 0;
+    }
   }
   const qBasis = ranked.length && ranked.every(row => row.qBasis === "synthesis") ? "synthesis" : "multipliers";
   return { status: best ? "ranked" : "no_allowed_setting", minimumChanceThreshold: threshold, boardsPerSetting: boards,

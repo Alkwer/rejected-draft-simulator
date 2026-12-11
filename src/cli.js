@@ -665,7 +665,9 @@ function formatCompactAmount(value) {
 function formatQVersusBest(row, best) {
   if (row === best) return "best";
   if (row.qBasis === "synthesis" && row.qRatioToBest != null && row.qRatioToBest < 0.5) {
-    return row.qRatioToBest >= 0.01 ? `${row.qRatioToBest.toFixed(2)}x Q` : `10^${(row.qLog10 - best.qLog10).toFixed(2)}x Q`;
+    if (row.qRatioToBest === 0) return "0x Q";
+    if (row.qRatioToBest >= 0.01 || row.qLog10 == null || best.qLog10 == null) return `${row.qRatioToBest.toFixed(2)}x Q`;
+    return `10^${(row.qLog10 - best.qLog10).toFixed(2)}x Q`;
   }
   return `${(100 * row.qVersusBest).toFixed(1)}% Q`;
 }

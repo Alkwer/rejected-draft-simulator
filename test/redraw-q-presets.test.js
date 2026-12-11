@@ -294,3 +294,94 @@ test("CLI prints synthesis Q metrics and honors --q-horizon-hours", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("zero-Q synthesis forecasts stay on the synthesis scale and rank below small positive Q", () => {
+  const { sketches, state } = synthesisFixture();
+  const smallSketches = {
+    ...sketches,
+    f1: { ...sketches.f1, currencyRewards: [{ name: "Graphite", amount: 1618 }] },
+    f2: { ...sketches.f2, currencyRewards: [] },
+  };
+  const saved = {
+    ...state,
+    multiverse: { currentUniverseId: "mv-original", resolvedEffects: { quintessenceSquaredMultiplier: -0.99 } },
+    fundamentals: { ...state.fundamentals, roughRarity: 0, framedRarity: 0, framedSketches: 1 },
+  };
+  const plan = planRedrawQPresets({
+    sketches: smallSketches, state: saved, baseStats: saved.playerStats, boards: 4, maxSeconds: 8, waitSeconds: 0,
+    qHorizonSeconds: 20, seed: "zero-q-scale",
+    candidates: [{ name: "one", minimums: { rough: 0, framed: 1 } }],
+    presets: [
+      { name: "zero-q", loadout: guarantee("f2") },
+      { name: "tiny-q", loadout: guarantee("f1") },
+    ],
+  });
+  assert.equal(plan.qBasis, "synthesis");
+  assert.equal(plan.best.preset, "tiny-q");
+  const [tiny, zero] = plan.rows;
+  assert.equal(zero.qBasis, "synthesis");
+  assert.equal(zero.qLog10, null);
+  assert.equal(zero.geometricMeanQ, "0");
+  assert.equal(zero.qRatioToBest, 0);
+  // tiny-q earns < 1 Q (negative log10Q) and still beats zero-q on the synthesis scale.
+  assert.ok(tiny.qLog10 != null && tiny.qLog10 < 0, `expected sub-1 Q log10, got ${tiny.qLog10}`);
+});
+
+test("synthesis forecasts include pending redraw Q in the next run's lifetime softcap base", () => {
+  const { sketches, state } = synthesisFixture();
+  const firstRun = {
+    ...state,
+    redrawCount: 0,
+    totalQuintessenceGained: "0",
+    pendingQuintessence: "1000",
+  };
+  const start = nextRedrawStart(firstRun, firstRun.playerStats);
+  const farm = farmFreshBoard({ sketches, start, saved: firstRun, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+  const forecast = estimateFarmQuintessence(firstRun, farm, { sketches, horizonSeconds: 3600 });
+  assert.ok(forecast, "first-run redraw with pending Q should produce a valid synthesis forecast");
+  assert.equal(forecast.threshold, "1e3");
+});
+
+test("synthesis phases propagate new glossary discoveries in mv-easy-4", () => {
+  const { sketches, state } = synthesisFixture();
+  const mvEasy4 = {
+    ...state,
+    glossaryUnlocks: [],
+    glossaryMultiplier: 1,
+    multiverse: { currentUniverseId: "mv-easy-4", resolvedEffects: {} },
+  };
+  const start = nextRedrawStart(mvEasy4, mvEasy4.playerStats);
+  const farm = farmFreshBoard({ sketches, start, saved: mvEasy4, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+  const withDiscovery = estimateFarmQuintessence(mvEasy4, farm, { sketches, horizonSeconds: 3600 });
+  const withoutDiscovery = estimateFarmQuintessence(mvEasy4, {
+    ...farm,
+    phases: farm.phases.map(({ glossaryMultiplier: _omit, ...rest }) => rest),
+  }, { sketches, horizonSeconds: 3600 });
+  assert.ok(withDiscovery && withoutDiscovery);
+  assert.ok(withDiscovery.log10Q > withoutDiscovery.log10Q + 1,
+    `expected glossary discovery boost in mv-easy-4 (${withDiscovery.log10Q} vs ${withoutDiscovery.log10Q})`);
+});
+
+test("synthesis phases reflect mv-medium-2 culled sketches in empty-gallery Q bonuses", () => {
+  const { sketches, state } = synthesisFixture();
+  const mvMedium2 = {
+    ...state,
+    fundamentals: { ...state.fundamentals, attack: 100 },
+    multiverse: {
+      currentUniverseId: "mv-medium-2",
+      resolvedEffects: { emptyGalleryQuintessenceMultiplier: 1 },
+    },
+  };
+  const start = nextRedrawStart(mvMedium2, mvMedium2.playerStats);
+  // Beating f1 (Framed) culls rough_wall (Rough) on first victory, emptying the 2-sketch gallery.
+  const farm = farmFreshBoard({ sketches, start, saved: mvMedium2, board: ["f1", "rough_wall"], maxSeconds: 20, waitSeconds: 0 });
+  const withCull = estimateFarmQuintessence(mvMedium2, farm, { sketches, horizonSeconds: 3600 });
+  const withoutCull = estimateFarmQuintessence(mvMedium2, {
+    ...farm,
+    phases: farm.phases.map(({ availableSketchCountsByRarity: _omit, ...rest }) => rest),
+  }, { sketches, horizonSeconds: 3600 });
+  assert.ok(withCull && withoutCull);
+  // emptyGalleryQuintessenceMultiplier = 1 doubles Q (+log10(2) ≈ +0.301).
+  assert.ok(withCull.log10Q > withoutCull.log10Q + 0.25,
+    `expected culled empty gallery to boost Q (${withCull.log10Q} vs ${withoutCull.log10Q})`);
+});
