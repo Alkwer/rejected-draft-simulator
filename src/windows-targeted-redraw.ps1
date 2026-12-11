@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('Inspect', 'Advance')]
     [string] $Action,
@@ -28,9 +28,23 @@ function Find-Elements($Root, $Property, $Value, $ControlType, [switch] $Include
     }
 }
 
-function Find-VisibleButtons($Root, [string] $Name) {
-    Find-Elements $Root ([Windows.Automation.AutomationElement]::NameProperty) $Name `
-        ([Windows.Automation.ControlType]::Button)
+$TargetedButtonLabels = @('Targeted Redraw', 'Przelosowanie celowane', 'Gezieltes Neuzeichnen', 'Retirage ciblé', 'Redibujo dirigido', 'Redesenhamento direcionado', 'ターゲット再描画', '타겟 리드로우', '定向重绘')
+$RedrawWorldLabels = @('Redraw World', 'Przelosuj świat', 'Welt neu zeichnen', 'Redessiner le monde', 'Redibujar mundo', 'Redesenhar mundo', '世界を再描画', '세계 다시 그리기', '重绘世界')
+$StopSearchLabels = @('Stop Targeting', 'Stop Exploring', 'Zatrzymaj celowanie', 'Zatrzymaj eksplorację', 'Suche stoppen', 'Arrêter', 'Detener', 'Parar', '停止', '중지')
+$ConfirmHeadingLabels = @('Redraw Confirmation', 'Potwierdzenie przelosowania', 'Neuzeichnen bestätigen', 'Confirmation de retirage', 'Confirmación de redibujo', 'Confirmação de redesenho', '再描画の確認', '리드로우 확인', '重绘确认')
+$ConfirmButtonLabels = @('Redraw', 'Przelosuj', 'Neuzeichnen', 'Redessiner', 'Redibujar', 'Redesenhar', '再描画', '리드로우', '重绘')
+$CancelButtonLabels = @('Cancel', 'Anuluj', 'Abbrechen', 'Annuler', 'Cancelar', 'キャンセル', '취소', '取消')
+
+function Find-ElementsByAnyName($Root, [string[]] $Names, $ControlType, [switch] $IncludeOffscreen) {
+    $found = @()
+    foreach ($name in $Names) {
+        $found += @(Find-Elements $Root ([Windows.Automation.AutomationElement]::NameProperty) $name $ControlType -IncludeOffscreen:$IncludeOffscreen)
+    }
+    return $found
+}
+
+function Find-VisibleButtons($Root, [string[]] $Names) {
+    Find-ElementsByAnyName $Root $Names ([Windows.Automation.ControlType]::Button)
 }
 
 function Get-ProcessExe($Process) {
@@ -128,7 +142,7 @@ function Get-NativeMinimums($Target) {
         $rarity = $rarities[$index + $offset]
         if ($null -eq $label -or $label.Current.ControlType -ne [Windows.Automation.ControlType]::Text -or
             $slider.Current.ControlType -ne [Windows.Automation.ControlType]::Slider -or
-            $label.Current.Name.Trim() -notin @($rarity, '???')) {
+            [string]::IsNullOrWhiteSpace($label.Current.Name)) {
             throw 'The Steam game does not expose its rarity controls in the expected order.'
         }
         $pattern = $null
@@ -146,14 +160,15 @@ function Get-NativeMinimums($Target) {
 }
 
 function Get-TargetedControl($Window) {
-    if (@(Find-VisibleButtons $Window 'Stop Targeting').Count -or
-        @(Find-VisibleButtons $Window 'Stop Exploring').Count) {
+    if (@(Find-VisibleButtons $Window $StopSearchLabels).Count) {
         return @{ Message = 'Rejected Draft is still searching for a board.' }
     }
-    $buttons = @(Find-VisibleButtons $Window $TargetButtonName)
+    $expectedLabels = if ($TargetButtonName -eq 'Redraw World') { $RedrawWorldLabels } else { $TargetedButtonLabels }
+    $alternativeLabels = if ($TargetButtonName -eq 'Redraw World') { $TargetedButtonLabels } else { $RedrawWorldLabels }
+    $buttons = @(Find-VisibleButtons $Window $expectedLabels)
     if (!$buttons.Count) {
         $alternativeName = if ($TargetButtonName -eq 'Targeted Redraw') { 'Redraw World' } else { 'Targeted Redraw' }
-        $alternative = @(Find-VisibleButtons $Window $alternativeName)
+        $alternative = @(Find-VisibleButtons $Window $alternativeLabels)
         if ($alternative.Count -eq 1) {
             $actual = Get-NativeMinimums $alternative[0]
             throw "Rejected Draft shows $alternativeName with rarity minimums $actual. Expected $TargetButtonName with $Minimums."
@@ -173,26 +188,27 @@ function Get-TargetedControl($Window) {
 }
 
 function Find-ConfirmationHeading($Window) {
-    Find-Elements $Window ([Windows.Automation.AutomationElement]::NameProperty) 'Redraw Confirmation' $null
+    Find-ElementsByAnyName $Window $ConfirmHeadingLabels $null
 }
 
 function Get-ConfirmationButton($Heading) {
-    # Restrict the action to the game overlay containing the verified heading.
+    # Restrict the action to the game overlay dialog containing the verified heading.
     for ($group = $Walker.GetParent($Heading); $null -ne $group; $group = $Walker.GetParent($group)) {
         if ($group.Current.ControlType -eq [Windows.Automation.ControlType]::Document) { break }
         $classes = $group.Current.ClassName -split '\s+'
-        if ('fixed' -in $classes -and 'inset-0' -in $classes -and 'z-[100]' -in $classes -and
-            'overflow-y-auto' -in $classes) {
-            $buttons = @(Find-Elements $group ([Windows.Automation.AutomationElement]::NameProperty) 'Redraw' `
-                ([Windows.Automation.ControlType]::Button) -IncludeOffscreen)
+        $isOverlay = ('fixed' -in $classes -and 'inset-0' -in $classes) -or
+            $group.Current.ControlType -eq [Windows.Automation.ControlType]::Window -or
+            $group.Current.LocalizedControlType -eq 'dialog'
+        if ($isOverlay) {
+            $buttons = @(Find-ElementsByAnyName $group $ConfirmButtonLabels ([Windows.Automation.ControlType]::Button) -IncludeOffscreen)
             if ($buttons.Count -eq 1) {
                 $cancel = $Walker.GetPreviousSibling($buttons[0])
                 if ($null -ne $cancel -and $cancel.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
-                    $cancel.Current.Name -eq 'Cancel' -and $cancel.Current.IsEnabled) {
+                    $cancel.Current.Name.Trim() -in $CancelButtonLabels -and $cancel.Current.IsEnabled) {
                     return $buttons[0]
                 }
             }
-            break
+            if ('fixed' -in $classes -and 'inset-0' -in $classes) { break }
         }
     }
     throw 'The Redraw Confirmation opened without a verified Redraw and Cancel button pair.'

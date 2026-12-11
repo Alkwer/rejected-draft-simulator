@@ -33,7 +33,23 @@ import {
 } from "./fight-parity.js";
 import { createFightTrace, exportTraceMarkdown } from "./fight-trace.js";
 import { planRedrawFarm } from "./redraw-farm-plan.js";
-import { planRedrawQPresets } from "./redraw-q-presets.js";
+import {
+  renderBuildAdviceMarkdown,
+  renderCalibrationMarkdown,
+  renderCurrentRunMarkdown,
+  renderExplainMarkdown,
+  renderGeneratedPresetMarkdown,
+  renderPatchSanityMarkdown,
+  renderQPresetsMarkdown,
+  renderRedrawFarmMarkdown,
+  renderRedrawPlanMarkdown,
+  renderSaveInspectionMarkdown,
+  renderStrategyPlanMarkdown,
+  renderTargetsMarkdown,
+} from "./cli-markdown.js";
+import { generateAutoPreset } from "./preset-generator.js";
+import { planRedrawQPresetsParallel } from "./q-presets-worker.js";
+import { validatePresetLoadout } from "./redraw-q-presets.js";
 import {
   estimateFindNewSketchOdds,
   estimateRedrawOdds,
@@ -96,6 +112,8 @@ if (args["list-targets"]) {
   const targets = Object.values(sketches).filter((sketch) => !rarity || sketch.rarity === rarity);
   if (wantsJsonOutput(args)) {
     console.log(JSON.stringify(targets.map(({ id, rarity, name }) => ({ id, rarity, name })), null, 2));
+  } else if (wantsMarkdownOutput(args)) {
+    console.log(renderTargetsMarkdown(targets));
   } else {
     for (const sketch of targets) {
       console.log(`${sketch.id.padEnd(32)} ${sketch.rarity.padEnd(12)} ${sketch.name}`);
@@ -111,6 +129,7 @@ if (args["patch-sanity"]) {
     version: args["game-version"] ?? null,
   });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ patchSanity }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderPatchSanityMarkdown(patchSanity));
   else printPatchSanity(patchSanity);
   process.exit(patchSanity.ok ? 0 : 2);
 }
@@ -120,6 +139,7 @@ const analysis = analyzeSave({ save, sketches, targetId, dataMetadata });
 
 if (args["inspect-save"]) {
   if (wantsJsonOutput(args)) console.log(JSON.stringify(analysis, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderSaveInspectionMarkdown(analysis));
   else printSaveInspection(analysis);
   process.exit(0);
 }
@@ -151,6 +171,32 @@ if (args.trials !== undefined && String(args.trials).toLowerCase() !== "auto" &&
 const seed = args.seed ?? `${targetId ?? "calibration"}:${Date.now()}`;
 const combatAssumptions = combatAssumptionsFromSave(save);
 
+if (args["generate-preset"]) {
+  if (!isFullSteamSave(save)) {
+    console.error("--generate-preset needs a full Steam save.");
+    process.exit(1);
+  }
+  const goal = String(args["preset-goal"] ?? (args.target ? "target" : "most_q")).toLowerCase();
+  const generated = generateAutoPreset({
+    sketches,
+    state: projectionStateFromSave(save),
+    baseStats: player,
+    goal,
+    targetId: goal === "target" ? targetId : null,
+    seed: args.seed ?? "preset-gen",
+    trials: trialsSetting.mode === "fixed" ? Math.min(trials, 64) : 12,
+    maxSeconds: Math.min(maxSeconds, 120),
+  });
+  if (args.out) {
+    fs.writeFileSync(args.out, JSON.stringify(generated.preset, null, 2) + "\n", "utf8");
+    if (!wantsJsonOutput(args)) console.error(`Wrote preset to ${args.out}`);
+  }
+  if (wantsJsonOutput(args)) console.log(JSON.stringify(generated, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderGeneratedPresetMarkdown(generated));
+  else console.log(JSON.stringify(generated.preset, null, 2));
+  process.exit(generated.status === "ok" ? 0 : 2);
+}
+
 if (args["plan-q-presets"]) {
   if (!isFullSteamSave(save)) {
     console.error("--plan-q-presets needs a full Steam save.");
@@ -161,13 +207,17 @@ if (args["plan-q-presets"]) {
     console.error("--q-horizon-hours must be a positive, finite number.");
     process.exit(1);
   }
-  const presets = args["preset-files"] ? readPresetFiles(args["preset-files"]) : [{ name: "save", loadout: {} }];
-  const redrawQPresets = planRedrawQPresets({ sketches, state: projectionStateFromSave(save), baseStats: player, presets,
+  const presets = args["preset-files"] ? readPresetFiles(args["preset-files"], sketches) : [{ name: "save", loadout: {} }];
+  const redrawQPresets = await planRedrawQPresetsParallel({
+    sketches, state: projectionStateFromSave(save), baseStats: player, presets,
     candidates: args["redraw-candidates"] ? parseCandidateSettings(args["redraw-candidates"]) : null,
     boards: Number(args.boards ?? 12), trials: trialsSetting.mode === "fixed" ? trials : 24, maxSeconds,
     qHorizonSeconds: qHorizonHours * 3600, seed: args.seed ?? "redraw-q-presets",
-    onProgress: wantsJsonOutput(args) ? null : row => console.error(`  farmed ${row.preset} ${row.minimums}`) });
+    workers: args.workers !== undefined ? Number(args.workers) : undefined,
+    onProgress: wantsJsonOutput(args) || wantsMarkdownOutput(args) ? null : row => console.error(`  farmed ${row.preset} ${row.minimums}`),
+  });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ redrawQPresets }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderQPresetsMarkdown(redrawQPresets));
   else printRedrawQPresets(redrawQPresets);
   process.exit(redrawQPresets.status === "ranked" ? 0 : 2);
 }
@@ -186,6 +236,7 @@ if (args.calibrate || args["import-combat-logs"]) {
     dataMetadata,
   });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ statSource, calibration }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderCalibrationMarkdown({ statSource, calibration }));
   else printCalibrationReport({ statSource, calibration });
   process.exit(calibration.patchSanity.ok ? 0 : 2);
 }
@@ -221,6 +272,8 @@ if (args["current-run"] || args.remaining || args.recommend && !args["build-advi
       currentRun,
       recommendation,
     }, null, 2));
+  } else if (wantsMarkdownOutput(args)) {
+    console.log(renderCurrentRunMarkdown({ currentRun, recommendation, statSource, targetId }));
   } else if (args.remaining) {
     printRemainingTargets({ currentRun, statSource, warnings: analysis.warnings });
   } else if (args.recommend) {
@@ -257,6 +310,7 @@ if (args["plan-redraw"] || findNewSketches) {
   });
 
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ target: target ? targetSummary(target) : null, redrawPlan }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderRedrawPlanMarkdown({ target, redrawPlan }));
   else printRedrawPlan({ target, redrawPlan });
   process.exit(0);
 }
@@ -264,6 +318,7 @@ if (args["plan-redraw"] || findNewSketches) {
 if (args.explain) {
   const explanation = explainTarget({ target, player, maxSeconds });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ target: targetSummary(target), statSource, explanation }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderExplainMarkdown({ target, statSource, explanation }));
   else printTargetExplanation({ target, statSource, explanation });
   process.exit(0);
 }
@@ -278,6 +333,7 @@ if (args["build-advice"]) {
   });
 
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ target: targetSummary(target), statSource, advice }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderBuildAdviceMarkdown({ target, statSource, advice }));
   else printBuildAdvice({ target, statSource, advice });
   process.exit(0);
 }
@@ -350,6 +406,7 @@ if (args["strategy-plan"] || args.strategy) {
   });
 
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ target: targetSummary(target), statSource, strategicPlan }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderStrategyPlanMarkdown({ target, statSource, strategicPlan }));
   else printStrategyPlan({ target, statSource, strategicPlan });
   process.exit(0);
 }
@@ -359,6 +416,7 @@ if (args["redraw-farm"]) {
   const redrawFarmPlan = planRedrawFarm({ sketches, state: projectionStateFromSave(save), baseStats: player, targetId,
     targetWinRate: goal, trials, maxSeconds, seed });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ redrawFarmPlan }, null, 2));
+  else if (wantsMarkdownOutput(args)) console.log(renderRedrawFarmMarkdown({ target, goal, redrawFarmPlan }));
   else {
     console.log(`${target.name} · redraw farm · ${(goal * 100).toFixed(1)}% win goal`);
     if (redrawFarmPlan.unconditionalPlanOdds) console.log(`  Board with a route for every sampled payout: ${(100 * redrawFarmPlan.unconditionalPlanOdds.rate).toFixed(3)}% per redraw.`);
@@ -644,11 +702,14 @@ function splitPresetList(value) {
   return items.filter(Boolean);
 }
 
-function readPresetFiles(value) {
+function readPresetFiles(value, sketches = null) {
   return splitPresetList(value).map(item => {
     const { file, name } = presetEntry(item);
     try {
-      return { name, loadout: JSON.parse(fs.readFileSync(file, "utf8")) };
+      const loadout = JSON.parse(fs.readFileSync(file, "utf8"));
+      const { warnings } = validatePresetLoadout(loadout, sketches, name);
+      for (const warning of warnings) console.error(`Warning: ${warning}`);
+      return { name, loadout };
     } catch (error) {
       console.error(`Cannot read preset ${file}: ${error.message}`);
       process.exit(1);
@@ -780,6 +841,10 @@ Options:
   --preset-files <x>     Loadout preset JSON files separated by ~, optionally name=file. Default: the save's loadout.
   --boards <n>           Boards farmed per setting for --plan-q-presets. Default: 12.
   --q-horizon-hours <n>  Synthesis Q horizon in hours for --plan-q-presets. Default: 24.
+  --workers <n>          Worker threads for --plan-q-presets (1-32).
+  --generate-preset      Generate a game-ready Auto-*.json preset for the save.
+  --preset-goal <g>      Goal for --generate-preset: most_q or target.
+  --out <file>           Write generated preset JSON to a file.
   --target-win-rate <p>  Target win probability after farming (e.g. 0.5).
   --find-new-sketches    Estimate Find New Sketches mode instead of Targeted Redraw.
   --redraw-minimums <x>  Rarity minimums, for example 38/15/7/1 or rough=38,opus=7.

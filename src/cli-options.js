@@ -4,13 +4,13 @@ export function parseArgs(argv) {
     "add-observation observation-report snapshot-id library-dir calibrate import-combat-logs combat-log current-run remaining recommend build-advice include-hidden explain " +
     "strategy strategy-plan strategy-profile profile strategy-mode mode compare-profiles strategy-trials target-win-rate risk-tolerance " +
     "goal-currency goal-q goal-quintessence farm-seconds softcap-seconds max-softcap-wait booster-candidates " +
-    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw plan-q-presets preset-files boards q-horizon-hours farm-keep-threshold find-new-sketches search-new " +
+    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw plan-q-presets preset-files boards q-horizon-hours workers generate-preset preset-goal out farm-keep-threshold find-new-sketches search-new " +
     "redraw-minimums minimums redraw-total redraw-candidates max-redraws guaranteed unscrambled paragon-weight star-weight targets " +
     "compare-routes compare route apply boosted booster-effect reward-decay erase erased swap meditate meditation-stats meditation-zone " +
     "buy-secret-stash buy-upgrades buy-upgrade-ids route-seconds trace-fight trace-seconds trace-rng fight-fixture " +
     "fail-on-parity-mismatch observed-outcome json markdown export"
   ).split(" "));
-  const switches = new Set(("help list-targets patch-sanity inspect-save observation-report calibrate import-combat-logs current-run remaining recommend build-advice include-hidden explain strategy strategy-plan include-star-masterpieces redraw-farm plan-redraw plan-q-presets find-new-sketches search-new buy-secret-stash buy-upgrades trace-fight trace-rng fail-on-parity-mismatch json markdown").split(" "));
+  const switches = new Set(("help list-targets patch-sanity inspect-save observation-report calibrate import-combat-logs current-run remaining recommend build-advice include-hidden explain strategy strategy-plan include-star-masterpieces redraw-farm plan-redraw plan-q-presets generate-preset find-new-sketches search-new buy-secret-stash buy-upgrades trace-fight trace-rng fail-on-parity-mismatch json markdown").split(" "));
   const parsed = {};
   function invalid(message) { console.error(message); process.exit(1); }
   for (let i = 0; i < argv.length; i += 1) {
@@ -39,6 +39,10 @@ export function parseArgs(argv) {
     invalid("--boards requires a whole number from 1 to 1000.");
   if ("q-horizon-hours" in parsed && (!Number.isFinite(Number(parsed["q-horizon-hours"])) || Number(parsed["q-horizon-hours"]) <= 0))
     invalid("--q-horizon-hours must be a positive, finite number.");
+  if ("workers" in parsed && (!Number.isSafeInteger(Number(parsed.workers)) || Number(parsed.workers) < 1 || Number(parsed.workers) > 32))
+    invalid("--workers requires a whole number from 1 to 32.");
+  if ("preset-goal" in parsed && !["most_q", "target"].includes(String(parsed["preset-goal"]).toLowerCase()))
+    invalid("--preset-goal requires most_q or target.");
   for (const key of ["redraw-total", "max-redraws"]) {
     if (key in parsed && (!Number.isSafeInteger(Number(parsed[key])) || Number(parsed[key]) < (key === "max-redraws" ? 1 : 0)))
       invalid("--" + key + " has an invalid count.");

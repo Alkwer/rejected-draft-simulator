@@ -166,3 +166,43 @@ test("auto-redraw reports lifecycle events for console logging", async () => {
   h.c.stop();
   assert.deepEqual(events.map((event) => event.type), ["started", "stopped"]);
 });
+
+test("auto-redraw enforces minMatchCount and minQ stop criteria", async () => {
+  const b = { scope: "slot-1/original", number: 10, since: 20, savedAt: 20, summary: 10,
+    minimums, counts: [...minimums], board: new Set(["art_istotle"]), summaryEnabled: true, success: true };
+  let time = 100, wake, sends = 0, projectedQ = "1e100";
+  const live = { ready: true, summary: 10, pid: 123 };
+  const c = createAutoRedraw({
+    supported: true,
+    read: () => ({ ...b }),
+    now: () => time,
+    flushMs: 10,
+    evaluateBoardQ: async () => projectedQ,
+    acquire: async () => () => {},
+    pause: signal => new Promise(resolve => {
+      wake = () => { signal.removeEventListener("abort", wake); resolve(); };
+      signal.addEventListener("abort", wake, { once: true });
+    }),
+    input: async action => action === "Inspect" ? live : (sends++, { sent: true }),
+  });
+  const tick = async () => { time += 12; b.savedAt = time; wake(); await turn(); };
+
+  await c.start({ targets, minimums, minMatchCount: 2, minQ: "1e200" }, () => true);
+  await turn();
+  await tick();
+  assert.equal(sends, 1);
+
+  Object.assign(b, { number: 11, since: 35, summary: 11, board: new Set(targets) });
+  live.summary = 11;
+  await tick(); await tick();
+  assert.equal(sends, 2);
+
+  projectedQ = "5e200";
+  Object.assign(b, { number: 12, since: 50, summary: 12, board: new Set(targets) });
+  live.summary = 12;
+  await tick(); await tick();
+  assert.equal(c.get().phase, "matched");
+  assert.equal(c.get().projectedQ, "5e200");
+  assert.deepEqual(c.get().hits, targets);
+  assert.equal(sends, 2);
+});

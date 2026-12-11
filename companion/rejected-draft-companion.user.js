@@ -312,7 +312,7 @@
   function readSaveText() {
     try {
       return localStorage.getItem(SAVE_KEY);
-    } catch (error) {
+    } catch {
       return null;
     }
   }
@@ -344,13 +344,13 @@
         const result = nativeSetItem.apply(this, arguments);
         try {
           if (String(key) === SAVE_KEY) recordSaveSnapshot(String(value || ""));
-        } catch (error) {}
+        } catch {}
         return result;
       };
       wrappedSetItem.__rdscWrapped = true;
       wrappedSetItem.__rdscNative = nativeSetItem;
       prototype.setItem = wrappedSetItem;
-    } catch (error) {}
+    } catch {}
   }
 
   function recordSaveSnapshot(saveTextOverride) {

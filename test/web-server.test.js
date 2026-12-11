@@ -1037,3 +1037,81 @@ test("web server logs significant operations and 5xx errors without noisy pollin
   assert.equal(verboseHealth.status, 200);
   assert.ok(events.some((entry) => entry.level === "debug" && /^GET \/api\/health 200 /.test(entry.message)));
 });
+
+test("web server serves Q presets, preset generator, batch loadouts and extension CORS headers", async (t) => {
+  const { redrawQPresetsFixture } = await import("../fixtures/redraw-q-presets.js");
+  const { sketches, state } = redrawQPresetsFixture();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-new-api-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dataPath = path.join(dir, "steam-catalog.json");
+  fs.writeFileSync(dataPath, JSON.stringify({
+    metadata: { platform: "steam", gameVersion: "v0.9782", buildId: "27222381" },
+    sketches,
+    shopUpgrades: {},
+  }));
+  const saveText = JSON.stringify({ meta: { profile: "steam" }, state });
+
+  const server = createWebServer({ dataPath, updateDataOnImport: false });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const preflight = await fetch(`${base}/api/companion/analyze`, {
+    method: "OPTIONS",
+    headers: { origin: "chrome-extension://abcdefghijklmnop" },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "chrome-extension://abcdefghijklmnop");
+
+  const health = await (await fetch(`${base}/api/health`)).json();
+  assert.equal(health.ok, true);
+  assert.ok(health.lastNativeValidatedModel);
+
+  const generatedRes = await fetch(`${base}/api/generate-preset`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ saveText, goal: "most_q" }),
+  });
+  assert.equal(generatedRes.status, 200);
+  const generatedBody = await generatedRes.json();
+  assert.equal(generatedBody.ok, true);
+  assert.ok(generatedBody.generated.preset.guaranteedSketchSelections);
+
+  const qRes = await fetch(`${base}/api/q-presets`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      saveText,
+      boards: 4,
+      maxSeconds: 5,
+      qHorizonHours: 12,
+      candidates: "2/1/0/0",
+      presets: [{ name: "save", loadout: {} }],
+    }),
+  });
+  assert.equal(qRes.status, 200);
+  const qBody = await qRes.json();
+  assert.equal(qBody.ok, true);
+  assert.equal(qBody.plan.status, "ranked");
+  assert.equal(qBody.plan.rows[0].minimums, "2/1/0/0");
+
+  const batchRes = await fetch(`${base}/api/batch-loadouts`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      saveText,
+      targetId: "f1",
+      seconds: 10,
+      replicates: 2,
+      trials: 16,
+      redrawTrials: 50,
+      maxSeconds: 5,
+      config: { loadouts: [{ name: "Alt", routeIds: ["r1"] }] },
+    }),
+  });
+  assert.equal(batchRes.status, 200);
+  const batchBody = await batchRes.json();
+  assert.equal(batchBody.ok, true);
+  assert.equal(batchBody.batch.targetId, "f1");
+  assert.equal(batchBody.batch.coverage.combinations, 1);
+});

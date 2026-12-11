@@ -83,7 +83,7 @@ function updateWatch(fight, monitorStatus) {
 function showFight(fight, monitorStatus, preserveDraft = false) {
   const observationChanged = fight.observation && (current?.id !== fight.id || current.revision !== fight.revision);
   const { forecast, observation } = fight;
-  const { duration, probabilities, assumptions, enemy, player } = forecast;
+  const { duration, probabilities, assumptions, enemy } = forecast;
   const warnings = forecast.warnings ?? [];
   if (current?.id !== fight.id) byId("manualResult").open = monitorStatus == null && !fight.observation;
   current = { ...fight, monitorStatus };

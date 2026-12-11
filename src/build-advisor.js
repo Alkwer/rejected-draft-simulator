@@ -179,7 +179,7 @@ function signedLogAmount(amount) {
   return amount >= 0 ? magnitude : -magnitude * 1.5;
 }
 
-function createGuaranteeAdvice({ ranked, state, limit }) {
+function createGuaranteeAdvice({ ranked, limit }) {
   return ranked
     .filter((item) => item.score > 0)
     .filter((item) => GUARANTEE_RARITIES.has(item.rarity))

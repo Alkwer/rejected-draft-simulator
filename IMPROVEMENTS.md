@@ -4,8 +4,8 @@
 
 | Build and model | Evidence | Completion criterion |
 | --- | --- | --- |
-| Steam 27080706, model 31 | The controlled series covers four loadouts, including one alternate universe. | Before claiming calibration for a different loadout, collect repeated native attempts at the same horizon and compare the outcome counts, timing and damage sources. |
-| Future Steam patches | Encounter rules and catalog identity are versioned. | On each renderer change, check the mechanic fingerprints and rerun the regression and native comparisons for affected opponents. |
+| Steam 27222381 (v0.9782), model 33 | Combat and synthesis rules updated through PR #79; last full controlled native combat series covered model 31 on build 27080706 (four loadouts, including one alternate universe). | Collect repeated native v0.9782 attempts under model 33 across representative loadouts and compare outcome counts, durations and damage sources before claiming full calibration for the new build. |
+| Future Steam patches | Encounter rules and catalog identity are versioned. | On each renderer change, review the mechanics diff surfaced on catalog refresh and rerun regression and native comparisons for affected opponents. |
 
 ## Historical implementation notes and original proposals
 
@@ -537,9 +537,9 @@ Started on 2026-05-23 with the observability slice: status deltas, ordered RNG t
 
 ## Best Work Order
 
-1. Inspect incoming Attack and Balloon in the repeated Ominous Sphere losses on builds 26933131 and 27080706, schema 87, model 30. The [December validation series](docs/steam-audit-2026-12-02.md) supplies the full events, setup and pre-fight forecasts. Identify the first difference between the native and modeled damage pipelines before adjusting combat rules.
-2. Cross-check any resulting mechanic change with another Ominous Sphere loadout and other opponents before using it as a general calibration.
-3. After the next patch, keep the old observations tagged with their build and run a fresh comparison on the new build. Track legacy web reference checks separately in the [accuracy backlog](docs/combat-engine-accuracy-backlog.md).
+1. Collect a fresh controlled native series on Steam v0.9782 (build 27222381) under model 33 to validate the post-model-31 combat and planner parity changes (including Creative Pivot, Meditation and Temporal Skips). The [model 31 validation report](docs/steam-model31-validation.md) documents the recording harness and baseline comparison format.
+2. Cross-check any resulting mechanic change with another loadout and alternate universe before using it as a general calibration.
+3. After each Steam patch, keep old observations tagged with their build, review the catalog and mechanics diff on refresh, and run a fresh comparison on the new build. Track legacy web reference checks separately in the [accuracy backlog](docs/combat-engine-accuracy-backlog.md).
 
 ## Notes
 
