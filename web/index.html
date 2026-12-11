@@ -45,6 +45,59 @@
           </details>
           <div id="messageBar" class="message-bar hidden" role="status" aria-live="polite"></div>
         </section>
+        <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
+          <p id="nextActionLabel" class="action-label">Next move</p>
+          <div class="next-action-body">
+            <div id="nextActionBody" tabindex="-1"></div>
+            <div id="targetBoardDecision" role="status" hidden></div>
+            <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
+          </div>
+          <div class="next-move-settings">
+            <label><span id="nextMoveGoalLabel">Goal</span>
+              <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
+                <option value="board">Farm the current board</option>
+                <option value="target">Beat the selected target</option>
+                <option value="pending_q">Most Q this run</option>
+              </select>
+            </label>
+            <div id="redrawWindow" hidden>
+              <label for="redrawMinutes">Redraw in (minutes)</label>
+              <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
+              <small id="redrawError" role="status"></small>
+              <label for="pendingQGoal">Pending Q goal (optional)</label>
+              <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
+              <small id="pendingQError" role="status"></small>
+            </div>
+            <div class="next-action-export">
+              <button id="exportDecisionMarkdown" type="button" class="text-button" disabled>Export Markdown</button>
+              <button id="exportDecisionJson" type="button" class="text-button" disabled>Export JSON</button>
+            </div>
+          </div>
+        </section>
+        <section id="boardToolsPanel" class="board-tools" aria-labelledby="boardToolsTitle" hidden>
+          <div class="section-head">
+            <h2 id="boardToolsTitle">Meditation &amp; Creative Pivot</h2>
+            <span id="boardToolsContext" class="counter"></span>
+          </div>
+          <div class="board-tools-grid">
+            <article id="boardMeditationCard" class="board-tool-column" aria-labelledby="boardMeditationHeading">
+              <div class="board-tool-head">
+                <h3 id="boardMeditationHeading">Meditation</h3>
+                <button id="boardDeepMeditation" type="button" class="mini-button" hidden>Run deeper check</button>
+              </div>
+              <p id="boardMeditationHeadline" class="board-tool-headline" role="status"></p>
+              <div id="boardMeditationBody" class="board-tool-body"></div>
+            </article>
+            <article id="boardPivotCard" class="board-tool-column" aria-labelledby="boardPivotHeading">
+              <div class="board-tool-head">
+                <h3 id="boardPivotHeading">Creative Pivot</h3>
+                <span id="boardPivotUses" class="counter"></span>
+              </div>
+              <p id="boardPivotHeadline" class="board-tool-headline" role="status"></p>
+              <div id="boardPivotBody" class="board-tool-body"></div>
+            </article>
+          </div>
+        </section>
         <section class="redraw-watch" aria-labelledby="watchTitle">
           <div class="watch-heading">
             <h2 id="watchTitle">Steam redraw watch</h2>
@@ -78,63 +131,26 @@
                 <option value="watch">Watched sketches</option>
                 <option value="q">Artistotle or Marie Blurry</option>
               </select>
-              <p id="autoRedrawMinimums">Uses the rarity minimums set in the game.</p>
-              <p>In the English Windows game, open Archive → Redraw and show the last redraw summary. Keep automatic summaries on and the game’s Auto-Redraw off.</p>
+              <div class="compact-grid auto-redraw-grid">
+                <label for="autoRedrawCustomMinimums">Require minimums (optional)
+                  <input id="autoRedrawCustomMinimums" type="text" placeholder="e.g. 23/12/1/0">
+                </label>
+                <label for="autoRedrawMinMatches">Min target matches
+                  <input id="autoRedrawMinMatches" type="number" min="1" max="32" step="1" value="1">
+                </label>
+                <label for="autoRedrawMinQ">Min projected Q (optional)
+                  <input id="autoRedrawMinQ" type="text" placeholder="e.g. 1e400">
+                </label>
+              </div>
+              <label class="watch-toggle"><input id="autoRedrawNotify" type="checkbox"> Sound and desktop alert when matched or stopped</label>
+              <p id="autoRedrawMinimums">Uses the rarity minimums currently set in the game.</p>
+              <p>In the Windows Steam game, open Archive → Redraw and show the last redraw summary. Keep automatic summaries on and the game’s Auto-Redraw off.</p>
               <button id="autoRedrawStart" type="button" class="mini-button" disabled>Start automatic redraw</button>
             </div>
           </details>
           <div class="auto-redraw-result">
             <p id="autoRedrawStatus" role="status"></p>
             <button id="autoRedrawStop" type="button" class="mini-button" hidden>Stop automatic redraw</button>
-          </div>
-        </section>
-        <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
-          <p id="nextActionLabel" class="action-label">Next move</p>
-          <div class="next-action-body">
-            <div id="nextActionBody" tabindex="-1"></div>
-            <div id="targetBoardDecision" role="status" hidden></div>
-            <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
-          </div>
-          <div class="next-move-settings">
-            <label><span id="nextMoveGoalLabel">Goal</span>
-              <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
-                <option value="board">Farm the current board</option>
-                <option value="target">Beat the selected target</option>
-                <option value="pending_q">Most Q this run</option>
-              </select>
-            </label>
-            <div id="redrawWindow" hidden>
-              <label for="redrawMinutes">Redraw in (minutes)</label>
-              <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
-              <small id="redrawError" role="status"></small>
-              <label for="pendingQGoal">Pending Q goal (optional)</label>
-              <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
-              <small id="pendingQError" role="status"></small>
-            </div>
-          </div>
-        </section>
-        <section id="boardToolsPanel" class="board-tools" aria-labelledby="boardToolsTitle" hidden>
-          <div class="section-head">
-            <h2 id="boardToolsTitle">Meditation &amp; Creative Pivot</h2>
-            <span id="boardToolsContext" class="counter"></span>
-          </div>
-          <div class="board-tools-grid">
-            <article id="boardMeditationCard" class="board-tool-column" aria-labelledby="boardMeditationHeading">
-              <div class="board-tool-head">
-                <h3 id="boardMeditationHeading">Meditation</h3>
-                <button id="boardDeepMeditation" type="button" class="mini-button" hidden>Run deeper check</button>
-              </div>
-              <p id="boardMeditationHeadline" class="board-tool-headline" role="status"></p>
-              <div id="boardMeditationBody" class="board-tool-body"></div>
-            </article>
-            <article id="boardPivotCard" class="board-tool-column" aria-labelledby="boardPivotHeading">
-              <div class="board-tool-head">
-                <h3 id="boardPivotHeading">Creative Pivot</h3>
-                <span id="boardPivotUses" class="counter"></span>
-              </div>
-              <p id="boardPivotHeadline" class="board-tool-headline" role="status"></p>
-              <div id="boardPivotBody" class="board-tool-body"></div>
-            </article>
           </div>
         </section>
         <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">
@@ -175,6 +191,22 @@
               <dl><dt>Timeout</dt><dd id="timeoutRate">--</dd><dt>Duration</dt><dd id="fightTime">p90 --</dd></dl>
               <h3>Failures</h3><div id="failureBreakdown" class="breakdown-list empty-state">No data</div>
               <h3>Thresholds</h3><div id="thresholds" class="threshold-list empty-state">No data</div>
+            </details>
+            <details id="helpGlossary" class="disclosure">
+              <summary>Shortcuts &amp; glossary</summary>
+              <div class="tool-content">
+                <dl class="glossary-list">
+                  <dt><kbd>R</kbd></dt><dd>Reload active Steam slot</dd>
+                  <dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>Switch Next move goal (Board / Target / Most Q)</dd>
+                  <dt><kbd>/</kbd></dt><dd>Focus target filter in Plan a farm</dd>
+                  <dt><kbd>?</kbd></dt><dd>Open or close this shortcuts and glossary panel</dd>
+                  <dt>p90</dt><dd>90th-percentile fight duration — 90% of simulated attempts finish at or below this time.</dd>
+                  <dt>95% CI</dt><dd>95% confidence interval around the simulated win rate given the number of Monte Carlo trials.</dd>
+                  <dt>Softcap</dt><dd>Point where pending Quintessence exceeds the current lifetime Q base and production slows down.</dd>
+                  <dt>Pinnacle</dt><dd>Run-scoped Quintessence multiplier earned for each sketch maxed during the current redraw.</dd>
+                  <dt>Concept milestone</dt><dd>Threshold in a currency Concept that multiplies Quintessence synthesis rates.</dd>
+                </dl>
+              </div>
             </details>
           </div>
         </details>
@@ -441,6 +473,68 @@
                 </section>
               </div>
             </details>
+            <details id="helpGlossary" class="disclosure">
+              <summary>Shortcuts &amp; glossary</summary>
+              <div class="tool-content">
+                <dl class="glossary-list">
+                  <dt><kbd>R</kbd></dt><dd>Reload active Steam slot</dd>
+                  <dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>Switch Next move goal (Board / Target / Most Q)</dd>
+                  <dt><kbd>/</kbd></dt><dd>Focus target filter in Plan a farm</dd>
+                  <dt><kbd>?</kbd></dt><dd>Open or close this shortcuts and glossary panel</dd>
+                  <dt>p90</dt><dd>90th-percentile fight duration — 90% of simulated attempts finish at or below this time.</dd>
+                  <dt>95% CI</dt><dd>95% confidence interval around the simulated win rate given the number of Monte Carlo trials.</dd>
+                  <dt>Softcap</dt><dd>Point where pending Quintessence exceeds the current lifetime Q base and production slows down.</dd>
+                  <dt>Pinnacle</dt><dd>Run-scoped Quintessence multiplier earned for each sketch maxed during the current redraw.</dd>
+                  <dt>Concept milestone</dt><dd>Threshold in a currency Concept that multiplies Quintessence synthesis rates.</dd>
+                </dl>
+              </div>
+            </details>
+          </div>
+        </details>
+
+        <details id="qPresetsDetails" class="disclosure">
+          <summary>Q redraw presets &amp; Auto preset generator</summary>
+          <div id="qPresetsContent" class="tool-content">
+            <section class="control-section">
+              <h2>Compare Targeted Redraw settings for Most Q</h2>
+              <div class="compact-grid">
+                <label>Preset JSON files (optional, up to 12)
+                  <input id="qPresetFiles" type="file" accept=".json,application/json" multiple>
+                </label>
+                <label>Boards per setting
+                  <input id="qPresetBoards" type="number" min="1" max="64" step="1" value="8">
+                </label>
+                <label>Q horizon (hours)
+                  <input id="qPresetHorizonHours" type="number" min="0.5" max="168" step="0.5" value="24">
+                </label>
+                <label>Candidate minimums (optional)
+                  <input id="qPresetCandidates" type="text" placeholder="e.g. 23/12/1/0~25/11/1/0">
+                </label>
+              </div>
+              <div class="tool-actions">
+                <button id="runQPresetsButton" type="button" class="mini-button">Compare Q presets</button>
+                <button id="cancelQPresetsButton" type="button" class="text-button" hidden>Cancel</button>
+              </div>
+              <p id="qPresetsStatus" role="status"></p>
+              <ul id="qPresetsWarnings" class="patch-diff-list"></ul>
+              <div id="qPresetsResults" class="table-wrap" tabindex="0" role="region" aria-label="Q redraw presets results"></div>
+            </section>
+            <section class="control-section">
+              <h2>Generate Auto-*.json preset</h2>
+              <div class="compact-grid">
+                <label>Preset goal
+                  <select id="generatePresetGoal">
+                    <option value="most_q">Most Q (synthesis &amp; Pinnacle)</option>
+                    <option value="target">Selected target boss</option>
+                  </select>
+                </label>
+              </div>
+              <div class="tool-actions">
+                <button id="generatePresetButton" type="button" class="mini-button">Generate preset</button>
+              </div>
+              <p id="generatePresetStatus" role="status"></p>
+              <div id="generatePresetOutput"></div>
+            </section>
           </div>
         </details>
 
@@ -482,7 +576,37 @@
               <li><a id="steamFightLogLink" href="/steam-fights.html">Steam fight log</a></li>
             </ul>
             <p id="bundleStatus">Game data: loading</p>
-            <details id="whatIf"><summary>Compare loadouts</summary><div id="whatIfContent" class="tool-content"></div></details>
+            <div id="patchDiffPanel" class="patch-diff" hidden aria-live="polite"></div>
+            <details id="whatIf">
+              <summary>Compare loadouts</summary>
+              <div id="whatIfContent" class="tool-content"></div>
+              <details id="batchSweepDetails" class="planner-group">
+                <summary>Batch loadout sweep (multi-worker)</summary>
+                <div id="batchSweepContent" class="tool-content">
+                  <div class="compact-grid">
+                    <label>Time budget (s)
+                      <input id="batchSweepSeconds" type="number" min="1" max="120" step="1" value="15">
+                    </label>
+                    <label>Replicates
+                      <input id="batchSweepReplicates" type="number" min="2" max="10" step="1" value="2">
+                    </label>
+                    <label>Fight trials
+                      <input id="batchSweepTrials" type="number" min="1" max="512" step="1" value="128">
+                    </label>
+                  </div>
+                  <label>Matrix or loadout array JSON
+                    <textarea id="batchSweepConfig" spellcheck="false" rows="5" placeholder='{"base":{},"matrix":{"boostedIds":[[],["ominous_sphere"]]}}'></textarea>
+                  </label>
+                  <div class="tool-actions">
+                    <button id="runBatchSweepButton" type="button" class="mini-button">Run batch sweep</button>
+                    <button id="fillBatchSweepExample" type="button" class="text-button">Fill example</button>
+                    <button id="cancelBatchSweepButton" type="button" class="text-button" hidden>Cancel</button>
+                  </div>
+                  <p id="batchSweepStatus" role="status"></p>
+                  <div id="batchSweepResults" class="table-wrap" tabindex="0" role="region" aria-label="Batch loadout sweep results"></div>
+                </div>
+              </details>
+            </details>
             <details id="diagnosticsDetails">
               <summary>Diagnostics</summary>
               <button id="copyDiagnostics" type="button" class="mini-button">Copy local diagnostics</button>
@@ -687,6 +811,22 @@
                   <small>game data</small>
                 </div>
               </section>
+            </details>
+            <details id="helpGlossary" class="disclosure">
+              <summary>Shortcuts &amp; glossary</summary>
+              <div class="tool-content">
+                <dl class="glossary-list">
+                  <dt><kbd>R</kbd></dt><dd>Reload active Steam slot</dd>
+                  <dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>Switch Next move goal (Board / Target / Most Q)</dd>
+                  <dt><kbd>/</kbd></dt><dd>Focus target filter in Plan a farm</dd>
+                  <dt><kbd>?</kbd></dt><dd>Open or close this shortcuts and glossary panel</dd>
+                  <dt>p90</dt><dd>90th-percentile fight duration — 90% of simulated attempts finish at or below this time.</dd>
+                  <dt>95% CI</dt><dd>95% confidence interval around the simulated win rate given the number of Monte Carlo trials.</dd>
+                  <dt>Softcap</dt><dd>Point where pending Quintessence exceeds the current lifetime Q base and production slows down.</dd>
+                  <dt>Pinnacle</dt><dd>Run-scoped Quintessence multiplier earned for each sketch maxed during the current redraw.</dd>
+                  <dt>Concept milestone</dt><dd>Threshold in a currency Concept that multiplies Quintessence synthesis rates.</dd>
+                </dl>
+              </div>
             </details>
           </div>
         </details>

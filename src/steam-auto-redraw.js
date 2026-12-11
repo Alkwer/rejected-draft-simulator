@@ -5,8 +5,10 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
+import { readAmount } from "./quintessence-amount.js";
 import { defaultSteamSaveDir, isSteamSave, readSaveFile, sketchIds } from "./save.js";
 import { findSteamInstall } from "./steam-install.js";
+import { Amount } from "./steam-quintessence.js";
 import { requestError } from "./web-request-limits.js";
 
 const rarities = ["scrap", "rough", "framed", "opus", "masterpiece"];
@@ -38,6 +40,7 @@ export function readRedrawSlot(dir = defaultSteamSaveDir()) {
     summaryEnabled: s.autoShowRedrawSummary === true, nativeAuto: s.autoRedrawConfig?.enabled === true,
     exploratory: s.targetedRedrawSearchNew === true, success: s.targetedRedrawResult === "success",
     skipConfirm: s.skipRedrawConfirmation === true,
+    save,
   };
 }
 
@@ -71,13 +74,28 @@ export function windowsRedrawInput(steamDir) {
 }
 
 export function createAutoRedraw({ read, input, supported = process.platform === "win32", acquire = acquireGame,
-  now = Date.now, pause = (signal) => sleep(2000, undefined, { signal }), flushMs = 10000, onEvent } = {}) {
+  now = Date.now, pause = (signal) => sleep(2000, undefined, { signal }), flushMs = 10000, evaluateBoardQ = null, onEvent } = {}) {
   let job;
   let status = { phase: "idle", message: "" };
   function get() { return { ...status, supported }; }
-  async function run(session, initial) {
+
+  async function boardMeetsCriteria(board, { targets, minMatchCount, minQAmount }) {
+    const hits = targets.filter(id => board.board.has(id));
+    const targetsOk = !targets.length || hits.length >= minMatchCount;
+    if (!targetsOk) return { matched: false, hits, projectedQ: null };
+    if (!minQAmount) return { matched: true, hits, projectedQ: null };
+    if (typeof evaluateBoardQ !== "function") {
+      throw Error("Projected Q stop criteria are unavailable on this server.");
+    }
+    const projectedQ = await evaluateBoardQ(board);
+    const projectedAmount = projectedQ != null ? Amount.from(projectedQ) : null;
+    const qOk = Boolean(projectedAmount && projectedAmount.compare(minQAmount) >= 0);
+    return { matched: qOk, hits, projectedQ: projectedAmount ? projectedAmount.toString() : null };
+  }
+
+  async function run(session, initial, criteria) {
     const { signal } = session;
-    const { targets, minimums } = status;
+    const { minimums } = status;
     let fence, after, processId, stalled;
     while (!signal.aborted) {
       const board = read();
@@ -111,18 +129,28 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
           // A queued renderer save can predate the visible summary by one save interval.
           if (board.savedAt >= fence.time + flushMs && board.savedAt <= now() + 1000) {
             const meets = minimums.every((min, i) => board.counts[i] >= min);
-            const hits = targets.filter(id => board.board.has(id));
-            if (meets && hits.length) {
-              status = { ...status, phase: "matched", hits, message: `Kept redraw #${board.number}.` };
-              onEvent?.({ type: "matched", number: board.number, hits, batches: status.batches });
+            const verdict = meets ? await boardMeetsCriteria(board, criteria) : { matched: false, hits: [], projectedQ: null };
+            if (signal.aborted) return;
+            if (verdict.projectedQ != null) status.lastProjectedQ = verdict.projectedQ;
+            if (meets && verdict.matched) {
+              status = {
+                ...status,
+                phase: "matched",
+                hits: verdict.hits,
+                ...(verdict.projectedQ != null && { projectedQ: verdict.projectedQ }),
+                message: `Kept redraw #${board.number}.`,
+              };
+              onEvent?.({ type: "matched", number: board.number, hits: verdict.hits, batches: status.batches, projectedQ: verdict.projectedQ });
               return;
             }
             if (after && minimums.some(Boolean) && (!meets || !board.success))
               throw Error("The game's targeted search ended without confirming its minimums.");
             const latest = read();
+            const latestHits = criteria.targets.filter(id => latest.board.has(id));
+            const latestTargetMatch = criteria.targets.length > 0 && latestHits.length >= criteria.minMatchCount && !criteria.minQAmount;
             if (latest.scope !== board.scope || latest.number !== board.number || latest.since !== board.since
               || latest.summary !== live.summary || String(latest.minimums) !== String(minimums) || latest.nativeAuto
-              || latest.exploratory || !latest.summaryEnabled || targets.some(id => latest.board.has(id)) && meets) {
+              || latest.exploratory || !latest.summaryEnabled || (latestTargetMatch && meets)) {
               throw Error("The board or redraw settings changed before input. Check the game before restarting.");
             }
             const reply = await input("Advance", { minimums, pid: live.pid, summary: live.summary, skipConfirm: latest.skipConfirm, signal });
@@ -140,11 +168,25 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
   }
   return {
     get,
-    async start({ targets, minimums }, knownTarget) {
+    async start({ targets = [], minimums, minMatchCount = 1, minQ = null }, knownTarget) {
       if (!supported) throw requestError("Automatic redraw requires the Windows Steam game.", 400);
       if (job) throw requestError("A redraw search is already active.", 409);
-      if (!Array.isArray(targets) || !targets.length || targets.length > 512 || !targets.every(id => typeof id === "string" && knownTarget(id)))
-        throw requestError("Choose at least one valid Steam sketch.");
+      if (!Array.isArray(targets) || targets.length > 512 || !targets.every(id => typeof id === "string" && knownTarget(id)))
+        throw requestError("Choose valid Steam sketches.");
+      const uniqueTargets = [...new Set(targets)];
+      let minQAmount = null;
+      if (minQ != null && String(minQ).trim() !== "") {
+        const parsed = readAmount(String(minQ).trim());
+        if (!parsed || !(parsed.m > 0)) throw requestError("Enter a positive minimum Q threshold, such as 1e400.");
+        minQAmount = Amount.from(parsed);
+      }
+      if (!uniqueTargets.length && !minQAmount) {
+        throw requestError("Choose at least one valid Steam sketch or a minimum Q threshold.");
+      }
+      const matchCount = Number(minMatchCount ?? 1);
+      if (uniqueTargets.length && (!Number.isSafeInteger(matchCount) || matchCount < 1 || matchCount > uniqueTargets.length)) {
+        throw requestError(`Choose a minimum match count from 1 to ${uniqueTargets.length}.`);
+      }
       const initial = read();
       if (minimums != null && (!Array.isArray(minimums) || minimums.length !== rarities.length || !integers(minimums)
         || String(minimums) !== String(initial.minimums))) throw requestError("Set the requested rarity minimums in the game first.", 409);
@@ -153,10 +195,19 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
       let release;
       try { release = await acquire(); } catch (error) { job = null; throw error; }
       if (session.signal.aborted) { release(); job = null; return get(); }
-      status = { phase: "running", message: "Reading the game's redraw controls…", number: initial.number,
-        targets: [...new Set(targets)], minimums: initial.minimums, batches: 0 };
+      status = {
+        phase: "running",
+        message: "Reading the game's redraw controls…",
+        number: initial.number,
+        targets: uniqueTargets,
+        minMatchCount: uniqueTargets.length ? matchCount : 0,
+        ...(minQAmount && { minQ: minQAmount.toString() }),
+        minimums: initial.minimums,
+        batches: 0,
+      };
       onEvent?.({ type: "started", number: initial.number, targets: status.targets, minimums: initial.minimums });
-      void run(session, initial).catch(error => {
+      const criteria = { targets: uniqueTargets, minMatchCount: uniqueTargets.length ? matchCount : 0, minQAmount };
+      void run(session, initial, criteria).catch(error => {
         if (!session.signal.aborted) {
           status = { ...status, phase: "error", message: error.message };
           onEvent?.({ type: "error", message: error.message, number: status.number, batches: status.batches });

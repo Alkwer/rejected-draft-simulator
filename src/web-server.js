@@ -9,15 +9,23 @@ import { createObservationImporter } from "./research-library-import-worker.js";
 import { checkpointInfo, readFarmCheckpoint, writeFarmCheckpoint } from "./farm-checkpoint.js";
 import { serializeSave, createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
 import { createAnalysisRunner } from "./analysis-worker.js";
-import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
+import { runBatchLoadouts } from "./batch-loadouts.js";
+import { diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
+import { ANALYSIS_MODEL_VERSION, LAST_NATIVE_VALIDATED_BUILD, LAST_NATIVE_VALIDATED_MODEL } from "./model-version.js";
+import { generateAutoPreset } from "./preset-generator.js";
+import { planRedrawQPresetsParallel } from "./q-presets-worker.js";
+import { nextRedrawStart } from "./redraw-farm-plan.js";
+import { parseCandidateSettings } from "./redraw-planner.js";
+import { estimateFarmQuintessence, farmFreshBoard, validatePresetLoadout } from "./redraw-q-presets.js";
 import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
 import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "./steam-auto-redraw.js";
 import { DEFAULT_DATA_PATH, STEAM_CACHE_PATH, runtimeSteamCatalog, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
 import { catalogRevisions, resolveCatalogFile, diffCatalogs } from "./catalog-history.js";
 import { TARGET_ALIASES } from "./cli-convenience.js";
-import { catalogCountermeasures, targetProfile } from "./target-profile.js";
+import { targetProfile, catalogCountermeasures } from "./target-profile.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
-import { decodeSaveText, findActiveSteamSave, isFullSteamSave, isSteamSave, readSaveFile, sketchIds, toNumber } from "./save.js";
+import { decodeSaveText, findActiveSteamSave, isFullSteamSave, isSteamSave, normalizeStats, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
+import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { validateSteamFightForecastInput } from "./steam-fight-forecast.js";
 import { createSteamFightMonitor, handleSteamFightRequest, prepareSteamArchive, previewSteamArchive } from "./steam-fight-log.js";
 import {
@@ -51,9 +59,25 @@ export function createWebServer({
   if (Object.values(limits).some(limit => !Number.isSafeInteger(limit) || limit < 1)) {
     throw new RangeError("Invalid HTTP request limits.");
   }
+  const evaluateBoardQ = (board) => {
+    if (!board?.save || !isFullSteamSave(board.save)) return null;
+    const { sketches, shopUpgrades } = readGameBundle(dataPath);
+    const state = projectionStateFromSave(board.save);
+    if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
+    const baseStats = normalizeStats(state.playerStats);
+    const start = nextRedrawStart(state, baseStats);
+    const ids = [...board.board].filter(id => Object.hasOwn(sketches, id));
+    const farm = farmFreshBoard({
+      sketches, start, saved: state, board: ids, trials: 8, maxSeconds: 60, waitSeconds: 0,
+      seed: `auto-redraw:${board.number}`,
+    });
+    const forecast = estimateFarmQuintessence(state, farm, { sketches });
+    return forecast?.projectedPendingQuintessence ?? null;
+  };
   const autoRedrawController = autoRedraw ?? createAutoRedraw({
     read: () => readRedrawSlot(steamSaveDir),
     input: windowsRedrawInput(steamDir),
+    evaluateBoardQ,
     onEvent: logger ? (event) => logAutoRedrawEvent(logger, event) : undefined,
   });
   const warnSteamArchive = (error) => {
@@ -110,7 +134,15 @@ export function createWebServer({
         return;
       }
       if (url.pathname === "/api/health") {
-        return sendJson(res, { ok: true, service: "rejected-draft-simulator", protocol: 1, modelVersion: ANALYSIS_MODEL_VERSION, appVersion: APP_VERSION, loadoutCache: analysisRunner.comparisonCacheStats(), runtime: process.platform + " / Node " + process.versions.node });
+        return sendJson(res, {
+          ok: true, service: "rejected-draft-simulator", protocol: 1,
+          modelVersion: ANALYSIS_MODEL_VERSION,
+          lastNativeValidatedModel: LAST_NATIVE_VALIDATED_MODEL,
+          lastNativeValidatedBuild: LAST_NATIVE_VALIDATED_BUILD,
+          appVersion: APP_VERSION,
+          loadoutCache: analysisRunner.comparisonCacheStats(),
+          runtime: process.platform + " / Node " + process.versions.node,
+        });
       }
       if (url.pathname === "/api/library" || url.pathname.startsWith("/api/library/")) {
         if (!isLocalRequest(req)) throw requestError("Open the library on localhost.", 403);
@@ -265,11 +297,31 @@ export function createWebServer({
         const update = updateDataOnImport
           ? await updateGameDataImpl({ dataPath, gameUrl, steamDir, offlineFallback: true })
           : { updated: false, offline: false };
-        const { sketches, dataMetadata } = readGameBundle(dataPath);
+        const currentBundle = readGameBundle(dataPath);
+        const { sketches, dataMetadata } = currentBundle;
         const bundle = summarizeGameBundle({ sketches, dataMetadata });
+        let patchDiff = null;
+        try {
+          const revisions = catalogRevisions(dataPath);
+          const previous = revisions.find(rev => rev.gameVersion !== dataMetadata?.gameVersion || rev.buildId !== dataMetadata?.buildId) ?? revisions[0];
+          if (previous?.id) {
+            const prevBundle = readGameBundle(resolveCatalogFile(dataPath, previous.id));
+            const catalogChanges = diffCatalogs(prevBundle, currentBundle);
+            const mechanicsDiff = diffSteamCombatMechanics(prevBundle.combatMechanics, currentBundle.combatMechanics);
+            patchDiff = {
+              previousRevision: previous.id,
+              previousVersion: prevBundle.dataMetadata?.gameVersion ?? previous.gameVersion ?? null,
+              previousBuildId: prevBundle.dataMetadata?.buildId ?? previous.buildId ?? null,
+              currentVersion: dataMetadata?.gameVersion ?? null,
+              currentBuildId: dataMetadata?.buildId ?? null,
+              catalogChanges,
+              mechanicsDiff,
+            };
+          }
+        } catch { /* Optional diff against catalog history. */ }
         const statusLabel = update.updated ? "updated" : update.offline ? "offline fallback" : "up-to-date";
         logInfo(`POST /api/import-bundle ${statusLabel} (${bundle.platform ?? "catalog"} ${bundle.gameVersion ?? "unknown"}, ${bundle.totalSketches} sketches) ${formatDurationMs(performance.now() - startedAt)}`);
-        return sendJson(res, { ok: true, update, bundle });
+        return sendJson(res, { ok: true, update, bundle, patchDiff });
       }
       if (url.pathname === "/api/sketch-library" && req.method === "GET") {
         const legacy = url.searchParams.get("edition") === "web";
@@ -307,10 +359,124 @@ export function createWebServer({
           targets: createTargetOptions({ sketches }).map(target => dataMetadata?.platform === "steam"
             ? { ...target, automaticResult: hasSteamFightNotifications(target.id) } : target),
           modelVersion: ANALYSIS_MODEL_VERSION,
+          lastNativeValidatedModel: LAST_NATIVE_VALIDATED_MODEL,
+          lastNativeValidatedBuild: LAST_NATIVE_VALIDATED_BUILD,
           assumedWinLimit: limits.assumedWins,
           routeStepLimit: limits.routeSteps,
         });
       }
+      if (["/api/q-presets", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
+        const body = await readJsonBody(req, limits.fixtureJsonBytes);
+        let save;
+        if (body.saveSource === "steam") {
+          if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to read a Steam slot." }, 403);
+          const file = findActiveSteamSave(steamSaveDir);
+          if (!file) return sendJson(res, { ok: false, error: "No Steam save slot found. Choose a save file or paste an export." }, 404);
+          save = readSaveFile(file);
+        }
+        save ??= decodeRequestSave(body.saveText);
+        if (!isFullSteamSave(save)) throw requestError("This planner requires a full Steam save.", 422);
+        const bundle = readGameBundle(dataPath);
+        const state = projectionStateFromSave(save);
+        if (bundle.shopUpgrades) state[STEAM_SHOP_CATALOG] = bundle.shopUpgrades;
+        const baseStats = normalizeStats(state.playerStats);
+        const signal = analysisSignal(res);
+
+        if (url.pathname === "/api/generate-preset") {
+          const goal = body.goal === "target" ? "target" : "most_q";
+          const targetId = goal === "target" && typeof body.targetId === "string" ? body.targetId : null;
+          if (goal === "target" && (!targetId || !Object.hasOwn(bundle.sketches, targetId))) {
+            throw requestError("Choose a valid target sketch for preset generation.");
+          }
+          const generated = generateAutoPreset({
+            sketches: bundle.sketches, state, baseStats, goal, targetId,
+            seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "preset-gen",
+          });
+          logInfo(`POST /api/generate-preset goal=${goal} ok ${formatDurationMs(performance.now() - startedAt)}`);
+          return sendJson(res, { ok: true, generated });
+        }
+
+        if (url.pathname === "/api/q-presets") {
+          const boards = Number(body.boards ?? 8);
+          const qHorizonHours = Number(body.qHorizonHours ?? 24);
+          const maxSeconds = Number(body.maxSeconds ?? 300);
+          const trials = Number(body.trials ?? 16);
+          if (!Number.isSafeInteger(boards) || boards < 1 || boards > 64) throw requestError("Choose from 1 to 64 boards per setting.");
+          if (!Number.isFinite(qHorizonHours) || qHorizonHours <= 0 || qHorizonHours > 168) throw requestError("Choose a Q horizon from 0.1 to 168 hours.");
+          if (!Number.isInteger(maxSeconds) || maxSeconds < 5 || maxSeconds > 1800) throw requestError("Choose a fight limit from 5 to 1800 seconds.");
+          if (!Number.isSafeInteger(trials) || trials < 1 || trials > 128) throw requestError("Choose from 1 to 128 trials per fight.");
+          const rawPresets = Array.isArray(body.presets) && body.presets.length ? body.presets : [{ name: "save", loadout: {} }];
+          if (rawPresets.length > 12) throw requestError("Compare up to 12 presets at once.");
+          const warnings = [];
+          const presets = rawPresets.map((item, idx) => {
+            if (!item || typeof item !== "object" || Array.isArray(item)) throw requestError("Each preset entry must be an object.");
+            const name = String(item.name ?? `Preset ${idx + 1}`).trim().slice(0, 64) || `Preset ${idx + 1}`;
+            const loadout = item.loadout ?? {};
+            const check = validatePresetLoadout(loadout, bundle.sketches, name);
+            warnings.push(...check.warnings);
+            return { name, loadout };
+          });
+          let candidates = null;
+          if (typeof body.candidates === "string" && body.candidates.trim()) {
+            candidates = parseCandidateSettings(body.candidates.trim());
+          }
+          const streaming = req.headers.accept === "application/x-ndjson";
+          const sendProgress = (record) => {
+            if (res.destroyed) return;
+            if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+            res.write(JSON.stringify(record) + "\n");
+          };
+          const plan = await planRedrawQPresetsParallel({
+            sketches: bundle.sketches, state, baseStats, presets, candidates, boards, trials, maxSeconds,
+            qHorizonSeconds: qHorizonHours * 3600,
+            seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "redraw-q-presets",
+            signal,
+            onProgress: streaming ? (row, meta) => sendProgress({ progress: { ...meta, preset: row.preset, minimums: row.minimums } }) : null,
+          });
+          if (res.destroyed) return;
+          logInfo(`POST /api/q-presets presets=${presets.length} boards=${boards} ok ${formatDurationMs(performance.now() - startedAt)}`);
+          const payload = { ok: true, plan, warnings };
+          if (res.headersSent) return res.end(JSON.stringify(payload) + "\n");
+          return sendJson(res, payload);
+        }
+
+        const targetId = body.targetId;
+        if (!targetId || !Object.hasOwn(bundle.sketches, targetId)) throw requestError("Choose a valid target sketch for batch sweep.");
+        const seconds = Number(body.seconds ?? 15);
+        const replicates = Number(body.replicates ?? 2);
+        const trials = Number(body.trials ?? 128);
+        const redrawTrials = Number(body.redrawTrials ?? 300);
+        const maxSeconds = Number(body.maxSeconds ?? 300);
+        if (!Number.isFinite(seconds) || seconds < 1 || seconds > 120) throw requestError("Choose a time budget from 1 to 120 seconds.");
+        if (!Number.isSafeInteger(replicates) || replicates < 2 || replicates > 10) throw requestError("Choose from 2 to 10 replicates.");
+        if (!Number.isSafeInteger(trials) || trials < 1 || trials > 512) throw requestError("Choose from 1 to 512 fight trials.");
+        if (!Number.isSafeInteger(redrawTrials) || redrawTrials < 1 || redrawTrials > 2000) throw requestError("Choose from 1 to 2000 redraw trials.");
+        if (!Number.isInteger(maxSeconds) || maxSeconds < 5 || maxSeconds > 1800) throw requestError("Choose a fight limit from 5 to 1800 seconds.");
+        const streaming = req.headers.accept === "application/x-ndjson";
+        const sendProgress = (record) => {
+          if (res.destroyed) return;
+          if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+          res.write(JSON.stringify(record) + "\n");
+        };
+        let result;
+        try {
+          result = await runBatchLoadouts({
+            save, bundle, targetId, config: body.config, seconds, replicates, trials, redrawTrials, maxSeconds,
+            maxCombinations: 512,
+            seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "batch-loadouts",
+            signal,
+            onProgress: streaming ? (progress) => sendProgress({ progress }) : null,
+          });
+        } catch (error) {
+          throw requestError(error.message, 400);
+        }
+        if (res.destroyed) return;
+        logInfo(`POST /api/batch-loadouts target=${targetId} combos=${result.coverage.combinations} ok ${formatDurationMs(performance.now() - startedAt)}`);
+        const payload = { ok: true, batch: result };
+        if (res.headersSent) return res.end(JSON.stringify(payload) + "\n");
+        return sendJson(res, payload);
+      }
+
       if (["/api/analyze", "/api/what-if", "/api/long-farm", "/api/meditation", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.jsonBytes);
         const { maxSeconds = 300 } = body;
@@ -618,7 +784,7 @@ async function serveStatic({ res, publicDir, url }) {
 
 function companionCorsHeaders(req) {
   const origin = req.headers.origin;
-  if (!COMPANION_ALLOWED_ORIGINS.has(origin)) return {};
+  if (!COMPANION_ALLOWED_ORIGINS.has(origin) && !EXTENSION_ORIGIN.test(origin ?? "")) return {};
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "POST, OPTIONS",

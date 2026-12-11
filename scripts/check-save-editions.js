@@ -285,7 +285,7 @@ async function checkAutomaticRedraw(browser, url) {
     await start.click();
     const stop = page.getByRole("button", { name: "Stop automatic redraw" });
     await stop.waitFor();
-    assert.deepEqual(commands, [{ action: "start", targets: ["art_istotle", "marie_blur_ie"], minimums: [0, 23, 12, 1, 0] }]);
+    assert.deepEqual(commands, [{ action: "start", targets: ["art_istotle", "marie_blur_ie"] }]);
     await page.reload();
     await stop.click();
     await page.getByText("Stopped.", { exact: true }).waitFor();
@@ -1960,21 +1960,21 @@ async function checkDashboard(browser, server, url, testDir) {
 
 const browser = process.env.RD_TEST_BROWSER === "firefox" ? await firefox.launch() : await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chrome", headless: true });
 const scenarios = [
-  ["AnalysisInputs", (browser, server, url, testDir) => checkAnalysisInputs(browser, server, url)],
-  ["FirstRunAndStorage", (browser, server, url, testDir) => checkFirstRunAndStorage(browser, url)],
+  ["AnalysisInputs", (browser, server, url) => checkAnalysisInputs(browser, server, url)],
+  ["FirstRunAndStorage", (browser, _server, url) => checkFirstRunAndStorage(browser, url)],
   ["Dashboard", (browser, server, url, testDir) => checkDashboard(browser, server, url, testDir)],
-  ["CompanionAndLibrary", (browser, server, url, testDir) => checkCompanionAndLibrary(browser, url.slice(0, -1))],
-  ["ResearchLibrary", (browser, server, url, testDir) => checkResearchLibrary(browser, url)],
-  ["LoadoutsAndRouteLimit", (browser, server, url, testDir) => checkLoadoutsAndRouteLimit(browser, url)],
-  ["MobileImport", (browser, server, url, testDir) => checkMobileImport(browser, server, url)],
-  ["MoreTrials", (browser, server, url, testDir) => checkMoreTrials(browser, server, url)],
+  ["CompanionAndLibrary", (browser, _server, url) => checkCompanionAndLibrary(browser, url.slice(0, -1))],
+  ["ResearchLibrary", (browser, _server, url) => checkResearchLibrary(browser, url)],
+  ["LoadoutsAndRouteLimit", (browser, _server, url) => checkLoadoutsAndRouteLimit(browser, url)],
+  ["MobileImport", (browser, server, url) => checkMobileImport(browser, server, url)],
+  ["MoreTrials", (browser, server, url) => checkMoreTrials(browser, server, url)],
   ["SteamSlotSwitch", (browser, server, url, testDir) => checkSteamSlotSwitch(browser, url, testDir, server)],
   ["RedrawFarmPlans", (browser, server, url, testDir) => checkRedrawFarmPlans(browser, testDir)],
   ["LongFarm", (browser, server, url, testDir) => checkLongFarm(browser, testDir)],
   ["MarieObservation", (browser, server, url, testDir) => checkMarieObservation(browser, testDir)],
-  ["Meditation", (browser, server, url, testDir) => checkMeditation(browser, url)],
-  ["FramedQ", (browser, server, url, testDir) => checkFramedQ(browser, url)],
-  ["NextMoveQ", (browser, server, url, testDir) => checkNextMoveQ(browser, url)],
+  ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
+  ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
+  ["NextMoveQ", (browser, _server, url) => checkNextMoveQ(browser, url)],
   ["PivotQ", (browser, server, url) => checkPivotQ(browser, url)],
   ["PivotFarmNote", (browser, server, url) => checkPivotFarmNote(browser, url)],
   ["TimeSkipNote", (browser, server, url) => checkTimeSkipNote(browser, url)],

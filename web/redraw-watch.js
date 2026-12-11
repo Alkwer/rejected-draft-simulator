@@ -162,6 +162,9 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, reloadSteamSlot
   restart();
 
   return {
+    applyAutoRedrawMinimums(minimumsText, options) {
+      updateAuto.applyMinimums?.(minimumsText, options);
+    },
     watches(id) { return enabled.checked && ids.has(id) && catalog.has(id); },
     soleWatchedTarget() {
       const available = [...ids].filter(id => catalog.has(id));

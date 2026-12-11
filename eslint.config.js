@@ -2,7 +2,20 @@ import globals from "globals";
 
 export default [
   { ignores: ["node_modules/**", ".local/**"] },
-  { files: ["**/*.js"], rules: { "no-undef": ["error", { typeof: true }] } },
+  {
+    files: ["**/*.js"],
+    rules: {
+      "no-undef": ["error", { typeof: true }],
+      "no-unused-vars": ["error", {
+        ignoreRestSiblings: true,
+        argsIgnorePattern: "^_",
+        varsIgnorePattern: "^_",
+        caughtErrorsIgnorePattern: "^_",
+      }],
+      "no-unreachable": "error",
+      "no-constant-condition": ["error", { checkLoops: false }],
+    },
+  },
   { files: ["eslint.config.js", "src/**/*.js", "test/**/*.js", "scripts/**/*.js", "fixtures/**/*.js"],
     languageOptions: { globals: globals.nodeBuiltin } },
   { files: ["web/**/*.js", "companion/**/*.js"], languageOptions: { globals: globals.browser } },
