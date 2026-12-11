@@ -231,17 +231,25 @@ export function renderBuildAdviceMarkdown({ target, statSource, advice }) {
 }
 
 export function renderStrategyPlanMarkdown({ target, statSource, strategicPlan }) {
+  const approach = strategicPlan.approach ?? {};
   const lines = [
     `# Strategy plan — ${target.name} (\`${target.id}\`)`,
     "",
     `- **Stats source:** ${statSource}`,
-    `- **Decision:** **${strategicPlan.decision?.action ?? "—"}** (${strategicPlan.decision?.reason ?? ""})`,
-    ...(strategicPlan.softcap ? [`- **Wait vs redraw:** ${strategicPlan.softcap.decision} (${strategicPlan.softcap.reason ?? ""})`] : []),
+    ...(strategicPlan.profile ? [`- **Profile:** ${strategicPlan.profile.label} (\`${strategicPlan.profile.id}\`) · Mode: ${strategicPlan.profile.mode?.label ?? "—"}`] : []),
+    `- **Approach decision:** **${approach.decision ?? "—"}**${approach.winRate ? ` (${pct(approach.winRate.current)} / target ${pct(approach.winRate.target)})` : ""}`,
+    ...(strategicPlan.softcap ? [`- **Softcap vs redraw:** **${strategicPlan.softcap.decision}** (${strategicPlan.softcap.reason ?? ""})`] : []),
+    ...(strategicPlan.farmPlan ? [`- **Farm plan:** **${strategicPlan.farmPlan.decision ?? "—"}**`] : []),
   ];
-  if (strategicPlan.topOpuses?.length) {
-    lines.push("", "## Top Opuses", "", mdTable(
-      ["Sketch", "Value", "Role"],
-      strategicPlan.topOpuses.slice(0, 8).map(o => [o.name ?? o.id, o.score?.toFixed?.(2) ?? "—", o.role ?? "—"]),
+  if (strategicPlan.opusValues?.length) {
+    lines.push("", "## Top Opus value", "", mdTable(
+      ["Sketch", "Score", "Currency score", "Best stats"],
+      strategicPlan.opusValues.slice(0, 8).map(o => [
+        o.name ?? o.id,
+        o.score != null ? String(o.score) : "—",
+        o.currencyScore != null ? String(o.currencyScore) : "—",
+        (o.bestStats ?? []).map(r => `${r.statName} ${r.amount >= 0 ? "+" : ""}${r.amount}`).join(", ") || "none",
+      ]),
     ));
   }
   return lines.join("\n");

@@ -1,21 +1,28 @@
 export function formatDecisionMarkdown(analysis) {
   if (!analysis) return "";
-  const target = analysis.target?.name ?? analysis.targetId ?? "unknown";
-  const rate = analysis.simulation?.winRate != null ? `${(analysis.simulation.winRate * 100).toFixed(1)}%` : "—";
-  const p90 = analysis.simulation?.p90Seconds != null ? `${analysis.simulation.p90Seconds.toFixed(1)}s` : "—";
-  const action = analysis.recommendation?.action ?? analysis.strategicPlan?.decision?.action ?? "—";
-  const headline = analysis.recommendation?.headline ?? analysis.recommendation?.reason ?? "—";
+  const target = analysis.target?.name ?? analysis.target?.id ?? analysis.targetId ?? "unknown";
+  const result = analysis.result ?? analysis.simulation ?? {};
+  const rate = result.winRate != null ? `${(result.winRate * 100).toFixed(1)}%` : "—";
+  const p90 = result.p90Seconds != null ? `${result.p90Seconds.toFixed(1)}s` : "—";
+  const trials = result.trials != null ? ` (${result.wins ?? 0}/${result.trials} trials)` : "";
+  const modelVersion = analysis.replayIdentity?.modelVersion ?? analysis.modelVersion ?? "unknown";
+  const action = analysis.recommendation?.action ?? analysis.strategicPlan?.approach?.decision ?? "—";
+  const detail = analysis.recommendation?.headline
+    ?? analysis.recommendation?.targetName
+    ?? analysis.recommendation?.reason
+    ?? "—";
   const lines = [
-    `# Rejected Draft Simulator — Decision report`,
+    "# Rejected Draft Simulator — Decision report",
     "",
-    `- **Model version:** ${analysis.modelVersion ?? "unknown"}`,
+    `- **Model version:** ${modelVersion}`,
     `- **Selected target:** ${target}`,
-    `- **Target win chance:** ${rate} (p90: ${p90})`,
-    `- **Recommended next move:** **${action}** — ${headline}`,
+    `- **Target win chance:** ${rate}${trials} (p90: ${p90})`,
+    `- **Recommended next move:** **${action}** — ${detail}`,
   ];
-  if (analysis.currentRun?.targets?.length) {
+  const boardRows = analysis.activeSketches ?? analysis.currentRun?.targets ?? [];
+  if (boardRows.length) {
     lines.push("", "## Current board", "", "| Opponent | Rarity | Win chance | p90 |", "| --- | --- | --- | --- |");
-    for (const row of analysis.currentRun.targets.slice(0, 25)) {
+    for (const row of boardRows.slice(0, 25)) {
       const win = row.winRate != null ? `${(row.winRate * 100).toFixed(1)}%` : "—";
       const time = row.p90Seconds != null ? `${row.p90Seconds.toFixed(1)}s` : "—";
       lines.push(`| ${String(row.name ?? row.id).replaceAll("|", "\\|")} | ${row.rarity ?? "—"} | ${win} | ${time} |`);

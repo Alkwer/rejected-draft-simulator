@@ -678,41 +678,58 @@ export function buildPresetTasks({ sketches, state, presets = [{ name: "save", l
   return tasks;
 }
 
-/** Rank evaluated rows, handling mixed positive/zero synthesis outcomes without discarding high-EV settings. */
+/** Rank evaluated rows using one transitive metric across the entire comparison. */
 export function finalizeRedrawQPresets({ rows, threshold, boards, basis, qHorizonSeconds }) {
+  const evaluated = rows.filter(row => row.boards > 0);
+  const useExpectedQ = evaluated.some(row => row.qBasis === "synthesis" && row.qLog10 == null
+    && row.expectedQ != null && Amount.from(row.expectedQ).m > 0);
   const compareRows = (a, b) => {
-    if (a.qLog10 != null && b.qLog10 != null) return b.qLog10 - a.qLog10;
-    const aHasExpected = a.expectedQ != null && Amount.from(a.expectedQ).m > 0;
-    const bHasExpected = b.expectedQ != null && Amount.from(b.expectedQ).m > 0;
-    if (aHasExpected || bHasExpected) {
+    if (useExpectedQ) {
       const order = comparePendingQuintessence(b.expectedQ ?? "0", a.expectedQ ?? "0");
       if (order) return order;
+      if (a.qLog10 != null && b.qLog10 != null && a.qLog10 !== b.qLog10) return b.qLog10 - a.qLog10;
+      if (a.qLog10 != null || b.qLog10 != null) return a.qLog10 != null ? -1 : 1;
+      return b.maxed - a.maxed;
     }
+    if (a.qLog10 != null && b.qLog10 != null) return b.qLog10 - a.qLog10;
     if (a.qLog10 != null || b.qLog10 != null) return a.qLog10 != null ? -1 : 1;
+    if (a.expectedQ != null && b.expectedQ != null) {
+      const order = comparePendingQuintessence(b.expectedQ, a.expectedQ);
+      if (order) return order;
+    }
     return b.maxed - a.maxed;
   };
-  const ranked = rows.filter(row => row.boards > 0).sort(compareRows);
+  const ranked = [...evaluated].sort(compareRows);
   const best = ranked[0] ?? null;
   for (const row of ranked) {
     if (row === best) {
       row.qRatioToBest = 1;
       row.qVersusBest = 0;
-    } else if (row.qLog10 != null && best.qLog10 != null) {
-      row.qRatioToBest = 10 ** (row.qLog10 - best.qLog10);
-      row.qVersusBest = row.qRatioToBest - 1;
-    } else if (row.expectedQ != null && best.expectedQ != null && Amount.from(best.expectedQ).m > 0) {
-      const rowAmount = Amount.from(row.expectedQ);
-      if (rowAmount.m === 0) {
+    } else if (useExpectedQ) {
+      const bestAmount = Amount.from(best.expectedQ ?? "0");
+      const rowAmount = Amount.from(row.expectedQ ?? "0");
+      if (!(bestAmount.m > 0)) {
+        row.qRatioToBest = 1;
+        row.qVersusBest = 0;
+      } else if (!(rowAmount.m > 0)) {
         row.qRatioToBest = 0;
         row.qVersusBest = -1;
       } else {
-        const ratio = rowAmount.div(Amount.from(best.expectedQ));
+        const ratio = rowAmount.div(bestAmount);
         row.qRatioToBest = ratio.m > 0 ? ratio.asNumber() : 0;
         row.qVersusBest = row.qRatioToBest - 1;
       }
+    } else if (row.qLog10 != null && best.qLog10 != null) {
+      row.qRatioToBest = 10 ** (row.qLog10 - best.qLog10);
+      row.qVersusBest = row.qRatioToBest - 1;
     } else if (best.qLog10 != null) {
       row.qRatioToBest = 0;
       row.qVersusBest = -1;
+    } else if (row.expectedQ != null && best.expectedQ != null && Amount.from(best.expectedQ).m > 0) {
+      const rowAmount = Amount.from(row.expectedQ);
+      const ratio = rowAmount.div(Amount.from(best.expectedQ));
+      row.qRatioToBest = ratio.m > 0 ? ratio.asNumber() : 0;
+      row.qVersusBest = row.qRatioToBest - 1;
     } else {
       row.qRatioToBest = 1;
       row.qVersusBest = 0;
@@ -725,6 +742,7 @@ export function finalizeRedrawQPresets({ rows, threshold, boards, basis, qHorizo
     boardsPerSetting: boards,
     basis,
     qBasis,
+    rankingMetric: useExpectedQ ? "expectedQ" : (qBasis === "synthesis" ? "geometricMeanQ" : "multipliers"),
     qHorizonSeconds,
     best,
     rows: [...ranked, ...rows.filter(row => !(row.boards > 0))],

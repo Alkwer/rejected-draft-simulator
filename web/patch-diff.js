@@ -44,7 +44,9 @@ export function renderPatchDiff(container, patchDiff) {
     list.className = "patch-diff-list";
     for (const change of catalogChanges.slice(0, 25)) {
       const li = document.createElement("li");
-      li.textContent = `${change.name ?? change.id ?? "sketch"}: ${change.summary ?? change.kind ?? "updated"}`;
+      li.textContent = change.field
+        ? `${change.field}: ${formatDiffValue(change.before)} -> ${formatDiffValue(change.after)}`
+        : `${change.name ?? change.id ?? "sketch"}: ${change.summary ?? change.kind ?? "updated"}`;
       list.append(li);
     }
     container.append(title, list);

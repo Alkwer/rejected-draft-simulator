@@ -14,6 +14,7 @@ export async function readAnalysisResponse(response, onPrimary, onBoard, resultK
       buffer = "";
       if (record.roster || record.board) onBoard?.(record);
       else if (record.primary) onPrimary?.(record.primary, record);
+      else if (record.progress) onPrimary?.(record, record);
       else if (record.ok && record[resultKey]) complete = record;
       else throw new Error(record.error ?? "Invalid analysis response.");
     }

@@ -107,7 +107,7 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
         if (record.progress) {
           statusEl.textContent = `Completed ${record.progress.completed}/${record.progress.total} replicate samples…`;
         }
-      });
+      }, undefined, "batch");
       if (!result?.ok) throw new Error(result?.error ?? "Batch sweep failed.");
       renderResult(result.batch);
       statusEl.textContent = result.batch.stability.stableLeaderId != null

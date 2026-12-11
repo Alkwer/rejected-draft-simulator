@@ -46,13 +46,8 @@ function statScore(sketch, profile) {
 }
 
 function banishLimitForRarity(state, rarity) {
-  const fromFundamentals = toNumber(state.fundamentals?.[`${rarity}Banishes`]
-    ?? state.fundamentals?.[`${rarity}RedrawBanishes`]
-    ?? state.fundamentals?.redrawBanishes, 0);
-  const existing = Array.isArray(state.banishedSketchSelections?.[rarity])
-    ? state.banishedSketchSelections[rarity].length
-    : 0;
-  return Math.max(fromFundamentals, existing);
+  if (rarity === "scrap") return 0;
+  return Math.max(0, Math.min(3, toNumber(state.fundamentals?.[`${rarity}BanishSlots`], 0)));
 }
 
 /**

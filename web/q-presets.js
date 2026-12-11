@@ -155,7 +155,7 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
           const { completed, total, preset, minimums } = record.progress;
           statusEl.textContent = `Simulated ${completed}/${total}: ${preset} (${minimums})…`;
         }
-      });
+      }, undefined, "plan");
       if (!result?.ok) throw new Error(result?.error ?? "Preset comparison failed.");
       if (result.warnings?.length) {
         for (const warning of result.warnings) {

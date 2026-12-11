@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { redrawQPresetsFixture } from "../fixtures/redraw-q-presets.js";
+import { renderStrategyPlanMarkdown } from "../src/cli-markdown.js";
 import { generateAutoPreset } from "../src/preset-generator.js";
 import { planRedrawQPresetsParallel } from "../src/q-presets-worker.js";
 import { nextRedrawStart } from "../src/redraw-farm-plan.js";
@@ -16,6 +17,9 @@ import {
   presetFightPriorities,
   validatePresetLoadout,
 } from "../src/redraw-q-presets.js";
+import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
+import { formatDecisionMarkdown } from "../web/decision-export.js";
+import { renderPatchDiff } from "../web/patch-diff.js";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 
@@ -194,5 +198,142 @@ test("CLI exports Markdown for --plan-q-presets, --generate-preset, --list-targe
     assert.match(inspectMd.stdout, /^# Save inspection/m);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mixed-Q ranking uses one transitive metric independent of input order and keeps qRatioToBest <= 1", () => {
+  const baseRows = [
+    { preset: "A", minimums: "1/0/0/0", allowed: true, boards: 10, maxed: 2, qBasis: "synthesis", qLog10: 8, geometricMeanQ: "1e8", expectedQ: "1e8" },
+    { preset: "B", minimums: "2/0/0/0", allowed: true, boards: 10, maxed: 2, qBasis: "synthesis", qLog10: 7, geometricMeanQ: "1e7", expectedQ: "1e12" },
+    { preset: "C", minimums: "3/0/0/0", allowed: true, boards: 10, maxed: 2, qBasis: "synthesis", qLog10: null, geometricMeanQ: "0", expectedQ: "1e10" },
+  ];
+  const permutations = [
+    [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+  ];
+  for (const order of permutations) {
+    const res = finalizeRedrawQPresets({
+      rows: order.map(i => ({ ...baseRows[i] })),
+      threshold: 0.05, boards: 10, basis: "projected", qHorizonSeconds: 3600,
+    });
+    assert.equal(res.rankingMetric, "expectedQ");
+    assert.deepEqual(res.rows.map(r => r.preset), ["B", "C", "A"]);
+    assert.equal(res.best.preset, "B");
+    for (const row of res.rows) assert.ok(row.qRatioToBest <= 1, `expected qRatioToBest <= 1 for ${row.preset}, got ${row.qRatioToBest}`);
+  }
+});
+
+test("planRedrawQPresetsParallel preserves custom STEAM_SHOP_CATALOG across worker threads", async () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const customSketches = {
+    ...sketches,
+    r1: { ...sketches.r1, currencyRewards: [{ name: "Graphite", amount: 10 }] },
+    tough_rough: {
+      id: "tough_rough", name: "tough_rough", rarity: "rough",
+      rewards: [], currencyRewards: [],
+      stats: { maxHp: 50, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    },
+  };
+  const customShop = {
+    CUSTOM_ATK: { id: "CUSTOM_ATK", statName: "attack", perLevel: 50, currency: "Graphite", baseCost: 1, costMultiplier: 10, hidden: false },
+  };
+  const customState = {
+    ...state,
+    glossaryUnlocks: Object.keys(customSketches),
+    currencies: { Graphite: 10 },
+    shopLevels: {},
+  };
+  customState[STEAM_SHOP_CATALOG] = customShop;
+  const options = {
+    sketches: customSketches,
+    state: customState,
+    baseStats: customState.playerStats,
+    boards: 4,
+    maxSeconds: 5,
+    waitSeconds: 0,
+    seed: "shop-catalog-worker",
+    candidates: [
+      { name: "c1", minimums: { rough: 2, framed: 0 } },
+      { name: "c2", minimums: { rough: 3, framed: 0 } },
+    ],
+    presets: [{ name: "save", loadout: { guaranteedSketchSelections: { rough: ["r1", "tough_rough"], framed: [] } } }],
+  };
+  const single = await planRedrawQPresetsParallel({ ...options, workers: 1 });
+  const multi = await planRedrawQPresetsParallel({ ...options, workers: 2 });
+  assert.equal(multi.workersUsed, 2);
+  assert.deepEqual(multi.rows, single.rows);
+});
+
+test("generateAutoPreset reads actual ${rarity}BanishSlots fundamentals when no prior banishes exist", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const withSlow = {
+    ...sketches,
+    slow_trap: {
+      id: "slow_trap", name: "slow_trap", rarity: "rough",
+      rewards: [{ statName: "attackSpeed", amount: 5000 }],
+      currencyRewards: [],
+      stats: { maxHp: 1, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    },
+  };
+  const extendedState = {
+    ...state,
+    glossaryUnlocks: Object.keys(withSlow),
+    banishedSketchSelections: { rough: [], framed: [], opus: [], masterpiece: [] },
+    fundamentals: { ...state.fundamentals, roughBanishSlots: 2 },
+  };
+  const generated = generateAutoPreset({ sketches: withSlow, state: extendedState, baseStats: extendedState.playerStats, goal: "most_q" });
+  assert.equal(generated.status, "ok");
+  assert.equal(generated.preset.banishedSketchSelections.rough.length, 2);
+  assert.ok(generated.preset.banishedSketchSelections.rough.includes("slow_trap"));
+});
+
+test("Markdown exporters and patch-diff renderer use actual planner and catalog schemas", () => {
+  const strategyMd = renderStrategyPlanMarkdown({
+    target: { id: "duct_taped_banana", name: "Duct-Taped Banana" },
+    statSource: "battleStats",
+    strategicPlan: {
+      approach: { decision: "ready", winRate: { current: 0.72, target: 0.5 } },
+      softcap: { decision: "redraw", reason: "softcap far away" },
+      farmPlan: { decision: "farm_now" },
+      opusValues: [{ id: "vinchy", name: "Vinchy", score: 12.5, currencyScore: 4, bestStats: [{ statName: "attack", amount: 25 }] }],
+    },
+  });
+  assert.match(strategyMd, /Approach decision:\*\* \*\*ready\*\*/);
+  assert.match(strategyMd, /72\.0% \/ target 50\.0%/);
+  assert.match(strategyMd, /Vinchy \| 12\.5 \| 4 \| attack \+25/);
+
+  const decisionMd = formatDecisionMarkdown({
+    replayIdentity: { modelVersion: "33" },
+    target: { id: "f1", name: "Framed One" },
+    result: { winRate: 0.85, wins: 85, trials: 100, p90Seconds: 12.4 },
+    recommendation: { action: "fight_target", targetName: "Framed One" },
+    activeSketches: [{ id: "r1", name: "Rough One", rarity: "rough", winRate: 1, p90Seconds: 1.2 }],
+  });
+  assert.match(decisionMd, /Model version:\*\* 33/);
+  assert.match(decisionMd, /85\.0% \(85\/100 trials\) \(p90: 12\.4s\)/);
+  assert.match(decisionMd, /\| Rough One \| rough \| 100\.0% \| 1\.2s \|/);
+
+  // Minimal DOM stub to verify renderPatchDiff renders diffCatalogs { field, before, after } entries.
+  const created = [];
+  const makeNode = (tag) => {
+    const node = { tag, textContent: "", className: "", children: [], hidden: false,
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = [...items]; } };
+    created.push(node);
+    return node;
+  };
+  const previousDocument = globalThis.document;
+  globalThis.document = { createElement: makeNode };
+  try {
+    const container = makeNode("div");
+    renderPatchDiff(container, {
+      previousVersion: "v0.9781",
+      currentVersion: "v0.9782",
+      catalogChanges: [{ field: "sketches.f1.stats.maxHp", before: 100, after: 120 }],
+      mechanicsDiff: { changes: [] },
+    });
+    const listItems = created.filter(n => n.tag === "li").map(n => n.textContent);
+    assert.deepEqual(listItems, ["sketches.f1.stats.maxHp: 100 -> 120"]);
+  } finally {
+    globalThis.document = previousDocument;
   }
 });

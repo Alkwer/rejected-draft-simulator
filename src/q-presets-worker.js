@@ -5,11 +5,16 @@ import {
   buildPresetTasks, DEFAULT_Q_HORIZON_SECONDS, evaluatePresetSetting, finalizeRedrawQPresets,
 } from "./redraw-q-presets.js";
 import { isFullSteamSave, toNumber } from "./save.js";
+import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 
 const WORKER_TAG = "q-presets-worker";
 
 if (!isMainThread && workerData?.tag === WORKER_TAG) {
   const shared = workerData.shared;
+  if (workerData.shopCatalog) {
+    if (shared.state) shared.state[STEAM_SHOP_CATALOG] = workerData.shopCatalog;
+    if (shared.start?.state) shared.start.state[STEAM_SHOP_CATALOG] = workerData.shopCatalog;
+  }
   parentPort.on("message", ({ index, preset, candidate }) => {
     try {
       const row = evaluatePresetSetting({ ...shared, preset, candidate });
@@ -84,9 +89,10 @@ export async function planRedrawQPresetsParallel({
       worker.postMessage({ index, ...tasks[index] });
     };
 
+    const shopCatalog = state?.[STEAM_SHOP_CATALOG] ?? start?.state?.[STEAM_SHOP_CATALOG] ?? null;
     for (let i = 0; i < threadCount; i++) {
       const worker = new Worker(new URL(import.meta.url), {
-        workerData: { tag: WORKER_TAG, shared },
+        workerData: { tag: WORKER_TAG, shared, shopCatalog },
         execArgv: [],
       });
       activeWorkers.add(worker);
