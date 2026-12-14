@@ -12,11 +12,10 @@ import { createAnalysisRunner } from "./analysis-worker.js";
 import { runBatchLoadouts } from "./batch-loadouts.js";
 import { diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
 import { ANALYSIS_MODEL_VERSION, LAST_NATIVE_VALIDATED_BUILD, LAST_NATIVE_VALIDATED_MODEL } from "./model-version.js";
-import { generateAutoPreset } from "./preset-generator.js";
 import { planRedrawQPresetsParallel } from "./q-presets-worker.js";
-import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { parseCandidateSettings } from "./redraw-planner.js";
-import { estimateFarmQuintessence, farmFreshBoard, validatePresetLoadout } from "./redraw-q-presets.js";
+import { validatePresetLoadout } from "./redraw-q-presets.js";
+import { runSimulationJob } from "./simulation-job-worker.js";
 import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
 import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "./steam-auto-redraw.js";
 import { DEFAULT_DATA_PATH, STEAM_CACHE_PATH, runtimeSteamCatalog, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
@@ -59,20 +58,15 @@ export function createWebServer({
   if (Object.values(limits).some(limit => !Number.isSafeInteger(limit) || limit < 1)) {
     throw new RangeError("Invalid HTTP request limits.");
   }
+  // Scores a board read just after its redraw. The farm simulation runs on a worker thread
+  // so redraw polling, Stop and every other request keep working while it runs.
   const evaluateBoardQ = (board) => {
     if (!board?.save || !isFullSteamSave(board.save)) return null;
     const { sketches, shopUpgrades } = readGameBundle(dataPath);
-    const state = projectionStateFromSave(board.save);
-    if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
-    const baseStats = normalizeStats(state.playerStats);
-    const start = nextRedrawStart(state, baseStats);
-    const ids = [...board.board].filter(id => Object.hasOwn(sketches, id));
-    const farm = farmFreshBoard({
-      sketches, start, saved: state, board: ids, trials: 8, maxSeconds: 60, waitSeconds: 0,
+    return runSimulationJob("board-q", {
+      sketches, shopUpgrades: shopUpgrades ?? null, save: board.save, board: [...board.board],
       seed: `auto-redraw:${board.number}`,
     });
-    const forecast = estimateFarmQuintessence(state, farm, { sketches });
-    return forecast?.projectedPendingQuintessence ?? null;
   };
   const autoRedrawController = autoRedraw ?? createAutoRedraw({
     read: () => readRedrawSlot(steamSaveDir),
@@ -388,10 +382,10 @@ export function createWebServer({
           if (goal === "target" && (!targetId || !Object.hasOwn(bundle.sketches, targetId))) {
             throw requestError("Choose a valid target sketch for preset generation.");
           }
-          const generated = generateAutoPreset({
-            sketches: bundle.sketches, state, baseStats, goal, targetId,
+          const generated = await runSimulationJob("generate-preset", {
+            sketches: bundle.sketches, state, baseStats, goal, targetId, shopUpgrades: bundle.shopUpgrades ?? null,
             seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "preset-gen",
-          });
+          }, { signal });
           logInfo(`POST /api/generate-preset goal=${goal} ok ${formatDurationMs(performance.now() - startedAt)}`);
           return sendJson(res, { ok: true, generated });
         }
@@ -412,7 +406,12 @@ export function createWebServer({
             if (!item || typeof item !== "object" || Array.isArray(item)) throw requestError("Each preset entry must be an object.");
             const name = String(item.name ?? `Preset ${idx + 1}`).trim().slice(0, 64) || `Preset ${idx + 1}`;
             const loadout = item.loadout ?? {};
-            const check = validatePresetLoadout(loadout, bundle.sketches, name);
+            let check;
+            try {
+              check = validatePresetLoadout(loadout, bundle.sketches, name);
+            } catch (error) {
+              throw requestError(error.message, 400);
+            }
             warnings.push(...check.warnings);
             return { name, loadout };
           });

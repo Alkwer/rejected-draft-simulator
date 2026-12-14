@@ -1077,6 +1077,14 @@ test("web server serves Q presets, preset generator, batch loadouts and extensio
   assert.equal(generatedBody.ok, true);
   assert.ok(generatedBody.generated.preset.guaranteedSketchSelections);
 
+  const badPreset = await fetch(`${base}/api/q-presets`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ saveText, boards: 1, presets: [{ name: "x", loadout: "abc" }] }),
+  });
+  assert.equal(badPreset.status, 400);
+  assert.match((await badPreset.json()).error, /expected a JSON object/);
+
   const qRes = await fetch(`${base}/api/q-presets`, {
     method: "POST",
     headers: { "content-type": "application/json" },

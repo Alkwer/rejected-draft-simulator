@@ -206,3 +206,15 @@ test("auto-redraw enforces minMatchCount and minQ stop criteria", async () => {
   assert.deepEqual(c.get().hits, targets);
   assert.equal(sends, 2);
 });
+
+test("the dashboard sends Q-mode minimums and reads Q preset minimum labels", async () => {
+  const { parseMinimumsInput, Q_MODE_MINIMUMS } = await import("../web/auto-redraw.js");
+  assert.deepEqual(Q_MODE_MINIMUMS, minimums);
+  assert.equal(parseMinimumsInput(""), null);
+  assert.deepEqual(parseMinimumsInput("23/12/1/0"), [0, 23, 12, 1, 0]);
+  assert.deepEqual(parseMinimumsInput("2/23/12/1/0"), [2, 23, 12, 1, 0]);
+  assert.deepEqual(parseMinimumsInput("23/12/1/0 + 2 Scrap"), [2, 23, 12, 1, 0]);
+  assert.deepEqual(parseMinimumsInput("6/2/0/0+1 scrap"), [1, 6, 2, 0, 0]);
+  assert.throws(() => parseMinimumsInput("1/23/12/1/0 + 2 Scrap"), /Enter minimums/);
+  assert.throws(() => parseMinimumsInput("23/12"), /Enter minimums/);
+});

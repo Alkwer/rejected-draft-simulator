@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { redrawQPresetsFixture } from "../fixtures/redraw-q-presets.js";
-import { renderStrategyPlanMarkdown } from "../src/cli-markdown.js";
+import {
+  renderCurrentRunMarkdown, renderPatchSanityMarkdown, renderSaveInspectionMarkdown, renderStrategyPlanMarkdown,
+} from "../src/cli-markdown.js";
 import { generateAutoPreset } from "../src/preset-generator.js";
 import { planRedrawQPresetsParallel } from "../src/q-presets-worker.js";
 import { nextRedrawStart } from "../src/redraw-farm-plan.js";
@@ -108,6 +110,40 @@ test("farmFreshBoard applies autoSwapperSketches when Creative Pivot is unlocked
   assert.ok(farm.board.includes(farm.pivoted[0].to));
 });
 
+test("farmFreshBoard auto swappers follow the game's Creative Pivot eligibility rules", () => {
+  const { sketches: base, state } = redrawQPresetsFixture();
+  const sketches = {
+    ...base,
+    s1: { ...base.r1, id: "s1", name: "s1", rarity: "scrap" },
+    s2: { ...base.r1, id: "s2", name: "s2", rarity: "scrap" },
+  };
+  const pivotState = {
+    ...state, glossaryUnlocks: Object.keys(sketches), sketchSwapperUnlocked: true,
+    fundamentals: { ...state.fundamentals, swapperUses: 3, scrapRarity: 10 },
+  };
+  const farm = (saved, loadout, board) => ({
+    pivoted: farmFreshBoard({
+      sketches, start: nextRedrawStart(saved, saved.playerStats), saved, loadout, board,
+      maxSeconds: 5, waitSeconds: 0, seed: "pivot-rules",
+    }).pivoted ?? [],
+  });
+  // A guaranteed sketch keeps its slot.
+  const guaranteed = farm(pivotState, {
+    autoSwapperSketches: ["f1"], guaranteedSketchSelections: { rough: [], framed: ["f1"] },
+  }, ["f1", "r1"]);
+  assert.deepEqual(guaranteed.pivoted, []);
+  // The original universe cannot pivot Scrap sketches.
+  const scrap = farm(pivotState, { autoSwapperSketches: ["s1"] }, ["s1", "r1"]);
+  assert.deepEqual(scrap.pivoted, []);
+  // mv-hard-5 pivots into the next rarity, and back into the same rarity once that pool is empty.
+  const hard = { ...pivotState, multiverse: { currentUniverseId: "mv-hard-5" } };
+  const promoted = farm(hard, { autoSwapperSketches: ["r1"] }, ["r1", "r2"]);
+  assert.equal(sketches[promoted.pivoted[0].to].rarity, "framed");
+  const fallback = farm(hard, { autoSwapperSketches: ["r1"] }, ["r1", "f1", "f2", "f3", "framed_wall"]);
+  assert.equal(fallback.pivoted.length, 1);
+  assert.equal(sketches[fallback.pivoted[0].to].rarity, "rough");
+});
+
 test("planRedrawQPresetsParallel matches serial results across multiple workers", async () => {
   const { sketches, state } = redrawQPresetsFixture();
   const options = {
@@ -161,6 +197,32 @@ test("generateAutoPreset builds a game-ready Auto-*.json preset for Most Q and t
   assert.equal(targetResult.status, "ok");
   assert.equal(targetResult.preset.f1, 5);
   assert.ok(targetResult.preset.guaranteedSketchSelections.framed.includes("f1"));
+});
+
+test("generateAutoPreset never skips, banishes or swaps away an attack-slowing target", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const withSlow = {
+    ...sketches,
+    slow_framed: {
+      id: "slow_framed", name: "slow_framed", rarity: "framed",
+      rewards: [{ statName: "attackSpeed", amount: 5000 }],
+      currencyRewards: [],
+      stats: { maxHp: 1, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+    },
+  };
+  const extendedState = {
+    ...state,
+    glossaryUnlocks: Object.keys(withSlow),
+    fundamentals: { ...state.fundamentals, framedBanishSlots: 3, swapperUses: 5 },
+  };
+  const result = generateAutoPreset({
+    sketches: withSlow, state: extendedState, baseStats: extendedState.playerStats, goal: "target", targetId: "slow_framed",
+  });
+  assert.equal(result.status, "ok");
+  assert.equal(result.preset.slow_framed, 5);
+  assert.ok(result.preset.guaranteedSketchSelections.framed.includes("slow_framed"));
+  assert.ok(!result.preset.banishedSketchSelections.framed.includes("slow_framed"));
+  assert.ok(!result.preset.autoSwapperSketches.includes("slow_framed"));
 });
 
 test("CLI exports Markdown for --plan-q-presets, --generate-preset, --list-targets and --inspect-save", () => {
@@ -284,6 +346,44 @@ test("generateAutoPreset reads actual ${rarity}BanishSlots fundamentals when no 
   assert.equal(generated.status, "ok");
   assert.equal(generated.preset.banishedSketchSelections.rough.length, 2);
   assert.ok(generated.preset.banishedSketchSelections.rough.includes("slow_trap"));
+});
+
+test("Markdown reports read the save analysis, patch sanity and current run schemas", () => {
+  const progress = { totalVictories: 1, maxVictories: 3 };
+  const inspection = renderSaveInspectionMarkdown({
+    saveVersion: "v0.9782",
+    run: {
+      phase: "farming",
+      active: {
+        target: { id: "f1", rarity: "framed", rewardProgress: progress },
+        defeated: [{ id: "r1" }], hidden: [],
+        remaining: [{ id: "r2", rarity: "rough", rewardProgress: progress }, { id: "f2", rarity: "framed", rewardProgress: progress }],
+      },
+    },
+    stats: { recommendedSource: "battleStats" },
+    warnings: [],
+  });
+  assert.match(inspection, /\*\*Phase:\*\* farming/);
+  assert.match(inspection, /\*\*Target:\*\* f1 \[framed\] 1\/3/);
+  assert.match(inspection, /\*\*Remaining unbeaten:\*\* 2/);
+  assert.match(inspection, /\| r2 \| rough \| 1\/3 \|/);
+
+  const sanity = renderPatchSanityMarkdown({
+    ok: false, version: "v0.9782", checkedTargets: 5,
+    failures: [
+      { code: "stat_mismatch", targetId: "rose_window", stat: "maxHp", expected: 10, actual: 12 },
+      { code: "missing_target", targetId: "imp_joker", message: "Missing target imp_joker in sketch data." },
+    ],
+  });
+  assert.match(sanity, /\*\*Checked targets:\*\* 5/);
+  assert.match(sanity, /\| stat_mismatch \| rose_window \| rose_window\.maxHp: expected 10, got 12 \|/);
+  assert.match(sanity, /\| missing_target \| imp_joker \| Missing target imp_joker in sketch data\. \|/);
+
+  const run = renderCurrentRunMarkdown({
+    currentRun: { targets: [{ id: "f1", rarity: "framed", winRate: 0.4, p90Seconds: 12, topFailure: "dodge" }] },
+    statSource: "battleStats",
+  });
+  assert.match(run, /\| f1 \| framed \| 40\.0% \| 12\.0s \| dodge \|/);
 });
 
 test("Markdown exporters and patch-diff renderer use actual planner and catalog schemas", () => {

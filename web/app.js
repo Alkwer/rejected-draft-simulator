@@ -257,10 +257,12 @@ initShortcuts({
     els.targetFilterInput.focus();
   },
   openHelp: () => {
-    const advanced = document.querySelector("#advancedTools");
-    const help = document.querySelector("#helpGlossary");
+    const help = document.querySelector("#advancedTools #helpGlossary");
     if (!help) return;
-    if (advanced) advanced.open = true;
+    // Open every panel around the glossary so the toggle is always visible.
+    for (let parent = help.parentElement?.closest("details"); parent; parent = parent.parentElement?.closest("details")) {
+      parent.open = true;
+    }
     help.open = !help.open;
     if (help.open) help.scrollIntoView({ behavior: "smooth", block: "nearest" });
   },

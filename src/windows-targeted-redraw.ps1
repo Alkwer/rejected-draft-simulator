@@ -35,6 +35,23 @@ $ConfirmHeadingLabels = @('Redraw Confirmation', 'Potwierdzenie przelosowania', 
 $ConfirmButtonLabels = @('Redraw', 'Przelosuj', 'Neuzeichnen', 'Redessiner', 'Redibujar', 'Redesenhar', '再描画', '리드로우', '重绘')
 $CancelButtonLabels = @('Cancel', 'Anuluj', 'Abbrechen', 'Annuler', 'Cancelar', 'キャンセル', '취소', '取消')
 
+# Rarity slider labels by rarity. Add a language's names here to verify its slider order too;
+# labels the table does not know are still checked for position, count and repeats.
+$RarityLabels = [ordered]@{
+    SCRAP = @('SCRAP')
+    ROUGH = @('ROUGH')
+    FRAMED = @('FRAMED')
+    OPUS = @('OPUS')
+    MASTERPIECE = @('MASTERPIECE')
+}
+
+function Get-RarityForLabel([string] $Name) {
+    foreach ($rarity in $RarityLabels.Keys) {
+        if ($RarityLabels[$rarity] -contains $Name) { return $rarity }
+    }
+    return $null
+}
+
 function Find-ElementsByAnyName($Root, [string[]] $Names, $ControlType, [switch] $IncludeOffscreen) {
     $found = @()
     foreach ($name in $Names) {
@@ -135,16 +152,25 @@ function Get-NativeMinimums($Target) {
     }
     $offset = $rarities.Count - $spinners.Count
     $values = [int[]]::new($rarities.Count)
+    $labels = @()
+    $knownCount = 0
     for ($index = 0; $index -lt $spinners.Count; $index++) {
         $spinner = $spinners[$index]
         $slider = $Walker.GetPreviousSibling($spinner)
         $label = if ($null -ne $slider) { $Walker.GetPreviousSibling($slider) }
         $rarity = $rarities[$index + $offset]
+        $name = if ($null -ne $label) { "$($label.Current.Name)".Trim() } else { '' }
+        $knownRarity = Get-RarityForLabel $name
+        if ($null -ne $knownRarity) { $knownCount++ }
+        # A recognized label must name the rarity in its position, and no label may repeat.
         if ($null -eq $label -or $label.Current.ControlType -ne [Windows.Automation.ControlType]::Text -or
             $slider.Current.ControlType -ne [Windows.Automation.ControlType]::Slider -or
-            [string]::IsNullOrWhiteSpace($label.Current.Name)) {
+            [string]::IsNullOrWhiteSpace($name) -or
+            ($null -ne $knownRarity -and $knownRarity -ne $rarity) -or
+            ($name -ne '???' -and $labels -contains $name)) {
             throw 'The Steam game does not expose its rarity controls in the expected order.'
         }
+        $labels += $name
         $pattern = $null
         if (!$spinner.TryGetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern, [ref] $pattern)) {
             throw "Could not read the $rarity minimum from Rejected Draft."
@@ -155,6 +181,11 @@ function Get-NativeMinimums($Target) {
             throw "Rejected Draft returned an unexpected $rarity minimum."
         }
         $values[$index + $offset] = [int] $value
+    }
+    # In a language whose rarity names are known, every label must be one of them or '???'.
+    $locked = @($labels | Where-Object { $_ -eq '???' }).Count
+    if ($knownCount -gt 0 -and $knownCount + $locked -ne $spinners.Count) {
+        throw 'The Steam game does not expose its rarity controls in the expected order.'
     }
     return ($values -join ',')
 }

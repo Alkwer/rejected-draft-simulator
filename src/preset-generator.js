@@ -131,7 +131,7 @@ export function generateAutoPreset({
     const guaranteeCap = toNumber(limits.guaranteeCapacity?.[rarity], 0);
     if (guaranteeCap > 0) {
       const picks = pool
-        .filter(item => !item.slowing && (item.id === target?.id || item.winRate >= 0.5 || item.score > 4))
+        .filter(item => item.id === target?.id || (!item.slowing && (item.winRate >= 0.5 || item.score > 4)))
         .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
         .slice(0, guaranteeCap)
         .map(item => item.id);
@@ -141,7 +141,8 @@ export function generateAutoPreset({
     if (banishCap > 0) {
       const guaranteedSet = new Set(guaranteedSketchSelections[rarity]);
       const badPicks = pool
-        .filter(item => !guaranteedSet.has(item.id) && !item.isParagon && (item.slowing || item.winRate < 0.25))
+        .filter(item => !guaranteedSet.has(item.id) && item.id !== target?.id && !item.isParagon
+          && (item.slowing || item.winRate < 0.25))
         .sort((a, b) => a.score - b.score || a.id.localeCompare(b.id))
         .slice(0, banishCap)
         .map(item => item.id);
@@ -175,7 +176,7 @@ export function generateAutoPreset({
   const maxSwappers = 1 + toNumber(state.fundamentals?.swapperUses);
   const autoSwapperSketches = evaluated
     .filter(item => !item.isRetired && !banishedAll.has(item.id) && !guaranteedAll.has(item.id)
-      && !item.isParagon && item.known && (item.slowing || item.winRate === 0))
+      && item.id !== target?.id && !item.isParagon && item.known && (item.slowing || item.winRate === 0))
     .sort((a, b) => a.score - b.score || a.id.localeCompare(b.id))
     .slice(0, maxSwappers)
     .map(item => item.id);
@@ -184,10 +185,12 @@ export function generateAutoPreset({
   let skippedCount = 0;
   for (const item of evaluated) {
     let priority;
-    if (banishedAll.has(item.id) || item.slowing) {
+    if (item.id === target?.id) {
+      priority = 5;
+    } else if (banishedAll.has(item.id) || item.slowing) {
       priority = 0;
       skippedCount++;
-    } else if (item.id === target?.id || Q_PRIORITY_IDS.has(item.id) || guaranteedAll.has(item.id)) {
+    } else if (Q_PRIORITY_IDS.has(item.id) || guaranteedAll.has(item.id)) {
       priority = 5;
     } else if (item.score >= 8) {
       priority = 4;

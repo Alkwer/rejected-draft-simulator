@@ -1,0 +1,71 @@
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { generateAutoPreset } from "./preset-generator.js";
+import { nextRedrawStart } from "./redraw-farm-plan.js";
+import { estimateFarmQuintessence, farmFreshBoard, presetLoadout } from "./redraw-q-presets.js";
+import { isFullSteamSave, normalizeStats, projectionStateFromSave } from "./save.js";
+import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+
+const WORKER_TAG = "simulation-job-worker";
+
+/**
+ * Projected pending Q for a board read from a save written just after the redraw
+ * that drew it. The save already counts that redraw and the last run's Q, and its
+ * auto booster, eraser and swapper settings apply to the farm.
+ */
+export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, save, board, seed = "auto-redraw" }) {
+  if (!save || !isFullSteamSave(save)) return null;
+  const state = projectionStateFromSave(save);
+  if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
+  const start = nextRedrawStart(state, normalizeStats(state.playerStats), { alreadyRedrawn: true });
+  const ids = [...board].filter(id => Object.hasOwn(sketches, id));
+  const farm = farmFreshBoard({
+    sketches, start, saved: state, loadout: presetLoadout(state), board: ids,
+    trials: 8, maxSeconds: 60, waitSeconds: 0, seed,
+  });
+  const forecast = estimateFarmQuintessence(state, farm, { sketches, alreadyRedrawn: true });
+  return forecast?.projectedPendingQuintessence ?? null;
+}
+
+const JOBS = {
+  "board-q": payload => evaluateRedrawnBoardQ(payload),
+  "generate-preset": ({ shopUpgrades, ...options }) => {
+    if (shopUpgrades && options.state) options.state[STEAM_SHOP_CATALOG] = shopUpgrades;
+    return generateAutoPreset(options);
+  },
+};
+
+if (!isMainThread && workerData?.tag === WORKER_TAG) {
+  try {
+    parentPort.postMessage({ result: JOBS[workerData.job](workerData.payload) });
+  } catch (error) {
+    parentPort.postMessage({ error: error?.message ?? String(error) });
+  }
+}
+
+/**
+ * Run one heavy simulation job on a worker thread so the HTTP server stays responsive.
+ * The Steam shop catalog travels separately because a symbol key does not survive cloning.
+ */
+export function runSimulationJob(job, payload, { signal = null } = {}) {
+  if (!Object.hasOwn(JOBS, job)) return Promise.reject(new Error(`Unknown simulation job: ${job}`));
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { tag: WORKER_TAG, job, payload },
+      execArgv: [],
+    });
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      void worker.terminate();
+      fn(value);
+    };
+    const onAbort = () => finish(reject, signal.reason ?? new DOMException("Aborted", "AbortError"));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    worker.once("message", ({ result, error }) => (error ? finish(reject, new Error(error)) : finish(resolve, result)));
+    worker.once("error", error => finish(reject, error));
+    worker.once("exit", code => finish(reject, new Error(`Simulation worker exited with code ${code}.`)));
+  });
+}
