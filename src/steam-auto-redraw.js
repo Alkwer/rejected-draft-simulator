@@ -79,7 +79,7 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
   let status = { phase: "idle", message: "" };
   function get() { return { ...status, supported }; }
 
-  async function boardMeetsCriteria(board, { targets, minMatchCount, minQAmount }) {
+  async function boardMeetsCriteria(board, { targets, minMatchCount, minQAmount }, signal) {
     const hits = targets.filter(id => board.board.has(id));
     const targetsOk = !targets.length || hits.length >= minMatchCount;
     if (!targetsOk) return { matched: false, hits, projectedQ: null };
@@ -87,7 +87,8 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
     if (typeof evaluateBoardQ !== "function") {
       throw Error("Projected Q stop criteria are unavailable on this server.");
     }
-    const projectedQ = await evaluateBoardQ(board);
+    // Stop aborts a running evaluation so the search and its game lock end promptly.
+    const projectedQ = await evaluateBoardQ(board, { signal });
     const projectedAmount = projectedQ != null ? Amount.from(projectedQ) : null;
     const qOk = Boolean(projectedAmount && projectedAmount.compare(minQAmount) >= 0);
     return { matched: qOk, hits, projectedQ: projectedAmount ? projectedAmount.toString() : null };
@@ -129,7 +130,7 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
           // A queued renderer save can predate the visible summary by one save interval.
           if (board.savedAt >= fence.time + flushMs && board.savedAt <= now() + 1000) {
             const meets = minimums.every((min, i) => board.counts[i] >= min);
-            const verdict = meets ? await boardMeetsCriteria(board, criteria) : { matched: false, hits: [], projectedQ: null };
+            const verdict = meets ? await boardMeetsCriteria(board, criteria, signal) : { matched: false, hits: [], projectedQ: null };
             if (signal.aborted) return;
             if (verdict.projectedQ != null) status.lastProjectedQ = verdict.projectedQ;
             if (meets && verdict.matched) {

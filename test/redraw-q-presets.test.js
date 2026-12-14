@@ -380,6 +380,19 @@ test("auto-redraw board Q treats the save as already redrawn and applies its aut
   assert.equal(estimateFarmQuintessence(leftover, farm, { sketches, alreadyRedrawn: true }).threshold, "1.5e3");
   assert.equal(estimateFarmQuintessence(leftover, farm, { sketches }).threshold, "2.5e3");
 
+  // The drawn board's bonus and guaranteed sketches stay protected from auto swappers.
+  const pivoting = {
+    ...after, sketchSwapperUnlocked: true, autoSwapperSketches: ["rough_wall", "f1"],
+    bonusSketchIds: ["rough_wall"], guaranteedSketchIds: ["f1"],
+    fundamentals: { ...after.fundamentals, swapperUses: 3 },
+  };
+  const protectedStart = nextRedrawStart(pivoting, pivoting.playerStats, { alreadyRedrawn: true });
+  const protectedFarm = farmFreshBoard({
+    sketches, start: protectedStart, saved: pivoting, loadout: presetLoadout(pivoting), board: ["rough_wall", "f1", "r1"],
+    maxSeconds: 5, waitSeconds: 0,
+  });
+  assert.deepEqual(protectedFarm.pivoted ?? [], []);
+
   // The same evaluation runs off the main thread.
   assert.equal(await runSimulationJob("board-q", { sketches, save: save(after), board, seed: "q" }), projected);
 });

@@ -200,6 +200,8 @@ $rows
         Stop-Fixture $process
         $process = $null
     }
+    # The order checks end with an expected adapter failure; the test itself succeeded.
+    $global:LASTEXITCODE = 0
     'Windows redraw input test passed.'
 } catch {
     Get-Process -Name $browserName -ErrorAction SilentlyContinue | Where-Object MainWindowHandle |

@@ -218,3 +218,37 @@ test("the dashboard sends Q-mode minimums and reads Q preset minimum labels", as
   assert.throws(() => parseMinimumsInput("1/23/12/1/0 + 2 Scrap"), /Enter minimums/);
   assert.throws(() => parseMinimumsInput("23/12"), /Enter minimums/);
 });
+
+test("Stop aborts a running projected-Q evaluation and releases the search", async () => {
+  const b = { scope: "slot-1/original", number: 10, since: 20, savedAt: 20, summary: 10,
+    minimums, counts: [...minimums], board: new Set(["art_istotle"]), summaryEnabled: true, success: true };
+  let time = 100, wake, evaluationSignal, releases = 0;
+  const live = { ready: true, summary: 10, pid: 123 };
+  const c = createAutoRedraw({
+    supported: true,
+    read: () => ({ ...b }),
+    now: () => time,
+    flushMs: 10,
+    // Never settles on its own, like a long farm simulation; only its signal ends it.
+    evaluateBoardQ: (_board, { signal }) => new Promise((_resolve, reject) => {
+      evaluationSignal = signal;
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }),
+    acquire: async () => () => releases++,
+    pause: signal => new Promise(resolve => {
+      wake = () => { signal.removeEventListener("abort", wake); resolve(); };
+      signal.addEventListener("abort", wake, { once: true });
+    }),
+    input: async () => live,
+  });
+  await c.start({ targets, minimums, minQ: "1e200" }, () => true);
+  await turn();
+  time += 12; b.savedAt = time; wake(); await turn(); await turn();
+  assert.ok(evaluationSignal, "the board evaluation started");
+  assert.equal(evaluationSignal.aborted, false);
+  c.stop();
+  assert.equal(evaluationSignal.aborted, true);
+  await turn(); await turn();
+  assert.equal(releases, 1);
+  assert.equal(c.get().phase, "stopped");
+});

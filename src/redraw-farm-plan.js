@@ -34,6 +34,9 @@ export function nextRedrawStart(saved, fallbackStats, { alreadyRedrawn = false }
     sketchVictories: {}, sketchRunVictories: {}, activeMeditationBuffs: [],
     currencies: {}, shopLevels: {},
     ...(saved[STEAM_SHOP_CATALOG] && { [STEAM_SHOP_CATALOG]: saved[STEAM_SHOP_CATALOG] }),
+    // The drawn board's guaranteed and bonus sketches still apply to it, e.g. for Creative Pivot.
+    ...(alreadyRedrawn && saved.guaranteedSketchIds != null && { guaranteedSketchIds: saved.guaranteedSketchIds }),
+    ...(alreadyRedrawn && saved.bonusSketchIds != null && { bonusSketchIds: saved.bonusSketchIds }),
   };
   if (!isFullSteamSave(saved)) {
     const stats = invalidCombatStats(saved.playerStats).length ? fallbackStats : saved.playerStats;
