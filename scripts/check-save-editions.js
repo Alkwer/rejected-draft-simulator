@@ -285,7 +285,7 @@ async function checkAutomaticRedraw(browser, url) {
     await start.click();
     const stop = page.getByRole("button", { name: "Stop automatic redraw" });
     await stop.waitFor();
-    assert.deepEqual(commands, [{ action: "start", targets: ["art_istotle", "marie_blur_ie"] }]);
+    assert.deepEqual(commands, [{ action: "start", targets: ["art_istotle", "marie_blur_ie"], minimums: [0, 23, 12, 1, 0] }]);
     await page.reload();
     await stop.click();
     await page.getByText("Stopped.", { exact: true }).waitFor();
@@ -295,6 +295,17 @@ async function checkAutomaticRedraw(browser, url) {
     assert.equal(await page.locator("#autoRedrawMode").inputValue(), "q");
     assert.ok(await start.isVisible());
     assert.equal(commands.length, 2);
+    // The ? shortcut opens the one glossary, inside Advanced tools, and closes it again.
+    assert.equal(await page.locator("[id=helpGlossary]").count(), 1);
+    const glossary = page.locator("#advancedTools #helpGlossary");
+    await page.locator("body").click({ position: { x: 1, y: 1 } });
+    await page.keyboard.press("?");
+    assert.equal(await page.locator("#advancedTools").evaluate(element => element.open), true);
+    assert.equal(await glossary.evaluate(element => element.open), true);
+    await glossary.getByText("Open or close this shortcuts and glossary panel").waitFor();
+    if (process.env.AUDIT_SCREENSHOTS) await glossary.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "help-glossary.png") });
+    await page.keyboard.press("?");
+    assert.equal(await glossary.evaluate(element => element.open), false);
   } finally { await page.close(); }
 }
 

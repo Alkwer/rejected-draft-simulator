@@ -29,32 +29,62 @@ export function renderTargetsMarkdown(targets) {
   return `# Targets (${targets.length})\n\n${mdTable(["ID", "Rarity", "Name"], rows)}`;
 }
 
+function patchFailureDetails(failure) {
+  if (failure.code === "stat_mismatch") {
+    return `${failure.targetId}.${failure.stat}: expected ${failure.expected}, got ${failure.actual}`;
+  }
+  return failure.message ?? failure.targetId ?? failure.version ?? "unknown";
+}
+
 export function renderPatchSanityMarkdown(sanity) {
+  const failures = sanity.failures ?? [];
   const lines = [
     `# Patch sanity (${sanity.ok ? "PASS" : "FAIL"})`,
     "",
     `- **Model version:** ${ANALYSIS_MODEL_VERSION}`,
     `- **Version:** ${sanity.version ?? "unknown"}`,
-    `- **Platform:** ${sanity.platform ?? "unknown"}`,
+    ...(sanity.platform ? [`- **Platform:** ${sanity.platform}`] : []),
+    `- **Checked targets:** ${sanity.checkedTargets ?? 0}`,
+    `- **Failures:** ${failures.length || "none"}`,
   ];
-  if (sanity.checks?.length) {
+  if (failures.length) {
     lines.push("", mdTable(
-      ["Target", "Status", "Details"],
-      sanity.checks.map(c => [c.id ?? c.name, c.ok ? "PASS" : "FAIL", c.message ?? c.reason ?? "OK"]),
+      ["Code", "Target", "Details"],
+      failures.map(failure => [failure.code ?? "failure", failure.targetId ?? "—", patchFailureDetails(failure)]),
     ));
   }
   return lines.join("\n");
 }
 
+function inspectedSketch(item) {
+  if (!item) return "none";
+  const progress = item.rewardProgress;
+  return progress ? `${item.id} [${item.rarity}] ${progress.totalVictories}/${progress.maxVictories}` : `${item.id} [${item.rarity}]`;
+}
+
 export function renderSaveInspectionMarkdown(analysis) {
+  const active = analysis.run?.active ?? {};
+  const remaining = active.remaining ?? [];
   const lines = [
     "# Save inspection",
     "",
-    `- **Phase:** ${analysis.phase ?? "unknown"}`,
+    `- **Save version:** ${analysis.saveVersion ?? "unknown"}`,
+    `- **Phase:** ${analysis.run?.phase ?? "unknown"}`,
     `- **Recommended stats source:** ${analysis.stats?.recommendedSource ?? "unknown"}`,
-    `- **Active sketches:** ${analysis.activeRun?.totalActive ?? 0}`,
-    `- **Remaining unbeaten:** ${analysis.activeRun?.remainingIds?.length ?? 0}`,
+    `- **Target:** ${inspectedSketch(active.target)}`,
+    `- **Defeated this run:** ${active.defeated?.length ?? 0}`,
+    `- **Hidden:** ${active.hidden?.length ?? 0}`,
+    `- **Remaining unbeaten:** ${remaining.length}`,
   ];
+  if (remaining.length) {
+    lines.push("", mdTable(
+      ["Sketch", "Rarity", "Victories"],
+      remaining.map(item => [
+        item.id, item.rarity,
+        item.rewardProgress ? `${item.rewardProgress.totalVictories}/${item.rewardProgress.maxVictories}` : "—",
+      ]),
+    ));
+  }
   if (analysis.warnings?.length) {
     lines.push("", "## Warnings", ...analysis.warnings.map(w => `- ${w.message ?? w}`));
   }
@@ -161,7 +191,7 @@ export function renderCurrentRunMarkdown({ currentRun, recommendation, statSourc
         row.rarity ?? "—",
         pct(row.winRate),
         row.p90Seconds != null ? `${row.p90Seconds.toFixed(1)}s` : "—",
-        row.mainLossCause ?? "—",
+        row.topFailure ?? row.topVictory ?? "—",
       ]),
     ),
   ];

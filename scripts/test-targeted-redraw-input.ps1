@@ -24,6 +24,31 @@ function Assert-Equal($Actual, $Expected, [string] $Check) {
     }
 }
 
+function Start-Fixture([string] $File, [string] $ProfileName) {
+    $profileDir = Join-Path $testDir $ProfileName
+    $address = [Uri]::new($File).AbsoluteUri
+    $started = Start-Process -FilePath $browser -ArgumentList @(
+        "--user-data-dir=`"$profileDir`"", "--app=$address", '--no-first-run',
+        '--disable-background-networking', '--force-renderer-accessibility'
+    ) -WindowStyle Hidden -PassThru
+
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 100
+        $started.Refresh()
+        if ($started.HasExited) { throw 'The test Chromium process exited before opening its fixture.' }
+    } while ($started.MainWindowHandle -eq [IntPtr]::Zero -and $deadline.ElapsedMilliseconds -lt 10000)
+    if ($started.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Chromium did not open the isolated fixture window.' }
+    return $started
+}
+
+function Stop-Fixture($Started) {
+    if ($null -ne $Started -and !$Started.HasExited) {
+        [void] $Started.CloseMainWindow()
+        if (!$Started.WaitForExit(3000)) { $Started.Kill(); $Started.WaitForExit() }
+    }
+}
+
 function Test-Adapter([int] $ExitCode, [string[]] $Arguments, [string] $ExpectedMinimums = '0,23,12,1,0') {
     $ErrorActionPreference = 'Continue'
     $output = & $shell -NoProfile -File $adapter -ExpectedExe $browser -Minimums $ExpectedMinimums @Arguments 2>&1
@@ -111,20 +136,7 @@ try {
 </body>
 </html>
 '@ | Set-Content -LiteralPath $file -Encoding UTF8
-    $profileDir = Join-Path $testDir 'profile'
-    $address = [Uri]::new($file).AbsoluteUri
-    $process = Start-Process -FilePath $browser -ArgumentList @(
-        "--user-data-dir=`"$profileDir`"", "--app=$address", '--no-first-run',
-        '--disable-background-networking', '--force-renderer-accessibility'
-    ) -WindowStyle Hidden -PassThru
-
-    $deadline = [Diagnostics.Stopwatch]::StartNew()
-    do {
-        Start-Sleep -Milliseconds 100
-        $process.Refresh()
-        if ($process.HasExited) { throw 'The test Chromium process exited before opening its fixture.' }
-    } while ($process.MainWindowHandle -eq [IntPtr]::Zero -and $deadline.ElapsedMilliseconds -lt 10000)
-    if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Chromium did not open the isolated fixture window.' }
+    $process = Start-Fixture $file 'profile'
 
     $first = Test-Adapter 0 @('-Action', 'Inspect')
     Assert-Equal $first.ready $true 'Initial Inspect status'
@@ -160,16 +172,43 @@ try {
     Assert-Equal ($busy.message -match 'still searching') $true 'Native active-search message'
     $process.Refresh()
     Assert-Equal ($process.MainWindowTitle -match '^close,targeted,footer-offscreen,confirm,close,targeted,close,world$') $true 'Exact invocation order via Redraw World'
+    Stop-Fixture $process
+    $process = $null
+
+    # Slider labels in a different order, or an unexpected slider, must not be read as rarities.
+    $layouts = @{
+        reordered = @('FRAMED', 'ROUGH', 'OPUS', '???')
+        unexpected = @('ROUGH', 'FRAMED', 'SPEED', '???')
+        repeated = @('RUGOSO', 'RUGOSO', 'OPUSOWY', '???')
+    }
+    foreach ($layout in $layouts.Keys) {
+        $rows = ($layouts[$layout] | ForEach-Object { "  <span>$_</span><input type=`"range`"><input type=`"number`" value=`"0`">" }) -join "`n"
+        $orderFile = Join-Path $testDir "order-$layout.html"
+        @"
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Redraw order fixture</title></head>
+<body>
+<main role="group">
+$rows
+  <button id="target">TARGETED REDRAW</button>
+</main>
+</body></html>
+"@ | Set-Content -LiteralPath $orderFile -Encoding UTF8
+        $process = Start-Fixture $orderFile "profile-$layout"
+        $orderError = Test-Adapter 1 @('-Action', 'Inspect') '0,0,0,0,0'
+        Assert-Equal ($orderError -match 'expected order') $true "Rarity order guard ($layout)"
+        Stop-Fixture $process
+        $process = $null
+    }
+    # The order checks end with an expected adapter failure; the test itself succeeded.
+    $global:LASTEXITCODE = 0
     'Windows redraw input test passed.'
 } catch {
     Get-Process -Name $browserName -ErrorAction SilentlyContinue | Where-Object MainWindowHandle |
         Select-Object Id, Path, MainWindowTitle | Out-Host
     throw
 } finally {
-    if ($null -ne $process -and !$process.HasExited) {
-        [void] $process.CloseMainWindow()
-        if (!$process.WaitForExit(3000)) { $process.Kill(); $process.WaitForExit() }
-    }
+    Stop-Fixture $process
     $resolved = (Resolve-Path -LiteralPath $testDir).Path
     if ((Split-Path -Parent $resolved) -eq $testRoot.TrimEnd('\') -and
         (Split-Path -Leaf $resolved) -match '^rd-targeted-redraw-test-[0-9a-f]{32}$') {

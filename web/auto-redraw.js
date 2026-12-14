@@ -26,13 +26,27 @@ function sendBrowserNotice(title, body) {
   } catch { /* Notifications are optional. */ }
 }
 
-function parseMinimumsInput(value) {
-  const trimmed = String(value ?? "").trim();
+// Most Q mode needs the 23 Rough, 12 Framed and 1 Opus board that Art_istotle and Marie Blur-ie require.
+export const Q_MODE_MINIMUMS = [0, 23, 12, 1, 0];
+
+/**
+ * Parse minimums typed as Rough/Framed/Opus/Masterpiece, Scrap/Rough/Framed/Opus/Masterpiece,
+ * or the "r/f/o/m + N Scrap" labels the Q presets table shows. Returns Scrap-first counts.
+ */
+export function parseMinimumsInput(value) {
+  let trimmed = String(value ?? "").trim();
   if (!trimmed) return null;
+  let scrap = null;
+  const suffix = trimmed.match(/^(.*?)\s*\+\s*(\d+)\s*scrap$/i);
+  if (suffix) {
+    trimmed = suffix[1];
+    scrap = Number(suffix[2]);
+  }
   const parts = trimmed.split(/[/,\s]+/).filter(Boolean).map(Number);
-  if (parts.length === 4 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) return [0, ...parts];
-  if (parts.length === 5 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) return parts;
-  throw new Error("Enter minimums as Rough/Framed/Opus/Masterpiece (for example 23/12/1/0) or leave blank.");
+  const valid = parts.every(n => Number.isSafeInteger(n) && n >= 0) && (scrap == null || Number.isSafeInteger(scrap));
+  if (valid && parts.length === 4) return [scrap ?? 0, ...parts];
+  if (valid && parts.length === 5 && scrap == null) return parts;
+  throw new Error("Enter minimums as Rough/Framed/Opus/Masterpiece (for example 23/12/1/0 or 23/12/1/0 + 2 Scrap) or leave blank.");
 }
 
 export function initAutoRedraw({ api, getTargets, nameFor }) {
@@ -89,7 +103,9 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       ? `Minimums: ${activeMins || "none"}.`
       : customText
         ? `Requires minimums ${customText} set in the game.`
-        : "Uses the rarity minimums currently set in the game.";
+        : mode.value === "q"
+          ? "Requires 23 Rough, 12 Framed and 1 Opus. Set Scrap and Masterpiece to zero."
+          : "Uses the rarity minimums currently set in the game.";
     let text = actionError || state?.message || "";
     if (active) {
       const parts = [text];
@@ -121,7 +137,9 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       if (action === "stop") {
         payload = { action };
       } else if (action === "start") {
-        const minimums = customMinimumsInput?.value.trim() ? parseMinimumsInput(customMinimumsInput.value) : null;
+        const minimums = customMinimumsInput?.value.trim()
+          ? parseMinimumsInput(customMinimumsInput.value)
+          : mode.value === "q" ? Q_MODE_MINIMUMS : null;
         const minMatchesRaw = minMatchesInput?.value.trim();
         const minMatchCount = minMatchesRaw ? Number(minMatchesRaw) : 1;
         const minQ = minQInput?.value.trim() || null;

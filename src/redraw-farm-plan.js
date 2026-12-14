@@ -19,19 +19,24 @@ function startingMeditation(state, stats) {
   return meditationStatPool(stats, state.fundamentals).map(stat => ({ stat, multiplier }));
 }
 
-export function nextRedrawStart(saved, fallbackStats) {
+export function nextRedrawStart(saved, fallbackStats, { alreadyRedrawn = false } = {}) {
   // Whitelist persistent inputs. A scenario's projected removals, shop gains,
   // current eraser/booster targets, and exhausted victory caps end at prestige.
+  // With alreadyRedrawn the save was written just after a redraw: its redraw
+  // count and glossary multiplier already describe the new run.
   const state = {
     saveProfile: saved.saveProfile, gameMode: saved.gameMode, fundamentals: saved.fundamentals,
     lastOpenedGameVersion: saved.lastOpenedGameVersion,
     multiverse: saved.multiverse, glossaryUnlocks: saved.glossaryUnlocks, seppukuConfig: saved.seppukuConfig,
     skillLevels: saved.skillLevels, conceptVictoryBoostCounts: saved.conceptVictoryBoostCounts,
     currentUniverseConceptVictoryBoostCounts: saved.currentUniverseConceptVictoryBoostCounts,
-    redrawCount: toNumber(saved.redrawCount) + 1, streamlinedSearchRetries: saved.streamlinedSearchRetries,
+    redrawCount: toNumber(saved.redrawCount) + (alreadyRedrawn ? 0 : 1), streamlinedSearchRetries: saved.streamlinedSearchRetries,
     sketchVictories: {}, sketchRunVictories: {}, activeMeditationBuffs: [],
     currencies: {}, shopLevels: {},
     ...(saved[STEAM_SHOP_CATALOG] && { [STEAM_SHOP_CATALOG]: saved[STEAM_SHOP_CATALOG] }),
+    // The drawn board's guaranteed and bonus sketches still apply to it, e.g. for Creative Pivot.
+    ...(alreadyRedrawn && saved.guaranteedSketchIds != null && { guaranteedSketchIds: saved.guaranteedSketchIds }),
+    ...(alreadyRedrawn && saved.bonusSketchIds != null && { bonusSketchIds: saved.bonusSketchIds }),
   };
   if (!isFullSteamSave(saved)) {
     const stats = invalidCombatStats(saved.playerStats).length ? fallbackStats : saved.playerStats;
@@ -45,7 +50,7 @@ export function nextRedrawStart(saved, fallbackStats) {
   if (state.multiverse?.firstClearPerkIds?.includes("starting-speed")) state.battleStats.attackSpeed = -200;
   state.activeMeditationBuffs = startingMeditation(state, [...keys]);
   state.glossaryMultiplier = toNumber(saved.glossaryMultiplier, 1)
-    * (state.multiverse?.currentUniverseId === "mv-hard-5" ? 0.99 : 1);
+    * (!alreadyRedrawn && state.multiverse?.currentUniverseId === "mv-hard-5" ? 0.99 : 1);
   state.playerStats = steamStartingPlayerStats(state);
   return { state, stats: state.playerStats, basis: "steam_redraw" };
 }

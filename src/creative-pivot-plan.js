@@ -84,7 +84,33 @@ function boardRewardScore(sketch) {
   return score;
 }
 
-function replacementPoolForRarity({ rarity, sketches, state, availableSet, banished, retired }) {
+/** Universe and save rules that decide which slots a Creative Pivot may swap and into which rarity. */
+export function creativePivotRules(state) {
+  const universeId = state.multiverse?.currentUniverseId ?? "mv-original";
+  const universe = STEAM_UNIVERSES[universeId] ?? {};
+  const higherRarityChance = HIGHER_RARITY_PIVOT_UNIVERSES.has(universeId) ? 1 : 0;
+  const scrapRarityChance = toNumber(universe.scrapRarityChance, 100);
+  return {
+    universeId,
+    higherRarityChance,
+    canPivotScrap: higherRarityChance > 0 || scrapRarityChance < 100,
+    masterpieceUnlocked: toNumber(state.fundamentals?.masterpieceSwapper) > 0,
+  };
+}
+
+/**
+ * The rarity a pivot of this sketch draws from: the next rarity in a higher-rarity universe
+ * when that pool has a candidate, otherwise the sketch's own rarity.
+ */
+export function pivotDestinationRarity(rarity, rules, poolSizeForRarity) {
+  if (rules.higherRarityChance === 1) {
+    const promoted = nextRarity(rarity);
+    if (promoted && poolSizeForRarity(promoted) > 0) return promoted;
+  }
+  return rarity;
+}
+
+export function replacementPoolForRarity({ rarity, sketches, state, availableSet, banished, retired }) {
   if (!isRedrawRarityEnabled(state, rarity)) return [];
   return Object.values(sketches).filter(sketch =>
     sketch?.id
@@ -123,11 +149,8 @@ export function planCreativePivot({
   const board = sketchIds(state.availableSketches);
   if (!board) return { status: "unavailable", reason: "board_missing", ...targetMeta };
 
-  const universeId = state.multiverse?.currentUniverseId ?? "mv-original";
-  const universe = STEAM_UNIVERSES[universeId] ?? {};
-  const higherRarityChance = HIGHER_RARITY_PIVOT_UNIVERSES.has(universeId) ? 1 : 0;
-  const scrapRarityChance = toNumber(universe.scrapRarityChance, 100);
-  const canPivotScrap = higherRarityChance > 0 || scrapRarityChance < 100;
+  const pivotRules = creativePivotRules(state);
+  const { higherRarityChance, canPivotScrap } = pivotRules;
 
   const swappedIds = new Set(sketchIds(state.swappedSketchIds) ?? []);
   const maxUses = 1 + toNumber(state.fundamentals?.swapperUses);
@@ -152,7 +175,7 @@ export function planCreativePivot({
   const banished = new Set(sketchIds(state.redrawBanishedSketchIds) ?? []);
   const availableSet = new Set(board);
   const glossary = getGlossaryUnlocks(state);
-  const masterpieceUnlocked = toNumber(state.fundamentals?.masterpieceSwapper) > 0;
+  const { masterpieceUnlocked } = pivotRules;
   const rawPreselected = state.preSelectedPivotSketches;
   const preselectedPivots = rawPreselected && typeof rawPreselected === "object" && !Array.isArray(rawPreselected)
     ? rawPreselected
@@ -281,16 +304,8 @@ export function planCreativePivot({
     if (sketch.rarity === "masterpiece" && !masterpieceUnlocked) return null;
     if (PARAGON_IDS.has(id) || guaranteed.has(id) || bonus.has(id)) return null;
     if (sketch.rarity === "scrap" && !canPivotScrap) return null;
-    let destRarity = sketch.rarity;
-    let upgradesRarity = false;
-    if (higherRarityChance === 1) {
-      const promoted = nextRarity(sketch.rarity);
-      if (promoted && getPool(promoted).length > 0) {
-        destRarity = promoted;
-        upgradesRarity = true;
-      }
-    }
-    return { id, sketch, destRarity, upgradesRarity };
+    const destRarity = pivotDestinationRarity(sketch.rarity, pivotRules, rarity => getPool(rarity).length);
+    return { id, sketch, destRarity, upgradesRarity: destRarity !== sketch.rarity };
   }
 
   const slots = board.map(pivotSlot).filter(Boolean);

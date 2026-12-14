@@ -1,10 +1,11 @@
 import { runMonteCarlo } from "./combat.js";
+import { creativePivotRules, pivotDestinationRarity, replacementPoolForRarity } from "./creative-pivot-plan.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { addFarmGeneratorIncome, farmSeconds } from "./farm-timing.js";
 import { freshFarmAssumptions, prepareFarmTools, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { guaranteedGoldMeditations, projectGoldMeditation } from "./meditation-plan.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
-import { isRedrawRarityEnabled, PARAGON_IDS } from "./redraw-chances.js";
+import { PARAGON_IDS } from "./redraw-chances.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { analyzeTargetedRedrawLimits, formatMinimums } from "./redraw-planner.js";
 import { createRng } from "./rng.js";
@@ -28,7 +29,6 @@ export const LOADOUT_FIELDS = Object.freeze([
 ]);
 const FARM_RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
 const SYNTHESIS_CURRENCIES = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
-const HIGHER_RARITY_PIVOT_UNIVERSES = new Set(["mv-hard-5"]);
 const MIN_FARM_WIN_RATE = 0.5;
 const MAX_FARM_PASSES = 14;
 const MAX_BOARD_DRAWS = 200_000;
@@ -249,41 +249,38 @@ function applyAutoSwappers({ state, board, sketches, loadout, seed }) {
   const remaining = Math.max(0, maxUses - swapped.size);
   if (remaining <= 0) return { state, board, pivoted: [] };
 
-  const universeId = state.multiverse?.currentUniverseId ?? "mv-original";
-  const higherRarity = HIGHER_RARITY_PIVOT_UNIVERSES.has(universeId);
-  const masterpieceAllowed = toNumber(state.fundamentals?.masterpieceSwapper) > 0;
+  // The same eligibility rules planCreativePivot applies to the live board.
+  const rules = creativePivotRules(state);
   const banished = new Set([
     ...(sketchIds(state.redrawBanishedSketchIds) ?? []),
     ...Object.values(state.banishedSketchSelections ?? {}).flat().filter(id => typeof id === "string"),
   ]);
   const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds) ?? []);
+  // Guaranteed draws come from the save's run list and the preset's guarantee selections.
+  const guaranteed = new Set([
+    ...(sketchIds(state.guaranteedSketchIds) ?? []),
+    ...Object.values(state.guaranteedSketchSelections ?? {}).flat().filter(id => typeof id === "string"),
+  ]);
+  const bonus = new Set(sketchIds(state.bonusSketchIds) ?? []);
   const nextBoard = [...board];
   const boardSet = new Set(nextBoard);
   const rng = createRng(`${seed}:auto-swapper`);
   const pivoted = [];
+  const pool = rarity => replacementPoolForRarity({ rarity, sketches, state, availableSet: boardSet, banished, retired });
 
   for (const slotId of configured) {
     if (pivoted.length >= remaining) break;
     const index = nextBoard.indexOf(slotId);
     if (index < 0 || swapped.has(slotId)) continue;
     const sketch = sketches[slotId];
-    if (!sketch || PARAGON_IDS.has(slotId)) continue;
-    if (sketch.rarity === "masterpiece" && !masterpieceAllowed) continue;
-    const rarityIndex = FARM_RARITIES.indexOf(sketch.rarity);
-    const targetRarity = higherRarity && rarityIndex >= 0 && rarityIndex + 1 < FARM_RARITIES.length
-      ? FARM_RARITIES[rarityIndex + 1]
-      : sketch.rarity;
-    if (!isRedrawRarityEnabled(state, targetRarity)) continue;
-    const pool = Object.values(sketches).filter(candidate =>
-      candidate?.id
-      && candidate.rarity === targetRarity
-      && !candidate.id.startsWith("training_dummy_")
-      && !PARAGON_IDS.has(candidate.id)
-      && !boardSet.has(candidate.id)
-      && !banished.has(candidate.id)
-      && !retired.has(candidate.id));
-    if (!pool.length) continue;
-    const replacement = pool[Math.floor(rng() * pool.length)];
+    if (!sketch || !FARM_RARITIES.includes(sketch.rarity)) continue;
+    if (PARAGON_IDS.has(slotId) || guaranteed.has(slotId) || bonus.has(slotId) || retired.has(slotId)) continue;
+    if (sketch.rarity === "masterpiece" && !rules.masterpieceUnlocked) continue;
+    if (sketch.rarity === "scrap" && !rules.canPivotScrap) continue;
+    const targetRarity = pivotDestinationRarity(sketch.rarity, rules, rarity => pool(rarity).length);
+    const candidates = pool(targetRarity);
+    if (!candidates.length) continue;
+    const replacement = candidates[Math.floor(rng() * candidates.length)];
     boardSet.delete(slotId);
     boardSet.add(replacement.id);
     nextBoard[index] = replacement.id;
@@ -506,7 +503,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
  */
 export function estimateFarmQuintessence(saved, farm, {
   sketches = null, horizonSeconds = DEFAULT_Q_HORIZON_SECONDS, timeSkips = true,
-  carryTimeSkipCharges = true,
+  carryTimeSkipCharges = true, alreadyRedrawn = false,
 } = {}) {
   const zeroCurrencies = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, "0"]));
   const zeroMilestones = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, 0]));
@@ -514,8 +511,9 @@ export function estimateFarmQuintessence(saved, farm, {
   const galleryCounts = sketches && Array.isArray(farm.board)
     ? boardCountsByRarity(farm.board, sketches)
     : { ...saved.availableSketchCountsByRarity };
+  // A save written just after a redraw already counts the last run's Q as lifetime Q.
   let nextLifetimeQ = saved.totalQuintessenceGained;
-  if (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null) {
+  if (!alreadyRedrawn && (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null)) {
     try {
       nextLifetimeQ = Amount.from(saved.totalQuintessenceGained ?? 0)
         .plus(Amount.from(saved.pendingQuintessence ?? 0))
@@ -531,7 +529,7 @@ export function estimateFarmQuintessence(saved, farm, {
   const freshState = {
     ...saved,
     ...lockedGenerators,
-    redrawCount: toNumber(saved.redrawCount) + 1,
+    redrawCount: toNumber(saved.redrawCount) + (alreadyRedrawn ? 0 : 1),
     activeTime: 0,
     offlineTime: 0,
     totalQuintessenceGained: nextLifetimeQ,
@@ -540,7 +538,7 @@ export function estimateFarmQuintessence(saved, farm, {
     maxedSketchesThisRedraw: 0,
     quintessencePinnacleMultiplier: 1,
     glossaryMultiplier: toNumber(saved.glossaryMultiplier, 1)
-      * (saved.multiverse?.currentUniverseId === "mv-hard-5" ? 0.99 : 1),
+      * (!alreadyRedrawn && saved.multiverse?.currentUniverseId === "mv-hard-5" ? 0.99 : 1),
     availableSketchCountsByRarity: galleryCounts,
     concepts: zeroCurrencies,
     conceptMilestones: zeroMilestones,

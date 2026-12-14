@@ -10,6 +10,8 @@ import { analyzeTargetedRedrawLimits } from "../src/redraw-planner.js";
 import {
   allowedMinimumFrontier, estimateFarmQuintessence, farmFreshBoard, farmQMultipliers, planRedrawQPresets, presetLoadout,
 } from "../src/redraw-q-presets.js";
+import { projectionStateFromSave } from "../src/save.js";
+import { evaluateRedrawnBoardQ, runSimulationJob } from "../src/simulation-job-worker.js";
 import { pinnacleMultiplier, rarityVictoryConceptMultiplier } from "../src/steam-quintessence.js";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
@@ -340,6 +342,59 @@ test("synthesis forecasts include pending redraw Q in the next run's lifetime so
   const forecast = estimateFarmQuintessence(firstRun, farm, { sketches, horizonSeconds: 3600 });
   assert.ok(forecast, "first-run redraw with pending Q should produce a valid synthesis forecast");
   assert.equal(forecast.threshold, "1e3");
+});
+
+test("auto-redraw board Q treats the save as already redrawn and applies its auto tools", async () => {
+  const { sketches, state } = synthesisFixture();
+  const board = ["r1", "f_milestone"];
+  const before = {
+    ...state, redrawCount: 4, totalQuintessenceGained: "500", pendingQuintessence: "1000",
+    autoBoosterSketches: ["f_milestone"],
+  };
+  // The save the game writes right after that redraw.
+  const after = { ...before, redrawCount: 5, totalQuintessenceGained: "1500", pendingQuintessence: "0" };
+  const save = (inner) => ({ meta: { profile: "steam" }, state: inner });
+
+  const reference = (() => {
+    const saved = projectionStateFromSave(save(before));
+    const start = nextRedrawStart(saved, saved.playerStats);
+    const farm = farmFreshBoard({
+      sketches, start, saved, loadout: presetLoadout(saved), board, trials: 8, maxSeconds: 60, waitSeconds: 0, seed: "q",
+    });
+    return estimateFarmQuintessence(saved, farm, { sketches });
+  })();
+  assert.ok(reference?.projectedPendingQuintessence);
+  assert.equal(reference.threshold, "1.5e3");
+
+  const projected = evaluateRedrawnBoardQ({ sketches, save: save(after), board, seed: "q" });
+  assert.equal(projected, reference.projectedPendingQuintessence);
+
+  // A save written after the redraw keeps its redraw count, glossary decay and lifetime Q.
+  const hard = { ...after, glossaryMultiplier: 0.5, multiverse: { currentUniverseId: "mv-hard-5" } };
+  const redrawn = nextRedrawStart(hard, hard.playerStats, { alreadyRedrawn: true });
+  assert.equal(redrawn.state.redrawCount, 5);
+  assert.equal(redrawn.state.glossaryMultiplier, 0.5);
+  assert.equal(nextRedrawStart(hard, hard.playerStats).state.redrawCount, 6);
+  const farm = farmFreshBoard({ sketches, start: redrawn, saved: after, board, maxSeconds: 5, waitSeconds: 0 });
+  const leftover = { ...after, pendingQuintessence: "1000" };
+  assert.equal(estimateFarmQuintessence(leftover, farm, { sketches, alreadyRedrawn: true }).threshold, "1.5e3");
+  assert.equal(estimateFarmQuintessence(leftover, farm, { sketches }).threshold, "2.5e3");
+
+  // The drawn board's bonus and guaranteed sketches stay protected from auto swappers.
+  const pivoting = {
+    ...after, sketchSwapperUnlocked: true, autoSwapperSketches: ["rough_wall", "f1"],
+    bonusSketchIds: ["rough_wall"], guaranteedSketchIds: ["f1"],
+    fundamentals: { ...after.fundamentals, swapperUses: 3 },
+  };
+  const protectedStart = nextRedrawStart(pivoting, pivoting.playerStats, { alreadyRedrawn: true });
+  const protectedFarm = farmFreshBoard({
+    sketches, start: protectedStart, saved: pivoting, loadout: presetLoadout(pivoting), board: ["rough_wall", "f1", "r1"],
+    maxSeconds: 5, waitSeconds: 0,
+  });
+  assert.deepEqual(protectedFarm.pivoted ?? [], []);
+
+  // The same evaluation runs off the main thread.
+  assert.equal(await runSimulationJob("board-q", { sketches, save: save(after), board, seed: "q" }), projected);
 });
 
 test("synthesis phases propagate new glossary discoveries in mv-easy-4", () => {
