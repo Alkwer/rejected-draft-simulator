@@ -26,9 +26,6 @@ function sendBrowserNotice(title, body) {
   } catch { /* Notifications are optional. */ }
 }
 
-// Most Q mode needs the 23 Rough, 12 Framed and 1 Opus board that Art_istotle and Marie Blur-ie require.
-export const Q_MODE_MINIMUMS = [0, 23, 12, 1, 0];
-
 /**
  * Parse minimums typed as Rough/Framed/Opus/Masterpiece, Scrap/Rough/Framed/Opus/Masterpiece,
  * or the "r/f/o/m + N Scrap" labels the Q presets table shows. Returns Scrap-first counts.
@@ -50,7 +47,6 @@ export function parseMinimumsInput(value) {
 }
 
 export function initAutoRedraw({ api, getTargets, nameFor }) {
-  const mode = document.querySelector("#autoRedrawMode");
   const start = document.querySelector("#autoRedrawStart");
   const stop = document.querySelector("#autoRedrawStop");
   const message = document.querySelector("#autoRedrawStatus");
@@ -60,12 +56,8 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
   const minMatchesInput = document.querySelector("#autoRedrawMinMatches");
   const minQInput = document.querySelector("#autoRedrawMinQ");
   const notifyToggle = document.querySelector("#autoRedrawNotify");
-  if (new URLSearchParams(location.search).get("redraw") === "q") {
-    mode.value = "q";
-    panel.open = true;
-  }
   let state, busy = false, timer, generation = 0, actionError = "", stopping = false, lastPhase = null;
-  const targets = () => mode.value === "q" ? ["art_istotle", "marie_blur_ie"] : getTargets();
+  const targets = () => getTargets();
   const hasMinQ = () => Boolean(minQInput?.value.trim());
 
   function notifyTransition(prevPhase, nextState) {
@@ -82,7 +74,6 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
 
   function render() {
     const active = state?.phase === "running";
-    mode.disabled = active || busy;
     for (const control of [customMinimumsInput, minMatchesInput, minQInput]) {
       if (control) control.disabled = active || busy;
     }
@@ -103,9 +94,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       ? `Minimums: ${activeMins || "none"}.`
       : customText
         ? `Requires minimums ${customText} set in the game.`
-        : mode.value === "q"
-          ? "Requires 23 Rough, 12 Framed and 1 Opus. Set Scrap and Masterpiece to zero."
-          : "Uses the rarity minimums currently set in the game.";
+        : "Uses the rarity minimums currently set in the game.";
     let text = actionError || state?.message || "";
     if (active) {
       const parts = [text];
@@ -123,7 +112,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     }
     if (!text && panel.open) {
       if (state?.supported === false) text = "Automatic redraw requires the Windows Steam game.";
-      else if (!targets().length && !hasMinQ()) text = "Add a watched sketch, choose Q targets, or enter a minimum Q threshold.";
+      else if (!targets().length && !hasMinQ()) text = "Add a watched sketch or enter a minimum projected Q.";
     }
     if (message.textContent !== text) message.textContent = text;
   }
@@ -137,9 +126,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       if (action === "stop") {
         payload = { action };
       } else if (action === "start") {
-        const minimums = customMinimumsInput?.value.trim()
-          ? parseMinimumsInput(customMinimumsInput.value)
-          : mode.value === "q" ? Q_MODE_MINIMUMS : null;
+        const minimums = customMinimumsInput?.value.trim() ? parseMinimumsInput(customMinimumsInput.value) : null;
         const minMatchesRaw = minMatchesInput?.value.trim();
         const minMatchCount = minMatchesRaw ? Number(minMatchesRaw) : 1;
         const minQ = minQInput?.value.trim() || null;
@@ -174,7 +161,6 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       }
     }
   }
-  mode.addEventListener("change", () => { actionError = ""; render(); });
   for (const control of [customMinimumsInput, minMatchesInput, minQInput]) {
     control?.addEventListener("input", () => { actionError = ""; render(); });
   }
@@ -191,7 +177,6 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
   const onTargetsChanged = () => { actionError = ""; render(); };
   onTargetsChanged.applyMinimums = (minimumsText, { minQ = "" } = {}) => {
     panel.open = true;
-    mode.value = "q";
     if (customMinimumsInput) customMinimumsInput.value = minimumsText ?? "";
     if (minQInput && minQ) minQInput.value = minQ;
     actionError = "";

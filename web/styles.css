@@ -1354,7 +1354,7 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, .ru
   .watch-heading { justify-content: start; }
   /* The ID selector keeps these touch targets above the dense-mode control height. */
   .redraw-watch :is(.watch-action, .watch-toggle, .watch-picker button, .watch-picker select,
-    #autoRedrawMode, #autoRedrawStart, #autoRedrawStop) { min-height: 44px; }
+    #autoRedrawStart, #autoRedrawStop) { min-height: 44px; }
   /* Every tap target on a phone reaches 44px, including the dense-mode fields. */
   :is(.mini-button, .text-button, .icon-button, .forecast-link, .planner-target button, .board-table button, .tool-links a),
   body :is(select, input[type="text"], input[type="number"], input[type="search"], .file-picker span) { min-height: 44px; }
