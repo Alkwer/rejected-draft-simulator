@@ -275,7 +275,12 @@ async function checkAutomaticRedraw(browser, url) {
     await openDetails(page, "#autoRedrawSettings");
     const start = page.getByRole("button", { name: "Start automatic redraw" });
     assert.ok(await start.isDisabled());
-    await page.getByLabel("Stop when any target appears").selectOption("q");
+    assert.equal(await page.locator("#autoRedrawMode").count(), 0);
+    await page.evaluate(() => localStorage.setItem("rd-sim-redraw-watch", JSON.stringify({ targets: ["marker_polo", "ed_ink_son"] })));
+    await page.reload();
+    await openDetails(page, "#autoRedrawSettings");
+    await page.locator("#autoRedrawCustomMinimums").fill("21/15/3/0");
+    await page.waitForFunction(() => !document.querySelector("#autoRedrawStart").disabled);
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 850 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -285,15 +290,12 @@ async function checkAutomaticRedraw(browser, url) {
     await start.click();
     const stop = page.getByRole("button", { name: "Stop automatic redraw" });
     await stop.waitFor();
-    assert.deepEqual(commands, [{ action: "start", targets: ["art_istotle", "marie_blur_ie"], minimums: [0, 23, 12, 1, 0] }]);
+    assert.deepEqual(commands, [{ action: "start", targets: ["marker_polo", "ed_ink_son"], minimums: [0, 21, 15, 3, 0] }]);
     await page.reload();
     await stop.click();
     await page.getByText("Stopped.", { exact: true }).waitFor();
     assert.equal(commands.length, 2);
     assert.equal(commands[1].action, "stop");
-    await page.goto(url + "?redraw=q");
-    assert.equal(await page.locator("#autoRedrawMode").inputValue(), "q");
-    assert.ok(await start.isVisible());
     assert.equal(commands.length, 2);
     // The ? shortcut opens the one glossary, inside Advanced tools, and closes it again.
     assert.equal(await page.locator("[id=helpGlossary]").count(), 1);
