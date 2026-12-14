@@ -10,12 +10,12 @@ import { createWebServer } from "../src/web-server.js";
 const targets = ["art_istotle", "marie_blur_ie"], minimums = [0, 23, 12, 1, 0];
 const settings = { targets, minimums };
 
-function harness({ onEvent } = {}) {
+function harness({ onEvent, ...options } = {}) {
   const b = { scope: "slot-1/original", number: 44, since: 20, savedAt: 20, summary: 40,
     minimums, counts: [...minimums], board: new Set(), summaryEnabled: true, success: true };
   let time = 100, wake, sends = 0, releases = 0;
   const live = { ready: true, summary: 40, pid: 123 };
-  const c = createAutoRedraw({ supported: true, read: () => ({ ...b }), now: () => time, flushMs: 10, onEvent,
+  const c = createAutoRedraw({ supported: true, read: () => ({ ...b }), now: () => time, flushMs: 10, onEvent, ...options,
     acquire: async () => () => releases++,
     pause: signal => new Promise(resolve => {
       wake = () => { signal.removeEventListener("abort", wake); resolve(); };
@@ -45,6 +45,18 @@ for (const target of targets) {
     assert.equal(h.releases(), 1);
   });
 }
+
+test("by default the first autosave stamped after the visible summary is enough", async () => {
+  const h = harness({ flushMs: undefined });
+  h.b.board.add(targets[0]);
+  await h.start();
+  h.b.savedAt = 99; // Written before the summary was seen.
+  await h.tick(false);
+  assert.equal(h.c.get().phase, "running");
+  await h.tick();
+  assert.equal(h.c.get().phase, "matched");
+  assert.equal(h.sends(), 0);
+});
 
 test("target below the minimum, eligible miss, and later eligible hit run through distinct native searches", async () => {
   const h = harness();
