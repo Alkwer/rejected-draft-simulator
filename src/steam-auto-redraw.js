@@ -57,7 +57,7 @@ async function acquireGame() {
 
 export function windowsRedrawInput(steamDir) {
   let exe;
-  return async (action, { minimums, pid = 0, summary = 0, skipConfirm = false, signal, current, desired, max }) => {
+  return async (action, { minimums, pid = 0, summary = 0, skipConfirm = false, signal, current = 0, desired = 0, max = 0 }) => {
     if (!exe) {
       const install = findSteamInstall({ steamDir });
       if (!install) throw Error("The Rejected Draft Steam installation could not be found.");
@@ -67,7 +67,7 @@ export function windowsRedrawInput(steamDir) {
     const { stdout } = await execute(shell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
       "-File", script, "-Action", action, "-ExpectedExe", exe, "-Minimums", minimums.join(","),
       "-ExpectedPid", String(pid), "-ExpectedSummary", String(summary), "-SkipConfirm", skipConfirm ? "1" : "0",
-      ...(action === "SetAudit" ? ["-ExpectedAudit", String(current), "-NewAudit", String(desired), "-AuditMax", String(max)] : [])],
+      "-ExpectedAudit", String(current), "-NewAudit", String(desired), "-AuditMax", String(max)],
     { windowsHide: true, signal, timeout: 15000 }).catch(error => {
       throw Error(error.stderr?.trim().split(/\r?\n/)[0] || "Could not read the game's redraw controls.");
     });
@@ -97,7 +97,7 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
   }
 
   async function audit(initial, settings, signal, pid) {
-    status = { ...status, phase: "auditing", message: `Watching redraw #${initial.number}. Waiting for a fresh Steam autosave.` };
+    status = { ...status, task: "audit", phase: "auditing", message: `Watching redraw #${initial.number}. Waiting for a fresh Steam autosave.` };
     onEvent?.({ type: "audit-started", number: initial.number });
     await monitorAudit({ initial, settings, sketches: getSketches(), read, input, signal, now, pause, pid,
       report(progress) {
@@ -112,8 +112,8 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
 
   async function run(session, initial, criteria) {
     const { signal } = session;
-    if (criteria.auditOnly) return audit(initial, criteria.audit, signal);
     const { minimums } = status;
+    onEvent?.({ type: "started", number: initial.number, targets: status.targets, minimums });
     let fence, after, processId, stalled;
     while (!signal.aborted) {
       const board = read();
@@ -218,6 +218,7 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
       try { release = await acquire(); } catch (error) { job = null; throw error; }
       if (session.signal.aborted) { release(); job = null; return get(); }
       status = {
+        task: "search",
         phase: "running",
         message: "Reading the game's redraw controls…",
         number: initial.number,
@@ -228,13 +229,11 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
         minimums: initial.minimums,
         batches: 0,
       };
-      if (!auditOnly) onEvent?.({ type: "started", number: initial.number, targets: status.targets, minimums: initial.minimums });
-      const criteria = { targets: uniqueTargets, minMatchCount: uniqueTargets.length ? matchCount : 0, minQAmount, auditOnly, audit: settings };
-      void run(session, initial, criteria).catch(error => {
+      const criteria = { targets: uniqueTargets, minMatchCount: uniqueTargets.length ? matchCount : 0, minQAmount, audit: settings };
+      void (auditOnly ? audit(initial, settings, session.signal) : run(session, initial, criteria)).catch(error => {
         if (!session.signal.aborted) {
-          const auditing = status.phase === "auditing";
           status = { ...status, phase: "error", message: error.message };
-          onEvent?.({ type: "error", auditing, message: error.message, number: status.number, batches: status.batches });
+          onEvent?.({ type: "error", auditing: status.task === "audit", message: error.message, number: status.number, batches: status.batches });
         }
       }).finally(() => { release(); job = null; });
       return get();
@@ -242,7 +241,7 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
     stop() {
       if (job) {
         job.abort();
-        const auditing = status.phase === "auditing";
+        const auditing = status.task === "audit";
         status = { ...status, phase: "stopped", message: auditing
           ? "Audit stopped. The game keeps its current threshold."
           : "Stopped. Any redraw already started in the game will finish." };

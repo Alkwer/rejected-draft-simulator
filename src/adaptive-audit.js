@@ -1,16 +1,16 @@
+import { isAuditThreshold as isThreshold, validAuditThresholds } from "../web/audit-threshold.js";
 import { sketchIds } from "./save.js";
 import { requestError } from "./web-request-limits.js";
 
 const STALE_SAVE_MS = 90000;
 const SLIDER_WAIT_MS = 90000;
 const CONFIRM_WAIT_MS = 30000;
-const isThreshold = n => Number.isSafeInteger(n) && n >= 5 && n % 5 === 0;
 
 export function auditSettings(options, board) {
   const max = board.save?.state?.fundamentals?.maxVictories;
   const { opening = 150, opus = 5 } = options ?? {};
   if (!options || typeof options !== "object" || Array.isArray(options)
-      || !isThreshold(opening) || !isThreshold(opus) || opus >= opening || opening > max || !isThreshold(max)) {
+      || !validAuditThresholds({ opening, opus }) || opening > max || !isThreshold(max)) {
     throw requestError("Use multiples of 5 with Opus below opening and opening at most Max Victories.");
   }
   return { opening, opus, max };
@@ -39,9 +39,9 @@ export function auditProgress(board, sketches, settings, previousStage) {
     throw Error("The Steam board or victory counts could not be verified. Check the game catalog.");
   }
   const remaining = ids.filter(id => victories(id) < max);
-  const enabled = remaining.filter(id => !hidden.has(id)
-    && !(s.portfolioPriorityUnlocked && s.sketchPriorities?.[id] === 0));
-  const skipped = remaining.filter(id => !enabled.includes(id)).map(id => sketches[id].name ?? id);
+  const isEnabled = id => !hidden.has(id) && !(s.portfolioPriorityUnlocked && s.sketchPriorities?.[id] === 0);
+  const enabled = remaining.filter(isEnabled);
+  const skipped = remaining.filter(id => !isEnabled(id)).map(id => sketches[id].name ?? id);
   const opuses = enabled.filter(id => sketches[id].rarity === "opus");
   const below = opuses.filter(id => victories(id) < opus);
   const started = previousStage === "opus" || ids.some(id => sketches[id].rarity === "opus"
@@ -68,7 +68,7 @@ export function auditProgress(board, sketches, settings, previousStage) {
 export async function monitorAudit({ initial, settings, sketches, read, input, signal, now, pause, report, pid = 0 }) {
   const { number, scope, since, minimums } = initial;
   const startedAt = now();
-  let lastSave = initial.savedAt, commandMs = 0, expected, pendingSince, sliderWaitSince, stage;
+  let lastSave = initial.savedAt, commandMs = 0, applied, pendingSince, sliderWaitSince;
   function checkBoard(board) {
     if (board.scope !== scope || board.number !== number || board.since !== since || board.savedAt < lastSave
         || board.nativeAuto || board.save.state.targetedRedrawActive) {
@@ -92,59 +92,60 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
     const board = read();
     checkBoard(board);
     const hasFreshSave = board.savedAt > lastSave && board.savedAt >= startedAt;
-    if (hasFreshSave || sliderWaitSince != null) {
-      if (hasFreshSave) {
-        lastSave = board.savedAt;
-        commandMs = 0;
+    if (!hasFreshSave && sliderWaitSince == null) {
+      await pause(signal);
+      continue;
+    }
+    if (hasFreshSave) {
+      lastSave = board.savedAt;
+      commandMs = 0;
+    }
+    const current = board.save.state.reviewAuditLimit;
+    const progress = auditProgress(board, sketches, settings, applied?.stage);
+    if (applied && current !== applied.threshold) {
+      if (pendingSince == null || now() - pendingSince > CONFIRM_WAIT_MS) {
+        throw Error("Audit Threshold changed or was not saved. Check the slider before restarting.");
       }
-      const current = board.save.state.reviewAuditLimit;
-      const progress = auditProgress(board, sketches, settings, stage);
-      if (expected != null && current !== expected) {
-        sliderWaitSince = null;
-        if (pendingSince == null || now() - pendingSince > CONFIRM_WAIT_MS) {
-          throw Error("Audit Threshold changed or was not saved. Check the slider before restarting.");
-        }
-      } else {
-        pendingSince = null;
-        const desired = progress.threshold;
-        if (expected == null || current !== desired) {
-          const live = await runInput("InspectAudit", { minimums, pid, signal });
-          if (signal.aborted) return;
-          if (!Number.isSafeInteger(live.pid) || live.pid < 1 || (pid && pid !== live.pid)) {
-            throw Error("The game window or Audit Threshold does not match the Steam save.");
-          }
-          pid = live.pid;
-          if (live.ready === false) {
-            const waitMessage = live.message || "Show the Audit Threshold slider under Portfolio Review in the game.";
-            if (sliderWaitSince == null) sliderWaitSince = now();
-            else if (now() - sliderWaitSince > SLIDER_WAIT_MS) throw Error(waitMessage);
-            report({ ...progress, message: waitMessage });
-            await pause(signal);
-            continue;
-          }
-          sliderWaitSince = null;
-          if (live.threshold !== current || live.max !== settings.max) {
-            throw Error("The game window or Audit Threshold does not match the Steam save.");
-          }
-          if (current !== desired) {
-            const latest = read();
-            checkBoard(latest);
-            if (latest.savedAt !== lastSave) continue;
-            const result = await runInput("SetAudit", { minimums, pid, signal, current, desired, max: settings.max });
-            if (signal.aborted) return;
-            if (result.threshold !== desired || result.pid !== pid) throw Error("The game did not confirm Audit Threshold.");
-            pendingSince = now();
-          }
-        }
-        sliderWaitSince = null;
-        expected = desired;
-        stage = progress.stage;
-        if (pendingSince != null) report({ ...progress, message: `Confirming Audit Threshold ${desired} in the next autosave.` });
-        else {
-          report(progress);
-          if (stage === "complete") return;
-        }
+      await pause(signal);
+      continue;
+    }
+    pendingSince = null;
+    const desired = progress.threshold;
+    if (!applied || current !== desired) {
+      const live = await runInput("InspectAudit", { minimums, pid, signal });
+      if (signal.aborted) return;
+      if (!Number.isSafeInteger(live.pid) || live.pid < 1 || (pid && pid !== live.pid)) {
+        throw Error("The game window or Audit Threshold does not match the Steam save.");
       }
+      pid = live.pid;
+      if (live.ready === false) {
+        const waitMessage = live.message || "Show the Audit Threshold slider under Portfolio Review in the game.";
+        if (sliderWaitSince == null) sliderWaitSince = now();
+        else if (now() - sliderWaitSince > SLIDER_WAIT_MS) throw Error(waitMessage);
+        report({ ...progress, message: waitMessage });
+        await pause(signal);
+        continue;
+      }
+      sliderWaitSince = null;
+      if (live.threshold !== current || live.max !== settings.max) {
+        throw Error("The game window or Audit Threshold does not match the Steam save.");
+      }
+      if (current !== desired) {
+        const latest = read();
+        checkBoard(latest);
+        if (latest.savedAt !== lastSave) continue;
+        const result = await runInput("SetAudit", { minimums, pid, signal, current, desired, max: settings.max });
+        if (signal.aborted) return;
+        if (result.threshold !== desired || result.pid !== pid) throw Error("The game did not confirm Audit Threshold.");
+        pendingSince = now();
+      }
+    }
+    sliderWaitSince = null;
+    applied = progress;
+    if (pendingSince != null) report({ ...progress, message: `Confirming Audit Threshold ${desired} in the next autosave.` });
+    else {
+      report(progress);
+      if (progress.stage === "complete") return;
     }
     await pause(signal);
   }

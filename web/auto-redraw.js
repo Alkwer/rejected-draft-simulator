@@ -1,4 +1,10 @@
 // The server owns the search. Reloading or opening another tab only reads its state.
+import { validAuditThresholds } from "./audit-threshold.js";
+
+const isActivePhase = phase => phase === "running" || phase === "auditing";
+const matchDetail = (state, nameFor) =>
+  [...(state.hits ?? []).map(nameFor), ...(state.projectedQ ? [`Q ${state.projectedQ}`] : [])].join(", ");
+
 function playChime(kind) {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -47,22 +53,14 @@ export function parseMinimumsInput(value) {
 }
 
 export function notificationsForTransition(prevPhase, nextState, nameFor = id => id) {
-  if (!nextState || prevPhase === nextState.phase || !["running", "auditing"].includes(prevPhase)) return [];
-  const keptBoard = prevPhase === "running" && !nextState.auditOnly
-    && (nextState.phase === "matched" || nextState.phase === "auditing"
-      || Array.isArray(nextState.hits) || nextState.projectedQ != null);
-  const matchDetail = [
-    ...(nextState.hits ?? []).map(nameFor),
-    ...(nextState.projectedQ ? [`Q ${nextState.projectedQ}`] : []),
-  ].join(", ");
+  if (!nextState || prevPhase === nextState.phase || !isActivePhase(prevPhase)) return [];
   const notices = [];
-  if (keptBoard) {
+  // The server sets hits only when a search keeps a board.
+  if (prevPhase === "running" && Array.isArray(nextState.hits)) {
     notices.push({
       kind: "matched",
       title: "Rejected Draft Simulator — Redraw matched",
-      body: matchDetail || (nextState.phase === "error" || nextState.phase === "complete"
-        ? (nextState.number != null ? `Kept redraw #${nextState.number}.` : "Board matched.")
-        : (nextState.message || "Board matched.")),
+      body: matchDetail(nextState, nameFor) || (nextState.number != null ? `Kept redraw #${nextState.number}.` : "Board matched."),
     });
   }
   if (nextState.phase === "complete") {
@@ -72,11 +70,9 @@ export function notificationsForTransition(prevPhase, nextState, nameFor = id =>
       body: nextState.message || "Audit complete.",
     });
   } else if (nextState.phase === "error") {
-    const auditError = prevPhase === "auditing"
-      || Boolean(nextState.auditOnly || nextState.progress || (nextState.adaptiveAudit && keptBoard));
     notices.push({
       kind: "error",
-      title: auditError ? "Rejected Draft Simulator — Audit stopped" : "Rejected Draft Simulator — Redraw stopped",
+      title: nextState.task === "audit" ? "Rejected Draft Simulator — Audit stopped" : "Rejected Draft Simulator — Redraw stopped",
       body: nextState.message || "Game automation encountered an error.",
     });
   }
@@ -98,6 +94,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
   const afterMatch = document.querySelector("#auditAfterMatch");
   const opening = document.querySelector("#auditOpening");
   const opus = document.querySelector("#auditOpus");
+  const panels = [panel, auditPanel];
   let state, busy = false, timer, generation = 0, actionError = "", stopping = false, lastPhase = null;
   const targets = () => getTargets();
   const hasMinQ = () => Boolean(minQInput?.value.trim());
@@ -113,7 +110,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
   function render() {
     const searching = state?.phase === "running";
     const auditing = state?.phase === "auditing";
-    const active = searching || auditing;
+    const active = isActivePhase(state?.phase);
     for (const control of [customMinimumsInput, minMatchesInput, minQInput, afterMatch, opening, opus]) {
       if (control) control.disabled = active || busy;
     }
@@ -133,7 +130,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     if (stopping && !active && !busy) {
       stopping = false;
       if (document.activeElement === stop || document.activeElement === document.body) {
-        (state?.progress || state?.auditOnly ? auditPanel.querySelector("summary")
+        (state?.task === "audit" ? auditPanel.querySelector("summary")
           : start.disabled ? panel.querySelector("summary") : start).focus();
       }
     }
@@ -158,11 +155,11 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       text = parts.filter(Boolean).join(" · ");
     }
     if (!actionError && (state?.phase === "matched" || auditing || state?.phase === "complete")) {
-      const detail = [...(state.hits ?? []).map(nameFor), ...(state.projectedQ ? [`Q ${state.projectedQ}`] : [])].join(", ");
+      const detail = matchDetail(state, nameFor);
       if (detail) text += " " + detail;
       if (state.progress?.skipped?.length) text += ` Excluded: ${state.progress.skipped.join(", ")}.`;
     }
-    if (!text && (panel.open || auditPanel.open)) {
+    if (!text && panels.some(p => p.open)) {
       if (state?.supported === false) text = "Game automation requires the Windows Steam game.";
       else if (panel.open && !targets().length && !hasMinQ()) text = "Add a watched sketch or enter a minimum projected Q.";
     }
@@ -191,8 +188,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
         };
       }
       if (action === "audit" || (action === "start" && afterMatch.checked)) {
-        if (![opening, opus].every(field => field.valueAsNumber >= 5 && field.valueAsNumber % 5 === 0)
-            || opus.valueAsNumber >= opening.valueAsNumber) {
+        if (!validAuditThresholds({ opening: opening.valueAsNumber, opus: opus.valueAsNumber })) {
           auditPanel.open = true;
           throw new Error("Use multiples of 5. The Opus threshold must be lower than the opening threshold.");
         }
@@ -206,7 +202,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
         state = next;
         lastPhase = state?.phase ?? null;
         notifyTransition(prev, state);
-        if (state.phase === "running" || state.phase === "auditing") actionError = "";
+        if (isActivePhase(state.phase)) actionError = "";
       }
     } catch (error) {
       if (current === generation) {
@@ -217,7 +213,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     } finally {
       if (current === generation) {
         busy = false; render();
-        if (["running", "auditing"].includes(state?.phase) || panel.open || auditPanel.open)
+        if (isActivePhase(state?.phase) || panels.some(p => p.open))
           timer = window.setTimeout(() => refresh(), 2500);
       }
     }
@@ -230,8 +226,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       void Notification.requestPermission().catch(() => {});
     }
   });
-  panel.addEventListener("toggle", () => { if (!busy) void refresh(); });
-  auditPanel.addEventListener("toggle", () => { if (!busy) void refresh(); });
+  for (const p of panels) p.addEventListener("toggle", () => { if (!busy) void refresh(); });
   auditStart.addEventListener("click", () => refresh("audit"));
   start.addEventListener("click", () => refresh("start"));
   stop.addEventListener("click", () => { stopping = true; void refresh("stop"); });

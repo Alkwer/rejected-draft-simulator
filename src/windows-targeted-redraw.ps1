@@ -37,6 +37,10 @@ $StopSearchLabels = @('Stop Targeting', 'Stop Exploring', 'Zatrzymaj celowanie',
 $ConfirmHeadingLabels = @('Redraw Confirmation', 'Potwierdzenie przelosowania', 'Neuzeichnen bestätigen', 'Confirmation de retirage', 'Confirmación de redibujo', 'Confirmação de redesenho', '再描画の確認', '리드로우 확인', '重绘确认')
 $ConfirmButtonLabels = @('Redraw', 'Przelosuj', 'Neuzeichnen', 'Redessiner', 'Redibujar', 'Redesenhar', '再描画', '리드로우', '重绘')
 $CancelButtonLabels = @('Cancel', 'Anuluj', 'Abbrechen', 'Annuler', 'Cancelar', 'キャンセル', '취소', '取消')
+$AuditThresholdLabels = @('Audit Threshold', 'Próg audytu', 'Audit-Grenze', "Seuil d'audit", 'Umbral de auditoría',
+    'Limite de Auditoria', '監査しきい値', '심사 임계치', '审核阈值', 'Soglia Audit', 'Drempel audit',
+    'Pragul de audit', 'Порог Аудита', 'Denetim Eşiği', 'حد مراجعة الحسابات')
+$ShowAuditSliderMessage = 'Show the Audit Threshold slider under Portfolio Review in the game.'
 
 # Rarity slider labels by rarity. Add a language's names here to verify its slider order too;
 # labels the table does not know are still checked for position, count and repeats.
@@ -123,20 +127,15 @@ function Get-GameWindow {
     return @{ Window = $window; ProcessId = $game.Id }
 }
 
+# One pass over the sliders instead of one tree search per localized label.
 function Get-AuditSlider($Window, [switch] $AllowMissing) {
-    $labels = @('Audit Threshold', 'Próg audytu', 'Audit-Grenze', "Seuil d'audit", 'Umbral de auditoría',
-        'Limite de Auditoria', '監査しきい値', '심사 임계치', '审核阈值', 'Soglia Audit', 'Drempel audit',
-        'Pragul de audit', 'Порог Аудита', 'Denetim Eşiği', 'حد مراجعة الحسابات')
     $condition = [Windows.Automation.PropertyCondition]::new(
         [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Slider)
     $sliders = @($Window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
-        Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -in $labels })
-    if ($sliders.Count -eq 0 -or ($sliders.Count -eq 1 -and !$sliders[0].Current.IsEnabled)) {
-        if ($AllowMissing) { return $null }
-        throw 'Show the Audit Threshold slider under Portfolio Review in the game.'
-    }
-    if ($sliders.Count -ne 1) {
-        throw 'Show the Audit Threshold slider under Portfolio Review in the game.'
+        Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -in $AuditThresholdLabels })
+    if ($sliders.Count -ne 1 -or !$sliders[0].Current.IsEnabled) {
+        if ($AllowMissing -and $sliders.Count -le 1) { return $null }
+        throw $ShowAuditSliderMessage
     }
     $pattern = $sliders[0].GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
     if ($pattern.Current.IsReadOnly -or $pattern.Current.Minimum -ne 5 -or $pattern.Current.Maximum -lt 5) {
@@ -309,7 +308,7 @@ try {
         }
         $slider = Get-AuditSlider $game.Window -AllowMissing:($Action -eq 'InspectAudit')
         if ($null -eq $slider) {
-            @{ ready = $false; pid = $game.ProcessId; message = 'Show the Audit Threshold slider under Portfolio Review in the game.' } | ConvertTo-Json -Compress
+            @{ ready = $false; pid = $game.ProcessId; message = $ShowAuditSliderMessage } | ConvertTo-Json -Compress
             exit 0
         }
         if ($Action -eq 'SetAudit') {
