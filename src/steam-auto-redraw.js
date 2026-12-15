@@ -74,7 +74,7 @@ export function windowsRedrawInput(steamDir) {
 }
 
 export function createAutoRedraw({ read, input, supported = process.platform === "win32", acquire = acquireGame,
-  now = Date.now, pause = (signal) => sleep(2000, undefined, { signal }), flushMs = 10000, evaluateBoardQ = null, onEvent } = {}) {
+  now = Date.now, pause = (signal) => sleep(2000, undefined, { signal }), flushMs = 0, evaluateBoardQ = null, onEvent } = {}) {
   let job;
   let status = { phase: "idle", message: "" };
   function get() { return { ...status, supported }; }
@@ -127,7 +127,8 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
           const key = [live.pid, live.summary, board.number, board.since].join("/");
           if (fence?.key !== key) fence = { key, time: now() };
           status.message = "Checking the completed board against a fresh Steam autosave…";
-          // A queued renderer save can predate the visible summary by one save interval.
+          // The game serializes its latest state when a throttled save fires and stamps savedAt then,
+          // so any save stamped after the summary was seen already contains the completed board.
           if (board.savedAt >= fence.time + flushMs && board.savedAt <= now() + 1000) {
             const meets = minimums.every((min, i) => board.counts[i] >= min);
             const verdict = meets ? await boardMeetsCriteria(board, criteria, signal) : { matched: false, hits: [], projectedQ: null };
