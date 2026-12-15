@@ -291,6 +291,7 @@ test("transition alerts report a kept board and audit label when after-match aud
   const names = { b: "Opus B" };
   const nameFor = id => names[id] ?? id;
   const auditErrorAfterMatch = notificationsForTransition("running", {
+    task: "audit",
     phase: "error",
     number: 42,
     hits: ["b"],
@@ -308,6 +309,7 @@ test("transition alerts report a kept board and audit label when after-match aud
   ]);
 
   const searchErrorBeforeMatch = notificationsForTransition("running", {
+    task: "search",
     phase: "error",
     number: 42,
     adaptiveAudit: { opening: 150, opus: 5 },
@@ -323,6 +325,7 @@ test("transition alerts report a kept board and audit label when after-match aud
   ]);
 
   const completeAfterMatch = notificationsForTransition("running", {
+    task: "audit",
     phase: "complete",
     number: 42,
     hits: [],
@@ -341,6 +344,7 @@ test("transition alerts report a kept board and audit label when after-match aud
   ]);
 
   const auditOnlyError = notificationsForTransition("running", {
+    task: "audit",
     phase: "error",
     auditOnly: true,
     adaptiveAudit: { opening: 150, opus: 5 },

@@ -266,9 +266,9 @@ async function checkAutomaticRedraw(browser, url) {
       if (route.request().method() === "POST") {
         const command = route.request().postDataJSON();
         commands.push(command);
-        state = command.action === "audit" ? { ...command, supported: true, phase: "auditing", auditOnly: true,
+        state = command.action === "audit" ? { ...command, supported: true, task: "audit", phase: "auditing", auditOnly: true,
           message: "Opus round at 5.", progress: { stage: "opus", skipped: ["Draftception"] } }
-          : command.action === "start" ? { ...command, supported: true, phase: "running", message: "Reading Steam…" }
+          : command.action === "start" ? { ...command, supported: true, task: "search", phase: "running", message: "Reading Steam…" }
           : { supported: true, phase: "stopped", message: "Stopped." };
       }
       await route.fulfill({ json: state });
