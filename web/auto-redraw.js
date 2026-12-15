@@ -46,6 +46,43 @@ export function parseMinimumsInput(value) {
   throw new Error("Enter minimums as Rough/Framed/Opus/Masterpiece (for example 23/12/1/0 or 23/12/1/0 + 2 Scrap) or leave blank.");
 }
 
+export function notificationsForTransition(prevPhase, nextState, nameFor = id => id) {
+  if (!nextState || prevPhase === nextState.phase || !["running", "auditing"].includes(prevPhase)) return [];
+  const keptBoard = prevPhase === "running" && !nextState.auditOnly
+    && (nextState.phase === "matched" || nextState.phase === "auditing"
+      || Array.isArray(nextState.hits) || nextState.projectedQ != null);
+  const matchDetail = [
+    ...(nextState.hits ?? []).map(nameFor),
+    ...(nextState.projectedQ ? [`Q ${nextState.projectedQ}`] : []),
+  ].join(", ");
+  const notices = [];
+  if (keptBoard) {
+    notices.push({
+      kind: "matched",
+      title: "Rejected Draft Simulator — Redraw matched",
+      body: matchDetail || (nextState.phase === "error" || nextState.phase === "complete"
+        ? (nextState.number != null ? `Kept redraw #${nextState.number}.` : "Board matched.")
+        : (nextState.message || "Board matched.")),
+    });
+  }
+  if (nextState.phase === "complete") {
+    notices.push({
+      kind: "matched",
+      title: "Rejected Draft Simulator — Audit complete",
+      body: nextState.message || "Audit complete.",
+    });
+  } else if (nextState.phase === "error") {
+    const auditError = prevPhase === "auditing"
+      || Boolean(nextState.auditOnly || nextState.progress || (nextState.adaptiveAudit && keptBoard));
+    notices.push({
+      kind: "error",
+      title: auditError ? "Rejected Draft Simulator — Audit stopped" : "Rejected Draft Simulator — Redraw stopped",
+      body: nextState.message || "Game automation encountered an error.",
+    });
+  }
+  return notices;
+}
+
 export function initAutoRedraw({ api, getTargets, nameFor }) {
   const start = document.querySelector("#autoRedrawStart");
   const stop = document.querySelector("#autoRedrawStop");
@@ -56,27 +93,39 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
   const minMatchesInput = document.querySelector("#autoRedrawMinMatches");
   const minQInput = document.querySelector("#autoRedrawMinQ");
   const notifyToggle = document.querySelector("#autoRedrawNotify");
+  const auditPanel = document.querySelector("#auditSettings");
+  const auditStart = document.querySelector("#auditStart");
+  const afterMatch = document.querySelector("#auditAfterMatch");
+  const opening = document.querySelector("#auditOpening");
+  const opus = document.querySelector("#auditOpus");
   let state, busy = false, timer, generation = 0, actionError = "", stopping = false, lastPhase = null;
   const targets = () => getTargets();
   const hasMinQ = () => Boolean(minQInput?.value.trim());
 
   function notifyTransition(prevPhase, nextState) {
-    if (!notifyToggle?.checked || prevPhase !== "running") return;
-    if (nextState?.phase === "matched") {
-      playChime("matched");
-      const hitNames = (nextState.hits ?? []).map(nameFor).join(", ");
-      sendBrowserNotice("Rejected Draft Simulator — Redraw matched", hitNames || nextState.message || "Board matched.");
-    } else if (nextState?.phase === "error") {
-      playChime("error");
-      sendBrowserNotice("Rejected Draft Simulator — Redraw stopped", nextState.message || "Automatic redraw encountered an error.");
-    }
+    if (!notifyToggle?.checked) return;
+    const notices = notificationsForTransition(prevPhase, nextState, nameFor);
+    if (!notices.length) return;
+    playChime(notices.some(notice => notice.kind === "error") ? "error" : "matched");
+    for (const notice of notices) sendBrowserNotice(notice.title, notice.body);
   }
 
   function render() {
-    const active = state?.phase === "running";
-    for (const control of [customMinimumsInput, minMatchesInput, minQInput]) {
+    const searching = state?.phase === "running";
+    const auditing = state?.phase === "auditing";
+    const active = searching || auditing;
+    for (const control of [customMinimumsInput, minMatchesInput, minQInput, afterMatch, opening, opus]) {
       if (control) control.disabled = active || busy;
     }
+    if (active) {
+      if (!state.auditOnly) afterMatch.checked = Boolean(state.adaptiveAudit);
+      if (state.adaptiveAudit) {
+        opening.value = state.adaptiveAudit.opening;
+        opus.value = state.adaptiveAudit.opus;
+      }
+    }
+    auditStart.disabled = !state?.supported || active || busy;
+    stop.textContent = auditing ? "Stop audit" : "Stop automatic redraw";
     start.disabled = !state?.supported || active || busy || (!targets().length && !hasMinQ());
     stop.hidden = !active;
     stop.disabled = busy;
@@ -84,19 +133,20 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     if (stopping && !active && !busy) {
       stopping = false;
       if (document.activeElement === stop || document.activeElement === document.body) {
-        (start.disabled ? panel.querySelector("summary") : start).focus();
+        (state?.progress || state?.auditOnly ? auditPanel.querySelector("summary")
+          : start.disabled ? panel.querySelector("summary") : start).focus();
       }
     }
     const labels = ["Scrap", "Rough", "Framed", "Opus", "Masterpiece"];
     const activeMins = active ? (state.minimums ?? []).map((n, i) => n && `${n} ${labels[i]}`).filter(Boolean).join(", ") : "";
     const customText = customMinimumsInput?.value.trim();
-    criteria.textContent = active
+    criteria.textContent = searching
       ? `Minimums: ${activeMins || "none"}.`
       : customText
         ? `Requires minimums ${customText} set in the game.`
         : "Uses the rarity minimums currently set in the game.";
     let text = actionError || state?.message || "";
-    if (active) {
+    if (searching) {
       const parts = [text];
       if (state.targets?.length) {
         const prefix = state.minMatchCount > 1 ? `at least ${state.minMatchCount} of ` : "";
@@ -104,15 +154,17 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       }
       if (state.minQ) parts.push(`Q >= ${state.minQ}`);
       if (activeMins) parts.push(activeMins);
+      if (state.adaptiveAudit) parts.push("Audit after match");
       text = parts.filter(Boolean).join(" · ");
     }
-    if (!actionError && state?.phase === "matched") {
+    if (!actionError && (state?.phase === "matched" || auditing || state?.phase === "complete")) {
       const detail = [...(state.hits ?? []).map(nameFor), ...(state.projectedQ ? [`Q ${state.projectedQ}`] : [])].join(", ");
       if (detail) text += " " + detail;
+      if (state.progress?.skipped?.length) text += ` Excluded: ${state.progress.skipped.join(", ")}.`;
     }
-    if (!text && panel.open) {
-      if (state?.supported === false) text = "Automatic redraw requires the Windows Steam game.";
-      else if (!targets().length && !hasMinQ()) text = "Add a watched sketch or enter a minimum projected Q.";
+    if (!text && (panel.open || auditPanel.open)) {
+      if (state?.supported === false) text = "Game automation requires the Windows Steam game.";
+      else if (panel.open && !targets().length && !hasMinQ()) text = "Add a watched sketch or enter a minimum projected Q.";
     }
     if (message.textContent !== text) message.textContent = text;
   }
@@ -123,7 +175,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     if (action) { busy = true; actionError = ""; render(); }
     try {
       let payload;
-      if (action === "stop") {
+      if (action === "stop" || action === "audit") {
         payload = { action };
       } else if (action === "start") {
         const minimums = customMinimumsInput?.value.trim() ? parseMinimumsInput(customMinimumsInput.value) : null;
@@ -138,6 +190,14 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
           ...(minQ && { minQ }),
         };
       }
+      if (action === "audit" || (action === "start" && afterMatch.checked)) {
+        if (![opening, opus].every(field => field.valueAsNumber >= 5 && field.valueAsNumber % 5 === 0)
+            || opus.valueAsNumber >= opening.valueAsNumber) {
+          auditPanel.open = true;
+          throw new Error("Use multiples of 5. The Opus threshold must be lower than the opening threshold.");
+        }
+        payload.adaptiveAudit = { opening: opening.valueAsNumber, opus: opus.valueAsNumber };
+      }
       const options = action ? { method: "POST", headers: { "content-type": "application/json", "x-redraw-control": "1" },
         body: JSON.stringify(payload) } : {};
       const next = await api("/api/auto-redraw", options);
@@ -146,7 +206,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
         state = next;
         lastPhase = state?.phase ?? null;
         notifyTransition(prev, state);
-        if (state.phase === "running") actionError = "";
+        if (state.phase === "running" || state.phase === "auditing") actionError = "";
       }
     } catch (error) {
       if (current === generation) {
@@ -157,11 +217,12 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     } finally {
       if (current === generation) {
         busy = false; render();
-        if (state?.phase === "running" || panel.open) timer = window.setTimeout(() => refresh(), 2500);
+        if (["running", "auditing"].includes(state?.phase) || panel.open || auditPanel.open)
+          timer = window.setTimeout(() => refresh(), 2500);
       }
     }
   }
-  for (const control of [customMinimumsInput, minMatchesInput, minQInput]) {
+  for (const control of [customMinimumsInput, minMatchesInput, minQInput, opening, opus, afterMatch]) {
     control?.addEventListener("input", () => { actionError = ""; render(); });
   }
   notifyToggle?.addEventListener("change", () => {
@@ -170,6 +231,8 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     }
   });
   panel.addEventListener("toggle", () => { if (!busy) void refresh(); });
+  auditPanel.addEventListener("toggle", () => { if (!busy) void refresh(); });
+  auditStart.addEventListener("click", () => refresh("audit"));
   start.addEventListener("click", () => refresh("start"));
   stop.addEventListener("click", () => { stopping = true; void refresh("stop"); });
   void refresh();

@@ -1183,7 +1183,10 @@ body[data-density="dense"] td {
 .watch-action:hover:not(:disabled) { color: var(--ink); }
 #watchStale:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 6px; color: var(--muted-dark); }
 #redrawWatchSettings > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
-#autoRedrawSettings > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
+:is(#autoRedrawSettings, #auditSettings) > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
+.audit-grid { width: min(100%, 28rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.audit-grid label:last-child { grid-column: auto; }
+.auto-redraw-controls .watch-toggle input { flex-shrink: 0; }
 .auto-redraw-controls { display: grid; justify-items: start; gap: 8px; padding-block: 4px 12px; }
 .auto-redraw-controls select { max-width: 100%; }
 .auto-redraw-controls p, #autoRedrawStatus { max-width: 68ch; font-size: 13px; color: var(--muted-dark); }
@@ -1354,14 +1357,14 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, .ru
   .watch-heading { justify-content: start; }
   /* The ID selector keeps these touch targets above the dense-mode control height. */
   .redraw-watch :is(.watch-action, .watch-toggle, .watch-picker button, .watch-picker select,
-    #autoRedrawStart, #autoRedrawStop) { min-height: 44px; }
+    #autoRedrawStart, #autoRedrawStop, #auditStart) { min-height: 44px; }
   /* Every tap target on a phone reaches 44px, including the dense-mode fields. */
   :is(.mini-button, .text-button, .icon-button, .forecast-link, .planner-target button, .board-table button, .tool-links a),
   body :is(select, input[type="text"], input[type="number"], input[type="search"], .file-picker span) { min-height: 44px; }
   .icon-only { width: 44px; height: 44px; }
   .tool-links a { display: inline-flex; align-items: center; }
   .analysis-settings { grid-template-columns: 1fr; }
-  :is(#redrawWatchSettings, #autoRedrawSettings) > summary, .board-tool-body summary { padding-block: 12px; min-height: 44px; }
+  :is(#redrawWatchSettings, #autoRedrawSettings, #auditSettings) > summary, .board-tool-body summary { padding-block: 12px; min-height: 44px; }
   .brand h1 { font-size: 22px; }
   body:not(.board-preview) .brand #saveSourceLabel:not(:empty) { display: block; }
   .next-action-body h2 { font-size: 32px; }

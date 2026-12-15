@@ -138,10 +138,27 @@
                   <input id="autoRedrawMinQ" type="text" placeholder="e.g. 1e400">
                 </label>
               </div>
-              <label class="watch-toggle"><input id="autoRedrawNotify" type="checkbox"> Sound and desktop alert when matched or stopped</label>
+              <label class="watch-toggle"><input id="auditAfterMatch" type="checkbox"> Run Adaptive Audit Threshold after a match</label>
+              <label class="watch-toggle"><input id="autoRedrawNotify" type="checkbox"> Sound and desktop alerts for matches, audit completion and errors</label>
               <p id="autoRedrawMinimums">Uses the rarity minimums currently set in the game.</p>
               <p>In the Windows Steam game, open Archive → Redraw and show the last redraw summary. Keep automatic summaries on and the game’s Auto-Redraw off.</p>
               <button id="autoRedrawStart" type="button" class="mini-button" disabled>Start automatic redraw</button>
+            </div>
+          </details>
+          <details id="auditSettings">
+            <summary>Adaptive Audit Threshold</summary>
+            <div class="auto-redraw-controls">
+              <p>Changes the in-game slider on Windows. Enable Auto-Challenge and Portfolio Review, keep Audit Threshold visible and turn Randomizer off.</p>
+              <div class="compact-grid audit-grid">
+                <label>Opening threshold
+                  <input id="auditOpening" type="number" min="10" step="5" value="150" required>
+                </label>
+                <label>First Opus round
+                  <input id="auditOpus" type="number" min="5" step="5" value="5" required>
+                </label>
+              </div>
+              <p>At the first Opus, the slider switches to the lower threshold. Once each active Opus reaches it, the slider returns to Max Victories. Hidden and priority 0 sketches stay excluded.</p>
+              <button id="auditStart" type="button" class="mini-button" disabled>Start audit on current board</button>
             </div>
           </details>
           <div class="auto-redraw-result">

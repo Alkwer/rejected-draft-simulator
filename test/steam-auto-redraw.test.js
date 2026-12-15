@@ -148,12 +148,20 @@ test("save reader pins the selected slot and recovers original counts and cleare
 test("redraw control API accepts only local explicit control requests", async t => {
   let starts = 0;
   const server = createWebServer({ autoRedraw: { get: () => ({ phase: "idle" }), stop: () => ({}),
-    start(body, known) { starts++; assert.ok(known(body.targets[0])); return { phase: "running" }; } } });
+    start(body, known) {
+      starts++;
+      if (body.action === "audit") {
+        assert.deepEqual(body.adaptiveAudit, { opening: 150, opus: 5 });
+        return { phase: "auditing" };
+      }
+      assert.ok(known(body.targets[0]));
+      return { phase: "running" };
+    } } });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const url = `http://127.0.0.1:${server.address().port}/api/auto-redraw`;
-  const request = headers => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ action: "start", ...settings }) });
+  const request = (headers, body = { action: "start", ...settings }) => fetch(url, {
+    method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   assert.equal((await (await fetch(url)).json()).phase, "idle");
   assert.equal((await request({})).status, 403);
   assert.equal((await request({ "x-redraw-control": "1", origin: "https://example.com" })).status, 403);
@@ -161,6 +169,10 @@ test("redraw control API accepts only local explicit control requests", async t 
   assert.equal(starts, 0);
   assert.equal((await request({ "x-redraw-control": "1" })).status, 200);
   assert.equal(starts, 1);
+  const audit = { action: "audit", adaptiveAudit: { opening: 150, opus: 5 } };
+  assert.equal((await request({}, audit)).status, 403);
+  assert.equal((await (await request({ "x-redraw-control": "1" }, audit)).json()).phase, "auditing");
+  assert.equal(starts, 2);
 });
 
 test("auto-redraw reports lifecycle events for console logging", async () => {
