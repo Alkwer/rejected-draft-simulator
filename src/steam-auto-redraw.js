@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
+import { auditSettings, monitorAudit } from "./adaptive-audit.js";
 import { readAmount } from "./quintessence-amount.js";
 import { defaultSteamSaveDir, isSteamSave, readSaveFile, sketchIds } from "./save.js";
 import { findSteamInstall } from "./steam-install.js";
@@ -48,7 +49,7 @@ export function readRedrawSlot(dir = defaultSteamSaveDir()) {
 async function acquireGame() {
   const lock = net.createServer(socket => socket.destroy());
   await new Promise((resolve, reject) => {
-    lock.once("error", () => reject(requestError("Another simulator is controlling redraws.", 409)));
+    lock.once("error", () => reject(requestError("Another simulator is controlling the game.", 409)));
     lock.listen("\\\\.\\pipe\\rejected-draft-simulator-auto-redraw", resolve);
   });
   return () => lock.close();
@@ -56,7 +57,7 @@ async function acquireGame() {
 
 export function windowsRedrawInput(steamDir) {
   let exe;
-  return async (action, { minimums, pid = 0, summary = 0, skipConfirm = false, signal }) => {
+  return async (action, { minimums, pid = 0, summary = 0, skipConfirm = false, signal, current, desired, max }) => {
     if (!exe) {
       const install = findSteamInstall({ steamDir });
       if (!install) throw Error("The Rejected Draft Steam installation could not be found.");
@@ -65,7 +66,8 @@ export function windowsRedrawInput(steamDir) {
     const shell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
     const { stdout } = await execute(shell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
       "-File", script, "-Action", action, "-ExpectedExe", exe, "-Minimums", minimums.join(","),
-      "-ExpectedPid", String(pid), "-ExpectedSummary", String(summary), "-SkipConfirm", skipConfirm ? "1" : "0"],
+      "-ExpectedPid", String(pid), "-ExpectedSummary", String(summary), "-SkipConfirm", skipConfirm ? "1" : "0",
+      ...(action === "SetAudit" ? ["-ExpectedAudit", String(current), "-NewAudit", String(desired), "-AuditMax", String(max)] : [])],
     { windowsHide: true, signal, timeout: 15000 }).catch(error => {
       throw Error(error.stderr?.trim().split(/\r?\n/)[0] || "Could not read the game's redraw controls.");
     });
@@ -73,7 +75,7 @@ export function windowsRedrawInput(steamDir) {
   };
 }
 
-export function createAutoRedraw({ read, input, supported = process.platform === "win32", acquire = acquireGame,
+export function createAutoRedraw({ read, input, getSketches, supported = process.platform === "win32", acquire = acquireGame,
   now = Date.now, pause = (signal) => sleep(2000, undefined, { signal }), flushMs = 0, evaluateBoardQ = null, onEvent } = {}) {
   let job;
   let status = { phase: "idle", message: "" };
@@ -94,8 +96,23 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
     return { matched: qOk, hits, projectedQ: projectedAmount ? projectedAmount.toString() : null };
   }
 
+  async function audit(initial, settings, signal, pid) {
+    status = { ...status, phase: "auditing", message: `Watching redraw #${initial.number}. Waiting for a fresh Steam autosave.` };
+    onEvent?.({ type: "audit-started", number: initial.number });
+    await monitorAudit({ initial, settings, sketches: getSketches(), read, input, signal, now, pause, pid,
+      report(progress) {
+        status = { ...status, progress, message: `Redraw #${initial.number}. ${progress.message}` };
+      },
+    });
+    if (!signal.aborted) {
+      status.phase = "complete";
+      onEvent?.({ type: "audit-complete", message: status.message });
+    }
+  }
+
   async function run(session, initial, criteria) {
     const { signal } = session;
+    if (criteria.auditOnly) return audit(initial, criteria.audit, signal);
     const { minimums } = status;
     let fence, after, processId, stalled;
     while (!signal.aborted) {
@@ -143,6 +160,7 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
                 message: `Kept redraw #${board.number}.`,
               };
               onEvent?.({ type: "matched", number: board.number, hits: verdict.hits, batches: status.batches, projectedQ: verdict.projectedQ });
+              if (criteria.audit) return audit(board, criteria.audit, signal, live.pid);
               return;
             }
             if (after && minimums.some(Boolean) && (!meets || !board.success))
@@ -170,9 +188,10 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
   }
   return {
     get,
-    async start({ targets = [], minimums, minMatchCount = 1, minQ = null }, knownTarget) {
+    async start({ action, targets = [], minimums, minMatchCount = 1, minQ = null, adaptiveAudit }, knownTarget) {
       if (!supported) throw requestError("Automatic redraw requires the Windows Steam game.", 400);
-      if (job) throw requestError("A redraw search is already active.", 409);
+      if (job) throw requestError("A redraw search or audit is already active.", 409);
+      const auditOnly = action === "audit";
       if (!Array.isArray(targets) || targets.length > 512 || !targets.every(id => typeof id === "string" && knownTarget(id)))
         throw requestError("Choose valid Steam sketches.");
       const uniqueTargets = [...new Set(targets)];
@@ -182,7 +201,7 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
         if (!parsed || !(parsed.m > 0)) throw requestError("Enter a positive minimum Q threshold, such as 1e400.");
         minQAmount = Amount.from(parsed);
       }
-      if (!uniqueTargets.length && !minQAmount) {
+      if (!auditOnly && !uniqueTargets.length && !minQAmount) {
         throw requestError("Choose at least one valid Steam sketch or a minimum Q threshold.");
       }
       const matchCount = Number(minMatchCount ?? 1);
@@ -190,6 +209,7 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
         throw requestError(`Choose a minimum match count from 1 to ${uniqueTargets.length}.`);
       }
       const initial = read();
+      const settings = auditOnly || adaptiveAudit != null ? auditSettings(adaptiveAudit, initial) : null;
       if (minimums != null && (!Array.isArray(minimums) || minimums.length !== rarities.length || !integers(minimums)
         || String(minimums) !== String(initial.minimums))) throw requestError("Set the requested rarity minimums in the game first.", 409);
       const session = new AbortController();
@@ -203,16 +223,18 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
         number: initial.number,
         targets: uniqueTargets,
         minMatchCount: uniqueTargets.length ? matchCount : 0,
+        ...(settings && { adaptiveAudit: settings, auditOnly }),
         ...(minQAmount && { minQ: minQAmount.toString() }),
         minimums: initial.minimums,
         batches: 0,
       };
-      onEvent?.({ type: "started", number: initial.number, targets: status.targets, minimums: initial.minimums });
-      const criteria = { targets: uniqueTargets, minMatchCount: uniqueTargets.length ? matchCount : 0, minQAmount };
+      if (!auditOnly) onEvent?.({ type: "started", number: initial.number, targets: status.targets, minimums: initial.minimums });
+      const criteria = { targets: uniqueTargets, minMatchCount: uniqueTargets.length ? matchCount : 0, minQAmount, auditOnly, audit: settings };
       void run(session, initial, criteria).catch(error => {
         if (!session.signal.aborted) {
+          const auditing = status.phase === "auditing";
           status = { ...status, phase: "error", message: error.message };
-          onEvent?.({ type: "error", message: error.message, number: status.number, batches: status.batches });
+          onEvent?.({ type: "error", auditing, message: error.message, number: status.number, batches: status.batches });
         }
       }).finally(() => { release(); job = null; });
       return get();
@@ -220,8 +242,11 @@ export function createAutoRedraw({ read, input, supported = process.platform ===
     stop() {
       if (job) {
         job.abort();
-        status = { ...status, phase: "stopped", message: "Stopped. Any redraw already started in the game will finish." };
-        onEvent?.({ type: "stopped", number: status.number, batches: status.batches });
+        const auditing = status.phase === "auditing";
+        status = { ...status, phase: "stopped", message: auditing
+          ? "Audit stopped. The game keeps its current threshold."
+          : "Stopped. Any redraw already started in the game will finish." };
+        onEvent?.({ type: "stopped", auditing, number: status.number, batches: status.batches });
       }
       return get();
     },

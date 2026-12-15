@@ -1,6 +1,6 @@
 ﻿param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Inspect', 'Advance')]
+    [ValidateSet('Inspect', 'Advance', 'InspectAudit', 'SetAudit')]
     [string] $Action,
     [Parameter(Mandatory = $true)]
     [string] $ExpectedExe,
@@ -8,6 +8,9 @@
     [ValidatePattern('^\d+(,\d+){4}$')]
     [string] $Minimums,
     [int] $ExpectedPid = 0,
+    [int] $ExpectedAudit = 0,
+    [int] $NewAudit = 0,
+    [int] $AuditMax = 0,
     [int] $ExpectedSummary = 0,
     [ValidateSet(0, 1)]
     [int] $SkipConfirm = 0
@@ -118,6 +121,28 @@ function Get-GameWindow {
         throw 'The Rejected Draft window changed. Restart the redraw session.'
     }
     return @{ Window = $window; ProcessId = $game.Id }
+}
+
+function Get-AuditSlider($Window, [switch] $AllowMissing) {
+    $labels = @('Audit Threshold', 'Próg audytu', 'Audit-Grenze', "Seuil d'audit", 'Umbral de auditoría',
+        'Limite de Auditoria', '監査しきい値', '심사 임계치', '审核阈值', 'Soglia Audit', 'Drempel audit',
+        'Pragul de audit', 'Порог Аудита', 'Denetim Eşiği', 'حد مراجعة الحسابات')
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Slider)
+    $sliders = @($Window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+        Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -in $labels })
+    if ($sliders.Count -eq 0 -or ($sliders.Count -eq 1 -and !$sliders[0].Current.IsEnabled)) {
+        if ($AllowMissing) { return $null }
+        throw 'Show the Audit Threshold slider under Portfolio Review in the game.'
+    }
+    if ($sliders.Count -ne 1) {
+        throw 'Show the Audit Threshold slider under Portfolio Review in the game.'
+    }
+    $pattern = $sliders[0].GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern)
+    if ($pattern.Current.IsReadOnly -or $pattern.Current.Minimum -ne 5 -or $pattern.Current.Maximum -lt 5) {
+        throw 'Unexpected Audit Threshold slider range.'
+    }
+    return $pattern
 }
 
 function Get-RedrawSummary($Window) {
@@ -278,6 +303,28 @@ try {
         throw 'Advance requires the verified Rejected Draft process and summary number.'
     }
     $game = Get-GameWindow
+    if ($Action -in @('InspectAudit', 'SetAudit')) {
+        if (@(Find-VisibleButtons $game.Window $StopSearchLabels).Count -or @(Find-ConfirmationHeading $game.Window).Count) {
+            throw 'Finish the native redraw before changing Audit Threshold.'
+        }
+        $slider = Get-AuditSlider $game.Window -AllowMissing:($Action -eq 'InspectAudit')
+        if ($null -eq $slider) {
+            @{ ready = $false; pid = $game.ProcessId; message = 'Show the Audit Threshold slider under Portfolio Review in the game.' } | ConvertTo-Json -Compress
+            exit 0
+        }
+        if ($Action -eq 'SetAudit') {
+            if ($ExpectedPid -lt 1 -or $ExpectedAudit -ne $slider.Current.Value -or $slider.Current.Maximum -ne $AuditMax `
+                -or $NewAudit -lt 5 -or $NewAudit -gt $AuditMax -or $NewAudit % 5 -ne 0) {
+                throw 'Audit Threshold changed or the new value is outside the verified range.'
+            }
+            $slider.SetValue($NewAudit)
+            Start-Sleep -Milliseconds 250
+            $slider = Get-AuditSlider $game.Window
+            if ($slider.Current.Value -ne $NewAudit) { throw 'The game did not apply Audit Threshold.' }
+        }
+        @{ ready = $true; pid = $game.ProcessId; threshold = $slider.Current.Value; max = $slider.Current.Maximum } | ConvertTo-Json -Compress
+        exit 0
+    }
     $openSummaryMessage = 'Open Archive > Redraw and View Last Redraw Summary in Rejected Draft.'
     $target = Get-TargetedControl $game.Window
     $summary = Get-RedrawSummary $game.Window

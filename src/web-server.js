@@ -70,6 +70,7 @@ export function createWebServer({
   };
   const autoRedrawController = autoRedraw ?? createAutoRedraw({
     read: () => readRedrawSlot(steamSaveDir),
+    getSketches: () => readGameBundle(dataPath).sketches,
     input: windowsRedrawInput(steamDir),
     evaluateBoardQ,
     onEvent: logger ? (event) => logAutoRedrawEvent(logger, event) : undefined,
@@ -177,7 +178,7 @@ export function createWebServer({
           throw requestError("Start or stop redraws in the local simulator.", 403);
         const body = await readJsonBody(req, 32768);
         if (body.action === "stop") return sendJson(res, autoRedrawController.stop());
-        if (body.action !== "start") throw requestError("Unknown redraw operation.");
+        if (body.action !== "start" && body.action !== "audit") throw requestError("Unknown redraw operation.");
         const { sketches } = readGameBundle(dataPath);
         return sendJson(res, await autoRedrawController.start(body, id => Object.hasOwn(sketches, id)
           && ["scrap", "rough", "framed", "opus", "masterpiece"].includes(sketches[id].rarity) && !id.startsWith("training_dummy_")));
@@ -710,10 +711,16 @@ function logAutoRedrawEvent(logger, event) {
     logger.info(`Auto-redraw started at #${event.number} (targets: ${event.targets.join(", ")}).`);
   } else if (event.type === "matched") {
     logger.info(`Auto-redraw matched at #${event.number} after ${event.batches} batch(es): ${event.hits.join(", ")}.`);
+  } else if (event.type === "audit-started") {
+    logger.info(`Adaptive audit started at #${event.number}.`);
+  } else if (event.type === "audit-complete") {
+    logger.info(`Adaptive audit complete. ${event.message}`);
+  } else if (event.type === "stopped" && event.auditing) {
+    logger.info(`Adaptive audit stopped at #${event.number}.`);
   } else if (event.type === "stopped") {
     logger.info(`Auto-redraw stopped at #${event.number} after ${event.batches} batch(es).`);
   } else if (event.type === "error") {
-    logger.warn(`Auto-redraw stopped with error: ${event.message}`);
+    logger.warn(`${event.auditing ? "Adaptive audit" : "Auto-redraw"} stopped with error: ${event.message}`);
   }
 }
 

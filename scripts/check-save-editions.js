@@ -266,7 +266,9 @@ async function checkAutomaticRedraw(browser, url) {
       if (route.request().method() === "POST") {
         const command = route.request().postDataJSON();
         commands.push(command);
-        state = command.action === "start" ? { ...command, supported: true, phase: "running", message: "Reading Steam…" }
+        state = command.action === "audit" ? { ...command, supported: true, phase: "auditing", auditOnly: true,
+          message: "Opus round at 5.", progress: { stage: "opus", skipped: ["Draftception"] } }
+          : command.action === "start" ? { ...command, supported: true, phase: "running", message: "Reading Steam…" }
           : { supported: true, phase: "stopped", message: "Stopped." };
       }
       await route.fulfill({ json: state });
@@ -296,7 +298,45 @@ async function checkAutomaticRedraw(browser, url) {
     await page.getByText("Stopped.", { exact: true }).waitFor();
     assert.equal(commands.length, 2);
     assert.equal(commands[1].action, "stop");
+    await openDetails(page, "#autoRedrawSettings");
+    await page.locator("#auditAfterMatch").check();
+    await openDetails(page, "#auditSettings");
+    const auditStart = page.locator("#auditStart");
+    await page.locator("#auditOpus").fill("150");
+    await auditStart.click();
+    await page.getByText(/Opus threshold must be lower/).waitFor();
     assert.equal(commands.length, 2);
+    await page.locator("#auditOpus").fill("5");
+    await auditStart.click();
+    await page.getByText(/Opus round at 5.*Draftception/).waitFor();
+    assert.deepEqual(commands[2], { action: "audit", adaptiveAudit: { opening: 150, opus: 5 } });
+    assert.ok(await page.locator("#autoRedrawStart").isDisabled());
+    assert.ok(await page.locator("#auditAfterMatch").isChecked());
+    const stopAudit = page.getByRole("button", { name: "Stop audit" });
+    await stopAudit.click();
+    await page.getByText("Stopped.", { exact: true }).waitFor();
+    assert.ok(await page.locator("#auditAfterMatch").isChecked());
+    await auditStart.click();
+    await page.getByText(/Opus round at 5.*Draftception/).waitFor();
+    await page.reload();
+    await openDetails(page, "#auditSettings");
+    await stopAudit.waitFor();
+    assert.ok(await page.locator("#auditOpening").isDisabled());
+    for (const width of [390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.locator(".redraw-watch").screenshot({
+        path: path.join(process.env.AUDIT_SCREENSHOTS, `audit-threshold-${width}.png`) });
+    }
+    await stopAudit.click();
+    await openDetails(page, "#autoRedrawSettings");
+    await page.locator("#auditAfterMatch").check();
+    await page.locator("#auditOpening").fill("120");
+    await start.click();
+    await stop.waitFor();
+    assert.deepEqual(commands.at(-1).adaptiveAudit, { opening: 120, opus: 5 });
+    await stop.click();
+    await page.getByText("Stopped.", { exact: true }).waitFor();
     // The ? shortcut opens the one glossary, inside Advanced tools, and closes it again.
     assert.equal(await page.locator("[id=helpGlossary]").count(), 1);
     const glossary = page.locator("#advancedTools #helpGlossary");
