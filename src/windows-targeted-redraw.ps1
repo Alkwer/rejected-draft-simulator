@@ -144,11 +144,14 @@ function Get-AuditSlider($Window, [switch] $AllowMissing) {
     return $pattern
 }
 
-function Get-RedrawSummary($Window) {
+function Get-RedrawSummary($Window, [switch] $AllowUnverified) {
     $buttons = @(Find-Elements $Window ([Windows.Automation.AutomationElement]::AutomationIdProperty) `
         'close-redraw-summary-btn' ([Windows.Automation.ControlType]::Button))
     if (!$buttons.Count) { return }
-    if ($buttons.Count -ne 1) { throw 'More than one Redraw Summary is open.' }
+    if ($buttons.Count -ne 1) {
+        if ($AllowUnverified) { return @{ Pending = $true } }
+        throw 'More than one Redraw Summary is open.'
+    }
     $button = $buttons[0]
     $number = $Walker.GetPreviousSibling($button)
     $hashMark = if ($null -ne $number) { $Walker.GetPreviousSibling($number) }
@@ -156,6 +159,7 @@ function Get-RedrawSummary($Window) {
     if (!$button.Current.IsEnabled -or $null -eq $hashMark -or $hashMark.Current.Name.Trim() -ne '#' -or
         $number.Current.ControlType -ne [Windows.Automation.ControlType]::Text -or
         ![int]::TryParse($number.Current.Name.Trim(), [ref] $summary) -or $summary -lt 1) {
+        if ($AllowUnverified) { return @{ Pending = $true } }
         throw 'The open Redraw Summary has no verified redraw number.'
     }
     return @{ Button = $button; Number = $summary }
@@ -326,23 +330,29 @@ try {
     }
     $openSummaryMessage = 'Open Archive > Redraw and View Last Redraw Summary in Rejected Draft.'
     $target = Get-TargetedControl $game.Window
-    $summary = Get-RedrawSummary $game.Window
 
     if ($Action -eq 'Inspect') {
         $status = @{ ready = $false; pid = $game.ProcessId }
-        if ($null -ne $summary) { $status.summary = $summary.Number }
         if (@(Find-ConfirmationHeading $game.Window).Count) {
             $status.message = 'Close the existing Redraw Confirmation in Rejected Draft.'
         } elseif ($null -eq $target.Button) {
             $status.message = $target.Message
-        } elseif ($null -eq $summary) {
-            $status.message = $openSummaryMessage
         } else {
-            $status.ready = $true
+            $summary = Get-RedrawSummary $game.Window -AllowUnverified
+            if ($null -eq $summary) {
+                $status.message = $openSummaryMessage
+            } elseif ($summary.Pending) {
+                $status.message = 'Waiting for the completed redraw summary in the game.'
+            } else {
+                $status.summary = $summary.Number
+                $status.ready = $true
+            }
         }
         $status | ConvertTo-Json -Compress
         exit 0
     }
+
+    $summary = Get-RedrawSummary $game.Window
 
     if (@(Find-ConfirmationHeading $game.Window).Count) {
         throw 'Close the existing Redraw Confirmation in Rejected Draft.'
@@ -356,7 +366,7 @@ try {
     $wait = [Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Milliseconds 75
-        $summary = Get-RedrawSummary $game.Window
+        $summary = Get-RedrawSummary $game.Window -AllowUnverified
     } while ($null -ne $summary -and $wait.ElapsedMilliseconds -lt 1500)
     if ($null -ne $summary) { throw 'Rejected Draft did not close the verified Redraw Summary.' }
     if (@(Find-ConfirmationHeading $game.Window).Count) {

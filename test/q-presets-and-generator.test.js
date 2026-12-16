@@ -25,7 +25,7 @@ import { renderPatchDiff } from "../web/patch-diff.js";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 
-test("presetFightPriorities skips priority 0 sketches and orders higher priority first", () => {
+test("presetFightPriorities skips priority 0 sketches and orders lower priority numbers first", () => {
   const { sketches, state } = redrawQPresetsFixture();
   const start = nextRedrawStart(state, state.playerStats);
   const priorities = presetFightPriorities({ r1: 0, r2: 5, f1: 2, guaranteedSketchSelections: {} }, sketches);
@@ -33,7 +33,7 @@ test("presetFightPriorities skips priority 0 sketches and orders higher priority
   const farm = farmFreshBoard({
     sketches, start, saved: state, board: ["r1", "r2", "f1"], priorities, maxSeconds: 5, waitSeconds: 0,
   });
-  assert.deepEqual(farm.maxed, ["r2", "f1"]);
+  assert.deepEqual(farm.maxed, ["f1", "r2"]);
 });
 
 test("validatePresetLoadout rejects non-objects and warns about unknown sketch IDs", () => {

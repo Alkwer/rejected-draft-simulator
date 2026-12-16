@@ -18,7 +18,7 @@ export function auditSettings(options, board) {
 
 // Portfolio Review ranks the whole gallery below one shared threshold. Let the
 // game choose opponents and apply Victory Lap / Overkill credits itself.
-export function auditProgress(board, sketches, settings, previousStage) {
+export function auditProgress(board, sketches, settings, previousStage, { previousVictories = null } = {}) {
   const s = board.save.state;
   const { opening, opus, max } = settings;
   if (!s.reviewAuditUnlocked || !s.autoAdvanceActive || !s.autoChallengeActive || s.randomizerActive) {
@@ -38,16 +38,23 @@ export function auditProgress(board, sketches, settings, previousStage) {
         || !Number.isSafeInteger(runVictories(id)) || runVictories(id) < 0)) {
     throw Error("The Steam board or victory counts could not be verified. Check the game catalog.");
   }
+  const glossary = Array.isArray(s.glossaryUnlocks) ? new Set(sketchIds(s.glossaryUnlocks) ?? []) : null;
   const remaining = ids.filter(id => victories(id) < max);
   const isEnabled = id => !hidden.has(id) && !(s.portfolioPriorityUnlocked && s.sketchPriorities?.[id] === 0);
   const enabled = remaining.filter(isEnabled);
   const skipped = remaining.filter(id => !isEnabled(id)).map(id => sketches[id].name ?? id);
   const opuses = enabled.filter(id => sketches[id].rarity === "opus");
-  const below = opuses.filter(id => victories(id) < opus);
+  // Ununlocked (unscrambled) Opuses default to priority 1 even when unbeatable; do not hold the short threshold for them.
+  const trackedOpuses = glossary ? opuses.filter(id => glossary.has(id) || victories(id) > 0) : opuses;
+  const below = trackedOpuses.filter(id => victories(id) < opus);
+  const resumedAboveOpus = previousStage === "opus" && s.reviewAuditLimit === opus && previousVictories != null
+    && !below.includes(s.lastEnemyId)
+    && below.every(id => victories(id) <= (previousVictories[id] ?? 0))
+    && ids.some(id => (previousVictories[id] ?? 0) >= opus && victories(id) > (previousVictories[id] ?? 0));
   const started = previousStage === "opus" || ids.some(id => sketches[id].rarity === "opus"
     && (id === s.lastEnemyId || runVictories(id) > 0));
   const stage = !enabled.length ? "complete"
-    : !below.length || previousStage === "finish" ? "finish"
+    : !below.length || resumedAboveOpus || previousStage === "finish" ? "finish"
     : started ? "opus" : "opening";
   const threshold = stage === "opening" ? opening : stage === "opus" ? opus : max;
   const maxed = ids.length - remaining.length;
@@ -68,7 +75,7 @@ export function auditProgress(board, sketches, settings, previousStage) {
 export async function monitorAudit({ initial, settings, sketches, read, input, signal, now, pause, report, pid = 0 }) {
   const { number, scope, since, minimums } = initial;
   const startedAt = now();
-  let lastSave = initial.savedAt, commandMs = 0, applied, pendingSince, sliderWaitSince;
+  let lastSave = initial.savedAt, commandMs = 0, applied, pendingSince, sliderWaitSince, lastOpusVictories, stage;
   function checkBoard(board) {
     if (board.scope !== scope || board.number !== number || board.since !== since || board.savedAt < lastSave
         || board.nativeAuto || board.save.state.targetedRedrawActive) {
@@ -101,7 +108,7 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
       commandMs = 0;
     }
     const current = board.save.state.reviewAuditLimit;
-    const progress = auditProgress(board, sketches, settings, applied?.stage);
+    const progress = auditProgress(board, sketches, settings, stage ?? applied?.stage, { previousVictories: lastOpusVictories });
     if (applied && current !== applied.threshold) {
       if (pendingSince == null || now() - pendingSince > CONFIRM_WAIT_MS) {
         throw Error("Audit Threshold changed or was not saved. Check the slider before restarting.");
@@ -110,6 +117,7 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
       continue;
     }
     pendingSince = null;
+    stage = progress.stage;
     const desired = progress.threshold;
     if (!applied || current !== desired) {
       const live = await runInput("InspectAudit", { minimums, pid, signal });
@@ -142,6 +150,8 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
     }
     sliderWaitSince = null;
     applied = progress;
+    lastOpusVictories = progress.stage === "opus" && current === settings.opus
+      ? { ...board.save.state.sketchVictories } : null;
     if (pendingSince != null) report({ ...progress, message: `Confirming Audit Threshold ${desired} in the next autosave.` });
     else {
       report(progress);

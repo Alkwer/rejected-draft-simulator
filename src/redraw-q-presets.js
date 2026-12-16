@@ -52,7 +52,7 @@ export function presetLoadout(state, preset = {}) {
   return { ...loadoutFromPreset(state), ...loadoutFromPreset(preset) };
 }
 
-/** Extract sketch fight priorities (0 = skip, >0 = higher priority first) from a preset JSON. */
+/** Extract sketch fight priorities (0 = skip, >0 = lower number first, matching Steam's Portfolio Priority). */
 export function presetFightPriorities(preset = {}, sketches = {}) {
   if (!preset || typeof preset !== "object" || Array.isArray(preset)) return null;
   const priorities = {};
@@ -354,7 +354,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
   // Steam reveals sketches in catalog order, up to the lookahead past the last one beaten.
   const catalogOrder = Object.keys(sketches).filter(id => activeBoard.includes(id));
   const order = priorities
-    ? [...catalogOrder].sort((a, b) => (priorities[b] ?? 1) - (priorities[a] ?? 1)
+    ? [...catalogOrder].sort((a, b) => (priorities[a] ?? 1) - (priorities[b] ?? 1)
       || catalogOrder.indexOf(a) - catalogOrder.indexOf(b))
     : catalogOrder;
   const maxed = [];
