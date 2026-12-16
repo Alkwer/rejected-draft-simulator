@@ -75,7 +75,7 @@ export function auditProgress(board, sketches, settings, previousStage, { previo
 export async function monitorAudit({ initial, settings, sketches, read, input, signal, now, pause, report, pid = 0 }) {
   const { number, scope, since, minimums } = initial;
   const startedAt = now();
-  let lastSave = initial.savedAt, commandMs = 0, applied, pendingSince, sliderWaitSince, lastOpusVictories;
+  let lastSave = initial.savedAt, commandMs = 0, applied, pendingSince, sliderWaitSince, lastOpusVictories, stage;
   function checkBoard(board) {
     if (board.scope !== scope || board.number !== number || board.since !== since || board.savedAt < lastSave
         || board.nativeAuto || board.save.state.targetedRedrawActive) {
@@ -108,7 +108,7 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
       commandMs = 0;
     }
     const current = board.save.state.reviewAuditLimit;
-    const progress = auditProgress(board, sketches, settings, applied?.stage, { previousVictories: lastOpusVictories });
+    const progress = auditProgress(board, sketches, settings, stage ?? applied?.stage, { previousVictories: lastOpusVictories });
     if (applied && current !== applied.threshold) {
       if (pendingSince == null || now() - pendingSince > CONFIRM_WAIT_MS) {
         throw Error("Audit Threshold changed or was not saved. Check the slider before restarting.");
@@ -117,8 +117,7 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
       continue;
     }
     pendingSince = null;
-    lastOpusVictories = progress.stage === "opus" && current === settings.opus
-      ? { ...board.save.state.sketchVictories } : null;
+    stage = progress.stage;
     const desired = progress.threshold;
     if (!applied || current !== desired) {
       const live = await runInput("InspectAudit", { minimums, pid, signal });
@@ -151,6 +150,8 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
     }
     sliderWaitSince = null;
     applied = progress;
+    lastOpusVictories = progress.stage === "opus" && current === settings.opus
+      ? { ...board.save.state.sketchVictories } : null;
     if (pendingSince != null) report({ ...progress, message: `Confirming Audit Threshold ${desired} in the next autosave.` });
     else {
       report(progress);

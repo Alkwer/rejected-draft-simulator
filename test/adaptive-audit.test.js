@@ -405,3 +405,47 @@ test("unlocked unbeatable Opus restores MAX once farming resumes above the Opus 
   assert.deepEqual(h.sent, [150, 5, 210]);
   assert.equal(h.controller.get().progress.stage, "finish");
 });
+
+test("finish transition from resumed farming survives hidden slider retries and mid-command saves", async () => {
+  let sliderVisible = true;
+  let bumpSaveDuringInspect = false;
+  const h = harness({
+    input: async (action, options) => {
+      if (action === "InspectAudit") {
+        h.inspected.push(options.pid);
+        if (!sliderVisible) {
+          return { ready: false, pid: 7, message: "Show the Audit Threshold slider under Portfolio Review in the game." };
+        }
+        if (bumpSaveDuringInspect) {
+          bumpSaveDuringInspect = false;
+          h.advanceTime(1000);
+          h.board.savedAt += 1000;
+        }
+        return { ready: true, threshold: h.state.reviewAuditLimit, max: 210, pid: 7 };
+      }
+      h.sent.push(options.desired);
+      return { pid: 7, threshold: options.desired };
+    },
+  });
+  h.state.glossaryUnlocks = ["a", "b", "c"];
+  h.state.reviewAuditLimit = 5;
+  h.state.sketchVictories = { a: 150, b: 6 };
+  h.state.sketchRunVictories = { b: 6 };
+  await h.start();
+  await h.tick();
+  assert.equal(h.controller.get().progress.stage, "opus");
+
+  // Trigger resumedAboveOpus while slider is hidden, then reveal the slider and simulate a fresh save before SetAudit.
+  sliderVisible = false;
+  h.state.lastEnemyId = "a";
+  h.state.sketchVictories = { a: 155, b: 6 };
+  await h.tick();
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.controller.get().progress.stage, "finish");
+
+  sliderVisible = true;
+  bumpSaveDuringInspect = true;
+  await h.tick(false, 1000);
+  assert.deepEqual(h.sent, [210]);
+  assert.equal(h.controller.get().progress.stage, "finish");
+});
