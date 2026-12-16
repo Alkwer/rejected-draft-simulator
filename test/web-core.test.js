@@ -661,6 +661,103 @@ test("createWebAnalysis continues probing past mixed loss/timeout windows and pa
   assert.ok(analysis.boardTools.meditation.maxSeconds >= 1200);
 });
 
+test("createWebAnalysis extends moderate timeout tails (>=5%) without waiting for 35% timeouts", () => {
+  // With 28% dodge and 2050 HP at 10 ATK / 1000ms, fights cluster near 285s: ~15-25% time out at 300s, 100% win at 600s.
+  const borderline = {
+    id: "borderline_opus",
+    name: "Borderline Opus",
+    rarity: "opus",
+    stats: { maxHp: 2050, attack: 0, attackSpeed: 10000, dodge: 28 },
+    rewards: [],
+    currencyRewards: [],
+    immunities: [],
+    vulnerability: null,
+  };
+  const save = {
+    meta: { profile: "steam" },
+    version: 87,
+    state: {
+      playerStats: { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 0, minDamage: 100, maxDamage: 100 },
+      availableSketches: ["borderline_opus"],
+      hiddenSketches: [],
+      sketchVictories: {},
+      sketchRunVictories: {},
+      fundamentals: { maxVictories: 20 },
+    },
+  };
+  const analysis = createWebAnalysis({
+    save,
+    sketches: { borderline_opus: borderline },
+    targetId: "borderline_opus",
+    trials: 100,
+    maxSeconds: 300,
+    seed: "moderate-timeout-tail",
+    includeRedrawFarmPlan: false,
+  });
+  assert.ok(analysis.result.timeLimit.baseline.timeoutRate >= 0.05 && analysis.result.timeLimit.baseline.timeoutRate < 0.35,
+    `expected 5%-35% baseline timeout rate, got ${analysis.result.timeLimit.baseline.timeoutRate}`);
+  assert.equal(analysis.result.timeLimit.extended, true);
+  assert.equal(analysis.result.timeLimit.effectiveMaxSeconds, 600);
+  assert.equal(analysis.result.winRate, 1);
+  assert.equal(analysis.activeSketches[0].winRate, 1);
+  assert.equal(analysis.activeSketches[0].extendedMaxSeconds, 600);
+});
+
+test("board-mode activeSketches extends slow winnable rows without extending walls or comparison tables", () => {
+  const boardSketches = {
+    quick: {
+      id: "quick", name: "Quick", rarity: "rough",
+      stats: { maxHp: 10, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [], immunities: [], vulnerability: null,
+    },
+    slow_opus: {
+      id: "slow_opus", name: "Slow Opus", rarity: "opus",
+      stats: { maxHp: 3500, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [{ name: "Graphite", amount: 100 }],
+      immunities: [], vulnerability: null,
+    },
+    wall_opus: {
+      id: "wall_opus", name: "Wall Opus", rarity: "opus",
+      stats: { maxHp: 1e12, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [], immunities: [], vulnerability: null,
+    },
+  };
+  const save = {
+    meta: { profile: "steam" },
+    version: 87,
+    state: {
+      playerStats: { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 },
+      availableSketches: ["quick", "slow_opus", "wall_opus"],
+      hiddenSketches: [],
+      sketchVictories: {},
+      sketchRunVictories: {},
+      fundamentals: { maxVictories: 20 },
+    },
+  };
+  const run = (targetId) => createWebAnalysis({
+    save,
+    sketches: boardSketches,
+    targetId,
+    nextMoveGoal: "board",
+    trials: 60,
+    maxSeconds: 300,
+    seed: "board-long-rows",
+    includeRedrawFarmPlan: false,
+  });
+  const onQuick = run("quick");
+  const onSlow = run("slow_opus");
+  assert.deepEqual(onQuick.activeSketches, onSlow.activeSketches);
+  const slowRow = onQuick.activeSketches.find(row => row.id === "slow_opus");
+  const wallRow = onQuick.activeSketches.find(row => row.id === "wall_opus");
+  assert.equal(slowRow.winRate, 1);
+  assert.equal(slowRow.extendedMaxSeconds, 600);
+  assert.equal(slowRow.trials, 60);
+  assert.equal(wallRow.winRate, 0);
+  assert.equal(wallRow.extendedMaxSeconds, undefined);
+  assert.equal(wallRow.p90Seconds, 300);
+  const slowComp = onSlow.targetComparisons.find(row => row.id === "slow_opus");
+  assert.equal(onSlow.comparisonMaxSeconds, 300);
+  assert.equal(slowComp.winRate, 0);
+  assert.equal(slowComp.p90Seconds, 300);
+});
+
 test("reward deltas and wishlist use paired trials from the current hypothetical build", () => {
   const boss = { id: "boss", name: "Boss", rarity: "rough",
     stats: { maxHp: 15, attack: 100, attackSpeed: 1500, accuracy: 100, minDamage: 100, maxDamage: 100 } };
