@@ -582,11 +582,16 @@ async function loadTargets(platform = "steam", refresh = false) {
   }
   if (platform === "steam") redrawWatch.setCatalog(data.targets);
   if (request !== state.targetRequest) return;
-  if (state.platform && state.platform !== data.bundle.platform) els.targetFilterInput.value = "";
+  const platformChanged = Boolean(state.platform && state.platform !== data.bundle.platform);
+  if (platformChanged) {
+    els.targetFilterInput.value = "";
+    state.chosenPlanningTarget = null;
+    state.restoredTargetId = null;
+  }
   state.platform = data.bundle.platform;
   renderBundle(data.bundle);
   state.targetOptions = data.targets;
-  if (!data.targets.some(target => target.id === state.forecastTargetId)) {
+  if (platformChanged || !data.targets.some(target => target.id === state.forecastTargetId)) {
     const savedTarget = storage.getItem(`rd-sim-target:${state.platform}`);
     const restored = savedTarget && data.targets.find(target => target.id === savedTarget)?.id;
     state.restoredTargetId = restored ?? null;

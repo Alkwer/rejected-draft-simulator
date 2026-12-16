@@ -1814,8 +1814,10 @@ async function checkDashboard(browser, server, url, testDir) {
   const steam = await completedAnalysis(steamResponse);
   assert.equal(steam.ok, true, steam.error);
   assert.equal(steam.analysis.bundle.platform, "steam");
+  assert.equal(steam.analysis.target.id, "little_stapler");
   assert.ok(steam.analysis.strategicPlan.softcap.secondsToSoftcap > 0 && steam.analysis.strategicPlan.softcap.secondsToSoftcap <= 60);
   assert.equal(await target.locator('option[value="little_stapler"]').count(), 1);
+  assert.equal(await target.inputValue(), "little_stapler");
   await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
 
   await openDetails(page, "#advancedTools");
@@ -1832,8 +1834,8 @@ async function checkDashboard(browser, server, url, testDir) {
     await route.continue();
   });
   const firstRequest = page.waitForRequest((r) => r.url().endsWith("/api/analyze"));
-  await page.locator("#targetFilterInput").fill("Duct");
-  assert.equal(await target.inputValue(), "duct_taped_banana");
+  await page.locator("#targetFilterInput").fill("Stapler");
+  assert.equal(await target.inputValue(), "little_stapler");
   assert.equal(await page.locator("#analyzeButton").isEnabled(), true);
   await page.locator("#targetFilterInput").fill("");
   await page.locator("#analyzeButton").press("Enter");
