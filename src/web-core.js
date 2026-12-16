@@ -54,8 +54,10 @@ const WEB_AUXILIARY_TRIAL_CAP = 100;
 const WEB_LONG_FIGHT_MAX_SECONDS = 1800;
 const WEB_LONG_FIGHT_MIN_CONFIGURED_SECONDS = 60;
 const WEB_LONG_FIGHT_MIN_SECONDS = 600;
+const WEB_LONG_FIGHT_TIMEOUT_RATE = 0.05;
 const WEB_LONG_FIGHT_WIN_DELTA = 0.05;
 const WEB_LONG_FIGHT_TIMEOUT_DELTA = 0.25;
+const WEB_BOARD_LONG_FIGHT_PROBE_TRIALS = 16;
 const ROLL_WISHLIST_SCAN_LIMIT = 60;
 const ROLL_WISHLIST_RESULT_LIMIT = 12;
 const ROLL_WISHLIST_RARITIES = new Set(["rough", "framed", "opus", "masterpiece"]);
@@ -250,7 +252,8 @@ export function createWebAnalysis({
   const activeSketches = createActiveSketchRows({
     active: analysis.run.active, sketches, baseStats, trialsSetting: boardTrialsSetting, maxSeconds: boardLimit,
     seed, assumptions: combatAssumptions, targetId: resolvedTargetId,
-    currentTargetResult: currentSimulation?.result ?? sharedBaseline,
+    currentTargetResult: currentSimulation?.result ?? null,
+    configuredTargetBaseline: sharedBaseline,
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
   const boardRecommendation = nextMoveGoal === "board" ? createRunRecommendation(runOptions) : null;
@@ -345,8 +348,9 @@ export function createWebAnalysis({
   const projectedActive = assumedRouteIds.length ? createActiveSketchRows({
     ...projectedOptions, maxSeconds: projectedLimit, currentTargetResult: boardGoal ? null : result,
   }) : activeSketches;
-  const comparisonActive = projectedLimit === configuredLimit ? projectedActive : createActiveSketchRows({
-    ...projectedOptions, maxSeconds: configuredLimit, currentTargetResult: targetSimulation.baseline,
+  const hasExtendedBoardRow = projectedActive.some((row) => Number.isFinite(row.extendedMaxSeconds) && row.extendedMaxSeconds > configuredLimit);
+  const comparisonActive = projectedLimit === configuredLimit && !hasExtendedBoardRow ? projectedActive : createActiveSketchRows({
+    ...projectedOptions, maxSeconds: configuredLimit, currentTargetResult: targetSimulation.baseline, allowExtended: false,
   });
   const targetComparisons = createTargetComparisons({
     analyzedId: resolvedTargetId,
@@ -641,12 +645,49 @@ function availableBoardItems(active, sketches) {
   });
 }
 
-function createActiveSketchRows({ active, sketches, baseStats, trialsSetting, maxSeconds, seed, assumptions, targetId, currentTargetResult }) {
+function simulateBoardRow(options, allowExtended, configuredBaseline = null) {
+  const baseline = configuredBaseline ?? simulateTarget(options);
+  if (!allowExtended) return baseline;
+  const configuredMaxSeconds = normalizeMaxSeconds(options.maxSeconds);
+  if (!shouldProbeLongFight(baseline, configuredMaxSeconds, configuredMaxSeconds)) return baseline;
+  const targetTrials = options.trialsSetting.trials ?? options.trialsSetting.initialTrials ?? WEB_BOARD_LONG_FIGHT_PROBE_TRIALS;
+  const probeTrials = Math.min(WEB_BOARD_LONG_FIGHT_PROBE_TRIALS, targetTrials);
+  const probeTrialsSetting = parseTrialsSetting(probeTrials);
+  let probe = baseline;
+  let checkedMaxSeconds = configuredMaxSeconds;
+  let bestMaxSeconds = null;
+  let bestProbe = null;
+  while (shouldProbeLongFight(probe, checkedMaxSeconds, configuredMaxSeconds)) {
+    checkedMaxSeconds = nextLongFightWindow(checkedMaxSeconds);
+    probe = simulateTarget({ ...options, trialsSetting: probeTrialsSetting, maxSeconds: checkedMaxSeconds });
+    if (isBetterLongFightResult({ baseline, probe })
+        && (!bestProbe || toNumber(probe.winRate) > toNumber(bestProbe.winRate)
+          || (toNumber(probe.winRate) === toNumber(bestProbe.winRate)
+            && toNumber(probe.timeoutRate) < toNumber(bestProbe.timeoutRate)))) {
+      bestMaxSeconds = checkedMaxSeconds;
+      bestProbe = probe;
+    }
+    if (bestProbe && !shouldProbeLongFight(probe, checkedMaxSeconds, configuredMaxSeconds)) break;
+  }
+  if (bestMaxSeconds == null) return baseline;
+  const extended = probeTrials === targetTrials && options.trialsSetting.mode === "fixed"
+    ? bestProbe : simulateTarget({ ...options, maxSeconds: bestMaxSeconds });
+  if (!isBetterLongFightResult({ baseline, probe: extended })) return baseline;
+  return { ...extended, extendedMaxSeconds: bestMaxSeconds };
+}
+
+function createActiveSketchRows({
+  active, sketches, baseStats, trialsSetting, maxSeconds, seed, assumptions, targetId,
+  currentTargetResult, configuredTargetBaseline = null, allowExtended = true,
+}) {
   const rows = [];
   for (const item of availableBoardItems(active, sketches)) {
     const sketch = sketches[item.id];
     const options = { target: sketch, player: baseStats, trialsSetting, maxSeconds, seed: `${seed}:${item.id}`, assumptions };
-    const result = (item.id === targetId && currentTargetResult) || simulateTarget(options);
+    const result = (item.id === targetId && currentTargetResult)
+      || simulateBoardRow(options, allowExtended, item.id === targetId ? configuredTargetBaseline : null);
+    const extendedMaxSeconds = result.extendedMaxSeconds
+      ?? (result.timeLimit?.extended ? result.timeLimit.effectiveMaxSeconds : null);
     rows.push({
       id: item.id,
       name: sketch.name ?? item.name ?? item.id,
@@ -660,6 +701,7 @@ function createActiveSketchRows({ active, sketches, baseStats, trialsSetting, ma
       winRateCi95: result.winRateCi95,
       avgSeconds: result.avgSeconds,
       ...(result.winCreditCounts && { winCreditCounts: result.winCreditCounts }),
+      ...(extendedMaxSeconds != null && { extendedMaxSeconds }),
       ci95HalfWidth: round(result.winRateCi95?.halfWidth ?? 0),
       trials: result.trials,
       timeoutRate: round(result.timeoutRate ?? 0),
@@ -1210,8 +1252,7 @@ function shouldProbeLongFight(result, effectiveMaxSeconds, configuredMaxSeconds)
   if (effectiveMaxSeconds >= WEB_LONG_FIGHT_MAX_SECONDS) return false;
   if (configuredMaxSeconds >= WEB_LONG_FIGHT_MAX_SECONDS) return false;
   if (configuredMaxSeconds < WEB_LONG_FIGHT_MIN_CONFIGURED_SECONDS) return false;
-  if (toNumber(result.timeoutRate) < 0.35) return false;
-  return toNumber(result.p90Seconds) >= effectiveMaxSeconds * 0.95;
+  return toNumber(result.timeoutRate) >= WEB_LONG_FIGHT_TIMEOUT_RATE;
 }
 
 function nextLongFightWindow(currentMaxSeconds) {
