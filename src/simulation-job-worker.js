@@ -1,7 +1,7 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { generateAutoPreset } from "./preset-generator.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
-import { estimateFarmQuintessence, farmFreshBoard, presetLoadout } from "./redraw-q-presets.js";
+import { estimateFarmQuintessence, farmFreshBoard, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
 import { isFullSteamSave, normalizeStats, projectionStateFromSave } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 
@@ -18,8 +18,9 @@ export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, save, boa
   if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
   const start = nextRedrawStart(state, normalizeStats(state.playerStats), { alreadyRedrawn: true });
   const ids = [...board].filter(id => Object.hasOwn(sketches, id));
+  const priorities = state.portfolioPriorityUnlocked ? presetFightPriorities(state.sketchPriorities, sketches) : null;
   const farm = farmFreshBoard({
-    sketches, start, saved: state, loadout: presetLoadout(state), board: ids,
+    sketches, start, saved: state, loadout: presetLoadout(state), board: ids, priorities,
     trials: 8, maxSeconds: 60, waitSeconds: 0, seed,
   });
   const forecast = estimateFarmQuintessence(state, farm, { sketches, alreadyRedrawn: true });

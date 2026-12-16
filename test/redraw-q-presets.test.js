@@ -440,3 +440,29 @@ test("synthesis phases reflect mv-medium-2 culled sketches in empty-gallery Q bo
   assert.ok(withCull.log10Q > withoutCull.log10Q + 0.25,
     `expected culled empty gallery to boost Q (${withCull.log10Q} vs ${withoutCull.log10Q})`);
 });
+
+test("evaluateRedrawnBoardQ honors saved sketchPriorities when Portfolio Priority is unlocked", () => {
+  const { sketches, state } = synthesisFixture();
+  const board = ["r1", "f_milestone"];
+  const saveWith = (portfolioPriorityUnlocked, sketchPriorities) => ({
+    meta: { profile: "steam" },
+    state: {
+      ...state,
+      portfolioPriorityUnlocked,
+      sketchPriorities,
+      availableSketches: board,
+    },
+  });
+  const unlockedSkipped = evaluateRedrawnBoardQ({
+    sketches, save: saveWith(true, { r1: 1, f_milestone: 0 }), board, seed: "prio",
+  });
+  const unlockedEnabled = evaluateRedrawnBoardQ({
+    sketches, save: saveWith(true, { r1: 1, f_milestone: 2 }), board, seed: "prio",
+  });
+  const lockedIgnored = evaluateRedrawnBoardQ({
+    sketches, save: saveWith(false, { r1: 1, f_milestone: 0 }), board, seed: "prio",
+  });
+  assert.ok(Number(unlockedEnabled) > Number(unlockedSkipped) * 10,
+    `expected skipping f_milestone via priority 0 to lower Q (${unlockedEnabled} vs ${unlockedSkipped})`);
+  assert.equal(lockedIgnored, unlockedEnabled);
+});

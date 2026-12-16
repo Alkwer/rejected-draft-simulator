@@ -354,3 +354,54 @@ test("transition alerts report a kept board and audit label when after-match aud
     { kind: "error", title: "Rejected Draft Simulator — Audit stopped", body: "No fresh Steam autosave." },
   ]);
 });
+
+test("ununlocked Opuses with zero victories do not hold the short threshold once unlocked Opuses pass it", async () => {
+  const h = harness();
+  h.state.glossaryUnlocks = ["a", "b"];
+  await h.start();
+  await h.tick();
+  assert.deepEqual(h.sent, [150]);
+  h.state.reviewAuditLimit = 150;
+  await h.tick();
+  h.state.lastEnemyId = "b";
+  await h.tick();
+  assert.deepEqual(h.sent, [150, 5]);
+  h.state.reviewAuditLimit = 5;
+  h.state.sketchVictories = { a: 150, b: 6 };
+  await h.tick();
+  // Opus c is ununlocked with 0 victories, so finishing unlocked Opus b restores MAX (210).
+  assert.deepEqual(h.sent, [150, 5, 210]);
+  assert.equal(h.controller.get().progress.stage, "finish");
+});
+
+test("unlocked unbeatable Opus restores MAX once farming resumes above the Opus threshold", async () => {
+  const h = harness();
+  h.state.glossaryUnlocks = ["a", "b", "c"];
+  h.state.sketchVictories = { a: 150 };
+  await h.start();
+  await h.tick();
+  assert.deepEqual(h.sent, [150]);
+  h.state.reviewAuditLimit = 150;
+  await h.tick();
+  h.state.lastEnemyId = "b";
+  await h.tick();
+  assert.deepEqual(h.sent, [150, 5]);
+  // Even if a gained victories during the 150 -> 5 slider transition, the first confirmed save at 5 stays in opus.
+  h.state.reviewAuditLimit = 5;
+  h.state.sketchVictories = { a: 153, b: 6 };
+  h.state.lastEnemyId = "c";
+  await h.tick();
+  assert.equal(h.controller.get().progress.stage, "opus");
+  assert.deepEqual(h.sent, [150, 5]);
+  // While the game is still actively fighting Opus c, stay in opus even if another sketch changed.
+  h.state.sketchVictories = { a: 154, b: 6 };
+  await h.tick();
+  assert.equal(h.controller.get().progress.stage, "opus");
+  assert.deepEqual(h.sent, [150, 5]);
+  // Once the game moves past unbeatable Opus c and resumes gaining victories on a (>= 5), restore MAX (210).
+  h.state.lastEnemyId = "a";
+  h.state.sketchVictories = { a: 156, b: 6 };
+  await h.tick();
+  assert.deepEqual(h.sent, [150, 5, 210]);
+  assert.equal(h.controller.get().progress.stage, "finish");
+});

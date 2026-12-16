@@ -175,6 +175,34 @@ try {
     Stop-Fixture $process
     $process = $null
 
+    # Transient or unverified Redraw Summary must keep Inspect waiting instead of throwing, while Advance rejects it.
+    $pendingFile = Join-Path $testDir 'pending-summary.html'
+    @'
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pending summary fixture</title></head>
+<body>
+<main role="group">
+  <span>ROUGH</span><input type="range"><input type="number" value="0">
+  <span>FRAMED</span><input type="range"><input type="number" value="0">
+  <span>OPUS</span><input type="range"><input type="number" value="0">
+  <span>???</span><input type="range"><input type="number" value="0">
+  <button id="target">REDRAW WORLD</button>
+</main>
+<div role="group" id="summary">
+  <div>REDRAW SUMMARY</div><span>#</span><span id="number"></span>
+  <button id="close-redraw-summary-btn">Close</button>
+</div>
+</body></html>
+'@ | Set-Content -LiteralPath $pendingFile -Encoding UTF8
+    $process = Start-Fixture $pendingFile 'profile-pending'
+    $pendingInspect = Test-Adapter 0 @('-Action', 'Inspect') '0,0,0,0,0'
+    Assert-Equal $pendingInspect.ready $false 'Unverified summary Inspect stays waiting'
+    Assert-Equal ($pendingInspect.message -match 'completed redraw summary') $true 'Unverified summary Inspect message'
+    $pendingAdvance = Test-Adapter 1 @('-Action', 'Advance', '-ExpectedPid', "$($pendingInspect.pid)", '-ExpectedSummary', '1234') '0,0,0,0,0'
+    Assert-Equal ($pendingAdvance -match 'no verified redraw number') $true 'Unverified summary Advance guard'
+    Stop-Fixture $process
+    $process = $null
+
     # Slider labels in a different order, or an unexpected slider, must not be read as rarities.
     $layouts = @{
         reordered = @('FRAMED', 'ROUGH', 'OPUS', '???')
