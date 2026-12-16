@@ -162,6 +162,7 @@ export function createWebAnalysis({
   dataMetadata = null,
   shopUpgrades,
   targetId = "duct_taped_banana",
+  autoTarget = false,
   assumedVictoryIds = [],
   assumedVictories = null,
   trials = "auto",
@@ -198,12 +199,13 @@ export function createWebAnalysis({
     save = JSON.parse(canonicalSave);
     replayIdentity = { saveHash, catalogHash, ...(catalogRevision && { catalogRevision }), modelVersion: ANALYSIS_MODEL_VERSION };
   }
-  const resolvedTargetId = resolveTargetId(targetId, sketches) ?? "duct_taped_banana";
+  const hidden = new Set([...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)]);
+  const boardDefaultTargetId = autoTarget ? defaultBoardTargetId(save, sketches, hidden) : null;
+  const resolvedTargetId = boardDefaultTargetId ?? resolveTargetId(targetId, sketches) ?? "duct_taped_banana";
   const combatAssumptions = combatAssumptionsFromSave(save);
   if (!Object.hasOwn(sketches, resolvedTargetId)) throw Object.assign(new Error(`Unknown target sketch: ${resolvedTargetId}`), { status: 400 });
   const target = sketchForEncounter(sketches[resolvedTargetId], combatAssumptions);
 
-  const hidden = new Set([...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)]);
   const state = { ...projectionStateFromSave(save), hiddenSketches: [...hidden] };
   if (save.meta?.profile) state.saveProfile = save.meta.profile;
   if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
@@ -353,6 +355,7 @@ export function createWebAnalysis({
     ...projectedOptions, maxSeconds: configuredLimit, currentTargetResult: targetSimulation.baseline, allowExtended: false,
   });
   const targetComparisons = createTargetComparisons({
+    state: rewardState,
     analyzedId: resolvedTargetId,
     analyzedResult: targetSimulation.baseline,
     sketches,
@@ -717,6 +720,36 @@ function createActiveSketchRows({
   return rows.sort((a, b) => b.winRate - a.winRate || rarityRank(b.rarity) - rarityRank(a.rarity) || a.id.localeCompare(b.id));
 }
 
+function defaultBoardTargetId(save, sketches, hidden = new Set()) {
+  if (!isFullSteamSave(save)) return null;
+  const state = save?.state;
+  const board = normalizeIds(state?.availableSketches).filter((id) => Object.hasOwn(sketches, id));
+  if (!board.length) return null;
+  const visible = board.filter((id) => !hidden.has(id));
+  const pool = visible.length ? visible : board;
+  const unfinished = pool.filter((id) => remainingSketchVictories(state, id) > 0);
+  const candidates = unfinished.length ? unfinished : pool;
+  const lastEnemy = typeof state?.lastEnemyId === "string" ? state.lastEnemyId : null;
+  return candidates.reduce((best, id) => {
+    if (!best) return id;
+    const rankDiff = rarityRank(sketches[id]?.rarity) - rarityRank(sketches[best]?.rarity);
+    if (rankDiff !== 0) return rankDiff > 0 ? id : best;
+    if (id === lastEnemy) return id;
+    return best;
+  }, null);
+}
+
+function isMasterpieceLocked(state) {
+  if (!isFullSteamSave(state)) return false;
+  if (!isRedrawRarityEnabled(state, "masterpiece")) return true;
+  const effective = state?.rarityChances?.masterpiece;
+  const fundamental = state?.fundamentals?.masterpieceRarity;
+  if (effective == null && fundamental == null) return false;
+  const chance = toNumber(effective, NaN);
+  const value = Number.isFinite(chance) ? chance : toNumber(fundamental, NaN);
+  return Number.isFinite(value) && value <= 0;
+}
+
 function createBuildComparison({ targetComparisons, farmTarget }) {
   const rows = [];
   rows.push({
@@ -732,17 +765,30 @@ function createBuildComparison({ targetComparisons, farmTarget }) {
     problem: farmTarget?.topFailure ?? farmTarget?.topVictory ?? "none",
   });
 
+  let addedKey = false;
   for (const [label, id] of [["Duct", "duct_taped_banana"], ["Rose", "rose_window"]]) {
     const target = targetComparisons.find((row) => row.id === id);
-    if (target) rows.push({ ...target, label, targetId: id, targetName: target.name });
+    if (target) {
+      rows.push({ ...target, label, targetId: id, targetName: target.name });
+      addedKey = true;
+    }
+  }
+  if (!addedKey) {
+    const boardRows = targetComparisons.filter((row) => row.source === "active_run");
+    const fallbackRows = boardRows.length ? boardRows : targetComparisons;
+    for (const target of fallbackRows.slice(0, 2)) {
+      rows.push({ ...target, label: target.rarity === "opus" ? "Opus" : "Target", targetId: target.id, targetName: target.name });
+    }
   }
 
   return rows;
 }
 
-function createTargetComparisons({ sketches, activeSketches, finalStats, trialsSetting, maxSeconds, seed, assumptions = {}, analyzedId, analyzedResult }) {
+function createTargetComparisons({ state, sketches, activeSketches, finalStats, trialsSetting, maxSeconds, seed, assumptions = {}, analyzedId, analyzedResult }) {
   const rows = [];
   const seen = new Set();
+  const masterpieceLocked = isMasterpieceLocked(state);
+  const activeIds = new Set(activeSketches.map((item) => item.id));
   const addTarget = ({ id, source }) => {
     if (seen.has(id)) return;
     const target = sketches[id];
@@ -759,7 +805,10 @@ function createTargetComparisons({ sketches, activeSketches, finalStats, trialsS
     rows.push(comparisonRow({ target, result, source }));
   };
 
-  for (const id of IMPORTANT_TARGET_IDS) addTarget({ id, source: "key_target" });
+  for (const id of IMPORTANT_TARGET_IDS) {
+    if (masterpieceLocked && sketches[id]?.rarity === "masterpiece" && !activeIds.has(id) && id !== analyzedId) continue;
+    addTarget({ id, source: "key_target" });
+  }
 
   for (const item of activeSketches) {
     if (item.rarity !== "opus") continue;

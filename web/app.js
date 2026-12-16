@@ -170,6 +170,7 @@ const state = {
   hiddenSketchIds: new Set(),
   targetOptions: [],
   chosenPlanningTarget: null,
+  restoredTargetId: null,
   forecastTargetId: null,
   manuallySelectedGoal: false,
   refineBoard: false,
@@ -586,7 +587,18 @@ async function loadTargets(platform = "steam", refresh = false) {
   renderBundle(data.bundle);
   state.targetOptions = data.targets;
   if (!data.targets.some(target => target.id === state.forecastTargetId)) {
-    state.forecastTargetId = data.targets.find(target => target.id === "duct_taped_banana")?.id ?? data.targets[0]?.id ?? null;
+    const savedTarget = storage.getItem(`rd-sim-target:${state.platform}`);
+    const restored = savedTarget && data.targets.find(target => target.id === savedTarget)?.id;
+    state.restoredTargetId = restored ?? null;
+    if (restored) {
+      state.forecastTargetId = restored;
+    } else if (state.platform === "steam") {
+      state.forecastTargetId = data.targets.find(target => target.rarity === "opus")?.id
+        ?? data.targets[0]?.id ?? null;
+    } else {
+      state.forecastTargetId = data.targets.find(target => target.id === "duct_taped_banana")?.id
+        ?? data.targets[0]?.id ?? null;
+    }
   }
   state.assumedWinLimit = data.assumedWinLimit ?? null;
   state.routeStepLimit = data.routeStepLimit ?? null;
@@ -732,11 +744,15 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     }
     const targetId = analysisTargetId();
     if (!replay && !targetId) throw new Error("Choose a target before running the simulation.");
+    const autoTarget = Boolean(!replay && edition === "steam" && !planningTarget
+      && !state.chosenPlanningTarget && !state.restoredTargetId
+      && !redrawWatch.soleWatchedTarget() && els.nextMoveGoal.value !== "target");
     const now = Date.now();
     // The simulator adds each opponent's ID and trial number to this base seed.
     const currentSeed = loadSlot || importing ? null : state.seed;
     const settings = replay?.settings ?? {
       targetId,
+      ...(autoTarget && { autoTarget: true }),
       nextMoveGoal: els.nextMoveGoal.value,
       redrawInSeconds: els.nextMoveGoal.value === "pending_q" ? els.redrawMinutes.valueAsNumber * 60 : 3600,
       ...(els.nextMoveGoal.value === "pending_q" && els.pendingQGoal.value.trim() && { pendingQGoal: els.pendingQGoal.value.trim() }),
@@ -804,6 +820,10 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       // Older servers identify the active slot only in the completed response.
       if (fromSlot && !source.slotName) return;
       acceptSource(source);
+      if (autoTarget && primary.target?.id) {
+        selectTarget(primary.target.id, { explicit: false });
+        settings.targetId = primary.target.id;
+      }
       state.seed = settings.seed;
       els.targetSelect.disabled = false;
       rememberRowFocus();
@@ -835,6 +855,10 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       await loadTargets(data.analysis.bundle.platform);
     }
     if (controller.signal.aborted || generation !== state.analysisGeneration || state.pendingAnalysis) return;
+    if (autoTarget && data.analysis.target?.id) {
+      selectTarget(data.analysis.target.id, { explicit: false });
+      settings.targetId = data.analysis.target.id;
+    }
     state.seed = settings.seed;
     els.saveSourceLabel.textContent = data.slotName ? `Steam · ${data.slotName}` : (els.saveFile.files[0]?.name || "Pasted export");
     rememberRowFocus();
@@ -856,7 +880,11 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     if (data.slotChanged) messages.unshift(`Switched to Steam ${data.slotName}. Cleared the previous slot's assumed victories, route and hidden sketches.`);
     if (data.runChanged) messages.unshift(`New run in Steam ${data.slotName}. Cleared the previous run's assumed victories, route and hidden sketches.`);
     if (messages.length) showMessage(messages.join(" "), data.analysis.warnings.length ? "warning" : "ok");
-    if (!replay) pushHistory(data.analysis, { ...data.analysis.replayIdentity, settings, saveSource });
+    if (!replay) {
+      const historySettings = { ...settings };
+      delete historySettings.autoTarget;
+      pushHistory(data.analysis, { ...data.analysis.replayIdentity, settings: historySettings, saveSource });
+    }
     else if (!messages.length) showMessage("Repeated the saved analysis with its original settings.", "ok");
     renderHistory(replay);
     return true;
@@ -1888,6 +1916,8 @@ function addRouteId(id) {
 function choosePlanningTarget(id) {
   state.forecastTargetId = id;
   state.chosenPlanningTarget = id;
+  state.restoredTargetId = null;
+  if (state.platform && id) storage.setItem(`rd-sim-target:${state.platform}`, id);
   if (els.nextMoveGoal.value === "board") els.nextMoveGoal.value = "target";
 }
 

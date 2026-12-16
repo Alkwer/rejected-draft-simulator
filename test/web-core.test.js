@@ -758,6 +758,99 @@ test("board-mode activeSketches extends slow winnable rows without extending wal
   assert.equal(slowComp.p90Seconds, 300);
 });
 
+test("autoTarget picks an active Steam board sketch and locked Masterpieces are omitted from comparisons", () => {
+  const steamSketches = {
+    rough_one: {
+      id: "rough_one", name: "Rough One", rarity: "rough",
+      stats: { maxHp: 10, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [], immunities: [], vulnerability: null,
+    },
+    opus_one: {
+      id: "opus_one", name: "Opus One", rarity: "opus",
+      stats: { maxHp: 20, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [], immunities: [], vulnerability: null,
+    },
+    opus_two: {
+      id: "opus_two", name: "Opus Two", rarity: "opus",
+      stats: { maxHp: 25, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [], immunities: [], vulnerability: null,
+    },
+    duct_taped_banana: {
+      id: "duct_taped_banana", name: "Duct-Taped Banana", rarity: "masterpiece",
+      stats: { maxHp: 1e12, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [], immunities: [], vulnerability: null,
+    },
+    rose_window: {
+      id: "rose_window", name: "Rose Window", rarity: "masterpiece",
+      stats: { maxHp: 1e12, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [], immunities: [], vulnerability: null,
+    },
+    transcendent_paragon: {
+      id: "transcendent_paragon", name: "Transcendent Paragon", rarity: "opus",
+      stats: { maxHp: 1e12, attack: 0, attackSpeed: 10000 }, rewards: [], currencyRewards: [], immunities: [], vulnerability: null,
+    },
+  };
+  const save = {
+    meta: { profile: "steam" },
+    version: 87,
+    state: {
+      playerStats: { maxHp: 1000, attack: 10, attackSpeed: 1000, accuracy: 100, minDamage: 100, maxDamage: 100 },
+      availableSketches: ["rough_one", "opus_one", "opus_two"],
+      hiddenSketches: [],
+      sketchVictories: { opus_one: 20 },
+      sketchRunVictories: { opus_one: 20 },
+      fundamentals: { maxVictories: 20, masterpieceRarity: 0 },
+      rarityChances: { scrap: 100, rough: 30, framed: 20, opus: 3, masterpiece: 0 },
+    },
+  };
+  const auto = createWebAnalysis({
+    save,
+    sketches: steamSketches,
+    targetId: "duct_taped_banana",
+    autoTarget: true,
+    nextMoveGoal: "board",
+    trials: 20,
+    maxSeconds: 30,
+    seed: "auto-board-target",
+    includeRedrawFarmPlan: false,
+  });
+  // Unfinished Opus Two is picked over maxed Opus One and Rough One; locked Masterpieces stay out of comparisons.
+  assert.equal(auto.target.id, "opus_two");
+  assert.ok(!auto.targetComparisons.some(row => row.rarity === "masterpiece"));
+  assert.equal(auto.buildComparison[0].label, "Farm");
+  assert.deepEqual(auto.buildComparison.slice(1).map(row => row.targetId), ["opus_two"]);
+
+  // Explicitly analyzing a Masterpiece still includes it, and unlocking masterpieceRarity restores Masterpiece key targets.
+  const explicit = createWebAnalysis({
+    save,
+    sketches: steamSketches,
+    targetId: "duct_taped_banana",
+    autoTarget: false,
+    trials: 10,
+    maxSeconds: 30,
+    seed: "explicit-mp",
+    includeRedrawFarmPlan: false,
+  });
+  assert.equal(explicit.target.id, "duct_taped_banana");
+  assert.ok(explicit.targetComparisons.some(row => row.id === "duct_taped_banana"));
+  assert.ok(!explicit.targetComparisons.some(row => row.id === "rose_window"));
+
+  const unlocked = createWebAnalysis({
+    save: {
+      ...save,
+      state: {
+        ...save.state,
+        fundamentals: { ...save.state.fundamentals, masterpieceRarity: 1 },
+        rarityChances: { ...save.state.rarityChances, masterpiece: 0.5 },
+      },
+    },
+    sketches: steamSketches,
+    targetId: "opus_two",
+    trials: 10,
+    maxSeconds: 30,
+    seed: "unlocked-mp",
+    includeRedrawFarmPlan: false,
+  });
+  assert.ok(unlocked.targetComparisons.some(row => row.id === "duct_taped_banana"));
+  assert.ok(unlocked.targetComparisons.some(row => row.id === "rose_window"));
+  assert.deepEqual(unlocked.buildComparison.map(row => row.label), ["Farm", "Duct", "Rose"]);
+});
+
 test("reward deltas and wishlist use paired trials from the current hypothetical build", () => {
   const boss = { id: "boss", name: "Boss", rarity: "rough",
     stats: { maxHp: 15, attack: 100, attackSpeed: 1500, accuracy: 100, minDamage: 100, maxDamage: 100 } };

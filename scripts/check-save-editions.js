@@ -1356,6 +1356,8 @@ async function checkDefaultSteamImport(browser, url) {
       const fightLimit = page.locator("#maxSecondsInput");
       assert.equal(await trials.inputValue(), "auto");
       assert.equal(await fightLimit.inputValue(), "300");
+      await page.waitForFunction(() => document.querySelector("#targetSelect").options.length > 0);
+      assert.notEqual(await page.locator("#targetSelect").inputValue(), "duct_taped_banana");
       const response = page.waitForResponse((result) => result.url().endsWith("/api/analyze"));
       await steam.press("Enter");
       const { analysis, slotName } = await completedAnalysis(response);
@@ -1363,6 +1365,8 @@ async function checkDefaultSteamImport(browser, url) {
       assert.deepEqual({ saveSource, trials: sentTrials, maxSeconds }, { saveSource: "steam", trials: "auto", maxSeconds: 300 });
       assert.equal(slotName, "slot-1.json");
       assert.equal(analysis.bundle.platform, "steam");
+      assert.equal(analysis.target.id, "little_stapler");
+      assert.equal(await page.locator("#targetSelect").inputValue(), "little_stapler");
       await page.locator("#nextActionPanel").waitFor();
       assert.equal(analysis.nextMoveGoal, "board");
       assert.ok(analysis.activeSketches.some(row => row.id === analysis.recommendation.targetId));
@@ -1402,8 +1406,16 @@ async function checkDefaultSteamImport(browser, url) {
       }
       const targeted = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
       await page.locator("#nextMoveGoal").selectOption("target");
-      assert.equal((await completedAnalysis(targeted)).analysis.recommendation.action, "no_target_farm");
-      await page.getByRole("heading", { name: "No gain found in short farms" }).waitFor();
+      const targetAnalysis = (await completedAnalysis(targeted)).analysis;
+      assert.equal(targetAnalysis.target.id, "little_stapler");
+      assert.equal(targetAnalysis.recommendation.action, "no_target_farm");
+      await page.getByRole("heading", { name: "Check this board before farming" }).waitFor();
+      if (width === 1440) {
+        await page.locator("#targetSelect").selectOption("rorschach_bat");
+        await page.waitForFunction(() => localStorage.getItem("rd-sim-target:steam") === "rorschach_bat");
+        await page.reload();
+        await page.waitForFunction(() => document.querySelector("#targetSelect").value === "rorschach_bat");
+      }
     } finally {
       await page.close();
     }

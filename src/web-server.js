@@ -594,6 +594,7 @@ export function createWebServer({
           expectedModelVersion: body.expectedModelVersion,
           save,
           targetId: body.targetId,
+          autoTarget: body.autoTarget === true,
           assumedVictoryIds: resetScenario ? [] : body.assumedVictoryIds,
           assumedVictories: resetScenario ? {} : body.assumedVictories,
           trials: body.trials ?? "auto",
