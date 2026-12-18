@@ -109,12 +109,21 @@ test("lowerProcessPriority yields the CPU to the game unless the user opts out",
   assert.deepEqual(lowerProcessPriority({ env: {}, setPriority() { throw denied; } }), { priority: "normal", error: denied });
 });
 
-test("dev-server logs the UI address, port fallback warning, and startup summary", async (t) => {
+async function blockPort(t, port) {
   const blocker = net.createServer();
-  await new Promise((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+  try {
+    await new Promise((resolve, reject) => {
+      blocker.once("error", reject);
+      blocker.listen(port, "127.0.0.1", resolve);
+    });
+  } catch {
+    return null; // Already taken or reserved: the server cannot use it either.
+  }
   t.after(() => new Promise((resolve) => blocker.close(resolve)));
-  const busyPort = blocker.address().port;
+  return blocker.address().port;
+}
 
+async function startDevServerOnBusyPort(t, busyPort) {
   const devServerPath = fileURLToPath(new URL("../src/dev-server.js", import.meta.url));
   const child = spawn(process.execPath, [devServerPath], {
     env: { ...process.env, HOST: "127.0.0.1", PORT: String(busyPort) },
@@ -144,7 +153,21 @@ test("dev-server logs the UI address, port fallback warning, and startup summary
 
   const urlLine = ready.stdout.split(/\r?\n/).find((line) => line.startsWith("Rejected Draft Simulator UI:"));
   assert.match(urlLine, /^Rejected Draft Simulator UI: http:\/\/127\.0\.0\.1:\d+$/);
-  const actualPort = Number(urlLine.split(":").pop());
+  return { ...ready, actualPort: Number(urlLine.split(":").pop()) };
+}
+
+test("dev-server lets the OS pick a port when the nearby ports are all unavailable", async (t) => {
+  const busyPort = await blockPort(t, 0);
+  for (let port = busyPort + 1; port <= busyPort + 20; port += 1) await blockPort(t, port);
+
+  const { actualPort } = await startDevServerOnBusyPort(t, busyPort);
+  assert.ok(actualPort < busyPort || actualPort > busyPort + 20, `served on blocked port ${actualPort}`);
+});
+
+test("dev-server logs the UI address, port fallback warning, and startup summary", async (t) => {
+  const busyPort = await blockPort(t, 0);
+  const ready = await startDevServerOnBusyPort(t, busyPort);
+  const { actualPort } = ready;
   assert.notEqual(actualPort, busyPort);
   assert.match(ready.stderr, new RegExp(`WARN Port ${busyPort} was busy; serving on port ${actualPort}\\.`));
   assert.match(ready.stdout, /\[\d\d:\d\d:\d\d\] Catalog: .* \| Model v\d+ \| Steam save: .* \| below-normal priority, \d+ sim threads? \| Node /);
