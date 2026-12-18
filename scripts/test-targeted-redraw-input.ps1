@@ -29,7 +29,9 @@ function Start-Fixture([string] $File, [string] $ProfileName) {
     $address = [Uri]::new($File).AbsoluteUri
     $started = Start-Process -FilePath $browser -ArgumentList @(
         "--user-data-dir=`"$profileDir`"", "--app=$address", '--no-first-run',
-        '--disable-background-networking', '--force-renderer-accessibility'
+        '--disable-background-networking', '--force-renderer-accessibility',
+        # A hidden window counts as occluded, and Chromium then withholds its accessibility tree.
+        '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion'
     ) -WindowStyle Hidden -PassThru
 
     $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -139,7 +141,7 @@ try {
     $process = Start-Fixture $file 'profile'
 
     $first = Test-Adapter 0 @('-Action', 'Inspect')
-    Assert-Equal $first.ready $true 'Initial Inspect status'
+    Assert-Equal $first.ready $true "Initial Inspect status ($($first.message))"
     Assert-Equal $first.summary 1234 'Initial summary number'
     Assert-Equal $first.pid $process.Id 'Initial process ID'
     $mismatch = Test-Adapter 1 @('-Action', 'Inspect') '0,1,12,1,0'
@@ -240,6 +242,15 @@ $rows
     $resolved = (Resolve-Path -LiteralPath $testDir).Path
     if ((Split-Path -Parent $resolved) -eq $testRoot.TrimEnd('\') -and
         (Split-Path -Leaf $resolved) -match '^rd-targeted-redraw-test-[0-9a-f]{32}$') {
-        Remove-Item -LiteralPath $resolved -Recurse -Force
+        # Chromium helpers outlive the closed window and hold profile files for a moment.
+        $cleanup = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            Get-CimInstance Win32_Process -Filter "Name='$browserName.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -and $_.CommandLine.Contains($resolved) } |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $resolved) { Start-Sleep -Milliseconds 250 }
+        } while ((Test-Path -LiteralPath $resolved) -and $cleanup.ElapsedMilliseconds -lt 10000)
+        if (Test-Path -LiteralPath $resolved) { Write-Warning "Could not remove the test profile $resolved." }
     }
 }

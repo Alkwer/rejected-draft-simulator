@@ -56,8 +56,9 @@ function logStartupContext() {
 function listen(port) {
   const server = createWebServer({ dataPath, watchSteamFightsOnStart: true, logger });
   server.once("error", (error) => {
-    if (error.code === "EADDRINUSE" && port < startPort + 20) {
-      listen(port + 1);
+    // Windows reserves whole port blocks (EACCES); past the nearby ports, let the OS pick a free one.
+    if ((error.code === "EADDRINUSE" || error.code === "EACCES") && port !== 0) {
+      listen(port < startPort + 20 && port < 65535 ? port + 1 : 0);
       return;
     }
     logger.error(`Server failed to start on ${host}:${port}: ${error.message}`, error);
