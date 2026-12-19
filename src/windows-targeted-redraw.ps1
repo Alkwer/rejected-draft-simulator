@@ -423,6 +423,7 @@ function Invoke-RedrawCommand(
                 $status.message = $openSummaryMessage
             } elseif ($summary.Pending) {
                 $status.message = 'Waiting for the completed redraw summary in the game.'
+                $status.pending = $true
             } else {
                 $status.summary = $summary.Number
                 $status.ready = $true
@@ -456,7 +457,8 @@ function Invoke-RedrawCommand(
     Invoke-VerifiedButton $target.Button
 
     $wait.Restart()
-    $confirmTimeoutMs = if ($ReqSkipConfirm) { 200 } else { 2000 }
+    # A confirmation that opens despite Skip Redraw Confirmation must be caught here, not left open.
+    $confirmTimeoutMs = if ($ReqSkipConfirm) { 400 } else { 2000 }
     do {
         Start-Sleep -Milliseconds 40
         $headings = @(Find-ConfirmationHeading $game.Window)
@@ -482,6 +484,8 @@ try {
         [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         while ($null -ne ($line = [Console]::In.ReadLine())) {
+            # A .NET Framework parent on a UTF-8 console starts its input with a byte order mark.
+            $line = $line.TrimStart([char] 0xFEFF)
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             try {
                 $req = $line | ConvertFrom-Json

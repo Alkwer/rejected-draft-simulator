@@ -16,6 +16,12 @@ const integers = values => values.every(n => Number.isSafeInteger(n) && n >= 0);
 const script = fileURLToPath(new URL("./windows-targeted-redraw.ps1", import.meta.url));
 const INPUT_TIMEOUT_MS = 15000;
 const SEARCH_PAUSE_MS = 350;
+// While the game searches natively or waits for the player, each Inspect walks its whole
+// accessibility tree, so the loop polls slower outside the short window after its own Advance.
+const BUSY_PAUSE_MS = 1500;
+const FAST_WINDOW_MS = 5000;
+// The game rewrites the slot file in place, so a poll can read it half written.
+const SAVE_RETRY_MS = 90000;
 const AUDIT_PAUSE_MS = 2000;
 
 export function readRedrawSlot(dir = defaultSteamSaveDir()) {
@@ -56,51 +62,59 @@ async function acquireGame() {
   return () => lock.close();
 }
 
-export function windowsRedrawInput(steamDir) {
+function launchPowerShellWorker(exe) {
+  const shell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
+  return spawn(shell, [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    "-File", script, "-Persistent", "-ExpectedExe", exe,
+  ], { windowsHide: true });
+}
+
+function findGameExe(steamDir) {
+  const install = findSteamInstall({ steamDir });
+  if (!install) throw Error("The Rejected Draft Steam installation could not be found.");
+  return path.join(install.dir, "Rejected Draft.exe");
+}
+
+// One PowerShell process answers JSON-line requests, one at a time, so each command skips the
+// PowerShell and UI Automation startup. Tests pass `launch` to run a stand-in worker.
+export function windowsRedrawInput(steamDir, { launch = launchPowerShellWorker, findExe = findGameExe,
+  timeoutMs = INPUT_TIMEOUT_MS } = {}) {
+  const fallback = "Could not read the game's redraw controls.";
   let exe;
   let worker = null;
-  let buffer = "";
-  let stderr = "";
-  let queue = Promise.resolve();
   let current = null;
+  let queue = Promise.resolve();
 
+  // Each child keeps its own handlers. They ignore a child that is no longer the active worker,
+  // so a late 'close' or reply from a replaced worker never touches the next one. The handlers
+  // stay attached until the pipes end, which lets Node destroy the stdio handles.
   function killWorker(reason) {
     const active = worker;
     worker = null;
-    buffer = "";
-    stderr = "";
     if (current) {
       const pending = current;
       current = null;
-      pending.reject(reason ?? Error("Could not read the game's redraw controls."));
+      pending.reject(reason ?? Error(fallback));
     }
     if (active) {
-      active.removeAllListeners();
-      active.stdout?.removeAllListeners();
-      active.stderr?.removeAllListeners();
       try { active.stdin?.end(); } catch { /* ignore */ }
       try { active.kill(); } catch { /* ignore */ }
     }
   }
 
   function ensureWorker() {
-    if (worker && worker.exitCode == null && !worker.killed) return worker;
-    if (!exe) {
-      const install = findSteamInstall({ steamDir });
-      if (!install) throw Error("The Rejected Draft Steam installation could not be found.");
-      exe = path.join(install.dir, "Rejected Draft.exe");
-    }
-    const shell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
-    const child = spawn(shell, [
-      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-      "-File", script, "-Persistent", "-ExpectedExe", exe,
-    ], { windowsHide: true });
-    buffer = "";
-    stderr = "";
+    if (worker && worker.exitCode == null && worker.signalCode == null && !worker.killed) return worker;
+    if (worker) killWorker(Error(fallback));
+    exe ??= findExe(steamDir);
+    const child = launch(exe);
+    let buffer = "";
+    let stderr = "";
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdin.on("error", () => {});
     child.stdout.on("data", chunk => {
+      if (worker !== child) return;
       buffer += chunk;
       let newline;
       while ((newline = buffer.indexOf("\n")) >= 0) {
@@ -109,12 +123,12 @@ export function windowsRedrawInput(steamDir) {
         if (!line || !current) continue;
         const pending = current;
         current = null;
-        try {
-          const reply = JSON.parse(line);
-          if (reply?.ok) pending.resolve(reply.result);
-          else pending.reject(Error(reply?.error || "Could not read the game's redraw controls."));
-        } catch {
-          pending.reject(Error("Could not read the game's redraw controls."));
+        let reply;
+        try { reply = JSON.parse(line); } catch { reply = null; }
+        if (reply?.ok === true && reply.result && typeof reply.result === "object" && !Array.isArray(reply.result)) {
+          pending.resolve(reply.result);
+        } else {
+          pending.reject(Error(reply?.ok === false && reply.error ? String(reply.error) : fallback));
         }
       }
     });
@@ -122,10 +136,14 @@ export function windowsRedrawInput(steamDir) {
       stderr += chunk;
       if (stderr.length > 4096) stderr = stderr.slice(-4096);
     });
-    child.once("error", error => killWorker(Error(error?.message || "Could not read the game's redraw controls.")));
-    child.once("exit", () => {
+    child.once("error", error => {
+      if (worker === child) killWorker(Error(error?.message || fallback));
+    });
+    // 'close' follows the end of stdout and stderr, so the worker's last error line has arrived.
+    child.once("close", () => {
+      if (worker !== child) return;
       const firstLine = stderr.trim().split(/\r?\n/)[0];
-      killWorker(Error(firstLine || "Could not read the game's redraw controls."));
+      killWorker(Error(firstLine || fallback));
     });
     worker = child;
     return child;
@@ -147,26 +165,15 @@ export function windowsRedrawInput(steamDir) {
     });
     return new Promise((resolve, reject) => {
       let settled = false;
-      const cleanup = () => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
-      };
       const finish = (fn, value) => {
         if (settled) return;
         settled = true;
-        cleanup();
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
         fn(value);
       };
-      const onAbort = () => {
-        const err = signal.reason ?? new DOMException("Aborted", "AbortError");
-        killWorker(err);
-        finish(reject, err);
-      };
-      const timer = setTimeout(() => {
-        const err = Error("Timed out reading the game's redraw controls.");
-        killWorker(err);
-        finish(reject, err);
-      }, INPUT_TIMEOUT_MS);
+      const onAbort = () => killWorker(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      const timer = setTimeout(() => killWorker(Error("Timed out reading the game's redraw controls.")), timeoutMs);
       signal?.addEventListener("abort", onAbort, { once: true });
       current = {
         resolve: value => finish(resolve, value),
@@ -175,7 +182,7 @@ export function windowsRedrawInput(steamDir) {
       try {
         child.stdin.write(`${payload}\n`);
       } catch (error) {
-        killWorker(Error(error?.message || "Could not read the game's redraw controls."));
+        killWorker(Error(error?.message || fallback));
       }
     });
   }
@@ -191,7 +198,7 @@ export function windowsRedrawInput(steamDir) {
 
 export function createAutoRedraw({ read, input, getSketches, supported = process.platform === "win32", acquire = acquireGame,
   now = Date.now, pause = null, flushMs = 0, evaluateBoardQ = null, onEvent } = {}) {
-  const searchPause = pause ?? ((signal) => sleep(SEARCH_PAUSE_MS, undefined, { signal }));
+  const searchPause = pause ?? ((signal, ms = SEARCH_PAUSE_MS) => sleep(ms, undefined, { signal }));
   const auditPause = pause ?? ((signal) => sleep(AUDIT_PAUSE_MS, undefined, { signal }));
   let job;
   let status = { phase: "idle", message: "" };
@@ -230,9 +237,25 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
     const { signal } = session;
     const { minimums } = status;
     onEvent?.({ type: "started", number: initial.number, targets: status.targets, minimums });
-    let fence, after, processId, stalled;
+    let fence, after, processId, stalled, readFailure;
+    const readSave = () => {
+      try {
+        const value = read();
+        readFailure = null;
+        return value;
+      } catch (error) {
+        readFailure ??= now();
+        if (now() - readFailure > SAVE_RETRY_MS) throw error;
+        return null;
+      }
+    };
     while (!signal.aborted) {
-      const board = read();
+      let pauseMs = SEARCH_PAUSE_MS;
+      const board = readSave();
+      if (!board) {
+        await searchPause(signal, pauseMs);
+        continue;
+      }
       if (initial.scope !== board.scope || String(minimums) !== String(board.minimums))
         throw Error("The active slot, universe or rarity minimums changed. Start a new search.");
       if (board.nativeAuto || board.exploratory || !board.summaryEnabled)
@@ -255,6 +278,7 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
           else if (after && now() - stalled.time > 90000)
             throw Error("The game did not finish its redraw summary. Check the game before restarting.");
           status.message = live.message || "Waiting for the completed redraw summary in the game.";
+          if (!live.ready && !live.pending && !(after && now() - after.time < FAST_WINDOW_MS)) pauseMs = BUSY_PAUSE_MS;
         } else {
           stalled = null;
           const key = [live.pid, live.summary, board.number, board.since].join("/");
@@ -285,7 +309,11 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
             }
             if (after && minimums.some(Boolean) && (!meets || !board.success))
               throw Error("The game's targeted search ended without confirming its minimums.");
-            const latest = read();
+            const latest = readSave();
+            if (!latest) {
+              await searchPause(signal, pauseMs);
+              continue;
+            }
             const latestHits = criteria.targets.filter(id => latest.board.has(id));
             const latestTargetMatch = criteria.targets.length > 0 && latestHits.length >= criteria.minMatchCount && !criteria.minQAmount;
             if (latest.scope !== board.scope || latest.number !== board.number || latest.since !== board.since
@@ -303,7 +331,7 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
           } else if (now() - fence.time > 90000) throw Error("No fresh Steam autosave arrived. Check that the game is running.");
         }
       }
-      await searchPause(signal);
+      await searchPause(signal, pauseMs);
     }
   }
   return {
