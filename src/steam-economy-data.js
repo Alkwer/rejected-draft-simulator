@@ -75,6 +75,8 @@ export const STEAM_RUN_TOOLS = [
   { id: "ACRYLIC_DISCOUNT", flag: "acrylicDiscountUnlocked", name: "Acrylic Discount", cost: 1e6, currency: "Spray" },
   { id: "ACRYLIC_GENERATOR", flag: "acrylicGeneratorUnlocked", name: "Acrylic Generator", cost: 1e16, currency: "Marker" },
   { id: "SPRAY_GENERATOR", flag: "sprayGeneratorUnlocked", name: "Spray Generator", cost: 1e18, currency: "Acrylic" },
+  // Auto Swapper waits for Sketch Swapper, which Tool Auto-Buy purchases during the run.
+  { id: "SKETCH_SWAPPER", flag: "sketchSwapperUnlocked", name: "Sketch Swapper", cost: 1e33, currency: "Wax" },
   { id: "PHOTON_GENERATOR", flag: "photonGeneratorUnlocked", name: "Photon Generator", cost: 200, currency: "Photon" },
   { id: "SPRAY_DISCOUNT", flag: "sprayDiscountUnlocked", name: "Spray Discount", cost: 1e7, currency: "Photon" },
   { id: "PHOTON_OVERDRIVE", flag: "photonOverdriveUnlocked", name: "Photon Overdrive", cost: 1e20, currency: "Spray" },

@@ -96,7 +96,8 @@ test("mixed zero-Q and positive-Q boards rank by expectedQ instead of falling be
 
 test("farmFreshBoard applies autoSwapperSketches when Creative Pivot is unlocked", () => {
   const { sketches, state } = redrawQPresetsFixture();
-  const pivotState = { ...state, sketchSwapperUnlocked: true, fundamentals: { ...state.fundamentals, swapperUses: 0 } };
+  // Sketch Swapper is the 37th tool in catalog order, so 37 Free Tools keep it unlocked through the redraw.
+  const pivotState = { ...state, sketchSwapperUnlocked: true, fundamentals: { ...state.fundamentals, swapperUses: 0, freeTools: 37 } };
   const start = nextRedrawStart(pivotState, pivotState.playerStats);
   const farm = farmFreshBoard({
     sketches, start, saved: pivotState,
@@ -119,7 +120,7 @@ test("farmFreshBoard auto swappers follow the game's Creative Pivot eligibility 
   };
   const pivotState = {
     ...state, glossaryUnlocks: Object.keys(sketches), sketchSwapperUnlocked: true,
-    fundamentals: { ...state.fundamentals, swapperUses: 3, scrapRarity: 10 },
+    fundamentals: { ...state.fundamentals, swapperUses: 3, scrapRarity: 10, freeTools: 37 },
   };
   const farm = (saved, loadout, board) => ({
     pivoted: farmFreshBoard({
@@ -142,6 +143,35 @@ test("farmFreshBoard auto swappers follow the game's Creative Pivot eligibility 
   const fallback = farm(hard, { autoSwapperSketches: ["r1"] }, ["r1", "f1", "f2", "f3", "framed_wall"]);
   assert.equal(fallback.pivoted.length, 1);
   assert.equal(sketches[fallback.pivoted[0].to].rarity, "rough");
+});
+
+test("farmFreshBoard swaps once the farm buys Sketch Swapper, before the swapped sketch is beaten", () => {
+  const { sketches: base, state } = redrawQPresetsFixture();
+  const sketches = { ...base, wax: { ...base.r1, id: "wax", name: "wax", currencyRewards: [{ name: "Wax", amount: 1e40 }] } };
+  const saved = { ...state, glossaryUnlocks: Object.keys(sketches), sketchSwapperUnlocked: true,
+    fundamentals: { ...state.fundamentals, swapperUses: 0, freeTools: 0, lookahead: 5 } };
+  const farm = board => farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats), saved, board,
+    loadout: { autoSwapperSketches: ["rough_wall"] }, trials: 8, maxSeconds: 8, waitSeconds: 0, seed: "bought-swapper" });
+  // The redraw locks Sketch Swapper. The wall stays until a win pays for it in Wax.
+  assert.deepEqual(farm(["r1", "rough_wall"]).pivoted ?? [], []);
+  const bought = farm(["wax", "rough_wall"]);
+  assert.equal(bought.pivoted.length, 1);
+  assert.equal(bought.pivoted[0].from, "rough_wall");
+  assert.ok(bought.maxed.includes(bought.pivoted[0].to));
+  // The swap moves a slot between rarities and keeps maxed sketches out of the Empty Gallery counts.
+  assert.equal(bought.phases.filter(phase => phase.availableSketchCountsByRarity).at(-1).availableSketchCountsByRarity.rough, 0);
+});
+
+test("farmFreshBoard swaps a beatable sketch as soon as Sketch Swapper is bought, before fighting it", () => {
+  const { sketches: base, state } = redrawQPresetsFixture();
+  // Wax comes first in catalog order, so its win pays for Sketch Swapper before r2 is fought.
+  const sketches = { wax: { ...base.r1, id: "wax", name: "wax", currencyRewards: [{ name: "Wax", amount: 1e40 }] }, ...base };
+  const saved = { ...state, glossaryUnlocks: Object.keys(sketches), sketchSwapperUnlocked: true,
+    fundamentals: { ...state.fundamentals, swapperUses: 0, freeTools: 0, lookahead: 5 } };
+  const farm = farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats), saved, board: ["wax", "r2"],
+    loadout: { autoSwapperSketches: ["r2"] }, trials: 8, maxSeconds: 8, waitSeconds: 0, seed: "bought-swapper" });
+  assert.equal(farm.pivoted?.[0]?.from, "r2");
+  assert.ok(!farm.maxed.includes("r2"));
 });
 
 test("planRedrawQPresetsParallel matches serial results across multiple workers", async () => {

@@ -458,6 +458,21 @@ test("auto-redraw board Q treats the save as already redrawn and applies its aut
   // The same evaluation runs off the main thread.
   assert.equal(await runSimulationJob("board-q", { sketches, save: save(after), board, seed: "q" }), projected);
 
+  // Auto Swapper takes the pivot the game pre-selected at this redraw.
+  const swapping = { ...after, fundamentals: { ...after.fundamentals, freeTools: 37 } };
+  const pivotQ = pivot => evaluateRedrawnBoardQ({ sketches, save: save({ ...swapping, sketchSwapperUnlocked: true,
+    autoSwapperSketches: ["rough_wall"], preSelectedPivotSketches: { rough: [pivot] } }), board: ["rough_wall", "f_milestone"], seed: "q" });
+  const pivotReference = (() => {
+    const drawn = projectionStateFromSave(save({ ...swapping, sketchSwapperUnlocked: true, autoSwapperSketches: ["rough_wall"],
+      preSelectedPivotSketches: { rough: ["r1"] } }));
+    const farm = farmFreshBoard({ sketches, start: nextRedrawStart(drawn, drawn.playerStats, { alreadyRedrawn: true }), saved: drawn,
+      loadout: presetLoadout(drawn), board: ["rough_wall", "f_milestone"], trials: 8, maxSeconds: 60, waitSeconds: 0, seed: "q", drawn });
+    assert.deepEqual(farm.pivoted, [{ from: "rough_wall", to: "r1" }]);
+    return estimateFarmQuintessence(drawn, farm, { sketches, alreadyRedrawn: true }).projectedPendingQuintessence;
+  })();
+  assert.equal(pivotQ("r1"), pivotReference);
+  assert.notEqual(pivotQ("r2"), pivotReference);
+
   // An Adaptive Audit search farms the drawn board in the audit's stages.
   const opusSketches = { ...sketches, o1: { ...sketches.r1, id: "o1", name: "o1", rarity: "opus" } };
   const opusBoard = ["o1", "r1"];

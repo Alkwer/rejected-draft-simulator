@@ -122,6 +122,91 @@ export function replacementPoolForRarity({ rarity, sketches, state, availableSet
     && !retired.has(sketch.id));
 }
 
+/**
+ * The swaps Auto Swapper makes on a board. The game swaps each unbeaten auto-swapper sketch it
+ * reveals, in catalog order, until its uses run out. A swap takes the first sketch of the
+ * destination rarity's pre-selected pivot list that is not on the board, banished at redraw or
+ * retired. The game fixes that list at redraw, so a drawn board's swaps are known from its save.
+ * Once the list runs out the game draws at random. Then `pick` chooses from the pool. Without
+ * `pick`, the swap still spends a use but its result is unknown (`to: null`) and the slot stays.
+ * When uses remain and the random replacement may itself be an auto-swapper sketch, every later
+ * swap is unknown too. With nothing left to draw the game makes no swap and spends no use.
+ * `preselected` in the result holds what is left of the lists for later calls.
+ * Pass `preselected: null` for a board drawn later, whose list is not known yet, and `unlocked`
+ * when Sketch Swapper will be bought later in the run. `revealed(board)` returns the sketches the
+ * lookahead shows; without it every sketch counts as revealed, as when the farm clears the board.
+ */
+export function projectAutoSwaps({
+  state, board, sketches, configured = state.autoSwapperSketches, preselected = state.preSelectedPivotSketches, pick = null,
+  unlocked = state.sketchSwapperUnlocked === true, revealed = null,
+}) {
+  const swapped = new Set(sketchIds(state.swappedSketchIds) ?? []);
+  const swapIds = new Set(sketchIds(configured) ?? []);
+  if (!swapIds.size || !unlocked) return { board, pivoted: [], swappedSketchIds: [...swapped] };
+  const maxUses = 1 + toNumber(state.fundamentals?.swapperUses);
+  const rules = creativePivotRules(state);
+  const redrawBanished = new Set(sketchIds(state.redrawBanishedSketchIds) ?? []);
+  const banished = new Set([
+    ...redrawBanished,
+    ...Object.values(state.banishedSketchSelections ?? {}).flat().filter(id => typeof id === "string"),
+  ]);
+  const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds) ?? []);
+  // A drawn board lists its guarantees. A board drawn later is protected by the guarantee selections.
+  const guaranteed = new Set(sketchIds(state.guaranteedSketchIds)
+    ?? Object.values(state.guaranteedSketchSelections ?? {}).flat().filter(id => typeof id === "string"));
+  const bonus = new Set(sketchIds(state.bonusSketchIds) ?? []);
+  const hidden = new Set(sketchIds(state.hiddenSketches) ?? []);
+  const lists = preselected && typeof preselected === "object" && !Array.isArray(preselected)
+    ? Object.fromEntries(Object.entries(preselected).map(([rarity, ids]) => [rarity, sketchIds(ids) ?? []]))
+    : null;
+  const next = [...board];
+  const onBoard = new Set(next);
+  const open = id => Object.hasOwn(sketches, id) && !onBoard.has(id) && !redrawBanished.has(id) && !retired.has(id);
+  const pool = rarity => replacementPoolForRarity({ rarity, sketches, state, availableSet: onBoard, banished, retired });
+  const stuck = new Set();
+  const eligible = id => {
+    const sketch = sketches[id];
+    if (!onBoard.has(id) || !swapIds.has(id) || swapped.has(id) || stuck.has(id) || hidden.has(id)) return false;
+    if (toNumber(state.sketchVictories?.[id]) > 0 || PARAGON_IDS.has(id) || guaranteed.has(id) || bonus.has(id)) return false;
+    if (!RARITY_ORDER.includes(sketch?.rarity)) return false;
+    if (sketch.rarity === "masterpiece" && !rules.masterpieceUnlocked) return false;
+    return sketch.rarity !== "scrap" || rules.canPivotScrap;
+  };
+  const pivoted = [];
+  // A replacement can itself be an auto-swapper sketch, so each swap rescans the board.
+  while (swapped.size < maxUses) {
+    const shown = revealed?.(next);
+    const id = Object.keys(sketches).find(candidate => eligible(candidate) && (!shown || shown.has(candidate)));
+    if (!id) break;
+    const rarity = pivotDestinationRarity(sketches[id].rarity, rules, candidate => pool(candidate).length);
+    const listed = lists?.[rarity]?.find(open);
+    if (listed) lists[rarity] = lists[rarity].filter(other => other !== listed);
+    const candidates = listed ? null : pool(rarity);
+    // The game makes no swap when nothing is left to draw.
+    if (candidates && !candidates.length) {
+      stuck.add(id);
+      continue;
+    }
+    const replacement = listed ?? (pick ? pick(candidates)?.id : null);
+    swapped.add(id);
+    pivoted.push({ from: id, to: replacement ?? null });
+    if (!replacement) {
+      if (swapped.size < maxUses && candidates.some(candidate => swapIds.has(candidate.id))) {
+        for (const other of Object.keys(sketches).filter(eligible)) {
+          swapped.add(other);
+          pivoted.push({ from: other, to: null });
+        }
+        break;
+      }
+      continue;
+    }
+    next[next.indexOf(id)] = replacement;
+    onBoard.delete(id);
+    onBoard.add(replacement);
+  }
+  return { board: next, pivoted, swappedSketchIds: [...swapped], preselected: lists };
+}
+
 export function planCreativePivot({
   save,
   sketches = {},

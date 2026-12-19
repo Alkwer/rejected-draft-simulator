@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planCreativePivot } from "../src/creative-pivot-plan.js";
+import { planCreativePivot, projectAutoSwaps } from "../src/creative-pivot-plan.js";
 
 function baseCatalog() {
   return {
@@ -558,4 +558,71 @@ test("keeps meditation value from a known roll that is too strong to fight", () 
   assert.equal(plan.best.nextRoll.meditationHelpful, true);
   assert.equal(plan.best.nextRoll.helpful, true);
   assert.equal(plan.action, "pivot");
+});
+
+test("Auto Swapper takes the redraw's pre-selected pivots in catalog order", () => {
+  const sketches = Object.fromEntries(["a", "b", "c", "d", "e", "f", "g"].map(id => [id, { id, name: id, rarity: "rough" }]));
+  const state = {
+    sketchSwapperUnlocked: true, fundamentals: { swapperUses: 0 }, sketchVictories: {},
+    autoSwapperSketches: ["c", "a"], redrawBanishedSketchIds: ["e"],
+    preSelectedPivotSketches: { rough: ["b", "e", "f", "g"] },
+  };
+  // One use goes to the first auto-swapper sketch in catalog order. On-board and banished entries are skipped.
+  const one = projectAutoSwaps({ state, board: ["a", "b", "c"], sketches });
+  assert.deepEqual(one.pivoted, [{ from: "a", to: "f" }]);
+  assert.deepEqual(one.board, ["f", "b", "c"]);
+  assert.deepEqual(one.swappedSketchIds, ["a"]);
+  // Each further use takes the next entry. A sketch with a victory is never swapped.
+  const two = { ...state, fundamentals: { swapperUses: 1 } };
+  assert.deepEqual(projectAutoSwaps({ state: two, board: ["a", "b", "c"], sketches }).board, ["f", "b", "g"]);
+  assert.deepEqual(projectAutoSwaps({ state: { ...two, sketchVictories: { a: 1 } }, board: ["a", "b", "c"], sketches }).pivoted,
+    [{ from: "c", to: "f" }]);
+  // Without a list entry the game draws at random: unknown unless a picker is given.
+  const empty = { ...state, preSelectedPivotSketches: { rough: ["b"] } };
+  assert.deepEqual(projectAutoSwaps({ state: empty, board: ["a", "b"], sketches }),
+    { board: ["a", "b"], pivoted: [{ from: "a", to: null }], swappedSketchIds: ["a"], preselected: { rough: ["b"] } });
+  const picked = projectAutoSwaps({ state: empty, board: ["a", "b"], sketches, pick: pool => pool.at(-1) });
+  assert.deepEqual(picked.pivoted, [{ from: "a", to: "g" }]);
+  // A board drawn later ignores the current list. Guaranteed sketches of the drawn board keep their slot.
+  assert.deepEqual(projectAutoSwaps({ state, board: ["a"], sketches, preselected: null, pick: pool => pool[0] }).pivoted,
+    [{ from: "a", to: "b" }]);
+  assert.deepEqual(projectAutoSwaps({ state: { ...state, guaranteedSketchIds: ["a"] }, board: ["a", "c"], sketches }).pivoted,
+    [{ from: "c", to: "b" }]);
+  // The game swaps only sketches its lookahead has revealed.
+  assert.deepEqual(projectAutoSwaps({ state, board: ["a", "b", "c"], sketches, revealed: () => new Set(["b", "c"]) }).pivoted,
+    [{ from: "c", to: "f" }]);
+  assert.deepEqual(projectAutoSwaps({ state, board: ["a", "c"], sketches, revealed: () => new Set() }).pivoted, []);
+});
+
+test("Auto Swapper projections carry consumed pivots forward and treat swaps after a random one as unknown", () => {
+  const rough = id => [id, { id, name: id, rarity: "rough" }];
+  const sketches = Object.fromEntries(["c", "a", "other", "b", "d", "e"].map(rough));
+  const state = { sketchSwapperUnlocked: true, fundamentals: { swapperUses: 2 }, sketchVictories: {},
+    autoSwapperSketches: ["a", "b", "d"], preSelectedPivotSketches: { rough: ["b", "c", "e"] } };
+  // The lookahead shows only a at first. A later call goes on with what is left of the list.
+  const first = projectAutoSwaps({ state, board: ["a", "other", "d"], sketches, revealed: () => new Set(["a"]) });
+  assert.deepEqual(first.pivoted, [{ from: "a", to: "b" }]);
+  assert.deepEqual(first.preselected, { rough: ["c", "e"] });
+  const later = projectAutoSwaps({ state: { ...state, swappedSketchIds: first.swappedSketchIds }, board: first.board, sketches,
+    preselected: first.preselected });
+  assert.deepEqual(later.pivoted, [{ from: "b", to: "c" }, { from: "d", to: "e" }]);
+
+  // A random replacement can be swapped again, so no later swap is known.
+  const mixed = {
+    a: { id: "a", rarity: "rough" }, b: { id: "b", rarity: "rough" },
+    source: { id: "source", rarity: "opus" }, target: { id: "target", rarity: "opus" },
+  };
+  const unknown = projectAutoSwaps({ state: { sketchSwapperUnlocked: true, fundamentals: { swapperUses: 1 }, sketchVictories: {},
+    autoSwapperSketches: ["a", "b", "source"], preSelectedPivotSketches: { opus: ["target"] } }, board: ["a", "source"], sketches: mixed });
+  assert.deepEqual(unknown.pivoted, [{ from: "a", to: null }, { from: "source", to: null }]);
+  assert.deepEqual(unknown.board, ["a", "source"]);
+  const project = (swapperUses, autoSwapperSketches, board = ["a", "source"]) => projectAutoSwaps({ state: { sketchSwapperUnlocked: true,
+    fundamentals: { swapperUses }, sketchVictories: {}, autoSwapperSketches, preSelectedPivotSketches: { opus: ["target"] } },
+  board, sketches: mixed }).pivoted;
+  // A random swap that spends the last use leaves the rest of the board as drawn.
+  assert.deepEqual(project(0, ["a", "b", "source"]), [{ from: "a", to: null }]);
+  // So does one whose possible replacements are not auto-swapper sketches.
+  assert.deepEqual(project(1, ["a", "source"]), [{ from: "a", to: null }, { from: "source", to: "target" }]);
+  // With nothing left to draw the game makes no swap and spends no use.
+  assert.deepEqual(project(0, ["a", "source"], ["a", "b", "source"]), [{ from: "source", to: "target" }]);
 });
