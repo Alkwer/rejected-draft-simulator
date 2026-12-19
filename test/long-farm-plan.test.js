@@ -592,6 +592,23 @@ test("deep check unlocks affordable run tools mid-route and applies auto-tools",
   assert.deepEqual(options.state, before);
 });
 
+test("deep check credits 2 + extra victories per fight after a route buys Victory Lap", () => {
+  const options = settings({
+    starter: sketch("starter", 1, { currencyRewards: [{ name: "Ink", amount: 1e12 }] }),
+    grind: sketch("grind", 15, { rewards: [{ statName: "attack", amount: 1 }] }),
+    target: sketch("target", 2000, { attack: 100, attackSpeed: 3000 }),
+  }, {
+    currencies: { Ink: 0 }, shopLevels: {}, victoryLapUnlocked: false, victoryLapActive: false,
+    persistentToolUnlocks: ["VICTORY_LAP"],
+    fundamentals: { maxVictories: 1000, rewardDecay: 0, extraVictoriesPerWin: 1 },
+  });
+  const check = checkLongFarmRoute({ ...options, maxSeconds: 2.5 });
+  assert.deepEqual(check.assumedTools.unlocked.map(item => item.id), ["VICTORY_LAP"]);
+  const best = check.samples.find(sample => sample.kind === "best_setup");
+  // The first stage pays for Victory Lap; a 250-fight stage then credits 3 victories per fight.
+  assert.deepEqual(best.stages.slice(0, 2).map(stage => [stage.id, stage.from, stage.to]), [["starter", 0, 250], ["grind", 0, 750]]);
+});
+
 test("deep check only unlocks Photon and Spray generators when their discounted currency cost is reached", () => {
   const unbeatable = sketch("unbeatable", 1e12, { currencyRewards: [{ name: "Photon", amount: 100 }] });
   const target = sketch("target", 30, { attack: 100, attackSpeed: 3000 });

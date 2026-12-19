@@ -254,6 +254,15 @@ function runLongFarm({
   // for a different encounter and temporary speed effects that will expire mid-farm.
   const creditRules = victoryCreditRules(state);
   const fightAssumptions = freshFarmAssumptions(state, assumptions);
+  // Buying Victory Lap mid-route changes the credits every later win pays.
+  const creditKey = rules => rules ? `${rules.baseCredits}:${rules.overkillMultiplier}` : "1";
+  const assumptionsByCredits = new Map([[creditKey(creditRules), fightAssumptions]]);
+  const assumptionsFor = nodeState => {
+    const rules = victoryCreditRules(nodeState);
+    const key = creditKey(rules);
+    if (!assumptionsByCredits.has(key)) assumptionsByCredits.set(key, { ...fightAssumptions, victoryCredits: rules });
+    return assumptionsByCredits.get(key);
+  };
   const baseSteam = fightAssumptions.steam;
   const baseErased = new Set(baseSteam?.erasedSketchIds ?? []);
   const enemies = new Map();
@@ -287,7 +296,6 @@ function runLongFarm({
   const targetSamples = [new WeakMap(), new WeakMap()];
   // The deep check revisits the same helper and effective stats across projected routes.
   const helperSamples = routeCheck ? new Map() : null;
-  const maxPayout = creditsForVictory(Infinity, creditRules);
   const removesTargetAtCap = (snapshot, id) => steamCapRemovesSketch({
     state: snapshot, sketches, id, targetId, listIds: sketchIds,
   });
@@ -301,7 +309,9 @@ function runLongFarm({
   function sample(player, sketch, trials, { final = false, nodeState = state } = {}) {
     const isTarget = sketch.id === targetId;
     const erased = Boolean(nodeState?.erasedSketchIds?.includes(sketch.id));
-    const helperKey = helperSamples && !isTarget ? JSON.stringify([sketch.id, erased, trials, player]) : null;
+    const nodeAssumptions = assumptionsFor(nodeState);
+    const helperKey = helperSamples && !isTarget
+      ? JSON.stringify([sketch.id, erased, nodeAssumptions.victoryCredits ?? null, trials, player]) : null;
     if (helperKey && helperSamples.has(helperKey)) return helperSamples.get(helperKey);
     const targetCache = targetSamples[erased ? 1 : 0];
     const cached = isTarget ? targetCache.get(player) : undefined;
@@ -314,7 +324,7 @@ function runLongFarm({
     if (cached && newTrials === 0) return cached.summary;
     if (routeCheck) result.combatTrials += newTrials;
     const simulation = cached?.simulation ?? createMonteCarloAccumulator({
-      player, enemy: enemyFor(sketch, nodeState), assumptions: fightAssumptions, maxSeconds: horizon,
+      player, enemy: enemyFor(sketch, nodeState), assumptions: nodeAssumptions, maxSeconds: horizon,
       seed: `${seed}:long-farm:${sketch.id}`,
     });
     simulation.advanceTo(trials);
@@ -456,10 +466,11 @@ function runLongFarm({
   function farmStage(node, sketch, fights, opening, stageBudget, { afterStage, previousHelperFights, minimumRate = MIN_HELPER_WIN_RATE }) {
     const from = toNumber(node.state.sketchVictories[sketch.id]);
     const creditsLeft = (projected) => stageBudget - (toNumber(projected.state.sketchVictories[sketch.id]) - from);
-    if (creditRules?.overkillMultiplier > 0 && removesTargetAtCap(node.state, sketch.id)) {
+    const rules = victoryCreditRules(node.state);
+    if (rules?.overkillMultiplier > 0 && removesTargetAtCap(node.state, sketch.id)) {
       const initialRemaining = remainingSketchVictories(state, sketch.id);
-      const earliestCap = Math.ceil(initialRemaining / maxPayout);
-      const latestCap = Math.ceil(initialRemaining / creditRules.baseCredits);
+      const earliestCap = Math.ceil(initialRemaining / creditsForVictory(Infinity, rules));
+      const latestCap = Math.ceil(initialRemaining / rules.baseCredits);
       // A payout outside the combat sample can hit the cap and cull the target sooner.
       if (earliestCap < latestCap && previousHelperFights + fights >= earliestCap) return null;
     }
@@ -537,7 +548,7 @@ function runLongFarm({
   // Record it as its own stage so later forecasts use the credited rewards and buffs.
   function rareFirstWin(node, rows, available) {
     const { variants, trialsUsed, limited } = screenRareHelperOpenings({ rows, state: node.state,
-      sketches, baseStats: node.stats, targetId, maxSeconds: horizon, boardSeed: seed, assumptions: fightAssumptions,
+      sketches, baseStats: node.stats, targetId, maxSeconds: horizon, boardSeed: seed, assumptions: assumptionsFor(node.state),
       maxOpeningRate: MIN_HELPER_WIN_RATE, reportCoverage: true,
       maxTrials: Math.max(0, MAX_COMBAT_TRIALS - result.combatTrials - 3 * targetTrials - 256) });
     result.combatTrials += trialsUsed;
@@ -554,7 +565,9 @@ function runLongFarm({
         }
       }
       const remaining = remainingSketchVictories(build, sketch.id);
-      if (creditRules?.overkillMultiplier > 0 && maxPayout >= remaining && removesTargetAtCap(build, sketch.id)) continue;
+      const buildRules = victoryCreditRules(build);
+      if (buildRules?.overkillMultiplier > 0 && creditsForVictory(Infinity, buildRules) >= remaining
+        && removesTargetAtCap(build, sketch.id)) continue;
       const payout = Math.min(...Object.keys(row.winCreditCounts ?? { 1: 1 }).map(Number));
       const paid = credit({ state: build, stats }, sketch, 1, payout, available);
       if (!paid) continue;
@@ -566,7 +579,7 @@ function runLongFarm({
       const to = toNumber(after.state.sketchVictories[sketch.id]);
       const done = Boolean(sketchAvailabilityReason(sketch, after.state, retired));
       const ready = checkpoint(after, { confirm: true, afterStage: result.stages.length + 1 });
-      const followUp = done ? null : sample(after.stats, sketch, 128);
+      const followUp = done ? null : sample(after.stats, sketch, 128, { nodeState: after.state });
       const reachesGoal = meetsGoal(ready?.forecast, goal);
       if (!reachesGoal && !done && !meetsRate(followUp, MIN_HELPER_WIN_RATE)) continue;
       const opening = { winRate: row.winRate, trials: row.trials, afterFirstWinRate: followUp?.winRate ?? null,
@@ -648,7 +661,8 @@ function runLongFarm({
   if (routeCheck) return exploreLongFarmRoutes({
     start, target, sketches, helpers, seed, horizon, waitSeconds: wait, hasActiveGenerator, enemyFor, fightAssumptions,
     canResetRewards, hasDetrimentalRewards, sketchAvailabilityReason, visibleFarmSketchIds, economyChoices, tryFarmStage,
-    sample, requireFiniteEconomy, maxPayout, maxCredits: MAX_PROJECTED_CREDITS,
+    sample, requireFiniteEconomy, maxPayout: nodeState => creditsForVictory(Infinity, victoryCreditRules(nodeState)),
+    maxCredits: MAX_PROJECTED_CREDITS,
     boosterId: result.boosterReason ? null : boosterId,
     autoBoosterIds: routePrep.assumedBoosters.map(item => item.id),
     assumedTools: routePrep.assumedTools,
@@ -697,7 +711,7 @@ function runLongFarm({
           break;
         }
         const useFollowUp = rareStage?.after.stats === node.stats && rareStage.stage.id === sketch.id;
-        const opening = useFollowUp ? rareStage.followUp : sample(node.stats, sketch, HELPER_TRIALS);
+        const opening = useFollowUp ? rareStage.followUp : sample(node.stats, sketch, HELPER_TRIALS, { nodeState: node.state });
         if (!meetsRate(opening, MIN_HELPER_WIN_RATE)) {
           if (opening) skipped.push({ id: sketch.id, name: sketch.name, winRate: opening.winRate, avgSeconds: opening.avgSeconds });
           continue;
