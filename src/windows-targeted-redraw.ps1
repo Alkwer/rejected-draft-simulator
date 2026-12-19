@@ -1,22 +1,50 @@
 ﻿param(
-    [Parameter(Mandatory = $true)]
     [ValidateSet('Inspect', 'Advance', 'InspectAudit', 'SetAudit')]
     [string] $Action,
     [Parameter(Mandatory = $true)]
     [string] $ExpectedExe,
-    [Parameter(Mandatory = $true)]
-    [ValidatePattern('^\d+(,\d+){4}$')]
-    [string] $Minimums,
+    [ValidatePattern('^$|^\d+(,\d+){4}$')]
+    [string] $Minimums = '',
     [int] $ExpectedPid = 0,
     [int] $ExpectedAudit = 0,
     [int] $NewAudit = 0,
     [int] $AuditMax = 0,
     [int] $ExpectedSummary = 0,
     [ValidateSet(0, 1)]
-    [int] $SkipConfirm = 0
+    [int] $SkipConfirm = 0,
+    [switch] $Persistent
 )
 
 $ErrorActionPreference = 'Stop'
+
+function New-LabelSet([string[]] $Labels) {
+    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($label in $Labels) { [void] $set.Add($label) }
+    return ,$set
+}
+
+function New-NameOrCondition([string[]] $Names, $ControlType) {
+    $nameConditions = @(foreach ($name in $Names) {
+        [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty,
+            $name,
+            [Windows.Automation.PropertyConditionFlags]::IgnoreCase
+        )
+    })
+    $condition = if ($nameConditions.Count -eq 1) {
+        $nameConditions[0]
+    } else {
+        [Windows.Automation.OrCondition]::new([Windows.Automation.Condition[]] $nameConditions)
+    }
+    if ($null -ne $ControlType) {
+        $condition = [Windows.Automation.AndCondition]::new(
+            $condition,
+            [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType)
+        )
+    }
+    return $condition
+}
 
 function Find-Elements($Root, $Property, $Value, $ControlType, [switch] $IncludeOffscreen) {
     $condition = [Windows.Automation.PropertyCondition]::new(
@@ -42,6 +70,12 @@ $AuditThresholdLabels = @('Audit Threshold', 'Próg audytu', 'Audit-Grenze', "Se
     'Pragul de audit', 'Порог Аудита', 'Denetim Eşiği', 'حد مراجعة الحسابات')
 $ShowAuditSliderMessage = 'Show the Audit Threshold slider under Portfolio Review in the game.'
 
+$TargetedLabelSet = New-LabelSet $TargetedButtonLabels
+$RedrawWorldLabelSet = New-LabelSet $RedrawWorldLabels
+$StopSearchLabelSet = New-LabelSet $StopSearchLabels
+$CancelLabelSet = New-LabelSet $CancelButtonLabels
+$AuditThresholdLabelSet = New-LabelSet $AuditThresholdLabels
+
 # Rarity slider labels by rarity. Add a language's names here to verify its slider order too;
 # labels the table does not know are still checked for position, count and repeats.
 $RarityLabels = [ordered]@{
@@ -60,11 +94,20 @@ function Get-RarityForLabel([string] $Name) {
 }
 
 function Find-ElementsByAnyName($Root, [string[]] $Names, $ControlType, [switch] $IncludeOffscreen) {
-    $found = @()
-    foreach ($name in $Names) {
-        $found += @(Find-Elements $Root ([Windows.Automation.AutomationElement]::NameProperty) $name $ControlType -IncludeOffscreen:$IncludeOffscreen)
+    $condition = New-NameOrCondition $Names $ControlType
+    foreach ($element in $Root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {
+        if ($IncludeOffscreen -or !$element.Current.IsOffscreen) { $element }
     }
-    return $found
+}
+
+function Get-VisibleButtons($Window) {
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    $visible = [System.Collections.Generic.List[object]]::new()
+    foreach ($button in $Window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)) {
+        if (!$button.Current.IsOffscreen) { $visible.Add($button) }
+    }
+    return ,$visible
 }
 
 function Find-VisibleButtons($Root, [string[]] $Names) {
@@ -107,17 +150,15 @@ public static class RedrawProcessImage {
     return [RedrawProcessImage]::Read($Process.Id)
 }
 
-function Get-GameWindow {
-    $installed = [IO.Path]::GetFullPath($ExpectedExe)
-    $processName = [IO.Path]::GetFileNameWithoutExtension($installed)
-    $windows = @(Get-Process -Name $processName -ErrorAction SilentlyContinue | Where-Object {
-        $_.MainWindowHandle -ne [IntPtr]::Zero -and (Get-ProcessExe $_) -eq $installed
+function Get-GameWindow([int] $ReqExpectedPid) {
+    $windows = @(Get-Process -Name $ScriptProcessName -ErrorAction SilentlyContinue | Where-Object {
+        $_.MainWindowHandle -ne [IntPtr]::Zero -and (Get-ProcessExe $_) -eq $ScriptInstalledExe
     })
     if ($windows.Count -ne 1) {
         throw 'Open a single Rejected Draft window from the current Steam installation.'
     }
     $game = $windows[0]
-    if ($ExpectedPid -gt 0 -and $game.Id -ne $ExpectedPid) {
+    if ($ReqExpectedPid -gt 0 -and $game.Id -ne $ReqExpectedPid) {
         throw 'The Rejected Draft process changed. Restart the redraw session.'
     }
     $window = [Windows.Automation.AutomationElement]::FromHandle($game.MainWindowHandle)
@@ -132,7 +173,7 @@ function Get-AuditSlider($Window, [switch] $AllowMissing) {
     $condition = [Windows.Automation.PropertyCondition]::new(
         [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Slider)
     $sliders = @($Window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
-        Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -in $AuditThresholdLabels })
+        Where-Object { !$_.Current.IsOffscreen -and $AuditThresholdLabelSet.Contains("$($_.Current.Name)") })
     if ($sliders.Count -ne 1 -or !$sliders[0].Current.IsEnabled) {
         if ($AllowMissing -and $sliders.Count -le 1) { return $null }
         throw $ShowAuditSliderMessage
@@ -144,15 +185,13 @@ function Get-AuditSlider($Window, [switch] $AllowMissing) {
     return $pattern
 }
 
-function Get-RedrawSummary($Window, [switch] $AllowUnverified) {
-    $buttons = @(Find-Elements $Window ([Windows.Automation.AutomationElement]::AutomationIdProperty) `
-        'close-redraw-summary-btn' ([Windows.Automation.ControlType]::Button))
-    if (!$buttons.Count) { return }
-    if ($buttons.Count -ne 1) {
+function Parse-RedrawSummaryButtons($Buttons, [switch] $AllowUnverified) {
+    if (!$Buttons.Count) { return }
+    if ($Buttons.Count -ne 1) {
         if ($AllowUnverified) { return @{ Pending = $true } }
         throw 'More than one Redraw Summary is open.'
     }
-    $button = $buttons[0]
+    $button = $Buttons[0]
     $number = $Walker.GetPreviousSibling($button)
     $hashMark = if ($null -ne $number) { $Walker.GetPreviousSibling($number) }
     $summary = 0
@@ -163,6 +202,16 @@ function Get-RedrawSummary($Window, [switch] $AllowUnverified) {
         throw 'The open Redraw Summary has no verified redraw number.'
     }
     return @{ Button = $button; Number = $summary }
+}
+
+function Get-RedrawSummary($Window, [switch] $AllowUnverified, $VisibleButtons = $null) {
+    $buttons = if ($null -ne $VisibleButtons) {
+        @($VisibleButtons | Where-Object { $_.Current.AutomationId -eq 'close-redraw-summary-btn' })
+    } else {
+        @(Find-Elements $Window ([Windows.Automation.AutomationElement]::AutomationIdProperty) `
+            'close-redraw-summary-btn' ([Windows.Automation.ControlType]::Button))
+    }
+    return Parse-RedrawSummaryButtons $buttons -AllowUnverified:$AllowUnverified
 }
 
 function Get-NativeMinimums($Target) {
@@ -218,27 +267,38 @@ function Get-NativeMinimums($Target) {
     return ($values -join ',')
 }
 
-function Get-TargetedControl($Window) {
-    if (@(Find-VisibleButtons $Window $StopSearchLabels).Count) {
-        return @{ Message = 'Rejected Draft is still searching for a board.' }
+function Get-TargetedControl($Window, [string] $ReqMinimums, [string] $TargetButtonName, $VisibleButtons = $null) {
+    if ($null -eq $VisibleButtons) { $VisibleButtons = Get-VisibleButtons $Window }
+    if ($TargetButtonName -eq 'Redraw World') {
+        $expectedSet = $RedrawWorldLabelSet
+        $alternativeSet = $TargetedLabelSet
+    } else {
+        $expectedSet = $TargetedLabelSet
+        $alternativeSet = $RedrawWorldLabelSet
     }
-    $expectedLabels = if ($TargetButtonName -eq 'Redraw World') { $RedrawWorldLabels } else { $TargetedButtonLabels }
-    $alternativeLabels = if ($TargetButtonName -eq 'Redraw World') { $TargetedButtonLabels } else { $RedrawWorldLabels }
-    $buttons = @(Find-VisibleButtons $Window $expectedLabels)
+    $buttons = [System.Collections.Generic.List[object]]::new()
+    $alternative = [System.Collections.Generic.List[object]]::new()
+    foreach ($btn in $VisibleButtons) {
+        $btnName = "$($btn.Current.Name)"
+        if ($StopSearchLabelSet.Contains($btnName)) {
+            return @{ Message = 'Rejected Draft is still searching for a board.' }
+        }
+        if ($expectedSet.Contains($btnName)) { $buttons.Add($btn) }
+        elseif ($alternativeSet.Contains($btnName)) { $alternative.Add($btn) }
+    }
     if (!$buttons.Count) {
         $alternativeName = if ($TargetButtonName -eq 'Targeted Redraw') { 'Redraw World' } else { 'Targeted Redraw' }
-        $alternative = @(Find-VisibleButtons $Window $alternativeLabels)
         if ($alternative.Count -eq 1) {
             $actual = Get-NativeMinimums $alternative[0]
-            throw "Rejected Draft shows $alternativeName with rarity minimums $actual. Expected $TargetButtonName with $Minimums."
+            throw "Rejected Draft shows $alternativeName with rarity minimums $actual. Expected $TargetButtonName with $ReqMinimums."
         }
         return @{ Message = 'Open Archive > Redraw in Rejected Draft and select the configured rarity search.' }
     }
     if ($buttons.Count -ne 1) { throw "Rejected Draft exposed more than one $TargetButtonName button." }
     $button = $buttons[0]
     $actual = Get-NativeMinimums $button
-    if ($actual -ne $Minimums) {
-        throw "The Steam rarity minimums changed. Expected $Minimums, found $actual."
+    if ($actual -ne $ReqMinimums) {
+        throw "The Steam rarity minimums changed. Expected $ReqMinimums, found $actual."
     }
     if (!$button.Current.IsEnabled) {
         return @{ Message = "$TargetButtonName is currently disabled in Rejected Draft." }
@@ -247,7 +307,9 @@ function Get-TargetedControl($Window) {
 }
 
 function Find-ConfirmationHeading($Window) {
-    Find-ElementsByAnyName $Window $ConfirmHeadingLabels $null
+    foreach ($element in $Window.FindAll([Windows.Automation.TreeScope]::Descendants, $ScriptConfirmHeadingCondition)) {
+        if (!$element.Current.IsOffscreen) { $element }
+    }
 }
 
 function Get-ConfirmationButton($Heading) {
@@ -263,7 +325,7 @@ function Get-ConfirmationButton($Heading) {
             if ($buttons.Count -eq 1) {
                 $cancel = $Walker.GetPreviousSibling($buttons[0])
                 if ($null -ne $cancel -and $cancel.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
-                    $cancel.Current.Name.Trim() -in $CancelButtonLabels -and $cancel.Current.IsEnabled) {
+                    $CancelLabelSet.Contains($cancel.Current.Name.Trim()) -and $cancel.Current.IsEnabled) {
                     return $buttons[0]
                 }
             }
@@ -291,54 +353,72 @@ function Invoke-ConfirmationButton($Button) {
         $scroll.ScrollIntoView()
         $wait = [Diagnostics.Stopwatch]::StartNew()
         while ($Button.Current.IsOffscreen -and $wait.ElapsedMilliseconds -lt 1000) {
-            Start-Sleep -Milliseconds 50
+            Start-Sleep -Milliseconds 40
         }
     }
     Invoke-VerifiedButton $Button
 }
 
-try {
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    $Walker = [Windows.Automation.TreeWalker]::ControlViewWalker
-    $Minimums = (($Minimums -split ',') | ForEach-Object { [int] $_ }) -join ','
-    $TargetButtonName = if ($Minimums -eq '0,0,0,0,0') { 'Redraw World' } else { 'Targeted Redraw' }
-    if ($Action -eq 'Advance' -and ($ExpectedPid -lt 1 -or $ExpectedSummary -lt 1)) {
+function Invoke-RedrawCommand(
+    [string] $ReqAction,
+    [string] $ReqMinimums,
+    [int] $ReqExpectedPid = 0,
+    [int] $ReqExpectedSummary = 0,
+    [int] $ReqSkipConfirm = 0,
+    [int] $ReqExpectedAudit = 0,
+    [int] $ReqNewAudit = 0,
+    [int] $ReqAuditMax = 0
+) {
+    if ($ReqAction -notin @('Inspect', 'Advance', 'InspectAudit', 'SetAudit')) {
+        throw "Unsupported redraw action: $ReqAction."
+    }
+    if ($ReqMinimums -notmatch '^\d+(,\d+){4}$') {
+        throw "Invalid rarity minimums: $ReqMinimums."
+    }
+    $normalizedMinimums = (($ReqMinimums -split ',') | ForEach-Object { [int] $_ }) -join ','
+    $targetButtonName = if ($normalizedMinimums -eq '0,0,0,0,0') { 'Redraw World' } else { 'Targeted Redraw' }
+    if ($ReqAction -eq 'Advance' -and ($ReqExpectedPid -lt 1 -or $ReqExpectedSummary -lt 1)) {
         throw 'Advance requires the verified Rejected Draft process and summary number.'
     }
-    $game = Get-GameWindow
-    if ($Action -in @('InspectAudit', 'SetAudit')) {
-        if (@(Find-VisibleButtons $game.Window $StopSearchLabels).Count -or @(Find-ConfirmationHeading $game.Window).Count) {
+    $game = Get-GameWindow $ReqExpectedPid
+    if ($ReqAction -in @('InspectAudit', 'SetAudit')) {
+        $visibleButtons = Get-VisibleButtons $game.Window
+        $stopFound = $false
+        foreach ($btn in $visibleButtons) {
+            if ($StopSearchLabelSet.Contains("$($btn.Current.Name)")) { $stopFound = $true; break }
+        }
+        if ($stopFound -or @(Find-ConfirmationHeading $game.Window).Count) {
             throw 'Finish the native redraw before changing Audit Threshold.'
         }
-        $slider = Get-AuditSlider $game.Window -AllowMissing:($Action -eq 'InspectAudit')
+        $slider = Get-AuditSlider $game.Window -AllowMissing:($ReqAction -eq 'InspectAudit')
         if ($null -eq $slider) {
-            @{ ready = $false; pid = $game.ProcessId; message = $ShowAuditSliderMessage } | ConvertTo-Json -Compress
-            exit 0
+            return @{ ready = $false; pid = $game.ProcessId; message = $ShowAuditSliderMessage }
         }
-        if ($Action -eq 'SetAudit') {
-            if ($ExpectedPid -lt 1 -or $ExpectedAudit -ne $slider.Current.Value -or $slider.Current.Maximum -ne $AuditMax `
-                -or $NewAudit -lt 5 -or $NewAudit -gt $AuditMax -or $NewAudit % 5 -ne 0) {
+        if ($ReqAction -eq 'SetAudit') {
+            if ($ReqExpectedPid -lt 1 -or $ReqExpectedAudit -ne $slider.Current.Value -or $slider.Current.Maximum -ne $ReqAuditMax `
+                -or $ReqNewAudit -lt 5 -or $ReqNewAudit -gt $ReqAuditMax -or $ReqNewAudit % 5 -ne 0) {
                 throw 'Audit Threshold changed or the new value is outside the verified range.'
             }
-            $slider.SetValue($NewAudit)
+            $slider.SetValue($ReqNewAudit)
             Start-Sleep -Milliseconds 250
             $slider = Get-AuditSlider $game.Window
-            if ($slider.Current.Value -ne $NewAudit) { throw 'The game did not apply Audit Threshold.' }
+            if ($slider.Current.Value -ne $ReqNewAudit) { throw 'The game did not apply Audit Threshold.' }
         }
-        @{ ready = $true; pid = $game.ProcessId; threshold = $slider.Current.Value; max = $slider.Current.Maximum } | ConvertTo-Json -Compress
-        exit 0
+        return @{ ready = $true; pid = $game.ProcessId; threshold = $slider.Current.Value; max = $slider.Current.Maximum }
     }
-    $openSummaryMessage = 'Open Archive > Redraw and View Last Redraw Summary in Rejected Draft.'
-    $target = Get-TargetedControl $game.Window
 
-    if ($Action -eq 'Inspect') {
+    $openSummaryMessage = 'Open Archive > Redraw and View Last Redraw Summary in Rejected Draft.'
+    $visibleButtons = Get-VisibleButtons $game.Window
+    $target = Get-TargetedControl $game.Window $normalizedMinimums $targetButtonName $visibleButtons
+
+    if ($ReqAction -eq 'Inspect') {
         $status = @{ ready = $false; pid = $game.ProcessId }
         if (@(Find-ConfirmationHeading $game.Window).Count) {
             $status.message = 'Close the existing Redraw Confirmation in Rejected Draft.'
         } elseif ($null -eq $target.Button) {
             $status.message = $target.Message
         } else {
-            $summary = Get-RedrawSummary $game.Window -AllowUnverified
+            $summary = Get-RedrawSummary $game.Window -AllowUnverified -VisibleButtons $visibleButtons
             if ($null -eq $summary) {
                 $status.message = $openSummaryMessage
             } elseif ($summary.Pending) {
@@ -348,48 +428,91 @@ try {
                 $status.ready = $true
             }
         }
-        $status | ConvertTo-Json -Compress
-        exit 0
+        return $status
     }
 
-    $summary = Get-RedrawSummary $game.Window
+    $summary = Get-RedrawSummary $game.Window -VisibleButtons $visibleButtons
 
     if (@(Find-ConfirmationHeading $game.Window).Count) {
         throw 'Close the existing Redraw Confirmation in Rejected Draft.'
     }
     if ($null -eq $target.Button) { throw $target.Message }
-    if ($null -eq $summary -or $summary.Number -ne $ExpectedSummary) {
+    if ($null -eq $summary -or $summary.Number -ne $ReqExpectedSummary) {
         throw 'The Rejected Draft summary changed. Restart the redraw session from the verified board.'
     }
 
     Invoke-VerifiedButton $summary.Button
     $wait = [Diagnostics.Stopwatch]::StartNew()
     do {
-        Start-Sleep -Milliseconds 75
+        Start-Sleep -Milliseconds 40
         $summary = Get-RedrawSummary $game.Window -AllowUnverified
     } while ($null -ne $summary -and $wait.ElapsedMilliseconds -lt 1500)
     if ($null -ne $summary) { throw 'Rejected Draft did not close the verified Redraw Summary.' }
     if (@(Find-ConfirmationHeading $game.Window).Count) {
         throw 'An unexpected Redraw Confirmation opened before starting the targeted redraw.'
     }
-    $target = Get-TargetedControl $game.Window
+    $target = Get-TargetedControl $game.Window $normalizedMinimums $targetButtonName
     if ($null -eq $target.Button) { throw $target.Message }
     Invoke-VerifiedButton $target.Button
 
     $wait.Restart()
-    $confirmTimeoutMs = if ($SkipConfirm) { 400 } else { 2000 }
+    $confirmTimeoutMs = if ($ReqSkipConfirm) { 200 } else { 2000 }
     do {
-        Start-Sleep -Milliseconds 75
+        Start-Sleep -Milliseconds 40
         $headings = @(Find-ConfirmationHeading $game.Window)
     } while ($headings.Count -eq 0 -and $wait.ElapsedMilliseconds -lt $confirmTimeoutMs)
-    if ($SkipConfirm -and $headings.Count) {
+    if ($ReqSkipConfirm -and $headings.Count) {
         throw 'Rejected Draft opened a confirmation despite Skip Redraw Confirmation being enabled in the save.'
     }
-    if (!$SkipConfirm) {
+    if (!$ReqSkipConfirm) {
         if ($headings.Count -ne 1) { throw 'Rejected Draft did not open a single expected Redraw Confirmation.' }
         Invoke-ConfirmationButton (Get-ConfirmationButton $headings[0])
     }
-    '{"sent":true}'
+    return @{ sent = $true }
+}
+
+try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $Walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $ScriptInstalledExe = [IO.Path]::GetFullPath($ExpectedExe)
+    $ScriptProcessName = [IO.Path]::GetFileNameWithoutExtension($ScriptInstalledExe)
+    $ScriptConfirmHeadingCondition = New-NameOrCondition $ConfirmHeadingLabels $null
+
+    if ($Persistent) {
+        [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        while ($null -ne ($line = [Console]::In.ReadLine())) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            try {
+                $req = $line | ConvertFrom-Json
+                $res = Invoke-RedrawCommand `
+                    -ReqAction "$($req.action)" `
+                    -ReqMinimums "$($req.minimums)" `
+                    -ReqExpectedPid ([int] $req.expectedPid) `
+                    -ReqExpectedSummary ([int] $req.expectedSummary) `
+                    -ReqSkipConfirm ([int] $req.skipConfirm) `
+                    -ReqExpectedAudit ([int] $req.expectedAudit) `
+                    -ReqNewAudit ([int] $req.newAudit) `
+                    -ReqAuditMax ([int] $req.auditMax)
+                [Console]::Out.WriteLine((@{ ok = $true; result = $res } | ConvertTo-Json -Compress -Depth 5))
+            } catch {
+                [Console]::Out.WriteLine((@{ ok = $false; error = "$($_.Exception.Message)" } | ConvertTo-Json -Compress))
+            }
+            [Console]::Out.Flush()
+        }
+        exit 0
+    }
+
+    $result = Invoke-RedrawCommand `
+        -ReqAction $Action `
+        -ReqMinimums $Minimums `
+        -ReqExpectedPid $ExpectedPid `
+        -ReqExpectedSummary $ExpectedSummary `
+        -ReqSkipConfirm $SkipConfirm `
+        -ReqExpectedAudit $ExpectedAudit `
+        -ReqNewAudit $NewAudit `
+        -ReqAuditMax $AuditMax
+    $result | ConvertTo-Json -Compress
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1

@@ -275,3 +275,41 @@ test("Stop aborts a running projected-Q evaluation and releases the search", asy
   assert.equal(releases, 1);
   assert.equal(c.get().phase, "stopped");
 });
+
+test("post-Advance board with a new verified summary does not wait for a second periodic autosave and closes input", async () => {
+  const b = { scope: "slot-1/original", number: 10, since: 20, savedAt: 20, summary: 10,
+    minimums, counts: [...minimums], board: new Set(), summaryEnabled: true, success: true };
+  let time = 100, wake, sends = 0, closed = 0;
+  const live = { ready: true, summary: 10, pid: 123 };
+  const input = async action => action === "Inspect" ? live : (sends++, { sent: true });
+  input.close = () => { closed++; };
+  const c = createAutoRedraw({
+    supported: true,
+    read: () => ({ ...b }),
+    now: () => time,
+    flushMs: 0,
+    acquire: async () => () => {},
+    pause: signal => new Promise(resolve => {
+      wake = () => { signal.removeEventListener("abort", wake); resolve(); };
+      signal.addEventListener("abort", wake, { once: true });
+    }),
+    input,
+  });
+
+  await c.start(settings, () => true);
+  await turn();
+  // Initial board still needs an autosave stamped at or after start.
+  time = 110; b.savedAt = 110; wake(); await turn();
+  assert.equal(sends, 1);
+
+  // Game finishes redraw #11 and saves at t=115, before our next poll inspects at t=125.
+  // Because summary changed (10 -> 11) and savedAt (115) >= after.time (110), one poll suffices.
+  Object.assign(b, { number: 11, since: 115, savedAt: 115, summary: 11, board: new Set([targets[0]]) });
+  live.summary = 11;
+  time = 125;
+  wake(); await turn();
+  assert.equal(c.get().phase, "matched");
+  assert.deepEqual(c.get().hits, [targets[0]]);
+  assert.equal(sends, 1);
+  assert.equal(closed, 1);
+});
