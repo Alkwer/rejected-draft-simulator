@@ -17,6 +17,7 @@ $testRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $testDir = Join-Path $testRoot ('rd-targeted-redraw-test-' + [Guid]::NewGuid().ToString('N'))
 [void] [IO.Directory]::CreateDirectory($testDir)
 $process = $null
+$worker = $null
 
 function Assert-Equal($Actual, $Expected, [string] $Check) {
     if ($Actual -ne $Expected) {
@@ -57,6 +58,30 @@ function Test-Adapter([int] $ExitCode, [string[]] $Arguments, [string] $Expected
     Assert-Equal $LASTEXITCODE $ExitCode "Adapter ($($Arguments -join ' ')): $output"
     if ($ExitCode -eq 0) { return ($output | ConvertFrom-Json) }
     return ($output -join ' ')
+}
+
+# The simulator keeps one adapter running and sends it a JSON request per line.
+function Start-PersistentAdapter {
+    $info = [Diagnostics.ProcessStartInfo]::new($shell)
+    $info.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$adapter`" -Persistent -ExpectedExe `"$browser`""
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    return [Diagnostics.Process]::Start($info)
+}
+
+function Send-Persistent($Worker, [hashtable] $Request) {
+    $Worker.StandardInput.WriteLine(($Request | ConvertTo-Json -Compress))
+    $Worker.StandardInput.Flush()
+    $read = $Worker.StandardOutput.ReadLineAsync()
+    if (!$read.Wait(15000)) { throw "The persistent adapter did not answer $($Request.action)." }
+    if ($null -eq $read.Result) { throw "The persistent adapter exited: $($Worker.StandardError.ReadToEnd())" }
+    $reply = $read.Result | ConvertFrom-Json
+    if ($reply.ok -and $reply.result -is [Array]) { throw "The persistent adapter answered $($Request.action) with an array: $($read.Result)" }
+    return $reply
 }
 
 try {
@@ -177,6 +202,36 @@ try {
     Stop-Fixture $process
     $process = $null
 
+    # The persistent adapter must answer each request like the one-shot runs above, and survive command errors.
+    $process = Start-Fixture $file 'profile-persistent'
+    $worker = Start-PersistentAdapter
+    $reply = Send-Persistent $worker @{ action = 'Inspect'; minimums = '0,23,12,1,0' }
+    Assert-Equal $reply.ok $true "Persistent Inspect ($($reply.error))"
+    Assert-Equal $reply.result.ready $true "Persistent Inspect status ($($reply.result.message))"
+    Assert-Equal $reply.result.summary 1234 'Persistent initial summary number'
+    Assert-Equal $reply.result.pid $process.Id 'Persistent process ID'
+    $reply = Send-Persistent $worker @{ action = 'Inspect'; minimums = '0,1,12,1,0' }
+    Assert-Equal $reply.ok $false 'Persistent mismatched rarity guard'
+    Assert-Equal ($reply.error -match 'rarity minimums changed') $true "Persistent mismatched rarity message ($($reply.error))"
+    $reply = Send-Persistent $worker @{ action = 'Redraw'; minimums = '0,23,12,1,0' }
+    Assert-Equal ($reply.error -match 'Unsupported redraw action') $true "Persistent unsupported action ($($reply.error))"
+    $reply = Send-Persistent $worker @{ action = 'Advance'; minimums = '0,23,12,1,0'; expectedPid = $process.Id; expectedSummary = 1234; skipConfirm = 0 }
+    Assert-Equal $reply.result.sent $true "Persistent Advance with confirmation ($($reply.error))"
+    $reply = Send-Persistent $worker @{ action = 'Inspect'; minimums = '0,23,12,1,0' }
+    Assert-Equal $reply.result.summary 1235 'Persistent first newly displayed summary'
+    $reply = Send-Persistent $worker @{ action = 'Advance'; minimums = '0,23,12,1,0'; expectedPid = $process.Id; expectedSummary = 1235; skipConfirm = 1 }
+    Assert-Equal $reply.result.sent $true "Persistent Advance with Skip Redraw Confirmation ($($reply.error))"
+    $reply = Send-Persistent $worker @{ action = 'Inspect'; minimums = '0,0,0,0,0' }
+    Assert-Equal $reply.result.summary 1236 'Persistent second newly displayed summary'
+    $process.Refresh()
+    Assert-Equal ($process.MainWindowTitle -match '^close,targeted,footer-offscreen,confirm,close,targeted$') $true 'Persistent invocation order'
+    $worker.StandardInput.Close()
+    Assert-Equal $worker.WaitForExit(5000) $true 'Persistent adapter exits when its input closes'
+    Assert-Equal $worker.ExitCode 0 "Persistent adapter exit code ($($worker.StandardError.ReadToEnd()))"
+    $worker = $null
+    Stop-Fixture $process
+    $process = $null
+
     # Transient or unverified Redraw Summary must keep Inspect waiting instead of throwing, while Advance rejects it.
     $pendingFile = Join-Path $testDir 'pending-summary.html'
     @'
@@ -238,6 +293,7 @@ $rows
         Select-Object Id, Path, MainWindowTitle | Out-Host
     throw
 } finally {
+    if ($null -ne $worker -and !$worker.HasExited) { $worker.Kill(); [void] $worker.WaitForExit(3000) }
     Stop-Fixture $process
     $resolved = (Resolve-Path -LiteralPath $testDir).Path
     if ((Split-Path -Parent $resolved) -eq $testRoot.TrimEnd('\') -and

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import test from "node:test";
-import { createAutoRedraw, readRedrawSlot } from "../src/steam-auto-redraw.js";
+import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "../src/steam-auto-redraw.js";
 import { createWebServer } from "../src/web-server.js";
 
 const targets = ["art_istotle", "marie_blur_ie"], minimums = [0, 23, 12, 1, 0];
@@ -13,11 +15,14 @@ const settings = { targets, minimums };
 function harness({ onEvent, ...options } = {}) {
   const b = { scope: "slot-1/original", number: 44, since: 20, savedAt: 20, summary: 40,
     minimums, counts: [...minimums], board: new Set(), summaryEnabled: true, success: true };
-  let time = 100, wake, sends = 0, releases = 0;
+  let time = 100, wake, sends = 0, releases = 0, readHook = null;
   const live = { ready: true, summary: 40, pid: 123 };
-  const c = createAutoRedraw({ supported: true, read: () => ({ ...b }), now: () => time, flushMs: 10, onEvent, ...options,
+  const pauses = [];
+  const read = () => { readHook?.(); return { ...b }; };
+  const c = createAutoRedraw({ supported: true, read, now: () => time, flushMs: 10, onEvent, ...options,
     acquire: async () => () => releases++,
-    pause: signal => new Promise(resolve => {
+    pause: (signal, ms) => new Promise(resolve => {
+      pauses.push(ms);
       wake = () => { signal.removeEventListener("abort", wake); resolve(); };
       signal.addEventListener("abort", wake, { once: true });
     }),
@@ -26,7 +31,7 @@ function harness({ onEvent, ...options } = {}) {
       sends++;
       return { sent: true };
     } });
-  return { c, b, live, sends: () => sends, releases: () => releases,
+  return { c, b, live, pauses, sends: () => sends, releases: () => releases, setReadHook: hook => { readHook = hook; },
     start: async () => { await c.start(settings, () => true); await turn(); },
     wait: ms => { time += ms; },
     tick: async (fresh = true) => { time += 12; if (fresh) b.savedAt = time; wake(); await turn(); } };
@@ -312,4 +317,147 @@ test("post-Advance board with a new verified summary does not wait for a second 
   assert.deepEqual(c.get().hits, [targets[0]]);
   assert.equal(sends, 1);
   assert.equal(closed, 1);
+});
+
+test("a half-written save during the search is retried instead of ending it", async () => {
+  const h = harness();
+  await h.start();
+  h.setReadHook(() => { throw SyntaxError("Unexpected end of JSON input"); });
+  await h.tick();
+  h.wait(60000); await h.tick();
+  assert.equal(h.c.get().phase, "running");
+  h.setReadHook(null);
+  await h.tick();
+  assert.equal(h.c.get().phase, "running");
+  assert.equal(h.sends(), 1);
+
+  // A failed re-read right before input skips that Advance until the save reads cleanly.
+  let reads = 0;
+  h.setReadHook(() => { if (++reads === 2) throw Error("Waiting for a complete save from the active Steam slot."); });
+  Object.assign(h.b, { number: 45, since: 30 });
+  await h.tick(); await h.tick();
+  assert.equal(reads, 2);
+  assert.equal(h.sends(), 1);
+  await h.tick();
+  assert.equal(h.sends(), 2);
+  assert.equal(h.c.get().phase, "running");
+});
+
+test("a save that stays unreadable ends the search with its error", async () => {
+  const h = harness();
+  await h.start();
+  h.setReadHook(() => { throw Error("Waiting for a complete save from the active Steam slot."); });
+  await h.tick();
+  h.wait(89000); await h.tick();
+  assert.equal(h.c.get().phase, "running");
+  h.wait(2000); await h.tick();
+  assert.equal(h.c.get().phase, "error");
+  assert.match(h.c.get().message, /complete save/);
+  assert.equal(h.sends(), 0);
+  assert.equal(h.releases(), 1);
+});
+
+test("Inspect polls slower while the game is busy, except right after Advance or for a pending summary", async () => {
+  const h = harness();
+  Object.assign(h.live, { ready: false, message: "Rejected Draft is still searching for a board." });
+  await h.start();
+  assert.equal(h.pauses.at(-1), 1500);
+  h.live.pending = true;
+  await h.tick();
+  assert.equal(h.pauses.at(-1), 350);
+  Object.assign(h.live, { ready: true, pending: false });
+  await h.tick(); await h.tick();
+  assert.equal(h.sends(), 1);
+  assert.equal(h.pauses.at(-1), 350);
+  // The native search of that Advance saves new boards while Stop Search is visible.
+  Object.assign(h.b, { number: 45, since: 30 });
+  h.live.ready = false;
+  await h.tick();
+  assert.equal(h.pauses.at(-1), 350);
+  h.wait(6000); await h.tick();
+  assert.equal(h.pauses.at(-1), 1500);
+  assert.equal(h.c.get().phase, "running");
+});
+
+// Stands in for the persistent PowerShell worker: one JSON request and one JSON reply per line.
+const fakeWorker = `
+const readline = require("node:readline");
+if (process.argv.includes("crash")) {
+  process.stderr.write("Add-Type failed: UIAutomationClient is missing.\\r\\nat line 1\\r\\n");
+  process.exit(1);
+}
+readline.createInterface({ input: process.stdin }).on("line", line => {
+  const request = JSON.parse(line);
+  if (request.action === "Hang") return;
+  if (request.action === "Fail") return console.log(JSON.stringify({ ok: false, error: "Unsupported redraw action: Fail." }));
+  if (request.action === "Array") return console.log(JSON.stringify({ ok: true, result: [1, 2] }));
+  console.log(JSON.stringify({ ok: true, result: { ...request, workerPid: process.pid } }));
+});
+`;
+
+function fakeInput({ crashFirst = false, timeoutMs = 10000 } = {}) {
+  const children = [];
+  const send = windowsRedrawInput("unused", {
+    findExe: () => "Rejected Draft.exe",
+    timeoutMs,
+    launch: exe => {
+      assert.equal(exe, "Rejected Draft.exe");
+      const child = spawn(process.execPath, ["-e", fakeWorker, ...(crashFirst && !children.length ? ["crash"] : [])]);
+      child.closed = once(child, "close");
+      children.push(child);
+      return child;
+    },
+  });
+  return { send, children };
+}
+
+test("the persistent redraw worker answers queued requests in order and survives command errors", async t => {
+  const { send, children } = fakeInput();
+  t.after(() => send.close());
+  const [inspect, advance] = await Promise.all([
+    send("Inspect", { minimums }),
+    send("Advance", { minimums, pid: 77, summary: 1234, skipConfirm: true }),
+  ]);
+  assert.equal(children.length, 1);
+  assert.equal(inspect.workerPid, children[0].pid);
+  assert.deepEqual({ ...inspect, workerPid: 0 }, { action: "Inspect", minimums: "0,23,12,1,0", expectedPid: 0,
+    expectedSummary: 0, skipConfirm: 0, expectedAudit: 0, newAudit: 0, auditMax: 0, workerPid: 0 });
+  assert.deepEqual({ ...advance, workerPid: 0 }, { action: "Advance", minimums: "0,23,12,1,0", expectedPid: 77,
+    expectedSummary: 1234, skipConfirm: 1, expectedAudit: 0, newAudit: 0, auditMax: 0, workerPid: 0 });
+  const audit = await send("SetAudit", { minimums, pid: 77, current: 150, desired: 145, max: 300 });
+  assert.deepEqual([audit.expectedAudit, audit.newAudit, audit.auditMax], [150, 145, 300]);
+  await assert.rejects(send("Fail", { minimums }), /^Error: Unsupported redraw action: Fail\.$/);
+  await assert.rejects(send("Array", { minimums }), /Could not read the game's redraw controls/);
+  assert.equal((await send("Inspect", { minimums })).workerPid, children[0].pid);
+  assert.equal(children.length, 1);
+  send.close();
+  await children[0].closed;
+  assert.ok(children[0].stdout.destroyed && children[0].stderr.destroyed, "the closed worker releases its pipes");
+});
+
+test("a redraw worker that fails at startup reports its first error line and restarts on the next request", async t => {
+  const { send, children } = fakeInput({ crashFirst: true });
+  t.after(() => send.close());
+  await assert.rejects(send("Inspect", { minimums }), /^Error: Add-Type failed: UIAutomationClient is missing\.$/);
+  const reply = await send("Inspect", { minimums });
+  assert.equal(children.length, 2);
+  assert.equal(reply.workerPid, children[1].pid);
+});
+
+test("a timed out or aborted redraw command stops its worker and the next request starts a fresh one", async t => {
+  const { send, children } = fakeInput({ timeoutMs: 300 });
+  t.after(() => send.close());
+  await assert.rejects(send("Hang", { minimums }), /Timed out reading the game's redraw controls/);
+  await children[0].closed;
+  assert.ok(children[0].stdout.destroyed, "the timed out worker releases its pipes");
+  assert.equal((await send("Inspect", { minimums })).workerPid, children[1].pid);
+
+  const controller = new AbortController();
+  const pending = send("Hang", { minimums, signal: controller.signal });
+  setTimeout(() => controller.abort(Error("Stopped by test.")), 50);
+  await assert.rejects(pending, /Stopped by test/);
+  await children[1].closed;
+  await assert.rejects(send("Inspect", { minimums, signal: controller.signal }), /Stopped by test/);
+  assert.equal(children.length, 2);
+  assert.equal((await send("Inspect", { minimums })).workerPid, children[2].pid);
 });
