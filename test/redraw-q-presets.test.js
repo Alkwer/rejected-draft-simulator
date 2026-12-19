@@ -315,6 +315,30 @@ test("attack-slowing sketches are deferred until after normal sketches", () => {
   assert.deepEqual(farm.maxed, ["dps_check", "slow_debuff"]);
 });
 
+test("Adaptive Audit farms other sketches to the opening, Opuses to their threshold, then all to Max Victories", () => {
+  const { state } = redrawQPresetsFixture();
+  const sketch = (id, rarity, rewards = []) => ({
+    id, name: id, rarity, rewards, currencyRewards: [],
+    stats: { maxHp: 1, attack: 0, attackSpeed: 3000, minDamage: 100, maxDamage: 100 },
+  });
+  // The Opus slows attacks a little; the audit's Opus round still fights it.
+  const sketches = { o1: sketch("o1", "opus", [{ statName: "attackSpeed", amount: 10 }]), r1: sketch("r1", "rough"), r2: sketch("r2", "rough") };
+  const saved = { ...state, glossaryUnlocks: Object.keys(sketches),
+    fundamentals: { ...state.fundamentals, maxVictories: 30, lookahead: 5 } };
+  const farm = (board, audit) => farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats), saved, board,
+    trials: 8, maxSeconds: 8, waitSeconds: 0, audit });
+  const steps = result => result.phases.filter(phase => phase.victories > 0).map(phase => `${phase.victoryRarity}:${phase.victories}`);
+
+  const audited = farm(["o1", "r1", "r2"], { opening: 10, opus: 5 });
+  assert.deepEqual(steps(audited), ["rough:10", "rough:10", "opus:5", "rough:20", "rough:20", "opus:25"]);
+  assert.deepEqual([[...audited.maxed].sort(), audited.partial], [["o1", "r1", "r2"], []]);
+  // Without the audit the attack-slowing Opus waits until every other sketch is maxed.
+  assert.deepEqual(steps(farm(["o1", "r1", "r2"], null)), ["rough:30", "rough:30", "opus:30"]);
+  // Boards without an Opus, and openings at Max Victories, farm as before.
+  assert.deepEqual(farm(["r1", "r2"], { opening: 10, opus: 5 }), farm(["r1", "r2"], null));
+  assert.deepEqual(farm(["o1", "r1", "r2"], { opening: 30, opus: 5 }), farm(["o1", "r1", "r2"], null));
+});
+
 test("CLI prints synthesis Q metrics and honors --q-horizon-hours", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-q-synth-"));
   try {
@@ -433,6 +457,25 @@ test("auto-redraw board Q treats the save as already redrawn and applies its aut
 
   // The same evaluation runs off the main thread.
   assert.equal(await runSimulationJob("board-q", { sketches, save: save(after), board, seed: "q" }), projected);
+
+  // An Adaptive Audit search farms the drawn board in the audit's stages.
+  const opusSketches = { ...sketches, o1: { ...sketches.r1, id: "o1", name: "o1", rarity: "opus" } };
+  const opusBoard = ["o1", "r1"];
+  const capped = { ...after, glossaryUnlocks: [...after.glossaryUnlocks, "o1"],
+    fundamentals: { ...after.fundamentals, maxVictories: 30, lookahead: 5 } };
+  const audit = { opening: 10, opus: 5, max: 30 };
+  const audited = (() => {
+    const saved = projectionStateFromSave(save(capped));
+    const start = nextRedrawStart(saved, saved.playerStats, { alreadyRedrawn: true });
+    const farm = farmFreshBoard({
+      sketches: opusSketches, start, saved, loadout: presetLoadout(saved), board: opusBoard, trials: 8, maxSeconds: 60,
+      waitSeconds: 0, seed: "q", audit,
+    });
+    assert.deepEqual(farm.phases.filter(phase => phase.victories > 0).map(phase => phase.victoryRarity), ["rough", "opus", "rough", "opus"]);
+    return estimateFarmQuintessence(saved, farm, { sketches: opusSketches, alreadyRedrawn: true }).projectedPendingQuintessence;
+  })();
+  assert.notEqual(evaluateRedrawnBoardQ({ sketches: opusSketches, save: save(capped), board: opusBoard, seed: "q" }), audited);
+  assert.equal(await runSimulationJob("board-q", { sketches: opusSketches, save: save(capped), board: opusBoard, seed: "q", audit }), audited);
 });
 
 test("synthesis phases propagate new glossary discoveries in mv-easy-4", () => {

@@ -18,7 +18,7 @@ import {
 } from "./steam-quintessence.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
-import { remainingSketchVictories } from "./victory-limit.js";
+import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
 
 export const LOADOUT_FIELDS = Object.freeze([
   "guaranteedSketchSelections",
@@ -152,6 +152,14 @@ export function allowedMinimumFrontier({ sketches, state }) {
     && other.framed >= point.framed
     && other.opus >= point.opus
     && other.masterpiece >= point.masterpiece));
+}
+
+// Adaptive Audit Threshold stages. Boards without an enabled Opus go straight to Max Victories.
+function auditStages(audit, max, hasOpus) {
+  const opening = toNumber(audit?.opening, NaN);
+  const opus = toNumber(audit?.opus, NaN);
+  if (!hasOpus || !(opus > 0) || !(opening > opus) || !(opening < max)) return [{ cap: max }];
+  return [{ cap: opening, rarity: "other" }, { cap: opus, rarity: "opus" }, { cap: max }];
 }
 
 function boardCountsByRarity(board, sketches) {
@@ -339,9 +347,14 @@ function tryGuaranteedMeditation({ state, stats, sketches, order, cappedSlowIds,
  * fights re-probed up to 1800s, and attack-slowing sketches last. When a pass makes no
  * progress the farm checks guaranteed Gold Meditation (when unlocked) and waits once for
  * generator income before finishing.
+ *
+ * With `audit` ({ opening, opus }) the farm follows the Adaptive Audit Threshold: every other
+ * sketch first reaches `opening`, then each Opus reaches `opus`, then all reach Max Victories.
+ * Opus rewards, which decay with victories, then arrive before the rest of the board is maxed.
+ * The Opus round includes Opuses that slow attacks; other attack-slowing sketches still wait.
  */
 export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, priorities = null, trials = 24, maxSeconds = 300,
-  waitSeconds = 3600, seed = "fresh-board", includePivot = true, includeMeditation = true }) {
+  waitSeconds = 3600, seed = "fresh-board", includePivot = true, includeMeditation = true, audit = null }) {
   let state = startingFarmState(start, saved, loadout, board, sketches);
   let stats = start.stats;
   let activeBoard = board;
@@ -365,6 +378,9 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
   const maxed = [];
   const partial = [];
   const cappedSlowIds = new Set();
+  const isEnabled = id => !(priorities && Object.hasOwn(priorities, id) && priorities[id] === 0);
+  const stages = auditStages(audit, maxSketchVictories(state), order.some(id => isEnabled(id) && sketches[id]?.rarity === "opus"));
+  let stage = 0;
   const phases = [];
   let seconds = 0;
   let waited = false;
@@ -383,15 +399,18 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
     if (unlocked) phases.push({ seconds: 0, generatorUnlocks: unlocked });
   };
 
-  for (let pass = 0; pass < MAX_FARM_PASSES; pass++) {
+  for (let pass = 0; pass < MAX_FARM_PASSES * stages.length; pass++) {
     unlockTools();
     let progress = false;
     for (const id of order) {
       if (cappedSlowIds.has(id)) continue;
-      if (priorities && Object.hasOwn(priorities, id) && priorities[id] === 0) continue;
+      if (!isEnabled(id)) continue;
       const sketch = sketches[id];
-      if (!allowAttackSlowing && slowsPlayerAttacks(sketch)) continue;
-      const wins = remainingSketchVictories(state, id);
+      const { cap, rarity } = stages[stage];
+      if (rarity && (sketch.rarity === "opus") !== (rarity === "opus")) continue;
+      // The Opus round raises every Opus to its threshold, including ones that slow attacks.
+      if (!allowAttackSlowing && rarity !== "opus" && slowsPlayerAttacks(sketch)) continue;
+      const wins = remainingSketchVictories(state, id) - Math.max(0, maxSketchVictories(state) - cap);
       if (!(wins > 0) || !getSketchFightEligibility(sketch, state).eligible || !visibleFarmSketchIds(state, sketches).has(id)) continue;
       let row = fightRow({ sketches, state, stats, id, trials, maxSeconds, seed: `${seed}:${id}:${pass}` });
       let extended = false;
@@ -445,7 +464,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
         ...(Object.keys(currencyGains).length && { currencyGains }),
       });
       if (isMaxed) maxed.push(id);
-      else {
+      else if (toNumber(won.state.sketchVictories?.[id]) < cap) {
         cappedSlowIds.add(id);
         partial.push(id);
       }
@@ -454,6 +473,11 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
     if (progress) continue;
     if (!allowSlow) {
       allowSlow = true;
+      continue;
+    }
+    if (stage < stages.length - 1) {
+      stage++;
+      allowSlow = false;
       continue;
     }
     if (includeMeditation && !meditated) {
@@ -482,6 +506,10 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
     break;
   }
   unlockTools();
+  // A sketch an earlier audit stage left below Max Victories and the last stage never resumed.
+  for (const id of order) {
+    if (toNumber(state.sketchVictories?.[id]) > 0 && !maxed.includes(id) && !partial.includes(id)) partial.push(id);
+  }
   const maxedByRarity = Object.fromEntries(FARM_RARITIES.map(rarity => [rarity, 0]));
   const victoriesByRarity = Object.fromEntries(FARM_RARITIES.map(rarity => [rarity, 0]));
   for (const id of maxed) {

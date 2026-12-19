@@ -60,12 +60,12 @@ export function createWebServer({
   }
   // Scores a board read just after its redraw. The farm simulation runs on a worker thread
   // so redraw polling, Stop and every other request keep working while it runs.
-  const evaluateBoardQ = (board, { signal = null } = {}) => {
+  const evaluateBoardQ = (board, { signal = null, audit = null } = {}) => {
     if (!board?.save || !isFullSteamSave(board.save)) return null;
     const { sketches, shopUpgrades } = readGameBundle(dataPath);
     return runSimulationJob("board-q", {
       sketches, shopUpgrades: shopUpgrades ?? null, save: board.save, board: [...board.board],
-      seed: `auto-redraw:${board.number}`,
+      seed: `auto-redraw:${board.number}`, audit,
     }, { signal });
   };
   const autoRedrawController = autoRedraw ?? createAutoRedraw({

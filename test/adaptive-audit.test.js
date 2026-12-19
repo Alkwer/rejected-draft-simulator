@@ -132,6 +132,17 @@ test("search hands the matching board and process to the audit without releasing
   assert.equal(h.controller.get().phase, "stopped");
 });
 
+test("a search that hands off to an audit scores projected Q with the audit stages", async () => {
+  const calls = [];
+  const h = harness({ evaluateBoardQ: async (board, options) => { calls.push(options.audit); return "1e200"; } });
+  await h.start({ action: "start", adaptiveAudit: audit.adaptiveAudit, targets: ["b"], minQ: "1e100" });
+  await h.tick();
+  assert.equal(h.controller.get().phase, "auditing");
+  assert.deepEqual(calls, [{ opening: 150, opus: 5, max: 210 }]);
+  h.controller.stop();
+  await turn();
+});
+
 test("invalid or reversed thresholds cannot start an audit", async () => {
   for (const adaptiveAudit of [null, false, [], { opening: 240 }, { opening: 5 }, { opus: -5 }, { opus: 9 }, { opening: "150" }]) {
     await assert.rejects(harness().start({ action: "audit", adaptiveAudit }), /multiples/);
