@@ -204,7 +204,7 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
   let status = { phase: "idle", message: "" };
   function get() { return { ...status, supported }; }
 
-  async function boardMeetsCriteria(board, { targets, minMatchCount, minQAmount }, signal) {
+  async function boardMeetsCriteria(board, { targets, minMatchCount, minQAmount, audit = null }, signal) {
     const hits = targets.filter(id => board.board.has(id));
     const targetsOk = !targets.length || hits.length >= minMatchCount;
     if (!targetsOk) return { matched: false, hits, projectedQ: null };
@@ -213,7 +213,8 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
       throw Error("Projected Q stop criteria are unavailable on this server.");
     }
     // Stop aborts a running evaluation so the search and its game lock end promptly.
-    const projectedQ = await evaluateBoardQ(board, { signal });
+    // The forecast farms in the Adaptive Audit's order when the search will start one.
+    const projectedQ = await evaluateBoardQ(board, { signal, audit });
     const projectedAmount = projectedQ != null ? Amount.from(projectedQ) : null;
     const qOk = Boolean(projectedAmount && projectedAmount.compare(minQAmount) >= 0);
     return { matched: qOk, hits, projectedQ: projectedAmount ? projectedAmount.toString() : null };
