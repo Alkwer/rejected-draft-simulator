@@ -130,11 +130,12 @@ export function replacementPoolForRarity({ rarity, sketches, state, availableSet
  * Once the list runs out the game draws at random. Then `pick` chooses from the pool. Without
  * `pick`, the swap still spends a use but its result is unknown (`to: null`) and the slot stays.
  * Pass `preselected: null` for a board drawn later, whose list is not known yet, and `unlocked`
- * when Sketch Swapper will be bought later in the run.
+ * when Sketch Swapper will be bought later in the run. `revealed(board)` returns the sketches the
+ * lookahead shows; without it every sketch counts as revealed, as when the farm clears the board.
  */
 export function projectAutoSwaps({
   state, board, sketches, configured = state.autoSwapperSketches, preselected = state.preSelectedPivotSketches, pick = null,
-  unlocked = state.sketchSwapperUnlocked === true,
+  unlocked = state.sketchSwapperUnlocked === true, revealed = null,
 }) {
   const swapped = new Set(sketchIds(state.swappedSketchIds) ?? []);
   const swapIds = new Set(sketchIds(configured) ?? []);
@@ -169,7 +170,10 @@ export function projectAutoSwaps({
   };
   const pivoted = [];
   // A replacement can itself be an auto-swapper sketch, so each swap rescans the board.
-  for (let id; swapped.size < maxUses && (id = Object.keys(sketches).find(eligible));) {
+  while (swapped.size < maxUses) {
+    const shown = revealed?.(next);
+    const id = Object.keys(sketches).find(candidate => eligible(candidate) && (!shown || shown.has(candidate)));
+    if (!id) break;
     const rarity = pivotDestinationRarity(sketches[id].rarity, rules, candidate => pool(candidate).length);
     const listed = lists?.[rarity]?.find(open);
     if (listed) lists[rarity] = lists[rarity].filter(other => other !== listed);

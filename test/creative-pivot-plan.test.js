@@ -588,4 +588,8 @@ test("Auto Swapper takes the redraw's pre-selected pivots in catalog order", () 
     [{ from: "a", to: "b" }]);
   assert.deepEqual(projectAutoSwaps({ state: { ...state, guaranteedSketchIds: ["a"] }, board: ["a", "c"], sketches }).pivoted,
     [{ from: "c", to: "b" }]);
+  // The game swaps only sketches its lookahead has revealed.
+  assert.deepEqual(projectAutoSwaps({ state, board: ["a", "b", "c"], sketches, revealed: () => new Set(["b", "c"]) }).pivoted,
+    [{ from: "c", to: "f" }]);
+  assert.deepEqual(projectAutoSwaps({ state, board: ["a", "c"], sketches, revealed: () => new Set() }).pivoted, []);
 });

@@ -75,6 +75,28 @@ test("targets count the sketch Auto Swapper will take from the redraw's pre-sele
   manual.c.stop();
 });
 
+test("a target that Auto Swapper will swap away is no confirmed hit and the search redraws", async () => {
+  const opus = id => ({ id, name: id, rarity: "opus" });
+  const sketches = Object.fromEntries(["art_istotle", "marie_blur_ie", "napo"].map(id => [id, opus(id)]));
+  const search = async (preSelectedPivotSketches) => {
+    const h = harness({ getSketches: () => sketches });
+    h.b.board.add("art_istotle");
+    h.b.save = { state: { sketchSwapperUnlocked: true, fundamentals: { swapperUses: 0 }, sketchVictories: {},
+      autoSwapperSketches: ["art_istotle"], preSelectedPivotSketches } };
+    await h.start();
+    await h.tick(false);
+    await h.tick();
+    return h;
+  };
+  // A known swap into a non-target, and a random swap once the list has run out.
+  for (const lists of [{ opus: ["napo"] }, { opus: [] }]) {
+    const h = await search(lists);
+    assert.equal(h.c.get().phase, "running");
+    assert.equal(h.sends(), 1);
+    h.c.stop();
+  }
+});
+
 test("by default the first autosave stamped after the visible summary is enough", async () => {
   const h = harness({ flushMs: undefined });
   h.b.board.add(targets[0]);

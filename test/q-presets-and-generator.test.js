@@ -158,6 +158,20 @@ test("farmFreshBoard swaps once the farm buys Sketch Swapper, before the swapped
   assert.equal(bought.pivoted.length, 1);
   assert.equal(bought.pivoted[0].from, "rough_wall");
   assert.ok(bought.maxed.includes(bought.pivoted[0].to));
+  // The swap moves a slot between rarities and keeps maxed sketches out of the Empty Gallery counts.
+  assert.equal(bought.phases.filter(phase => phase.availableSketchCountsByRarity).at(-1).availableSketchCountsByRarity.rough, 0);
+});
+
+test("farmFreshBoard swaps a beatable sketch as soon as Sketch Swapper is bought, before fighting it", () => {
+  const { sketches: base, state } = redrawQPresetsFixture();
+  // Wax comes first in catalog order, so its win pays for Sketch Swapper before r2 is fought.
+  const sketches = { wax: { ...base.r1, id: "wax", name: "wax", currencyRewards: [{ name: "Wax", amount: 1e40 }] }, ...base };
+  const saved = { ...state, glossaryUnlocks: Object.keys(sketches), sketchSwapperUnlocked: true,
+    fundamentals: { ...state.fundamentals, swapperUses: 0, freeTools: 0, lookahead: 5 } };
+  const farm = farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats), saved, board: ["wax", "r2"],
+    loadout: { autoSwapperSketches: ["r2"] }, trials: 8, maxSeconds: 8, waitSeconds: 0, seed: "bought-swapper" });
+  assert.equal(farm.pivoted?.[0]?.from, "r2");
+  assert.ok(!farm.maxed.includes("r2"));
 });
 
 test("planRedrawQPresetsParallel matches serial results across multiple workers", async () => {

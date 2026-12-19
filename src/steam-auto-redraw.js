@@ -208,13 +208,17 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
   // Auto Swapper takes the pivots the game pre-selected at this redraw, so the save already
   // tells which sketches the run will swap in. Targets count on that board. A redraw locks
   // Sketch Swapper again unless it is a Free Tool, and Tool Auto-Buy buys it early in the run.
+  // This assumes the farm reveals the swapped slots. The projected-Q forecast checks lookahead.
+  // A slot whose pivot list has run out swaps at random, so its sketch is no confirmed hit.
   function boardAfterSwaps(board) {
     const state = board.save?.state;
     if (!state || typeof getSketches !== "function") return board.board;
     const autoBuys = toNumber(state.fundamentals?.toolAutoBuy) > 0
       && !(sketchIds(state.mutedStatUpgrades) ?? []).includes("SKETCH_SWAPPER");
     const unlocked = state.sketchSwapperUnlocked === true || (state.sketchSwapperUnlocked === false && autoBuys);
-    return new Set(projectAutoSwaps({ state, board: [...board.board], sketches: getSketches(), unlocked }).board);
+    const swaps = projectAutoSwaps({ state, board: [...board.board], sketches: getSketches(), unlocked });
+    const unknown = new Set(swaps.pivoted.filter(item => !item.to).map(item => item.from));
+    return new Set(swaps.board.filter(id => !unknown.has(id)));
   }
 
   async function boardMeetsCriteria(board, { targets, minMatchCount, minQAmount, audit = null }, signal) {
@@ -329,7 +333,8 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
               await searchPause(signal, pauseMs);
               continue;
             }
-            const latestHits = criteria.targets.filter(id => latest.board.has(id));
+            const latestBoard = boardAfterSwaps(latest);
+            const latestHits = criteria.targets.filter(id => latestBoard.has(id));
             const latestTargetMatch = criteria.targets.length > 0 && latestHits.length >= criteria.minMatchCount && !criteria.minQAmount;
             if (latest.scope !== board.scope || latest.number !== board.number || latest.since !== board.since
               || latest.summary !== live.summary || String(latest.minimums) !== String(minimums) || latest.nativeAuto

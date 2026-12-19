@@ -262,15 +262,23 @@ function applyAutoSwappers({ state, board, sketches, loadout, seed, drawn = null
     configured: loadout.autoSwapperSketches ?? state.autoSwapperSketches,
     preselected: drawn?.preSelectedPivotSketches ?? null,
     pick: pool => pool[Math.floor(rng() * pool.length)],
+    revealed: next => visibleFarmSketchIds({ ...state, availableSketches: next }, sketches),
   });
   if (!result.pivoted.length) return { state, board, pivoted: [] };
+  // Each swap moves one slot between rarities. Sketches already maxed stay out of the counts.
+  const counts = { ...(state.availableSketchCountsByRarity ?? boardCountsByRarity(board, sketches)) };
+  for (const { from, to } of result.pivoted) {
+    if (!to) continue;
+    counts[sketches[from].rarity] = Math.max(0, toNumber(counts[sketches[from].rarity]) - 1);
+    counts[sketches[to].rarity] = toNumber(counts[sketches[to].rarity]) + 1;
+  }
   return {
     board: result.board,
     pivoted: result.pivoted,
     state: {
       ...state,
       availableSketches: result.board,
-      availableSketchCountsByRarity: boardCountsByRarity(result.board, sketches),
+      availableSketchCountsByRarity: counts,
       swappedSketchIds: result.swappedSketchIds,
     },
   };
@@ -334,7 +342,8 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
         || catalogOrder.indexOf(a) - catalogOrder.indexOf(b))
       : catalogOrder;
   };
-  // Auto Swapper acts once Sketch Swapper is unlocked: at the start, or when the farm buys it.
+  // Auto Swapper acts on revealed, unbeaten sketches once Sketch Swapper is unlocked: at the start,
+  // or right after the farm buys it. Swaps beyond the lookahead wait until it reaches them.
   const swap = () => {
     if (!includePivot) return;
     const swapResult = applyAutoSwappers({ state, board: activeBoard, sketches, loadout, seed, drawn });
@@ -379,7 +388,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
     unlockTools();
     let progress = false;
     for (const id of order) {
-      if (cappedSlowIds.has(id)) continue;
+      if (cappedSlowIds.has(id) || !activeBoard.includes(id)) continue;
       if (!isEnabled(id)) continue;
       const sketch = sketches[id];
       const { cap, rarity } = stages[stage];
@@ -445,6 +454,8 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
         partial.push(id);
       }
       progress = true;
+      // Tool Auto-Buy spends the new rewards at once, and Auto Swapper acts before the next fight.
+      unlockTools();
     }
     if (progress) continue;
     if (!allowSlow) {
