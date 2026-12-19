@@ -580,7 +580,7 @@ test("Auto Swapper takes the redraw's pre-selected pivots in catalog order", () 
   // Without a list entry the game draws at random: unknown unless a picker is given.
   const empty = { ...state, preSelectedPivotSketches: { rough: ["b"] } };
   assert.deepEqual(projectAutoSwaps({ state: empty, board: ["a", "b"], sketches }),
-    { board: ["a", "b"], pivoted: [{ from: "a", to: null }], swappedSketchIds: ["a"] });
+    { board: ["a", "b"], pivoted: [{ from: "a", to: null }], swappedSketchIds: ["a"], preselected: { rough: ["b"] } });
   const picked = projectAutoSwaps({ state: empty, board: ["a", "b"], sketches, pick: pool => pool.at(-1) });
   assert.deepEqual(picked.pivoted, [{ from: "a", to: "g" }]);
   // A board drawn later ignores the current list. Guaranteed sketches of the drawn board keep their slot.
