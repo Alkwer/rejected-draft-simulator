@@ -253,14 +253,15 @@ function slowsPlayerAttacks(sketch) {
 }
 
 // `drawn` is the state saved just after the redraw that drew this board. Its pre-selected pivots
-// decide the game's swaps. Without it, or once a list runs out, each swap draws at random.
+// decide the game's swaps, and the farm state keeps what is left of them for later swaps.
+// Without it, or once a list runs out, each swap draws at random.
 function applyAutoSwappers({ state, board, sketches, loadout, seed, drawn = null }) {
   const rng = createRng(`${seed}:auto-swapper`);
   const result = projectAutoSwaps({
     state: drawn ? { ...state, redrawBanishedSketchIds: drawn.redrawBanishedSketchIds } : state,
     board, sketches,
     configured: loadout.autoSwapperSketches ?? state.autoSwapperSketches,
-    preselected: drawn?.preSelectedPivotSketches ?? null,
+    preselected: drawn ? state.preSelectedPivotSketches ?? drawn.preSelectedPivotSketches ?? null : null,
     pick: pool => pool[Math.floor(rng() * pool.length)],
     revealed: next => visibleFarmSketchIds({ ...state, availableSketches: next }, sketches),
   });
@@ -280,6 +281,7 @@ function applyAutoSwappers({ state, board, sketches, loadout, seed, drawn = null
       availableSketches: result.board,
       availableSketchCountsByRarity: counts,
       swappedSketchIds: result.swappedSketchIds,
+      ...(drawn && result.preselected && { preSelectedPivotSketches: result.preselected }),
     },
   };
 }

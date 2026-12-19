@@ -129,6 +129,8 @@ export function replacementPoolForRarity({ rarity, sketches, state, availableSet
  * retired. The game fixes that list at redraw, so a drawn board's swaps are known from its save.
  * Once the list runs out the game draws at random. Then `pick` chooses from the pool. Without
  * `pick`, the swap still spends a use but its result is unknown (`to: null`) and the slot stays.
+ * The random replacement may itself be swapped, so every later swap is unknown too.
+ * `preselected` in the result holds what is left of the lists for later calls.
  * Pass `preselected: null` for a board drawn later, whose list is not known yet, and `unlocked`
  * when Sketch Swapper will be bought later in the run. `revealed(board)` returns the sketches the
  * lookahead shows; without it every sketch counts as revealed, as when the farm clears the board.
@@ -182,12 +184,18 @@ export function projectAutoSwaps({
     // The game makes no swap when nothing is left to draw.
     if (pick && !replacement) continue;
     pivoted.push({ from: id, to: replacement ?? null });
-    if (!replacement) continue;
+    if (!replacement) {
+      for (const other of Object.keys(sketches).filter(eligible)) {
+        swapped.add(other);
+        pivoted.push({ from: other, to: null });
+      }
+      break;
+    }
     next[next.indexOf(id)] = replacement;
     onBoard.delete(id);
     onBoard.add(replacement);
   }
-  return { board: next, pivoted, swappedSketchIds: [...swapped] };
+  return { board: next, pivoted, swappedSketchIds: [...swapped], preselected: lists };
 }
 
 export function planCreativePivot({
