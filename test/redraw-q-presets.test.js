@@ -10,6 +10,7 @@ import { analyzeTargetedRedrawLimits } from "../src/redraw-planner.js";
 import {
   allowedMinimumFrontier, estimateFarmQuintessence, farmFreshBoard, farmQMultipliers, planRedrawQPresets, presetLoadout,
 } from "../src/redraw-q-presets.js";
+import { prepareFarmTools } from "../src/long-farm-plan.js";
 import { projectionStateFromSave } from "../src/save.js";
 import { evaluateRedrawnBoardQ, runSimulationJob } from "../src/simulation-job-worker.js";
 import { pinnacleMultiplier, rarityVictoryConceptMultiplier } from "../src/steam-quintessence.js";
@@ -76,6 +77,43 @@ test("overkill payouts shorten the farm instead of adding a fight per victory cr
   assert.deepEqual([single.maxed, overkill.maxed], [["r1"], ["r1"]]);
   assert.equal(overkill.victoriesByRarity.rough, 50);
   assert.ok(overkill.seconds < single.seconds / 5, `${overkill.seconds} vs ${single.seconds}`);
+});
+
+test("Victory Lap bought or kept free on redraw credits 2 + extra victories per win", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  // Steam unlocks the first freeTools in catalog order on redraw; Victory Lap is the 27th.
+  const farm = (freeTools, victoryLapActive) => {
+    const saved = { ...state, victoryLapUnlocked: true, victoryLapActive,
+      fundamentals: { ...state.fundamentals, maxVictories: 30, extraVictoriesPerWin: 1, freeTools } };
+    return farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats), saved, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+  };
+  const locked = farm(26, true);
+  const free = farm(27, true);
+  assert.deepEqual([locked.maxed, free.maxed], [["r1"], ["r1"]]);
+  assert.equal(free.seconds * 3, locked.seconds);
+  // A free active protocol keeps the switch the player left it on.
+  assert.equal(farm(27, false).seconds, locked.seconds);
+  // Buying the tool during a farm switches it on, like the game's shop.
+  const bought = prepareFarmTools({ ...state, victoryLapUnlocked: false, currencies: { Ink: "1e12" } }, state.playerStats, sketches, ["r1"]);
+  assert.deepEqual([bought.state.victoryLapUnlocked, bought.state.victoryLapActive, Number(bought.state.currencies.Ink)], [true, true, 0]);
+  assert.deepEqual(bought.unlocked.map(tool => tool.id), ["VICTORY_LAP"]);
+});
+
+test("generators the redraw unlocks for free produce from the start of the synthesis forecast", () => {
+  const { state } = synthesisFixture();
+  // These sketches pay no currency, so only free generators can produce anything.
+  const { sketches } = redrawQPresetsFixture();
+  const forecast = freeTools => {
+    const saved = { ...state, fundamentals: { ...state.fundamentals, freeTools } };
+    const farm = farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats), saved, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+    return estimateFarmQuintessence(saved, farm, { sketches, horizonSeconds: 3600 });
+  };
+  const locked = forecast(0);
+  // The Graphite Pump and Wax Generator are the 3rd and 8th tools in catalog order.
+  const free = forecast(8);
+  assert.equal(Number(locked.projectedPendingQuintessence), 0);
+  assert.ok(Number(free.projectedPendingQuintessence) > 0);
+  assert.ok(free.projectedConceptMilestones.Graphite >= 1 && free.projectedConceptMilestones.Wax >= 1);
 });
 
 test("farm Q multipliers combine Pinnacle with the unlocked rarity victory boosts", () => {

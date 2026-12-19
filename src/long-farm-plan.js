@@ -116,6 +116,7 @@ function unlockAffordableRunTools(rawState, baseStats, sketches, board, targetId
         state.currencies = currencies;
       }
       state[tool.flag] = true;
+      if (tool.activeFlag) state[tool.activeFlag] = true;
       if (!freePurchases) currencies[tool.currency] = reportAmount(subtractAmounts(balance, cost));
       if (tool.flag === "preBattleMeditationUnlocked" && !Array.isArray(state.activeMeditationBuffs)) {
         state.activeMeditationBuffs = [];
