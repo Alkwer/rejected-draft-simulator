@@ -1,16 +1,15 @@
 import { runMonteCarlo } from "./combat.js";
-import { creativePivotRules, pivotDestinationRarity, replacementPoolForRarity } from "./creative-pivot-plan.js";
+import { projectAutoSwaps } from "./creative-pivot-plan.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { addFarmGeneratorIncome, farmSeconds } from "./farm-timing.js";
 import { freshFarmAssumptions, prepareFarmTools, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { guaranteedGoldMeditations, projectGoldMeditation } from "./meditation-plan.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
-import { PARAGON_IDS } from "./redraw-chances.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { analyzeTargetedRedrawLimits, formatMinimums } from "./redraw-planner.js";
 import { createRng } from "./rng.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
-import { isFullSteamSave, sketchIds, toNumber } from "./save.js";
+import { isFullSteamSave, toNumber } from "./save.js";
 import { STEAM_GENERATORS, STEAM_RUN_TOOLS, steamFreeToolFlags, steamShopUpgrades } from "./steam-economy-data.js";
 import {
   Amount, comparePendingQuintessence, estimateSteamQuintessence, InvalidProjection,
@@ -181,7 +180,6 @@ function startingFarmState(start, saved, loadout, board, sketches) {
     }));
   return {
     ...start.state,
-    ...(saved.sketchSwapperUnlocked != null && { sketchSwapperUnlocked: saved.sketchSwapperUnlocked }),
     ...lockedTools,
     ...loadout,
     availableSketches: board,
@@ -254,61 +252,26 @@ function slowsPlayerAttacks(sketch) {
   return (sketch?.rewards ?? []).some(reward => reward?.statName === "attackSpeed" && toNumber(reward.amount) > 0);
 }
 
-function applyAutoSwappers({ state, board, sketches, loadout, seed }) {
-  const configured = sketchIds(loadout.autoSwapperSketches ?? state.autoSwapperSketches) ?? [];
-  if (!configured.length || state.sketchSwapperUnlocked !== true) return { state, board, pivoted: [] };
-  const maxUses = 1 + toNumber(state.fundamentals?.swapperUses);
-  const swapped = new Set(sketchIds(state.swappedSketchIds) ?? []);
-  const remaining = Math.max(0, maxUses - swapped.size);
-  if (remaining <= 0) return { state, board, pivoted: [] };
-
-  // The same eligibility rules planCreativePivot applies to the live board.
-  const rules = creativePivotRules(state);
-  const banished = new Set([
-    ...(sketchIds(state.redrawBanishedSketchIds) ?? []),
-    ...Object.values(state.banishedSketchSelections ?? {}).flat().filter(id => typeof id === "string"),
-  ]);
-  const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds) ?? []);
-  // Guaranteed draws come from the save's run list and the preset's guarantee selections.
-  const guaranteed = new Set([
-    ...(sketchIds(state.guaranteedSketchIds) ?? []),
-    ...Object.values(state.guaranteedSketchSelections ?? {}).flat().filter(id => typeof id === "string"),
-  ]);
-  const bonus = new Set(sketchIds(state.bonusSketchIds) ?? []);
-  const nextBoard = [...board];
-  const boardSet = new Set(nextBoard);
+// `drawn` is the state saved just after the redraw that drew this board. Its pre-selected pivots
+// decide the game's swaps. Without it, or once a list runs out, each swap draws at random.
+function applyAutoSwappers({ state, board, sketches, loadout, seed, drawn = null }) {
   const rng = createRng(`${seed}:auto-swapper`);
-  const pivoted = [];
-  const pool = rarity => replacementPoolForRarity({ rarity, sketches, state, availableSet: boardSet, banished, retired });
-
-  for (const slotId of configured) {
-    if (pivoted.length >= remaining) break;
-    const index = nextBoard.indexOf(slotId);
-    if (index < 0 || swapped.has(slotId)) continue;
-    const sketch = sketches[slotId];
-    if (!sketch || !FARM_RARITIES.includes(sketch.rarity)) continue;
-    if (PARAGON_IDS.has(slotId) || guaranteed.has(slotId) || bonus.has(slotId) || retired.has(slotId)) continue;
-    if (sketch.rarity === "masterpiece" && !rules.masterpieceUnlocked) continue;
-    if (sketch.rarity === "scrap" && !rules.canPivotScrap) continue;
-    const targetRarity = pivotDestinationRarity(sketch.rarity, rules, rarity => pool(rarity).length);
-    const candidates = pool(targetRarity);
-    if (!candidates.length) continue;
-    const replacement = candidates[Math.floor(rng() * candidates.length)];
-    boardSet.delete(slotId);
-    boardSet.add(replacement.id);
-    nextBoard[index] = replacement.id;
-    swapped.add(replacement.id);
-    pivoted.push({ from: slotId, to: replacement.id });
-  }
-  if (!pivoted.length) return { state, board, pivoted: [] };
+  const result = projectAutoSwaps({
+    state: drawn ? { ...state, redrawBanishedSketchIds: drawn.redrawBanishedSketchIds } : state,
+    board, sketches,
+    configured: loadout.autoSwapperSketches ?? state.autoSwapperSketches,
+    preselected: drawn?.preSelectedPivotSketches ?? null,
+    pick: pool => pool[Math.floor(rng() * pool.length)],
+  });
+  if (!result.pivoted.length) return { state, board, pivoted: [] };
   return {
-    board: nextBoard,
-    pivoted,
+    board: result.board,
+    pivoted: result.pivoted,
     state: {
       ...state,
-      availableSketches: nextBoard,
-      availableSketchCountsByRarity: boardCountsByRarity(nextBoard, sketches),
-      swappedSketchIds: [...swapped],
+      availableSketches: result.board,
+      availableSketchCountsByRarity: boardCountsByRarity(result.board, sketches),
+      swappedSketchIds: result.swappedSketchIds,
     },
   };
 }
@@ -352,29 +315,41 @@ function tryGuaranteedMeditation({ state, stats, sketches, order, cappedSlowIds,
  * sketch first reaches `opening`, then each Opus reaches `opus`, then all reach Max Victories.
  * Opus rewards, which decay with victories, then arrive before the rest of the board is maxed.
  * The Opus round includes Opuses that slow attacks; other attack-slowing sketches still wait.
+ *
+ * Pass `drawn`, the state saved just after the redraw that drew `board`, to make Auto Swapper
+ * take the pivots the game pre-selected for it. Otherwise each swap draws at random.
  */
 export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, priorities = null, trials = 24, maxSeconds = 300,
-  waitSeconds = 3600, seed = "fresh-board", includePivot = true, includeMeditation = true, audit = null }) {
+  waitSeconds = 3600, seed = "fresh-board", includePivot = true, includeMeditation = true, audit = null, drawn = null }) {
   let state = startingFarmState(start, saved, loadout, board, sketches);
   let stats = start.stats;
   let activeBoard = board;
   let pivoted = [];
-  if (includePivot) {
-    const swapResult = applyAutoSwappers({ state, board: activeBoard, sketches, loadout, seed });
+  let order = [];
+  // Steam reveals sketches in catalog order, up to the lookahead past the last one beaten.
+  const reorder = () => {
+    const catalogOrder = Object.keys(sketches).filter(id => activeBoard.includes(id));
+    order = priorities
+      ? [...catalogOrder].sort((a, b) => (priorities[a] ?? 1) - (priorities[b] ?? 1)
+        || catalogOrder.indexOf(a) - catalogOrder.indexOf(b))
+      : catalogOrder;
+  };
+  // Auto Swapper acts once Sketch Swapper is unlocked: at the start, or when the farm buys it.
+  const swap = () => {
+    if (!includePivot) return;
+    const swapResult = applyAutoSwappers({ state, board: activeBoard, sketches, loadout, seed, drawn });
+    if (!swapResult.pivoted.length) return;
     state = swapResult.state;
     activeBoard = swapResult.board;
-    pivoted = swapResult.pivoted;
-  }
+    pivoted = [...pivoted, ...swapResult.pivoted];
+    reorder();
+  };
+  reorder();
+  swap();
   const shopIds = Object.keys(steamShopUpgrades(state));
   const shop = (nextState, nextStats, wait = 0) => projectRouteEconomy({
     state: nextState, baseStats: nextStats, waitSeconds: wait, buyUpgradeIds: shopIds,
   });
-  // Steam reveals sketches in catalog order, up to the lookahead past the last one beaten.
-  const catalogOrder = Object.keys(sketches).filter(id => activeBoard.includes(id));
-  const order = priorities
-    ? [...catalogOrder].sort((a, b) => (priorities[a] ?? 1) - (priorities[b] ?? 1)
-      || catalogOrder.indexOf(a) - catalogOrder.indexOf(b))
-    : catalogOrder;
   const maxed = [];
   const partial = [];
   const cappedSlowIds = new Set();
@@ -397,6 +372,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
     }
     const unlocked = generatorDelta(prevState, state);
     if (unlocked) phases.push({ seconds: 0, generatorUnlocks: unlocked });
+    swap();
   };
 
   for (let pass = 0; pass < MAX_FARM_PASSES * stages.length; pass++) {

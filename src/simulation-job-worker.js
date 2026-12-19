@@ -10,7 +10,8 @@ const WORKER_TAG = "simulation-job-worker";
 /**
  * Projected pending Q for a board read from a save written just after the redraw
  * that drew it. The save already counts that redraw and the last run's Q, and its
- * auto booster, eraser and swapper settings apply to the farm. With Adaptive Audit
+ * auto booster, eraser and swapper settings apply to the farm, and Auto Swapper takes
+ * the pivots the game pre-selected at that redraw. With Adaptive Audit
  * settings {opening, opus}, the farm follows the audit's stages.
  */
 export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, save, board, seed = "auto-redraw", audit = null }) {
@@ -22,7 +23,7 @@ export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, save, boa
   const priorities = state.portfolioPriorityUnlocked ? presetFightPriorities(state.sketchPriorities, sketches) : null;
   const farm = farmFreshBoard({
     sketches, start, saved: state, loadout: presetLoadout(state), board: ids, priorities,
-    trials: 8, maxSeconds: 60, waitSeconds: 0, seed, audit,
+    trials: 8, maxSeconds: 60, waitSeconds: 0, seed, audit, drawn: state,
   });
   const forecast = estimateFarmQuintessence(state, farm, { sketches, alreadyRedrawn: true });
   return forecast?.projectedPendingQuintessence ?? null;

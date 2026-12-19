@@ -5,8 +5,9 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { auditSettings, monitorAudit } from "./adaptive-audit.js";
+import { projectAutoSwaps } from "./creative-pivot-plan.js";
 import { readAmount } from "./quintessence-amount.js";
-import { defaultSteamSaveDir, isSteamSave, readSaveFile, sketchIds } from "./save.js";
+import { defaultSteamSaveDir, isSteamSave, readSaveFile, sketchIds, toNumber } from "./save.js";
 import { findSteamInstall } from "./steam-install.js";
 import { Amount } from "./steam-quintessence.js";
 import { requestError } from "./web-request-limits.js";
@@ -204,8 +205,21 @@ export function createAutoRedraw({ read, input, getSketches, supported = process
   let status = { phase: "idle", message: "" };
   function get() { return { ...status, supported }; }
 
+  // Auto Swapper takes the pivots the game pre-selected at this redraw, so the save already
+  // tells which sketches the run will swap in. Targets count on that board. A redraw locks
+  // Sketch Swapper again unless it is a Free Tool, and Tool Auto-Buy buys it early in the run.
+  function boardAfterSwaps(board) {
+    const state = board.save?.state;
+    if (!state || typeof getSketches !== "function") return board.board;
+    const autoBuys = toNumber(state.fundamentals?.toolAutoBuy) > 0
+      && !(sketchIds(state.mutedStatUpgrades) ?? []).includes("SKETCH_SWAPPER");
+    const unlocked = state.sketchSwapperUnlocked === true || (state.sketchSwapperUnlocked === false && autoBuys);
+    return new Set(projectAutoSwaps({ state, board: [...board.board], sketches: getSketches(), unlocked }).board);
+  }
+
   async function boardMeetsCriteria(board, { targets, minMatchCount, minQAmount, audit = null }, signal) {
-    const hits = targets.filter(id => board.board.has(id));
+    const drawn = boardAfterSwaps(board);
+    const hits = targets.filter(id => drawn.has(id));
     const targetsOk = !targets.length || hits.length >= minMatchCount;
     if (!targetsOk) return { matched: false, hits, projectedQ: null };
     if (!minQAmount) return { matched: true, hits, projectedQ: null };
