@@ -616,4 +616,13 @@ test("Auto Swapper projections carry consumed pivots forward and treat swaps aft
     autoSwapperSketches: ["a", "b", "source"], preSelectedPivotSketches: { opus: ["target"] } }, board: ["a", "source"], sketches: mixed });
   assert.deepEqual(unknown.pivoted, [{ from: "a", to: null }, { from: "source", to: null }]);
   assert.deepEqual(unknown.board, ["a", "source"]);
+  const project = (swapperUses, autoSwapperSketches, board = ["a", "source"]) => projectAutoSwaps({ state: { sketchSwapperUnlocked: true,
+    fundamentals: { swapperUses }, sketchVictories: {}, autoSwapperSketches, preSelectedPivotSketches: { opus: ["target"] } },
+  board, sketches: mixed }).pivoted;
+  // A random swap that spends the last use leaves the rest of the board as drawn.
+  assert.deepEqual(project(0, ["a", "b", "source"]), [{ from: "a", to: null }]);
+  // So does one whose possible replacements are not auto-swapper sketches.
+  assert.deepEqual(project(1, ["a", "source"]), [{ from: "a", to: null }, { from: "source", to: "target" }]);
+  // With nothing left to draw the game makes no swap and spends no use.
+  assert.deepEqual(project(0, ["a", "source"], ["a", "b", "source"]), [{ from: "source", to: "target" }]);
 });
