@@ -11,7 +11,7 @@ import { analyzeTargetedRedrawLimits, formatMinimums } from "./redraw-planner.js
 import { createRng } from "./rng.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
 import { isFullSteamSave, sketchIds, toNumber } from "./save.js";
-import { STEAM_GENERATORS, STEAM_RUN_TOOLS, steamShopUpgrades } from "./steam-economy-data.js";
+import { STEAM_GENERATORS, STEAM_RUN_TOOLS, steamFreeToolFlags, steamShopUpgrades } from "./steam-economy-data.js";
 import {
   Amount, comparePendingQuintessence, estimateSteamQuintessence, InvalidProjection,
   pinnacleMultiplier, RARITY_VICTORY_BOOSTS, rarityVictoryConceptMultiplier,
@@ -162,10 +162,15 @@ function boardCountsByRarity(board, sketches) {
 }
 
 function startingFarmState(start, saved, loadout, board, sketches) {
-  // A redraw locks the run tools again; they unlock when the board's rewards pay for them.
+  // A redraw locks the run tools again, except the first `freeTools` in the game's catalog order,
+  // which start unlocked. The rest unlock when the board's rewards pay for them.
   // Temporal Skip charges are spent in the synthesis Q phase so they are not double-counted.
-  const lockedTools = Object.fromEntries(STEAM_RUN_TOOLS.filter(tool => saved[tool.flag] != null)
-    .map(tool => [tool.flag, false]));
+  const free = steamFreeToolFlags(saved.fundamentals);
+  const lockedTools = Object.fromEntries(STEAM_RUN_TOOLS.filter(tool => saved[tool.flag] != null || free.has(tool.flag))
+    .flatMap(tool => {
+      const unlocked = free.has(tool.flag);
+      return [[tool.flag, unlocked], ...(tool.activeFlag ? [[tool.activeFlag, unlocked && saved[tool.activeFlag] === true]] : [])];
+    }));
   return {
     ...start.state,
     ...(saved.sketchSwapperUnlocked != null && { sketchSwapperUnlocked: saved.sketchSwapperUnlocked }),
@@ -507,7 +512,9 @@ export function estimateFarmQuintessence(saved, farm, {
 } = {}) {
   const zeroCurrencies = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, "0"]));
   const zeroMilestones = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, 0]));
-  const lockedGenerators = Object.fromEntries(STEAM_GENERATORS.map(([flag]) => [flag, false]));
+  // Generators start locked except those the redraw unlocks for free; the farm's phases unlock the rest.
+  const freeTools = steamFreeToolFlags(saved.fundamentals);
+  const lockedGenerators = Object.fromEntries(STEAM_GENERATORS.map(([flag]) => [flag, freeTools.has(flag)]));
   const galleryCounts = sketches && Array.isArray(farm.board)
     ? boardCountsByRarity(farm.board, sketches)
     : { ...saved.availableSketchCountsByRarity };

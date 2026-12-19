@@ -65,6 +65,8 @@ export const STEAM_RUN_TOOLS = [
   { id: "MARKER_GENERATOR", flag: "markerGeneratorUnlocked", name: "Marker Generator", cost: 1e6, currency: "Ink" },
   { id: "COFFEE_DISCOUNT", flag: "coffeeDiscountUnlocked", name: "Coffee Discount", cost: 1e6, currency: "Marker" },
   { id: "WAX_DISCOUNT", flag: "waxDiscountUnlocked", name: "Wax Discount", cost: 50, currency: "Acrylic" },
+  // Buying an active protocol switches it on. Victory Lap adds 1 + extraVictoriesPerWin credits to each win.
+  { id: "VICTORY_LAP", flag: "victoryLapUnlocked", activeFlag: "victoryLapActive", name: "Victory Lap", cost: 1e12, currency: "Ink" },
   { id: "CHARCOAL_DISCOUNT", flag: "charcoalDiscountUnlocked", name: "Charcoal Discount", cost: 1e9, currency: "Coffee" },
   { id: "INK_DISCOUNT", flag: "inkDiscountUnlocked", name: "Ink Discount", cost: 5e5, currency: "Acrylic" },
   { id: "PRE_BATTLE_MEDITATION", flag: "preBattleMeditationUnlocked", name: "Pre-Battle Meditation", cost: 10, currency: "Spray" },
@@ -80,3 +82,25 @@ export const STEAM_RUN_TOOLS = [
   { id: "CHARCOAL_SUPER_DISCOUNT", flag: "charcoalSuperDiscountUnlocked", name: "Charcoal Super Discount", cost: 5, currency: "Gold Leaf" },
   { id: "PHOTON_DISCOUNT", flag: "photonDiscountUnlocked", name: "Photon Discount", cost: 100, currency: "Gold Leaf" },
 ];
+
+// Every Steam shop tool in the game's catalog order (build 27222381). A redraw unlocks the
+// first `fundamentals.freeTools` of them for free and keeps a free active protocol's switch.
+export const STEAM_TOOL_ORDER = [
+  "autoChallengeUnlocked", "autoRetryUnlocked", "graphiteGeneratorUnlocked", "sketchHidingUnlocked",
+  "graphiteDiscountUnlocked", "autoAdvanceUnlocked", "rewardBoosterUnlocked", "waxGeneratorUnlocked",
+  "graphitePlusUnlocked", "reviewAuditUnlocked", "buyMaxUnlocked", "autoBuyUnlocked", "charcoalOverdriveUnlocked",
+  "autoHideMaxedUnlocked", "waxOverdriveUnlocked", "coffeeGeneratorUnlocked", "rewardsFilterUnlocked",
+  "conceptualBridgeUnlocked", "inkGeneratorUnlocked", "masterAutoBuyUnlocked", "randomizerUnlocked",
+  "markerGeneratorUnlocked", "showdownUnlocked", "coffeeDiscountUnlocked", "waxDiscountUnlocked",
+  "rarityFiltersUnlocked", "victoryLapUnlocked", "charcoalDiscountUnlocked", "popCritiqueUnlocked",
+  "inkDiscountUnlocked", "preBattleMeditationUnlocked", "markerDiscountUnlocked", "preciseEraserUnlocked",
+  "acrylicDiscountUnlocked", "acrylicGeneratorUnlocked", "sprayGeneratorUnlocked", "sketchSwapperUnlocked",
+  "photonGeneratorUnlocked", "sprayDiscountUnlocked", "photonOverdriveUnlocked", "cleanSlateUnlocked",
+  "buddhaModeUnlocked", "graphiteSuperDiscountUnlocked", "charcoalSuperDiscountUnlocked", "photonDiscountUnlocked",
+  "underdogCommissionUnlocked", "medalXRayUnlocked",
+];
+
+export function steamFreeToolFlags(fundamentals = {}) {
+  const count = Math.max(0, Math.floor(Number(fundamentals?.freeTools) || 0));
+  return new Set(STEAM_TOOL_ORDER.slice(0, count));
+}

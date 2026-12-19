@@ -197,7 +197,7 @@ export function exploreLongFarmRoutes({
     const meditation = guaranteedGoldMeditations(node.state, sketches).find(item => item.id === sketch.id);
     if (!meditation) return;
     const remaining = remainingSketchVictories(start.state, sketch.id);
-    const safeFights = Math.min(cap - 1, Math.floor((remaining - 1) / maxPayout) - previousHelperFights);
+    const safeFights = Math.min(cap - 1, Math.floor((remaining - 1) / maxPayout(node.state)) - previousHelperFights);
     if (safeFights < 0) return;
     const kept = safeFights ? farm(safeFights) : node;
     if (!kept || !visibleIds(kept.state).has(meditation.id)) return;
