@@ -100,6 +100,7 @@ export function renderQPresetsMarkdown(plan) {
     `- **Boards per setting:** ${plan.boardsPerSetting ?? 0}`,
     `- **Basis:** ${plan.qBasis ?? "multipliers"}${plan.qBasis === "synthesis" ? ` (${Number.isInteger(horizonHours) ? horizonHours : horizonHours.toFixed(1)}h)` : ""}`,
     `- **Targeted Redraw threshold:** ${pct(plan.minimumChanceThreshold, 2)}`,
+    ...(plan.skillPurchases?.applied ? [`- **Post-redraw Q purchases (${plan.skillPurchases.strategy}):** +${plan.skillPurchases.totalLevels} levels across ${plan.skillPurchases.skillsPurchased} skills (spent ${compactAmount(plan.skillPurchases.spentQuintessence)} Q)`] : []),
     ...(plan.workersUsed ? [`- **Workers used:** ${plan.workersUsed}`] : []),
     "",
   ];

@@ -7,6 +7,8 @@ import { captureSteamCombatMechanics, diffSteamCombatMechanics } from "./combat-
 import { archiveCatalog, diffCatalogs } from "./catalog-history.js";
 import { parseSketches } from "./sketch-data.js";
 import { parseSteamShop } from "./steam-shop-catalog.js";
+import { parseSteamSkillTree } from "./steam-skill-catalog.js";
+import { isDecimalAmountText } from "./steam-quintessence.js";
 import { isRecord } from "../web/save-format.js";
 
 function assetName(files, prefix) {
@@ -44,11 +46,13 @@ function readSteamCatalog(install, now) {
     const storeSource = verifiedText(store);
     const skillSource = verifiedText(skillTree);
     const shopUpgrades = parseSteamShop(skillSource);
+    const skillNodes = parseSteamSkillTree(skillSource);
     const gameVersion = [...source.matchAll(/"(v\d+\.\d+(?:\.\d+)*)"/g)].map((match) => match[1])
       .find((v) => pkg.version === v.slice(1) || pkg.version === `${v.slice(1)}.0`) ?? `v${pkg.version}`;
     // The full Steam profile uses the base records. Web/demo overrides live in the same bundle.
     const profile = source.match(/steam:\{id:"steam"([\s\S]*?)(?=,"steam-demo":|,web:\{)/)?.[1];
-    if (!profile || !profile.includes("sketchStatOverrides:{}") || !profile.includes("sketchRewardOverrides:{}")) {
+    if (!profile || !profile.includes("sketchStatOverrides:{}") || !profile.includes("sketchRewardOverrides:{}")
+      || (profile.includes("skillNodeOverrides:") && !profile.includes("skillNodeOverrides:{}"))) {
       throw new Error("Unrecognized Steam sketch overrides. The previous catalog was preserved.");
     }
     const sketches = parseSketches(source, { strict: true });
@@ -65,7 +69,7 @@ function readSteamCatalog(install, now) {
         shopAsset: path.posix.basename(skillTree),
         sourceUrl: `https://store.steampowered.com/app/${STEAM_APP_ID}/`, capturedAt: now().toISOString().slice(0, 10),
       },
-      sketches, shopUpgrades, combatMechanics: captureSteamCombatMechanics({ storeSource, sketchSource: source, skillSource, sketches }),
+      sketches, shopUpgrades, skillTree: skillNodes, combatMechanics: captureSteamCombatMechanics({ storeSource, sketchSource: source, skillSource, sketches }),
     };
   });
 }
@@ -95,9 +99,10 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
   const stale = Object.entries(remote).some(([key, value]) =>
     key !== "capturedAt" && !(key === "buildId" && value === null) && local?.[key] !== value) ||
     !isDeepStrictEqual(cached?.combatMechanics, catalog.combatMechanics) ||
-    // Sketch order affects redraws, and shop order can break ties in the planner.
+    // Sketch order affects redraws, and shop/skill order can break ties in the planner.
     !isDeepStrictEqual(Object.entries(cached?.sketches ?? {}), Object.entries(catalog.sketches)) ||
-    !isDeepStrictEqual(Object.entries(cached?.shopUpgrades ?? {}), Object.entries(catalog.shopUpgrades));
+    !isDeepStrictEqual(Object.entries(cached?.shopUpgrades ?? {}), Object.entries(catalog.shopUpgrades)) ||
+    !isDeepStrictEqual(Object.entries(cached?.skillTree ?? {}), Object.entries(catalog.skillTree));
   if (check) {
     const warnings = stale ? [{ code: "steam_build_changed", message: "The local catalog differs from the installed Steam build." }] : [];
     return { stale, warnings, remote };
@@ -150,6 +155,20 @@ function steamCacheIssue(catalog) {
     for (const key of ["statName", "currency"]) if (typeof upgrade[key] !== "string") return field + key;
     for (const key of ["baseCost", "costMultiplier", "perLevel"]) {
       if (!Number.isFinite(upgrade[key]) || upgrade[key] <= 0) return field + key;
+    }
+  }
+  if (catalog.skillTree !== undefined) {
+    if (!isRecord(catalog.skillTree) || !Object.keys(catalog.skillTree).length) return "skillTree";
+    for (const [id, node] of Object.entries(catalog.skillTree)) {
+      const field = "skillTree." + id + ".";
+      if (node?.id !== id) return field + "id";
+      for (const key of ["name", "effectType"]) if (typeof node[key] !== "string") return field + key;
+      if (!Number.isSafeInteger(node.maxLevel) || node.maxLevel < 1) return field + "maxLevel";
+      if (!Number.isFinite(node.effectPerLevel)) return field + "effectPerLevel";
+      for (const key of ["baseCost", "costMultiplier"]) {
+        if (!isDecimalAmountText(node[key])) return field + key;
+      }
+      if (node.parentId !== null && typeof node.parentId !== "string") return field + "parentId";
     }
   }
   return null;

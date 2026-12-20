@@ -30,6 +30,7 @@ import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { catalogFingerprint, matchesCatalogFingerprint } from "./catalog-identity.js";
 
 function sortedJsonKeys(key, value) {
@@ -161,6 +162,7 @@ export function createWebAnalysis({
   sketches = {},
   dataMetadata = null,
   shopUpgrades,
+  skillTree,
   targetId = "duct_taped_banana",
   autoTarget = false,
   assumedVictoryIds = [],
@@ -191,7 +193,7 @@ export function createWebAnalysis({
   let replayIdentity;
   if (identifyInputs) {
     const { json: canonicalSave, saveHash } = verifyReplaySave({ save, expectedModelVersion, expectedSaveHash, expectedCatalogHash });
-    const bundle = { sketches, dataMetadata, shopUpgrades };
+    const bundle = { sketches, dataMetadata, shopUpgrades, ...(skillTree && { skillTree }) };
     const catalogHash = catalogFingerprint(bundle);
     if (expectedCatalogHash && !matchesCatalogFingerprint(bundle, expectedCatalogHash, catalogHash)) {
       throw Object.assign(new Error("The catalog has changed and the matching revision is unavailable. Run a new analysis instead."), { status: 409 });
@@ -209,6 +211,7 @@ export function createWebAnalysis({
   const state = { ...projectionStateFromSave(save), hiddenSketches: [...hidden] };
   if (save.meta?.profile) state.saveProfile = save.meta.profile;
   if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
+  if (skillTree) state[STEAM_SKILL_CATALOG] = skillTree;
   const analysis = analyzeSave({ save: { ...save, state: { ...save.state, hiddenSketches: [...hidden] } }, sketches, targetId: resolvedTargetId, dataMetadata });
   const statSource = analysis.stats.recommendedSource;
   const baseStats = analysis.stats.sources[statSource] ?? {};

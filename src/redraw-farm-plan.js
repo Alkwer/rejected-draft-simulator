@@ -6,6 +6,8 @@ import { createRng } from "./rng.js";
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
 import { STEAM_PLAYER_BASE_STATS, STEAM_PLAYER_STAT_GROUPS } from "./steam-economy-data.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
+import { projectPostRedrawSkillPurchases } from "./steam-skill-tree.js";
 import { steamStartingPlayerStats } from "./steam-stat-projection.js";
 import { invalidCombatStats } from "../web/save-format.js";
 
@@ -19,40 +21,55 @@ function startingMeditation(state, stats) {
   return meditationStatPool(stats, state.fundamentals).map(stat => ({ stat, multiplier }));
 }
 
-export function nextRedrawStart(saved, fallbackStats, { alreadyRedrawn = false } = {}) {
+export function nextRedrawStart(saved, fallbackStats, {
+  alreadyRedrawn = false, buySkills = false, skillStrategy = "cheapest",
+  budgetQuintessence = null, extraPendingQuintessence = null, sketches = null,
+} = {}) {
+  const purchased = buySkills && skillStrategy !== "none"
+    ? projectPostRedrawSkillPurchases(saved, {
+      sketches, alreadyRedrawn, strategy: skillStrategy, budgetQuintessence, extraPendingQuintessence,
+    })
+    : null;
+  const source = purchased ? purchased.state : saved;
   // Whitelist persistent inputs. A scenario's projected removals, shop gains,
   // current eraser/booster targets, and exhausted victory caps end at prestige.
   // With alreadyRedrawn the save was written just after a redraw: its redraw
   // count and glossary multiplier already describe the new run.
   const state = {
-    saveProfile: saved.saveProfile, gameMode: saved.gameMode, fundamentals: saved.fundamentals,
-    lastOpenedGameVersion: saved.lastOpenedGameVersion,
-    multiverse: saved.multiverse, glossaryUnlocks: saved.glossaryUnlocks, seppukuConfig: saved.seppukuConfig,
-    skillLevels: saved.skillLevels, conceptVictoryBoostCounts: saved.conceptVictoryBoostCounts,
-    currentUniverseConceptVictoryBoostCounts: saved.currentUniverseConceptVictoryBoostCounts,
-    redrawCount: toNumber(saved.redrawCount) + (alreadyRedrawn ? 0 : 1), streamlinedSearchRetries: saved.streamlinedSearchRetries,
+    saveProfile: source.saveProfile, gameMode: source.gameMode, fundamentals: source.fundamentals,
+    lastOpenedGameVersion: source.lastOpenedGameVersion,
+    multiverse: source.multiverse, glossaryUnlocks: source.glossaryUnlocks, seppukuConfig: source.seppukuConfig,
+    skillLevels: source.skillLevels, conceptVictoryBoostCounts: source.conceptVictoryBoostCounts,
+    currentUniverseConceptVictoryBoostCounts: source.currentUniverseConceptVictoryBoostCounts,
+    redrawCount: toNumber(source.redrawCount) + (alreadyRedrawn ? 0 : 1), streamlinedSearchRetries: source.streamlinedSearchRetries,
     sketchVictories: {}, sketchRunVictories: {}, activeMeditationBuffs: [],
     currencies: {}, shopLevels: {},
-    ...(saved[STEAM_SHOP_CATALOG] && { [STEAM_SHOP_CATALOG]: saved[STEAM_SHOP_CATALOG] }),
+    ...(source[STEAM_SHOP_CATALOG] && { [STEAM_SHOP_CATALOG]: source[STEAM_SHOP_CATALOG] }),
+    ...(source[STEAM_SKILL_CATALOG] && { [STEAM_SKILL_CATALOG]: source[STEAM_SKILL_CATALOG] }),
     // The drawn board's guaranteed and bonus sketches still apply to it, e.g. for Creative Pivot.
-    ...(alreadyRedrawn && saved.guaranteedSketchIds != null && { guaranteedSketchIds: saved.guaranteedSketchIds }),
-    ...(alreadyRedrawn && saved.bonusSketchIds != null && { bonusSketchIds: saved.bonusSketchIds }),
+    ...(alreadyRedrawn && source.guaranteedSketchIds != null && { guaranteedSketchIds: source.guaranteedSketchIds }),
+    ...(alreadyRedrawn && source.bonusSketchIds != null && { bonusSketchIds: source.bonusSketchIds }),
   };
-  if (!isFullSteamSave(saved)) {
-    const stats = invalidCombatStats(saved.playerStats).length ? fallbackStats : saved.playerStats;
+  if (!isFullSteamSave(source)) {
+    const stats = invalidCombatStats(source.playerStats).length ? fallbackStats : source.playerStats;
     return { state, stats: normalizeStats(stats), basis: "exported_stats" };
   }
   const keys = new Set([...Object.keys(STEAM_PLAYER_BASE_STATS), ...Object.values(STEAM_PLAYER_STAT_GROUPS).flat(),
-    ...Object.keys(saved.battleStats ?? {})]);
+    ...Object.keys(source.battleStats ?? {})]);
   keys.delete("immunities");
   keys.delete("vulnerability");
   state.battleStats = Object.fromEntries([...keys].map((key) => [key, 0]));
   if (state.multiverse?.firstClearPerkIds?.includes("starting-speed")) state.battleStats.attackSpeed = -200;
   state.activeMeditationBuffs = startingMeditation(state, [...keys]);
-  state.glossaryMultiplier = toNumber(saved.glossaryMultiplier, 1)
+  state.glossaryMultiplier = toNumber(source.glossaryMultiplier, 1)
     * (!alreadyRedrawn && state.multiverse?.currentUniverseId === "mv-hard-5" ? 0.99 : 1);
   state.playerStats = steamStartingPlayerStats(state);
-  return { state, stats: state.playerStats, basis: "steam_redraw" };
+  return {
+    state,
+    stats: state.playerStats,
+    basis: "steam_redraw",
+    ...(purchased?.summary?.applied && { skillPurchases: purchased.summary }),
+  };
 }
 
 function odds(hits, draws) {
@@ -61,16 +78,21 @@ function odds(hits, draws) {
   return { hits, draws, rate, ci95: confidenceInterval95(rate, draws) };
 }
 
-export function planRedrawFarm({ sketches, state, baseStats, targetId, targetWinRate = 0.5, trials, maxSeconds, seed = "redraw-farm" }) {
+export function planRedrawFarm({ sketches, state, baseStats, targetId, targetWinRate = 0.5, trials, maxSeconds,
+  seed = "redraw-farm", buySkills = true, skillStrategy = "cheapest" }) {
   const summary = { targetId, targetName: sketches[targetId]?.name ?? targetId, goal: targetWinRate, plans: [] };
   const universe = state.multiverse?.currentUniverseId;
   if (universe === "mv-medium-5" && toNumber(state.redrawCount) - toNumber(state.streamlinedSearchRetries) >= 20) {
     return { ...summary, status: "redraw_limit" };
   }
-  const sampler = createRedrawBoardSampler(sketches, state);
+  const purchased = projectPostRedrawSkillPurchases(state, {
+    sketches, strategy: buySkills ? skillStrategy : "none",
+  });
+  const effectiveState = purchased.state;
+  const sampler = createRedrawBoardSampler(sketches, effectiveState);
   if (!sampler) return { ...summary, status: "missing_draw_settings" };
   if (!sampler.canAppear(targetId)) return { ...summary, status: "outside_draw_pool" };
-  const start = nextRedrawStart(state, baseStats);
+  const start = nextRedrawStart(effectiveState, baseStats);
   const discover = createRng(seed + ":board-search");
   const boards = [];
   for (let n = 0; n < DISCOVERY_DRAWS || (boards.length < 16 && n < RARE_TARGET_DRAW_LIMIT); n++) {
@@ -123,5 +145,6 @@ export function planRedrawFarm({ sketches, state, baseStats, targetId, targetWin
     skippedCulling: search.skippedCulling, skippedProjection: search.skippedRewardProjection,
     routesChecked: search.exploredRoutes, targetTrials: search.targetTrials, hasMinimums: sampler.hasMinimums,
     accepted, targetOdds: odds(targetHits, ODDS_DRAWS), anyPlanOdds: plans.length ? odds(anyHits, ODDS_DRAWS) : null,
+    ...(purchased.summary.applied && { skillPurchases: purchased.summary }),
     ...(plans.some(plan => plan.payoutRequirements?.length) && { unconditionalPlanOdds: odds(unconditionalHits, ODDS_DRAWS) }) };
 }

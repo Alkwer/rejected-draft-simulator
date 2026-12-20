@@ -84,9 +84,9 @@ function indexedRevisions(folder, warnings) {
       const stamp = [stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs].join(":");
       let entry = index.get(name);
       if (entry?.stamp !== stamp) {
-        const { metadata, sketches, shopUpgrades } = JSON.parse(verifiedText(archived, id));
+        const { metadata, sketches, shopUpgrades, skillTree } = JSON.parse(verifiedText(archived, id));
         if (!metadata || !sketches || Array.isArray(sketches)) throw new Error("Missing catalog records");
-        const bundle = { dataMetadata: metadata, sketches, shopUpgrades };
+        const bundle = { dataMetadata: metadata, sketches, shopUpgrades, ...(skillTree && { skillTree }) };
         entry = { stamp, revision: { id, gameVersion: metadata.gameVersion, buildId: metadata.buildId, capturedAt: metadata.capturedAt },
           path: archived, fingerprint: catalogFingerprint(bundle), legacyFingerprint: catalogFingerprint(bundle, { legacy: true }),
           names: Object.entries(sketches).map(([key, sketch]) => [key, sketch.name]) };
@@ -167,7 +167,8 @@ export function diffCatalogs(before, after) {
       for (const key of new Set([...Object.keys(oldValue), ...Object.keys(newValue)])) diff(field + "." + key, oldValue[key], newValue[key]);
     } else changes.push({ field, before: oldValue ?? null, after: newValue ?? null });
   }
-  for (const section of ["sketches", "shopUpgrades"]) {
+  const sections = ["sketches", "shopUpgrades", ...(before.skillTree || after.skillTree ? ["skillTree"] : [])];
+  for (const section of sections) {
     diff(section, before[section] ?? {}, after[section] ?? {});
     const oldOrder = Object.keys(before[section] ?? {}), newOrder = Object.keys(after[section] ?? {});
     const commonBefore = oldOrder.filter(id => Object.hasOwn(after[section] ?? {}, id));

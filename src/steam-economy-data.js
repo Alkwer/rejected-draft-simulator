@@ -1,12 +1,20 @@
 import { readFileSync } from "node:fs";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 
 let bundledShopUpgrades;
+let bundledSkillTree;
 
 export function steamShopUpgrades(state) {
   if (state[STEAM_SHOP_CATALOG]) return state[STEAM_SHOP_CATALOG];
   bundledShopUpgrades ??= JSON.parse(readFileSync(new URL("../data/steam-catalog.json", import.meta.url), "utf8")).shopUpgrades;
   return bundledShopUpgrades;
+}
+
+export function steamSkillTree(state) {
+  if (state?.[STEAM_SKILL_CATALOG]) return state[STEAM_SKILL_CATALOG];
+  bundledSkillTree ??= JSON.parse(readFileSync(new URL("../data/steam-catalog.json", import.meta.url), "utf8")).skillTree ?? {};
+  return bundledSkillTree;
 }
 
 // Player stat definitions verified in Steam build 26885190.

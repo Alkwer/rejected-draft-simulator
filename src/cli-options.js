@@ -4,7 +4,7 @@ export function parseArgs(argv) {
     "add-observation observation-report snapshot-id library-dir calibrate import-combat-logs combat-log current-run remaining recommend build-advice include-hidden explain " +
     "strategy strategy-plan strategy-profile profile strategy-mode mode compare-profiles strategy-trials target-win-rate risk-tolerance " +
     "goal-currency goal-q goal-quintessence farm-seconds softcap-seconds max-softcap-wait booster-candidates " +
-    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw plan-q-presets preset-files boards q-horizon-hours workers generate-preset preset-goal out farm-keep-threshold find-new-sketches search-new " +
+    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw plan-q-presets preset-files boards q-horizon-hours workers skill-buy-mode generate-preset preset-goal out farm-keep-threshold find-new-sketches search-new " +
     "redraw-minimums minimums redraw-total redraw-candidates max-redraws guaranteed unscrambled paragon-weight star-weight targets " +
     "compare-routes compare route apply boosted booster-effect reward-decay erase erased swap meditate meditation-stats meditation-zone " +
     "buy-secret-stash buy-upgrades buy-upgrade-ids route-seconds trace-fight trace-seconds trace-rng fight-fixture " +
@@ -41,6 +41,8 @@ export function parseArgs(argv) {
     invalid("--q-horizon-hours must be a positive, finite number.");
   if ("workers" in parsed && (!Number.isSafeInteger(Number(parsed.workers)) || Number(parsed.workers) < 1 || Number(parsed.workers) > 32))
     invalid("--workers requires a whole number from 1 to 32.");
+  if ("skill-buy-mode" in parsed && !["cheapest", "buy-all-max", "buy-all-percent", "none"].includes(String(parsed["skill-buy-mode"]).toLowerCase()))
+    invalid("--skill-buy-mode requires cheapest, buy-all-max, buy-all-percent or none.");
   if ("preset-goal" in parsed && !["most_q", "target"].includes(String(parsed["preset-goal"]).toLowerCase()))
     invalid("--preset-goal requires most_q or target.");
   for (const key of ["redraw-total", "max-redraws"]) {

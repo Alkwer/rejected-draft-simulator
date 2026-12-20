@@ -8,11 +8,12 @@ import test from "node:test";
 import { syncSteamCatalog } from "../src/steam-catalog.js";
 import { readGameBundle } from "../src/sketch-data.js";
 
-function writeTestArchive(dir, { profile = "steam", stat = 40, checksum, shopEffect = "e=>new D(1).plus(new D(.3).times(e))" } = {}) {
+function writeTestArchive(dir, { profile = "steam", stat = 40, checksum, shopEffect = "e=>new D(1).plus(new D(.3).times(e))", skillMaxLevel = 33 } = {}) {
   const sketch = `const profiles={steam:{id:"steam",sketchStatOverrides:{},sketchRewardOverrides:{}},"steam-demo":{}};
     const version="v0.99",sketches=[{id:"sample",name:"Sample",rarity:"rough",stats:{maxHp:new D(${stat}),attack:1,attackSpeed:500},rewards:[]}];`;
   const store = "const $v=89,options={version:$v,skipHydration:true};";
-  const shop = `const upgrades=[{id:"upgrade_sample",stat:"attack",currency:"Wax",baseCost:new D("1e40"),costMultiplier:10,multiplier:${shopEffect},maxLevel:25,isHidden:!0}];`;
+  const shop = `const upgrades=[{id:"upgrade_sample",stat:"attack",currency:"Wax",baseCost:new D("1e40"),costMultiplier:10,multiplier:${shopEffect},maxLevel:25,isHidden:!0}];`
+    + `const di=[{id:"root",name:"Rough Beginnings",maxLevel:${skillMaxLevel},effectPerLevel:1,effectType:"ROUGH_CHANCE",baseCost:new D(1),costMultiplier:new D(20),parentId:null,category:"rarities"}];`;
   const digest = (text) => createHash("sha256").update(text).digest("hex");
   const members = {
     "package.json": JSON.stringify({ name: "rejected-draft", version: "0.99.0" }),
@@ -82,6 +83,10 @@ test("Steam import discovers a secondary library, verifies resources, and replac
     id: "upgrade_sample", statName: "attack", currency: "Wax", baseCost: 1e40, costMultiplier: 10,
     perLevel: 0.3, maxLevel: 25, requiredSkillId: "stats-hidden-upgrades", hidden: true,
   });
+  assert.deepEqual(readGameBundle(dataPath).skillTree.root, {
+    id: "root", name: "Rough Beginnings", maxLevel: 33, effectPerLevel: 1, effectType: "ROUGH_CHANCE",
+    baseCost: "1e0", costMultiplier: "2e1", parentId: null, category: "rarities",
+  });
   assert.equal(syncSteamCatalog({ ...options, steamDir: install }).updated, false);
   assert.equal(syncSteamCatalog({ ...options, check: true }).stale, false);
   const original = fs.readFileSync(dataPath, "utf8");
@@ -97,7 +102,8 @@ test("Steam import discovers a secondary library, verifies resources, and replac
   }
   for (const unusable of [null, { metadata: cached.metadata, sketches: [null] },
     { ...cached, sketches: { sample: { id: "sample", name: "Sample", rarity: "rough" } } },
-    { ...cached, shopUpgrades: { upgrade_sample: null } }]) {
+    { ...cached, shopUpgrades: { upgrade_sample: null } },
+    { ...cached, skillTree: { root: null } }]) {
     const contents = JSON.stringify(unusable);
     fs.writeFileSync(dataPath, contents);
     assert.throws(() => syncSteamCatalog({ ...options, roots: [] }), /installation not found/);
@@ -110,6 +116,7 @@ test("Steam import discovers a secondary library, verifies resources, and replac
     [{ profile: "steam-demo" }, /full Steam/],
     [{ checksum: "incorrect" }, /differs from/],
     [{ shopEffect: "e=>e*e" }, /Unsupported Steam shop upgrade/],
+    [{ skillMaxLevel: 0 }, /Unsupported Steam skill tree node/],
     [{ stat: '"1e500"' }, /numeric value/],
     [{ stat: 0 }, /Incomplete/],
   ]) {
