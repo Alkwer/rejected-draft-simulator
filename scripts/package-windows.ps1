@@ -4,8 +4,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$version = '24.23.0'
-$expected = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'
+$version = '24.24.0'
+$expected = '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
 $distribution = "node-v$version-win-x64"
 if (!$OutputPath) { $OutputPath = Join-Path $root ".local/packages/Rejected-Draft-Simulator-win-x64.zip" }
 $destination = [IO.Path]::GetFullPath($OutputPath)
