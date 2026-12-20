@@ -379,6 +379,7 @@ function applyPurchasedSkillDeltas(state, skillTree, beforeLevels, afterLevels) 
   const featBaseMult = Math.max(0, constraints.featMedalBaseMultiplier ?? 1);
   const disableFreeTools = constraints.disableFreeTools === true;
   const sideEffects = {};
+  const slotGainsByType = {};
   let featBaseChanged = false;
   let rarityChanged = false;
 
@@ -426,19 +427,7 @@ function applyPurchasedSkillDeltas(state, skillTree, beforeLevels, afterLevels) 
       continue;
     }
     if (Object.hasOwn(RARITY_SLOT_KEYS, type)) {
-      const key = RARITY_SLOT_KEYS[type];
-      if (slotDiv === 1) {
-        fundamentals[key] = toNumber(fundamentals[key]) + gain * slotMult;
-      } else {
-        // With a divisor (mv-hard-5), apply the delta to the pre-divisor total before ceiling.
-        const totalBefore = Object.values(skillTree)
-          .filter(item => item.effectType === type && !disabled[item.id])
-          .reduce((sum, item) => sum + (beforeLevels[item.id] ?? 0) * item.effectPerLevel, 0);
-        const totalAfter = totalBefore + gain;
-        const beforeVal = Math.ceil((totalBefore * slotMult) / slotDiv);
-        const afterVal = Math.ceil((totalAfter * slotMult) / slotDiv);
-        fundamentals[key] = toNumber(fundamentals[key]) + (afterVal - beforeVal);
-      }
+      slotGainsByType[type] = (slotGainsByType[type] ?? 0) + gain;
       continue;
     }
     switch (type) {
@@ -536,6 +525,22 @@ function applyPurchasedSkillDeltas(state, skillTree, beforeLevels, afterLevels) 
     }
   }
 
+  for (const [type, totalGain] of Object.entries(slotGainsByType)) {
+    const key = RARITY_SLOT_KEYS[type];
+    if (slotDiv === 1) {
+      fundamentals[key] = toNumber(fundamentals[key]) + totalGain * slotMult;
+    } else {
+      // With a divisor (mv-hard-5), aggregate all purchased skills of this rarity before ceiling.
+      const totalBefore = Object.values(skillTree)
+        .filter(item => item.effectType === type && !disabled[item.id])
+        .reduce((sum, item) => sum + (beforeLevels[item.id] ?? 0) * item.effectPerLevel, 0);
+      const totalAfter = totalBefore + totalGain;
+      const beforeVal = Math.ceil((totalBefore * slotMult) / slotDiv);
+      const afterVal = Math.ceil((totalAfter * slotMult) / slotDiv);
+      fundamentals[key] = toNumber(fundamentals[key]) + (afterVal - beforeVal);
+    }
+  }
+
   if (rarityChanged && state.rarityChances && typeof state.rarityChances === "object") {
     sideEffects.rarityChances = {
       ...state.rarityChances,
@@ -625,63 +630,72 @@ function runCheapestFirst({ nodes, requiredAncestor, noEffect, levels, maxLevels
     return Amount.from(node.baseCost).times(amountPow(Amount.from(node.costMultiplier), cur)).times(costScale);
   };
 
-  for (const tier of [1, 2, 3]) {
-    while (remaining.m > 0) {
-      let cheapest = null;
-      let secondCost = null;
+  while (remaining.m > 0) {
+    let selectedTier = null;
+    let cheapest = null;
+    let secondCost = null;
+    for (const tier of [1, 2, 3]) {
+      let tierCheapest = null;
+      let tierSecond = null;
       for (const node of nodes) {
         if (noEffect.has(node.id) || !eligible(node) || !isUnlocked(node.id)) continue;
         if (nodePriority(priorities, node.id, filterEnabled) !== tier) continue;
         const cur = levels[node.id] ?? 0;
         if (cur >= maxLevels.get(node.id)) continue;
         const cost = nextCostFor(node);
-        if (!cheapest || cost.compare(cheapest.cost) < 0) {
-          if (cheapest) secondCost = cheapest.cost;
-          cheapest = { node, cost };
-        } else if (!secondCost || cost.compare(secondCost) < 0) {
-          secondCost = cost;
+        if (!tierCheapest || cost.compare(tierCheapest.cost) < 0) {
+          if (tierCheapest) tierSecond = tierCheapest.cost;
+          tierCheapest = { node, cost };
+        } else if (!tierSecond || cost.compare(tierSecond) < 0) {
+          tierSecond = cost;
         }
       }
-      if (!cheapest || cheapest.cost.compare(remaining) > 0) break;
-
-      const { node, cost } = cheapest;
-      const cur = levels[node.id] ?? 0;
-      const cap = maxLevels.get(node.id) - cur;
-      const mult = Amount.from(node.costMultiplier);
-      let maxBatch = cap;
-      // Moving 0 -> 1 can unlock cheaper child nodes, so buy only the first level before re-scanning.
-      if (cur === 0) {
-        maxBatch = 1;
-      } else if (secondCost && mult.compare(ONE) > 0) {
-        const logRatio = amountLog10(secondCost) - amountLog10(cost);
-        const logMult = amountLog10(mult);
-        maxBatch = Math.min(cap, Math.max(1, Math.ceil(logRatio / logMult)));
+      if (tierCheapest && tierCheapest.cost.compare(remaining) <= 0) {
+        selectedTier = tier;
+        cheapest = tierCheapest;
+        secondCost = tierSecond;
+        break;
       }
-      const purchase = bulkBuySkill(remaining, cost, mult, maxBatch);
-      if (purchase.levels <= 0) break;
-
-      remaining = remaining.minus(purchase.totalCost);
-      levels[node.id] = cur + purchase.levels;
-      const prev = bought.get(node.id);
-      if (prev) {
-        prev.levels += purchase.levels;
-        prev.afterLevel = levels[node.id];
-        prev.cost = prev.cost.plus(purchase.totalCost);
-      } else {
-        bought.set(node.id, {
-          id: node.id,
-          name: node.name,
-          effectType: node.effectType,
-          beforeLevel: cur,
-          afterLevel: levels[node.id],
-          levels: purchase.levels,
-          cost: purchase.totalCost,
-          priority: tier,
-        });
-      }
-      // Re-evaluate priority filtering if Selective Study was just purchased.
-      if (node.id === "fund-buy-all-filter") filterEnabled = true;
     }
+    if (!cheapest) break;
+
+    const { node, cost } = cheapest;
+    const cur = levels[node.id] ?? 0;
+    const cap = maxLevels.get(node.id) - cur;
+    const mult = Amount.from(node.costMultiplier);
+    let maxBatch = cap;
+    // Moving 0 -> 1 can unlock cheaper or higher-priority child nodes, so buy one level first.
+    if (cur === 0) {
+      maxBatch = 1;
+    } else if (secondCost && mult.compare(ONE) > 0) {
+      const logRatio = amountLog10(secondCost) - amountLog10(cost);
+      const logMult = amountLog10(mult);
+      maxBatch = Math.min(cap, Math.max(1, Math.ceil(logRatio / logMult)));
+    }
+    const purchase = bulkBuySkill(remaining, cost, mult, maxBatch);
+    if (purchase.levels <= 0) break;
+
+    remaining = remaining.minus(purchase.totalCost);
+    levels[node.id] = cur + purchase.levels;
+    const prev = bought.get(node.id);
+    if (prev) {
+      prev.levels += purchase.levels;
+      prev.afterLevel = levels[node.id];
+      prev.cost = prev.cost.plus(purchase.totalCost);
+    } else {
+      bought.set(node.id, {
+        id: node.id,
+        name: node.name,
+        effectType: node.effectType,
+        beforeLevel: cur,
+        afterLevel: levels[node.id],
+        levels: purchase.levels,
+        cost: purchase.totalCost,
+        priority: selectedTier,
+      });
+    }
+    // Re-evaluate priority filtering if Selective Study was just purchased.
+    if (node.id === "fund-buy-all-filter") filterEnabled = true;
   }
   return { remaining, entries: [...bought.values()].map(entry => ({ ...entry, cost: entry.cost.toString() })) };
 }

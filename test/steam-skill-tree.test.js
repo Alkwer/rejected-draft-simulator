@@ -241,3 +241,58 @@ test("multiverse no-effect skills are skipped and their children inherit the act
   assert.ok(Number(after.skillLevels["child-atk"]) >= 1);
   assert.ok(after.fundamentals.attackIncrease > 0);
 });
+
+test("mv-hard-5 aggregates guarantee-slot gains across multiple skills of the same rarity before dividing", () => {
+  const tree = {
+    "rough-a": {
+      id: "rough-a", name: "Rough Abundance", maxLevel: 10, effectPerLevel: 1, effectType: "ROUGH_SKETCHES",
+      baseCost: "1e0", costMultiplier: "1e0", parentId: null,
+    },
+    "rough-b": {
+      id: "rough-b", name: "Rough Overload", maxLevel: 1, effectPerLevel: 1, effectType: "ROUGH_SKETCHES",
+      baseCost: "1e0", costMultiplier: "1e0", parentId: null,
+    },
+  };
+  // Starting at 8 + 0 = 8 -> ceil(8/4) = 2 slots. Buying +2 and +1 -> 11 -> ceil(11/4) = 3 slots (not 4).
+  const state = baseSteamState({
+    pendingQuintessence: "10",
+    skillLevels: { "rough-a": "8" },
+    multiverse: { currentUniverseId: "mv-hard-5", resolvedEffects: {} },
+    fundamentals: { roughSketches: 2 },
+    [STEAM_SKILL_CATALOG]: tree,
+  });
+  const { state: after } = projectPostRedrawSkillPurchases(state);
+  assert.equal(Number(after.skillLevels["rough-a"]), 10);
+  assert.equal(Number(after.skillLevels["rough-b"]), 1);
+  assert.equal(after.fundamentals.roughSketches, 3);
+});
+
+test("cheapest-first revisits higher-priority children immediately after a lower-priority parent unlocks them", () => {
+  const tree = {
+    "archive-1": {
+      id: "archive-1", name: "Essence Refinement", maxLevel: 1, effectPerLevel: 10, effectType: "QUINTESSENCE_GAIN",
+      baseCost: "1e0", costMultiplier: "1e0", parentId: null,
+    },
+    "stats-1": {
+      id: "stats-1", name: "Thick Canvas", maxLevel: 10, effectPerLevel: 25, effectType: "HP_PERCENT",
+      baseCost: "2e0", costMultiplier: "2e0", parentId: "archive-1",
+    },
+    "stats-2": {
+      id: "stats-2", name: "Bold Strokes", maxLevel: 10, effectPerLevel: 20, effectType: "ATK_PERCENT",
+      baseCost: "2e0", costMultiplier: "2e0", parentId: "stats-1",
+    },
+  };
+  const state = baseSteamState({
+    pendingQuintessence: "100",
+    skillLevels: { "archive-1": "1", "fund-buy-all-filter": "1" },
+    skillTreeAllPurchasePriorities: { "stats-1": 2, "stats-2": 1 },
+    fundamentals: { hpIncrease: 0, attackIncrease: 0 },
+    [STEAM_SKILL_CATALOG]: tree,
+  });
+  const { state: after } = projectPostRedrawSkillPurchases(state);
+  // stats-1 buys level 1 (2 Q), unlocking priority-1 stats-2 which buys 5 levels (2+4+8+16+32 = 62 Q)
+  // before priority-2 stats-1 spends the leftover 36 Q on levels 2-4 (4+8+16 = 28 Q).
+  assert.equal(Number(after.skillLevels["stats-2"]), 5);
+  assert.equal(Number(after.skillLevels["stats-1"]), 4);
+  assert.equal(after.fundamentals.attackIncrease, 100);
+});
