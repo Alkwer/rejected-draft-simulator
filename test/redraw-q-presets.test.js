@@ -11,9 +11,11 @@ import {
   allowedMinimumFrontier, estimateFarmQuintessence, farmFreshBoard, farmQMultipliers, planRedrawQPresets, presetLoadout,
 } from "../src/redraw-q-presets.js";
 import { prepareFarmTools } from "../src/long-farm-plan.js";
+import { planRedrawQPresetsParallel } from "../src/q-presets-worker.js";
 import { projectionStateFromSave } from "../src/save.js";
 import { evaluateRedrawnBoardQ, runSimulationJob } from "../src/simulation-job-worker.js";
-import { pinnacleMultiplier, rarityVictoryConceptMultiplier } from "../src/steam-quintessence.js";
+import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
+import { Amount, pinnacleMultiplier, rarityVictoryConceptMultiplier } from "../src/steam-quintessence.js";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const guarantee = (...framed) => ({ guaranteedSketchSelections: { rough: [], framed } });
@@ -561,4 +563,95 @@ test("evaluateRedrawnBoardQ honors saved sketchPriorities when Portfolio Priorit
   assert.ok(Number(unlockedEnabled) > Number(unlockedSkipped) * 10,
     `expected skipping f_milestone via priority 0 to lower Q (${unlockedEnabled} vs ${unlockedSkipped})`);
   assert.equal(lockedIgnored, unlockedEnabled);
+});
+
+test("planRedrawQPresets models post-redraw Q skill purchases, unlocks stricter minimums, and matches parallel workers", async () => {
+  const { sketches, state } = synthesisFixture();
+  const skillTree = {
+    root: {
+      id: "root", name: "Rough Beginnings", maxLevel: 10, effectPerLevel: 1, effectType: "ROUGH_CHANCE",
+      baseCost: "1e0", costMultiplier: "1e10", parentId: null,
+    },
+    "archive-1": {
+      id: "archive-1", name: "Essence Refinement", maxLevel: 10, effectPerLevel: 500, effectType: "QUINTESSENCE_GAIN",
+      baseCost: "1e29", costMultiplier: "1e2", parentId: "root",
+    },
+    "archive-targeted-redraw-min-chance": {
+      id: "archive-targeted-redraw-min-chance", name: "Higher Expectations", maxLevel: 7, effectPerLevel: 1,
+      effectType: "TARGETED_REDRAW_MIN_CHANCE", baseCost: "1e29", costMultiplier: "1e2", parentId: "root",
+    },
+  };
+  const withPending = {
+    ...state,
+    quintessence: "0",
+    pendingQuintessence: "5e31",
+    totalQuintessenceGained: "1e30",
+    skillLevels: { root: "1" },
+    fundamentals: {
+      ...state.fundamentals,
+      quintessenceGain: 0,
+      targetedRedrawMinChance: 0.25,
+    },
+    [STEAM_SKILL_CATALOG]: skillTree,
+  };
+  const candidates = [{ name: "tight", minimums: { rough: 5, framed: 2 } }];
+  const probe = analyzeTargetedRedrawLimits({ sketches, state: withPending, minimums: candidates[0].minimums });
+  // Place the initial threshold 1.5 percentage points above the candidate's chance so buying
+  // 2 levels of Higher Expectations (-2% threshold) unlocks it.
+  withPending.fundamentals.targetedRedrawMinChance = Math.min(0.99, probe.minimumChance + 0.015);
+  const withSkills = planRedrawQPresets({
+    sketches, state: withPending, baseStats: withPending.playerStats,
+    candidates, boards: 6, maxSeconds: 5, waitSeconds: 0, qHorizonSeconds: 3600, seed: "q-skills",
+  });
+  const withoutSkills = planRedrawQPresets({
+    sketches, state: withPending, baseStats: withPending.playerStats,
+    candidates, boards: 6, maxSeconds: 5, waitSeconds: 0, qHorizonSeconds: 3600, seed: "q-skills",
+    skillStrategy: "none",
+  });
+  const parallel = await planRedrawQPresetsParallel({
+    sketches, state: withPending, baseStats: withPending.playerStats,
+    candidates, boards: 6, maxSeconds: 5, waitSeconds: 0, qHorizonSeconds: 3600, seed: "q-skills",
+    workers: 2,
+  });
+
+  // Without skill purchases the 25% threshold blocks 5/2/0/0; buying Higher Expectations lowers it so it unlocks.
+  assert.equal(withoutSkills.rows[0].allowed, false);
+  assert.equal(withSkills.rows[0].allowed, true);
+  assert.ok(withSkills.skillPurchases?.applied);
+  assert.ok(withSkills.minimumChanceThreshold < withoutSkills.minimumChanceThreshold);
+  const { workersUsed: _w, ...parallelCore } = parallel;
+  assert.deepEqual(parallelCore, withSkills);
+
+  // On an allowed setting, buying Essence Refinement increases projected Q without double-counting softcap base.
+  const open = [{ name: "open", minimums: { rough: 2, framed: 1 } }];
+  const boughtOpen = planRedrawQPresets({
+    sketches, state: withPending, baseStats: withPending.playerStats,
+    candidates: open, boards: 6, maxSeconds: 5, waitSeconds: 0, qHorizonSeconds: 3600, seed: "q-open",
+  });
+  const plainOpen = planRedrawQPresets({
+    sketches, state: withPending, baseStats: withPending.playerStats,
+    candidates: open, boards: 6, maxSeconds: 5, waitSeconds: 0, qHorizonSeconds: 3600, seed: "q-open",
+    skillStrategy: "none",
+  });
+  assert.ok(Amount.from(boughtOpen.best.geometricMeanQ).compare(Amount.from(plainOpen.best.geometricMeanQ)) > 0);
+});
+
+test("evaluateRedrawnBoardQ does not spend unspent Q from an already-redrawn save", () => {
+  const { sketches, state } = synthesisFixture();
+  const skillTree = {
+    root: {
+      id: "root", name: "Rough Beginnings", maxLevel: 10, effectPerLevel: 1, effectType: "ROUGH_CHANCE",
+      baseCost: "1e0", costMultiplier: "1e10", parentId: null,
+    },
+    "archive-1": {
+      id: "archive-1", name: "Essence Refinement", maxLevel: 10, effectPerLevel: 1000, effectType: "QUINTESSENCE_GAIN",
+      baseCost: "1e1", costMultiplier: "1e1", parentId: "root",
+    },
+  };
+  const board = ["r1", "f1"];
+  const saveZero = { meta: { profile: "steam" }, state: { ...state, quintessence: "0", skillLevels: { root: "1" } } };
+  const saveRich = { meta: { profile: "steam" }, state: { ...state, quintessence: "1e20", skillLevels: { root: "1" } } };
+  const qZero = evaluateRedrawnBoardQ({ sketches, skillTree, save: saveZero, board, seed: "redrawn-q" });
+  const qRich = evaluateRedrawnBoardQ({ sketches, skillTree, save: saveRich, board, seed: "redrawn-q" });
+  assert.equal(qRich, qZero);
 });

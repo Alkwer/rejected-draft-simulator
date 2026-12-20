@@ -4,6 +4,7 @@ import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { estimateFarmQuintessence, farmFreshBoard, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
 import { isFullSteamSave, normalizeStats, projectionStateFromSave } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 
 const WORKER_TAG = "simulation-job-worker";
 
@@ -14,10 +15,11 @@ const WORKER_TAG = "simulation-job-worker";
  * the pivots the game pre-selected at that redraw. With Adaptive Audit
  * settings {opening, opus}, the farm follows the audit's stages.
  */
-export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, save, board, seed = "auto-redraw", audit = null }) {
+export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, skillTree = null, save, board, seed = "auto-redraw", audit = null }) {
   if (!save || !isFullSteamSave(save)) return null;
   const state = projectionStateFromSave(save);
   if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
+  if (skillTree) state[STEAM_SKILL_CATALOG] = skillTree;
   const start = nextRedrawStart(state, normalizeStats(state.playerStats), { alreadyRedrawn: true });
   const ids = [...board].filter(id => Object.hasOwn(sketches, id));
   const priorities = state.portfolioPriorityUnlocked ? presetFightPriorities(state.sketchPriorities, sketches) : null;
@@ -31,8 +33,9 @@ export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, save, boa
 
 const JOBS = {
   "board-q": payload => evaluateRedrawnBoardQ(payload),
-  "generate-preset": ({ shopUpgrades, ...options }) => {
+  "generate-preset": ({ shopUpgrades, skillTree, ...options }) => {
     if (shopUpgrades && options.state) options.state[STEAM_SHOP_CATALOG] = shopUpgrades;
+    if (skillTree && options.state) options.state[STEAM_SKILL_CATALOG] = skillTree;
     return generateAutoPreset(options);
   },
 };

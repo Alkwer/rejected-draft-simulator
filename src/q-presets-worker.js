@@ -6,6 +6,8 @@ import {
 } from "./redraw-q-presets.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
+import { projectPostRedrawSkillPurchases } from "./steam-skill-tree.js";
 
 const WORKER_TAG = "q-presets-worker";
 
@@ -14,6 +16,10 @@ if (!isMainThread && workerData?.tag === WORKER_TAG) {
   if (workerData.shopCatalog) {
     if (shared.state) shared.state[STEAM_SHOP_CATALOG] = workerData.shopCatalog;
     if (shared.start?.state) shared.start.state[STEAM_SHOP_CATALOG] = workerData.shopCatalog;
+  }
+  if (workerData.skillCatalog) {
+    if (shared.state) shared.state[STEAM_SKILL_CATALOG] = workerData.skillCatalog;
+    if (shared.start?.state) shared.start.state[STEAM_SKILL_CATALOG] = workerData.skillCatalog;
   }
   parentPort.on("message", ({ index, preset, candidate }) => {
     try {
@@ -33,15 +39,19 @@ export async function planRedrawQPresetsParallel({
   sketches, state, baseStats, presets = [{ name: "save", loadout: {} }], candidates = null, boards = 12,
   trials = 24, maxSeconds = 300, waitSeconds = 3600, qHorizonSeconds = DEFAULT_Q_HORIZON_SECONDS,
   seed = "redraw-q-presets", onProgress = null, workers = forecastThreads(), signal = null,
-  includePivot = true, includeMeditation = true,
+  includePivot = true, includeMeditation = true, buySkills = true, skillStrategy = "cheapest",
 }) {
   if (!isFullSteamSave(state)) return { status: "steam_only", rows: [] };
   signal?.throwIfAborted();
-  const threshold = toNumber(state.fundamentals?.targetedRedrawMinChance, 0);
-  const start = nextRedrawStart(state, baseStats);
-  const tasks = buildPresetTasks({ sketches, state, presets, candidates });
+  const purchased = projectPostRedrawSkillPurchases(state, {
+    sketches, strategy: buySkills ? skillStrategy : "none",
+  });
+  const effectiveState = purchased.state;
+  const threshold = toNumber(effectiveState.fundamentals?.targetedRedrawMinChance, 0);
+  const start = nextRedrawStart(effectiveState, baseStats);
+  const tasks = buildPresetTasks({ sketches, state: effectiveState, presets, candidates });
   const shared = {
-    sketches, state, start, boards, trials, maxSeconds, waitSeconds, qHorizonSeconds,
+    sketches, state: effectiveState, start, boards, trials, maxSeconds, waitSeconds, qHorizonSeconds,
     seed, includePivot, includeMeditation,
   };
   const threadCount = Math.max(1, Math.min(tasks.length, Number.isSafeInteger(workers) && workers > 0 ? workers : forecastThreads()));
@@ -54,7 +64,9 @@ export async function planRedrawQPresetsParallel({
       if (row.allowed) onProgress?.(row, { completed: rows.length, total: tasks.length });
     }
     return {
-      ...finalizeRedrawQPresets({ rows, threshold, boards, basis: start.basis, qHorizonSeconds }),
+      ...finalizeRedrawQPresets({
+        rows, threshold, boards, basis: start.basis, qHorizonSeconds, skillPurchases: purchased.summary,
+      }),
       workersUsed: 1,
     };
   }
@@ -89,10 +101,11 @@ export async function planRedrawQPresetsParallel({
       worker.postMessage({ index, ...tasks[index] });
     };
 
-    const shopCatalog = state?.[STEAM_SHOP_CATALOG] ?? start?.state?.[STEAM_SHOP_CATALOG] ?? null;
+    const shopCatalog = effectiveState?.[STEAM_SHOP_CATALOG] ?? start?.state?.[STEAM_SHOP_CATALOG] ?? null;
+    const skillCatalog = effectiveState?.[STEAM_SKILL_CATALOG] ?? start?.state?.[STEAM_SKILL_CATALOG] ?? null;
     for (let i = 0; i < threadCount; i++) {
       const worker = new Worker(new URL(import.meta.url), {
-        workerData: { tag: WORKER_TAG, shared, shopCatalog },
+        workerData: { tag: WORKER_TAG, shared, shopCatalog, skillCatalog },
         execArgv: [],
       });
       activeWorkers.add(worker);
@@ -106,7 +119,9 @@ export async function planRedrawQPresetsParallel({
           settled = true;
           cleanup();
           resolve({
-            ...finalizeRedrawQPresets({ rows, threshold, boards, basis: start.basis, qHorizonSeconds }),
+            ...finalizeRedrawQPresets({
+              rows, threshold, boards, basis: start.basis, qHorizonSeconds, skillPurchases: purchased.summary,
+            }),
             workersUsed: threadCount,
           });
           return;

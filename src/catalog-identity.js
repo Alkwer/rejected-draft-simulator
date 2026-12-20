@@ -13,11 +13,12 @@ function sortedKeys(key, value) {
   return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
 }
 
-export function catalogFingerprint({ sketches = {}, dataMetadata = null, shopUpgrades }, { legacy = false } = {}) {
+export function catalogFingerprint({ sketches = {}, dataMetadata = null, shopUpgrades, skillTree }, { legacy = false } = {}) {
   const metadata = dataMetadata && !legacy ? Object.fromEntries(Object.entries(dataMetadata).filter(([key]) => key !== "capturedAt")) : dataMetadata;
-  // Sketch and shop ordering affect redraw sampling and the planner's tie breaks.
+  // Sketch, shop and skill ordering affect redraw sampling and the planner's tie breaks.
   return sha256(JSON.stringify({ sketches: Object.entries(sketches), dataMetadata: metadata,
-    shopUpgrades: shopUpgrades && Object.entries(shopUpgrades) }, sortedKeys));
+    shopUpgrades: shopUpgrades && Object.entries(shopUpgrades),
+    ...(skillTree && { skillTree: Object.entries(skillTree) }) }, sortedKeys));
 }
 
 export function matchesCatalogFingerprint(bundle, expected, actual = catalogFingerprint(bundle)) {

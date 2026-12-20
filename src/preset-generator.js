@@ -6,6 +6,7 @@ import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { analyzeTargetedRedrawLimits, formatMinimums } from "./redraw-planner.js";
 import { allowedMinimumFrontier } from "./redraw-q-presets.js";
 import { isFullSteamSave, sketchIds, toNumber } from "./save.js";
+import { projectPostRedrawSkillPurchases } from "./steam-skill-tree.js";
 import { targetProfile } from "./target-profile.js";
 import { boosterRestriction, getPreciseEraserEligibility } from "./tool-rules.js";
 
@@ -64,19 +65,25 @@ export function generateAutoPreset({
   seed = "preset-gen",
   trials = 12,
   maxSeconds = 60,
+  buySkills = true,
+  skillStrategy = "cheapest",
 } = {}) {
   if (!isFullSteamSave(state)) {
     return { status: "steam_only", reason: "Preset generation requires a full Steam save." };
   }
+  const purchased = projectPostRedrawSkillPurchases(state, {
+    sketches, strategy: buySkills ? skillStrategy : "none",
+  });
+  const effectiveState = purchased.state;
   const normalizedGoal = goal === "target" && targetId && Object.hasOwn(sketches, targetId) ? "target" : "most_q";
   const target = normalizedGoal === "target" ? sketches[targetId] : null;
   const profile = target ? targetProfile(target, target.id) : null;
-  const start = nextRedrawStart(state, baseStats);
+  const start = nextRedrawStart(effectiveState, baseStats);
   const assumptions = freshFarmAssumptions(start.state);
-  const glossary = getGlossaryUnlocks(state);
-  const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds) ?? []);
-  const unscrambled = new Set(sketchIds(state.unscrambledGlossaryItems) ?? []);
-  const limits = analyzeTargetedRedrawLimits({ sketches, state, minimums: {} });
+  const glossary = getGlossaryUnlocks(effectiveState);
+  const retired = new Set(sketchIds(effectiveState.multiverse?.retiredSketchIds) ?? []);
+  const unscrambled = new Set(sketchIds(effectiveState.unscrambledGlossaryItems) ?? []);
+  const limits = analyzeTargetedRedrawLimits({ sketches, state: effectiveState, minimums: {} });
 
   const evaluated = [];
   for (const sketch of Object.values(sketches)) {
@@ -126,7 +133,7 @@ export function generateAutoPreset({
   const banishedSketchSelections = Object.fromEntries(RARITIES.map(rarity => [rarity, []]));
 
   for (const rarity of RARITIES) {
-    if (!isRedrawRarityEnabled(state, rarity)) continue;
+    if (!isRedrawRarityEnabled(effectiveState, rarity)) continue;
     const pool = evaluated.filter(item => item.rarity === rarity && !item.isRetired && item.known);
     const guaranteeCap = toNumber(limits.guaranteeCapacity?.[rarity], 0);
     if (guaranteeCap > 0) {
@@ -137,7 +144,7 @@ export function generateAutoPreset({
         .map(item => item.id);
       guaranteedSketchSelections[rarity] = picks;
     }
-    const banishCap = banishLimitForRarity(state, rarity);
+    const banishCap = banishLimitForRarity(effectiveState, rarity);
     if (banishCap > 0) {
       const guaranteedSet = new Set(guaranteedSketchSelections[rarity]);
       const badPicks = pool
@@ -153,27 +160,27 @@ export function generateAutoPreset({
   const guaranteedAll = new Set(Object.values(guaranteedSketchSelections).flat());
   const banishedAll = new Set(Object.values(banishedSketchSelections).flat());
 
-  const maxBoosters = 1 + toNumber(state.fundamentals?.rewardBoosterUses);
+  const maxBoosters = 1 + toNumber(effectiveState.fundamentals?.rewardBoosterUses);
   const autoBoosterSketches = evaluated
     .filter(item => !item.isRetired && !banishedAll.has(item.id) && item.known && !item.slowing
-      && item.score > 0 && !boosterRestriction(item.sketch, state))
+      && item.score > 0 && !boosterRestriction(item.sketch, effectiveState))
     .sort((a, b) => Number(guaranteedAll.has(b.id)) - Number(guaranteedAll.has(a.id))
       || b.score - a.score || a.id.localeCompare(b.id))
     .slice(0, maxBoosters)
     .map(item => item.id);
 
-  const maxErasers = 1 + toNumber(state.fundamentals?.preciseEraserUses);
+  const maxErasers = 1 + toNumber(effectiveState.fundamentals?.preciseEraserUses);
   const autoEraserSketches = evaluated
     .filter(item => !item.isRetired && !banishedAll.has(item.id) && item.known
       && (item.id === target?.id || (item.score > 2 && item.winRate < 0.9))
-      && getPreciseEraserEligibility(item.sketch, state).eligible)
+      && getPreciseEraserEligibility(item.sketch, effectiveState).eligible)
     .sort((a, b) => Number(b.id === target?.id) - Number(a.id === target?.id)
       || Number(guaranteedAll.has(b.id)) - Number(guaranteedAll.has(a.id))
       || b.score - a.score || a.id.localeCompare(b.id))
     .slice(0, maxErasers)
     .map(item => item.id);
 
-  const maxSwappers = 1 + toNumber(state.fundamentals?.swapperUses);
+  const maxSwappers = 1 + toNumber(effectiveState.fundamentals?.swapperUses);
   const autoSwapperSketches = evaluated
     .filter(item => !item.isRetired && !banishedAll.has(item.id) && !guaranteedAll.has(item.id)
       && item.id !== target?.id && !item.isParagon && item.known && (item.slowing || item.winRate === 0))
@@ -210,7 +217,7 @@ export function generateAutoPreset({
   preset.autoSwapperSketches = autoSwapperSketches;
 
   const configuredState = {
-    ...state,
+    ...effectiveState,
     guaranteedSketchSelections,
     banishedSketchSelections,
     autoBoosterSketches,
@@ -236,6 +243,7 @@ export function generateAutoPreset({
       swappers: autoSwapperSketches,
       skippedCount,
       recommendedMinimums,
+      ...(purchased.summary.applied && { skillPurchases: purchased.summary }),
     },
   };
 }

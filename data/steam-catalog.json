@@ -11,7 +11,7 @@
     "storeAsset": "game-store-DiFjafl_.js",
     "shopAsset": "data-skill-tree-07A2UYDx.js",
     "sourceUrl": "https://store.steampowered.com/app/4574820/",
-    "capturedAt": "2026-12-08"
+    "capturedAt": "2026-12-20"
   },
   "sketches": {
     "stick man": {
@@ -9922,6 +9922,3243 @@
       "perLevel": 0.05,
       "requiredSkillId": "stats-masterpiece-hunter",
       "hidden": true
+    }
+  },
+  "skillTree": {
+    "root": {
+      "id": "root",
+      "name": "Rough Beginnings",
+      "maxLevel": 33,
+      "effectPerLevel": 1,
+      "effectType": "ROUGH_CHANCE",
+      "baseCost": "1e0",
+      "costMultiplier": "2e1",
+      "parentId": "archive-1",
+      "category": "rarities"
+    },
+    "stats-1": {
+      "id": "stats-1",
+      "name": "Thick Canvas",
+      "maxLevel": 40,
+      "effectPerLevel": 25,
+      "effectType": "HP_PERCENT",
+      "baseCost": "2e0",
+      "costMultiplier": "8.8e1",
+      "parentId": "archive-1",
+      "category": "stats"
+    },
+    "stats-2": {
+      "id": "stats-2",
+      "name": "Bold Strokes",
+      "maxLevel": 50,
+      "effectPerLevel": 20,
+      "effectType": "ATK_PERCENT",
+      "baseCost": "2e0",
+      "costMultiplier": "6e1",
+      "parentId": "stats-1",
+      "category": "stats"
+    },
+    "stats-3": {
+      "id": "stats-3",
+      "name": "Rapid Execution",
+      "maxLevel": 10,
+      "effectPerLevel": 2,
+      "effectType": "ATK_SPEED",
+      "baseCost": "4e0",
+      "costMultiplier": "1e5",
+      "parentId": "stats-2",
+      "category": "stats"
+    },
+    "stats-bolder": {
+      "id": "stats-bolder",
+      "name": "Bolder Strokes",
+      "maxLevel": 100,
+      "effectPerLevel": 20,
+      "effectType": "ATK_PERCENT",
+      "baseCost": "1e15",
+      "costMultiplier": "1.25e3",
+      "parentId": "stats-2",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 10
+      }
+    },
+    "stats-min-dmg": {
+      "id": "stats-min-dmg",
+      "name": "Precision Handling",
+      "maxLevel": 200,
+      "effectPerLevel": 0.5,
+      "effectType": "MIN_DAMAGE_PERCENT",
+      "baseCost": "1e43",
+      "costMultiplier": "5e0",
+      "parentId": "stats-bolder",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 3
+      }
+    },
+    "stats-max-dmg": {
+      "id": "stats-max-dmg",
+      "name": "Heavy Hand",
+      "maxLevel": 400,
+      "effectPerLevel": 0.5,
+      "effectType": "MAX_DAMAGE_PERCENT",
+      "baseCost": "1e24",
+      "costMultiplier": "4e0",
+      "parentId": "stats-bolder",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 1
+      }
+    },
+    "stats-regen": {
+      "id": "stats-regen",
+      "name": "Fresh Coat",
+      "maxLevel": 200,
+      "effectPerLevel": 2.5,
+      "effectType": "REGEN_PERCENT",
+      "baseCost": "5e0",
+      "costMultiplier": "2.5e1",
+      "parentId": "stats-1",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 3
+      }
+    },
+    "stats-armor": {
+      "id": "stats-armor",
+      "name": "Layering",
+      "maxLevel": 75,
+      "effectPerLevel": 5,
+      "effectType": "ARMOR_PERCENT",
+      "baseCost": "5e0",
+      "costMultiplier": "2.69e2",
+      "parentId": "stats-regen",
+      "category": "stats"
+    },
+    "stats-dodge": {
+      "id": "stats-dodge",
+      "name": "Negative Space",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "DODGE_PERCENT",
+      "baseCost": "1e6",
+      "costMultiplier": "8e0",
+      "parentId": "stats-armor",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 1
+      }
+    },
+    "stats-parry": {
+      "id": "stats-parry",
+      "name": "Parry Technique",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "PARRY_PERCENT",
+      "baseCost": "1e85",
+      "costMultiplier": "1e2",
+      "parentId": "stats-dodge",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 14
+      }
+    },
+    "stats-parry-dmg": {
+      "id": "stats-parry-dmg",
+      "name": "Riposte",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "PARRY_DAMAGE_PERCENT",
+      "baseCost": "1e90",
+      "costMultiplier": "1e5",
+      "parentId": "stats-parry",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 16
+      }
+    },
+    "stats-flow-state": {
+      "id": "stats-flow-state",
+      "name": "Flow State",
+      "maxLevel": 5,
+      "effectPerLevel": 10,
+      "effectType": "FLOW_STATE",
+      "baseCost": "1e95",
+      "costMultiplier": "1e35",
+      "parentId": "stats-parry-dmg",
+      "category": "fundamentals"
+    },
+    "stats-glancing-blow": {
+      "id": "stats-glancing-blow",
+      "name": "Deflection",
+      "maxLevel": 200,
+      "effectPerLevel": 0.1,
+      "effectType": "GLANCING_BLOW_PERCENT",
+      "baseCost": "1e95",
+      "costMultiplier": "1e4",
+      "parentId": "stats-parry-dmg",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 21
+      }
+    },
+    "stats-counter": {
+      "id": "stats-counter",
+      "name": "Retaliation",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "COUNTER_PERCENT",
+      "baseCost": "1e100",
+      "costMultiplier": "1e5",
+      "parentId": "stats-glancing-blow",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 24
+      }
+    },
+    "stats-thorns-chance": {
+      "id": "stats-thorns-chance",
+      "name": "Thorns Infusion",
+      "maxLevel": 2000,
+      "effectPerLevel": 3,
+      "effectType": "THORNS_CHANCE_PERCENT",
+      "baseCost": "1e105",
+      "costMultiplier": "2.5e0",
+      "parentId": "stats-counter",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 29
+      }
+    },
+    "stats-armor-pen": {
+      "id": "stats-armor-pen",
+      "name": "Pierce",
+      "maxLevel": 2000,
+      "effectPerLevel": 2,
+      "effectType": "ARMOR_PEN_PERCENT",
+      "baseCost": "1e7",
+      "costMultiplier": "2e0",
+      "parentId": "stats-armor",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 8
+      }
+    },
+    "stats-armor-2": {
+      "id": "stats-armor-2",
+      "name": "Serious Layering",
+      "maxLevel": 200,
+      "effectPerLevel": 10,
+      "effectType": "ARMOR_PERCENT",
+      "baseCost": "2e16",
+      "costMultiplier": "9.5e3",
+      "parentId": "stats-armor-pen",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 11
+      }
+    },
+    "stats-hidden-upgrades": {
+      "id": "stats-hidden-upgrades",
+      "name": "Secret Stash",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "UNLOCK_HIDDEN_UPGRADES",
+      "baseCost": "1e222",
+      "costMultiplier": "1e0",
+      "parentId": "stats-armor-2",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 33
+      }
+    },
+    "stats-masterpiece-hunter": {
+      "id": "stats-masterpiece-hunter",
+      "name": "Masterpiece Hunter",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "UNLOCK_MASTERPIECE_UPGRADES",
+      "baseCost": "1e750",
+      "costMultiplier": "1e0",
+      "parentId": "stats-hidden-upgrades",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 15
+      }
+    },
+    "stats-lifesteal": {
+      "id": "stats-lifesteal",
+      "name": "Siphon",
+      "maxLevel": 50,
+      "effectPerLevel": 1,
+      "effectType": "LIFESTEAL_PERCENT",
+      "baseCost": "5e10",
+      "costMultiplier": "5.9e4",
+      "parentId": "stats-2",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 17
+      }
+    },
+    "stats-execute": {
+      "id": "stats-execute",
+      "name": "Finishing Blow",
+      "maxLevel": 200,
+      "effectPerLevel": 0.1,
+      "effectType": "EXECUTE_PERCENT",
+      "baseCost": "1e40",
+      "costMultiplier": "4e0",
+      "parentId": "stats-max-dmg",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 4
+      }
+    },
+    "stats-block-chance": {
+      "id": "stats-block-chance",
+      "name": "Guard",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "BLOCK_CHANCE_PERCENT",
+      "baseCost": "1e50",
+      "costMultiplier": "5e0",
+      "parentId": "stats-dodge",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 5
+      }
+    },
+    "stats-block-amount": {
+      "id": "stats-block-amount",
+      "name": "Fortify",
+      "maxLevel": 1500,
+      "effectPerLevel": 5,
+      "effectType": "BLOCK_AMOUNT_PERCENT",
+      "baseCost": "1e50",
+      "costMultiplier": "5e0",
+      "parentId": "stats-block-chance",
+      "category": "stats"
+    },
+    "stats-thicker-canvas": {
+      "id": "stats-thicker-canvas",
+      "name": "Thicker Canvas",
+      "maxLevel": 1000,
+      "effectPerLevel": 2,
+      "effectType": "HP_PERCENT",
+      "baseCost": "1e57",
+      "costMultiplier": "2e0",
+      "parentId": "stats-block-amount",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 37
+      }
+    },
+    "stats-absorb": {
+      "id": "stats-absorb",
+      "name": "Soak Up",
+      "maxLevel": 500,
+      "effectPerLevel": 0.1,
+      "effectType": "ABSORB_PERCENT",
+      "baseCost": "1e65",
+      "costMultiplier": "4.5e1",
+      "parentId": "stats-block-amount",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 42
+      }
+    },
+    "stats-opacity": {
+      "id": "stats-opacity",
+      "name": "Impenetrable",
+      "maxLevel": 500,
+      "effectPerLevel": 0.1,
+      "effectType": "OPACITY_PERCENT",
+      "baseCost": "1e98",
+      "costMultiplier": "2e3",
+      "parentId": "stats-absorb",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 27
+      }
+    },
+    "stats-remedy": {
+      "id": "stats-remedy",
+      "name": "Mending",
+      "maxLevel": 1000,
+      "effectPerLevel": 0.02,
+      "effectType": "REMEDY_PERCENT",
+      "baseCost": "1e110",
+      "costMultiplier": "5e2",
+      "parentId": "stats-opacity",
+      "category": "stats"
+    },
+    "stats-thickest-canvas": {
+      "id": "stats-thickest-canvas",
+      "name": "Thickest Canvas",
+      "maxLevel": 1000,
+      "effectPerLevel": 4,
+      "effectType": "HP_PERCENT",
+      "baseCost": "1e75",
+      "costMultiplier": "2.5e0",
+      "parentId": "stats-thicker-canvas",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "scrap",
+        "count": 66
+      }
+    },
+    "stats-yomomma-canvas": {
+      "id": "stats-yomomma-canvas",
+      "name": "Yomomma Canvas",
+      "maxLevel": 1000,
+      "effectPerLevel": 10,
+      "effectType": "HP_PERCENT",
+      "baseCost": "1e125",
+      "costMultiplier": "5e0",
+      "parentId": "stats-thicker-canvas",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 31
+      }
+    },
+    "stats-accuracy": {
+      "id": "stats-accuracy",
+      "name": "Accuracy Focus",
+      "maxLevel": 600,
+      "effectPerLevel": 0.25,
+      "effectType": "ACCURACY_PERCENT",
+      "baseCost": "1e75",
+      "costMultiplier": "7.5e0",
+      "parentId": "stats-execute",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 8
+      }
+    },
+    "stats-crit-chance": {
+      "id": "stats-crit-chance",
+      "name": "Critical Eye",
+      "maxLevel": 200,
+      "effectPerLevel": 0.1,
+      "effectType": "CRIT_CHANCE_PERCENT",
+      "baseCost": "1e85",
+      "costMultiplier": "1e2",
+      "parentId": "stats-accuracy",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 15
+      }
+    },
+    "stats-multi-strike": {
+      "id": "stats-multi-strike",
+      "name": "Flurry",
+      "maxLevel": 100,
+      "effectPerLevel": 0.1,
+      "effectType": "MULTI_STRIKE_CHANCE_PERCENT",
+      "baseCost": "1e95",
+      "costMultiplier": "1.5e5",
+      "parentId": "stats-crit-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 30
+      }
+    },
+    "stats-crit-dmg": {
+      "id": "stats-crit-dmg",
+      "name": "Lethal Force",
+      "maxLevel": 200,
+      "effectPerLevel": 0.1,
+      "effectType": "CRIT_DAMAGE_PERCENT",
+      "baseCost": "1e95",
+      "costMultiplier": "1.25e2",
+      "parentId": "stats-crit-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 17
+      }
+    },
+    "stats-bleed-chance": {
+      "id": "stats-bleed-chance",
+      "name": "Bleed Infusion",
+      "maxLevel": 500,
+      "effectPerLevel": 0.2,
+      "effectType": "BLEED_CHANCE_PERCENT",
+      "baseCost": "1e45",
+      "costMultiplier": "4e0",
+      "parentId": "stats-min-dmg",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 6
+      }
+    },
+    "stats-plague-chance": {
+      "id": "stats-plague-chance",
+      "name": "Plague Infusion",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "PLAGUE_CHANCE_PERCENT",
+      "baseCost": "1e48",
+      "costMultiplier": "6e0",
+      "parentId": "stats-bleed-chance",
+      "category": "stats"
+    },
+    "stats-burn-chance": {
+      "id": "stats-burn-chance",
+      "name": "Burn Infusion",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "BURN_CHANCE_PERCENT",
+      "baseCost": "1e70",
+      "costMultiplier": "8e0",
+      "parentId": "stats-plague-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 7
+      }
+    },
+    "stats-burn-dmg": {
+      "id": "stats-burn-dmg",
+      "name": "Burn Searing",
+      "maxLevel": 1000,
+      "effectPerLevel": 10,
+      "effectType": "BURN_DAMAGE_PERCENT",
+      "baseCost": "1e75",
+      "costMultiplier": "6e0",
+      "parentId": "stats-burn-chance",
+      "category": "stats"
+    },
+    "stats-electro-chance": {
+      "id": "stats-electro-chance",
+      "name": "Electrocute Infusion",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "ELECTROCUTE_CHANCE_PERCENT",
+      "baseCost": "1e80",
+      "costMultiplier": "7e3",
+      "parentId": "stats-plague-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 9
+      }
+    },
+    "stats-freeze-chance": {
+      "id": "stats-freeze-chance",
+      "name": "Freeze Infusion",
+      "maxLevel": 500,
+      "effectPerLevel": 0.1,
+      "effectType": "FREEZE_CHANCE_PERCENT",
+      "baseCost": "1e85",
+      "costMultiplier": "8e3",
+      "parentId": "stats-electro-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 19
+      }
+    },
+    "stats-curse-chance": {
+      "id": "stats-curse-chance",
+      "name": "Curse Infusion",
+      "maxLevel": 100,
+      "effectPerLevel": 0.5,
+      "effectType": "CURSE_CHANCE_PERCENT",
+      "baseCost": "1e85",
+      "costMultiplier": "7.5e3",
+      "parentId": "stats-electro-chance",
+      "category": "stats"
+    },
+    "stats-poison-chance": {
+      "id": "stats-poison-chance",
+      "name": "Poison Infusion",
+      "maxLevel": 500,
+      "effectPerLevel": 0.05,
+      "effectType": "POISON_CHANCE_PERCENT",
+      "baseCost": "1e90",
+      "costMultiplier": "9e5",
+      "parentId": "stats-curse-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 47
+      }
+    },
+    "stats-irradiate-chance": {
+      "id": "stats-irradiate-chance",
+      "name": "Irradiate Infusion",
+      "maxLevel": 250,
+      "effectPerLevel": 0.1,
+      "effectType": "IRRADIATE_CHANCE_PERCENT",
+      "baseCost": "1e225",
+      "costMultiplier": "1e5",
+      "parentId": "stats-poison-chance",
+      "category": "stats"
+    },
+    "stats-hinder-chance": {
+      "id": "stats-hinder-chance",
+      "name": "Stuttering Stroke",
+      "maxLevel": 500,
+      "effectPerLevel": 0.1,
+      "effectType": "HINDER_CHANCE_PERCENT",
+      "baseCost": "1e110",
+      "costMultiplier": "2.5e1",
+      "parentId": "stats-thorns-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 30
+      }
+    },
+    "stats-hypnotize-chance": {
+      "id": "stats-hypnotize-chance",
+      "name": "Optical Illusion",
+      "maxLevel": 25,
+      "effectPerLevel": 1,
+      "effectType": "HYPNOTIZE_CHANCE_PERCENT",
+      "baseCost": "1e125",
+      "costMultiplier": "1e15",
+      "parentId": "stats-hinder-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 5
+      }
+    },
+    "stats-inspiration-cap": {
+      "id": "stats-inspiration-cap",
+      "name": "Filthy Stacker",
+      "maxLevel": 4,
+      "effectPerLevel": 25,
+      "effectType": "INSPIRATION_CAP_BONUS",
+      "baseCost": "1e149",
+      "costMultiplier": "1e50",
+      "parentId": "stats-hypnotize-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 7
+      }
+    },
+    "stats-slow-chance": {
+      "id": "stats-slow-chance",
+      "name": "Viscosity Boost",
+      "maxLevel": 100,
+      "effectPerLevel": 0.9,
+      "effectType": "SLOW_CHANCE_PERCENT",
+      "baseCost": "1e91",
+      "costMultiplier": "3e1",
+      "parentId": "stats-freeze-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 21
+      }
+    },
+    "stats-frailty-chance": {
+      "id": "stats-frailty-chance",
+      "name": "Fracture Points",
+      "maxLevel": 125,
+      "effectPerLevel": 0.2,
+      "effectType": "FRAILTY_CHANCE_PERCENT",
+      "baseCost": "1e94",
+      "costMultiplier": "5e1",
+      "parentId": "stats-slow-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 24
+      }
+    },
+    "stats-haste-chance": {
+      "id": "stats-haste-chance",
+      "name": "Momentum",
+      "maxLevel": 1000,
+      "effectPerLevel": 0.1,
+      "effectType": "HASTE_CHANCE_PERCENT",
+      "baseCost": "1e96",
+      "costMultiplier": "1e2",
+      "parentId": "stats-slow-chance",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 28
+      }
+    },
+    "stats-energy-wave-chance": {
+      "id": "stats-energy-wave-chance",
+      "name": "Chromesthesia",
+      "maxLevel": 400,
+      "effectPerLevel": 0.25,
+      "effectType": "ENERGY_WAVE_CHANCE_PERCENT",
+      "baseCost": "1e120",
+      "costMultiplier": "4e2",
+      "parentId": "stats-multi-strike",
+      "category": "stats",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 13
+      }
+    },
+    "archive-1": {
+      "id": "archive-1",
+      "name": "Essence Refinement",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "QUINTESSENCE_GAIN",
+      "baseCost": "1e0",
+      "costMultiplier": "1.6e0",
+      "parentId": null,
+      "category": "archive"
+    },
+    "rarity-1": {
+      "id": "rarity-1",
+      "name": "Refined Lines",
+      "maxLevel": 100,
+      "effectPerLevel": 0.2,
+      "effectType": "FRAMED_CHANCE",
+      "baseCost": "1e16",
+      "costMultiplier": "1.5e1",
+      "parentId": "root",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 13
+      }
+    },
+    "rarity-rough-q": {
+      "id": "rarity-rough-q",
+      "name": "Rough Abundance",
+      "maxLevel": 10,
+      "effectPerLevel": 1,
+      "effectType": "ROUGH_SKETCHES",
+      "baseCost": "1e4",
+      "costMultiplier": "1e8",
+      "parentId": "root",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 1
+      }
+    },
+    "rarity-rough-banish": {
+      "id": "rarity-rough-banish",
+      "name": "Rough Banish",
+      "maxLevel": 3,
+      "effectPerLevel": 1,
+      "effectType": "ROUGH_BANISH_SLOTS",
+      "baseCost": "1e25",
+      "costMultiplier": "1e175",
+      "parentId": "rarity-rough-q",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 1
+      }
+    },
+    "rarity-framed-q": {
+      "id": "rarity-framed-q",
+      "name": "Framed Focus",
+      "maxLevel": 10,
+      "effectPerLevel": 1,
+      "effectType": "FRAMED_SKETCHES",
+      "baseCost": "1e24",
+      "costMultiplier": "1e13",
+      "parentId": "rarity-1",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 2
+      }
+    },
+    "rarity-framed-banish": {
+      "id": "rarity-framed-banish",
+      "name": "Framed Banish",
+      "maxLevel": 3,
+      "effectPerLevel": 1,
+      "effectType": "FRAMED_BANISH_SLOTS",
+      "baseCost": "1e50",
+      "costMultiplier": "1e250",
+      "parentId": "rarity-framed-q",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 2
+      }
+    },
+    "rarity-opus-q": {
+      "id": "rarity-opus-q",
+      "name": "Opus Vision",
+      "maxLevel": 10,
+      "effectPerLevel": 1,
+      "effectType": "OPUS_SKETCHES",
+      "baseCost": "1e120",
+      "costMultiplier": "1e60",
+      "parentId": "rarity-2",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 2
+      }
+    },
+    "rarity-opus-banish": {
+      "id": "rarity-opus-banish",
+      "name": "Opus Banish",
+      "maxLevel": 3,
+      "effectPerLevel": 1,
+      "effectType": "OPUS_BANISH_SLOTS",
+      "baseCost": "1e175",
+      "costMultiplier": "1e325",
+      "parentId": "rarity-opus-q",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 2
+      }
+    },
+    "rarity-master-q": {
+      "id": "rarity-master-q",
+      "name": "Masterpiece Order",
+      "maxLevel": 5,
+      "effectPerLevel": 1,
+      "effectType": "MASTERPIECE_SKETCHES",
+      "baseCost": "1e240",
+      "costMultiplier": "1e160",
+      "parentId": "rarity-3",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 3
+      }
+    },
+    "rarity-master-banish": {
+      "id": "rarity-master-banish",
+      "name": "Masterpiece Banish",
+      "maxLevel": 3,
+      "effectPerLevel": 1,
+      "effectType": "MASTERPIECE_BANISH_SLOTS",
+      "baseCost": "1e350",
+      "costMultiplier": "1e750",
+      "parentId": "rarity-master-q",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 3
+      }
+    },
+    "rarity-2": {
+      "id": "rarity-2",
+      "name": "Divine Inspiration",
+      "maxLevel": 100,
+      "effectPerLevel": 0.15,
+      "effectType": "OPUS_CHANCE",
+      "baseCost": "1e90",
+      "costMultiplier": "8e2",
+      "parentId": "rarity-1",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 22
+      }
+    },
+    "rarity-3": {
+      "id": "rarity-3",
+      "name": "Masterful Strokes",
+      "maxLevel": 6,
+      "effectPerLevel": 2.5,
+      "effectType": "MASTERPIECE_CHANCE",
+      "baseCost": "1e200",
+      "costMultiplier": "1e400",
+      "parentId": "rarity-2",
+      "category": "rarities",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 25
+      }
+    },
+    "rarity-rough-q-2": {
+      "id": "rarity-rough-q-2",
+      "name": "Rough Overload",
+      "maxLevel": 5,
+      "effectPerLevel": 1,
+      "effectType": "ROUGH_SKETCHES",
+      "baseCost": "1e205",
+      "costMultiplier": "1e15",
+      "parentId": "rarity-3",
+      "category": "rarities"
+    },
+    "rarity-framed-q-2": {
+      "id": "rarity-framed-q-2",
+      "name": "Framed Magnification",
+      "maxLevel": 4,
+      "effectPerLevel": 1,
+      "effectType": "FRAMED_SKETCHES",
+      "baseCost": "1e230",
+      "costMultiplier": "1e45",
+      "parentId": "rarity-rough-q-2",
+      "category": "rarities"
+    },
+    "rarity-opus-q-2": {
+      "id": "rarity-opus-q-2",
+      "name": "Opus Clarity",
+      "maxLevel": 3,
+      "effectPerLevel": 1,
+      "effectType": "OPUS_SKETCHES",
+      "baseCost": "1e750",
+      "costMultiplier": "1e150",
+      "parentId": "rarity-framed-q-2",
+      "category": "rarities"
+    },
+    "rarity-masterpiece-q-2": {
+      "id": "rarity-masterpiece-q-2",
+      "name": "Masterpiece Curation",
+      "maxLevel": 2,
+      "effectPerLevel": 1,
+      "effectType": "MASTERPIECE_SKETCHES",
+      "baseCost": "1e1200",
+      "costMultiplier": "1e600",
+      "parentId": "rarity-opus-q-2",
+      "category": "rarities"
+    },
+    "fund-overkill": {
+      "id": "fund-overkill",
+      "name": "Divine Retribution",
+      "maxLevel": 4,
+      "effectPerLevel": 0.25,
+      "effectType": "OVERKILL_BONUS",
+      "baseCost": "1e1",
+      "costMultiplier": "1e3",
+      "parentId": "fund-2",
+      "category": "fundamentals",
+      "sketchLockId": "mannequin"
+    },
+    "archive-2": {
+      "id": "archive-2",
+      "name": "Wax Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "WAX_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e15",
+      "costMultiplier": "4e0",
+      "parentId": "fund-overkill",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 7
+      }
+    },
+    "archive-3": {
+      "id": "archive-3",
+      "name": "Charcoal Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "CHARCOAL_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e25",
+      "costMultiplier": "3.75e0",
+      "parentId": "archive-2",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 13
+      }
+    },
+    "archive-4": {
+      "id": "archive-4",
+      "name": "Coffee Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "COFFEE_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e36",
+      "costMultiplier": "3.5e0",
+      "parentId": "archive-3",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 20
+      }
+    },
+    "archive-5": {
+      "id": "archive-5",
+      "name": "Ink Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "INK_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e48",
+      "costMultiplier": "3.25e0",
+      "parentId": "archive-4",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 27
+      }
+    },
+    "archive-6": {
+      "id": "archive-6",
+      "name": "Marker Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "MARKER_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e63",
+      "costMultiplier": "3e0",
+      "parentId": "archive-5",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 34
+      }
+    },
+    "marker-anomaly": {
+      "id": "marker-anomaly",
+      "name": "Marker Anomaly",
+      "maxLevel": 404,
+      "effectPerLevel": 404,
+      "effectType": "MARKER_CONCEPT_PRODUCTION",
+      "baseCost": "1e140",
+      "costMultiplier": "4.04e2",
+      "parentId": "archive-6",
+      "category": "archive",
+      "sketchLockId": "kahn"
+    },
+    "wax-singularity": {
+      "id": "wax-singularity",
+      "name": "Wax Singularity",
+      "maxLevel": 10,
+      "effectPerLevel": 100000,
+      "effectType": "WAX_CONCEPT_PRODUCTION",
+      "baseCost": "1e190",
+      "costMultiplier": "1e10",
+      "parentId": "marker-anomaly",
+      "category": "archive",
+      "sketchLockId": "vinchy"
+    },
+    "archive-7": {
+      "id": "archive-7",
+      "name": "Acrylic Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "ACRYLIC_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e80",
+      "costMultiplier": "2e0",
+      "parentId": "archive-6",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 37
+      }
+    },
+    "acrylic-anomaly": {
+      "id": "acrylic-anomaly",
+      "name": "Acrylic Anomaly",
+      "maxLevel": 404,
+      "effectPerLevel": 404,
+      "effectType": "ACRYLIC_CONCEPT_PRODUCTION",
+      "baseCost": "1e160",
+      "costMultiplier": "4.04e1",
+      "parentId": "archive-7",
+      "category": "archive",
+      "sketchLockId": "water_mark_twain"
+    },
+    "ink-singularity": {
+      "id": "ink-singularity",
+      "name": "Ink Singularity",
+      "maxLevel": 10,
+      "effectPerLevel": 100000,
+      "effectType": "INK_CONCEPT_PRODUCTION",
+      "baseCost": "1e205",
+      "costMultiplier": "1e20",
+      "parentId": "acrylic-anomaly",
+      "category": "archive",
+      "sketchLockId": "mobius_strip"
+    },
+    "archive-8": {
+      "id": "archive-8",
+      "name": "Spray Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "SPRAY_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e100",
+      "costMultiplier": "1.75e0",
+      "parentId": "archive-7",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 12
+      }
+    },
+    "spray-anomaly": {
+      "id": "spray-anomaly",
+      "name": "Spray Anomaly",
+      "maxLevel": 404,
+      "effectPerLevel": 404,
+      "effectType": "SPRAY_CONCEPT_PRODUCTION",
+      "baseCost": "1e180",
+      "costMultiplier": "4.04e0",
+      "parentId": "archive-8",
+      "category": "archive",
+      "sketchLockId": "el_viz"
+    },
+    "photon-singularity": {
+      "id": "photon-singularity",
+      "name": "Photon Singularity",
+      "maxLevel": 10,
+      "effectPerLevel": 100000,
+      "effectType": "PHOTON_CONCEPT_PRODUCTION",
+      "baseCost": "1e225",
+      "costMultiplier": "1e25",
+      "parentId": "spray-anomaly",
+      "category": "archive",
+      "sketchLockId": "duct_taped_banana"
+    },
+    "archive-9": {
+      "id": "archive-9",
+      "name": "Photon Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "PHOTON_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e150",
+      "costMultiplier": "1.5e0",
+      "parentId": "archive-8",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 18
+      }
+    },
+    "archive-10": {
+      "id": "archive-10",
+      "name": "Gold Leaf Refinement",
+      "maxLevel": 4900,
+      "effectPerLevel": 1,
+      "effectType": "GOLD_LEAF_CONCEPT_PRODUCTION",
+      "baseCost": "1.5e250",
+      "costMultiplier": "1.25e0",
+      "parentId": "archive-9",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 5
+      }
+    },
+    "shop-1": {
+      "id": "shop-1",
+      "name": "Efficient Shading",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "GRAPHITE_UPGRADE_COST",
+      "baseCost": "5e0",
+      "costMultiplier": "3e3",
+      "parentId": "archive-1",
+      "category": "shop"
+    },
+    "shop-3": {
+      "id": "shop-3",
+      "name": "Soft Touch",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "WAX_UPGRADE_COST",
+      "baseCost": "5e1",
+      "costMultiplier": "1e5",
+      "parentId": "shop-1",
+      "category": "shop"
+    },
+    "shop-5": {
+      "id": "shop-5",
+      "name": "Charcoal Efficiency",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "CHARCOAL_UPGRADE_COST",
+      "baseCost": "5e2",
+      "costMultiplier": "3.2e6",
+      "parentId": "shop-3",
+      "category": "shop"
+    },
+    "shop-8": {
+      "id": "shop-8",
+      "name": "Caffeine Economy",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "COFFEE_UPGRADE_COST",
+      "baseCost": "5e3",
+      "costMultiplier": "1e8",
+      "parentId": "shop-5",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 1
+      }
+    },
+    "shop-11": {
+      "id": "shop-11",
+      "name": "Ink Thrift",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "INK_UPGRADE_COST",
+      "baseCost": "5e4",
+      "costMultiplier": "3e9",
+      "parentId": "shop-8",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 2
+      }
+    },
+    "shop-13": {
+      "id": "shop-13",
+      "name": "Marker Savings",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "MARKER_UPGRADE_COST",
+      "baseCost": "5e5",
+      "costMultiplier": "1e11",
+      "parentId": "shop-11",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 3
+      }
+    },
+    "shop-15": {
+      "id": "shop-15",
+      "name": "Acrylic Efficiency",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "ACRYLIC_UPGRADE_COST",
+      "baseCost": "5e15",
+      "costMultiplier": "3e12",
+      "parentId": "shop-13",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 4
+      }
+    },
+    "shop-17": {
+      "id": "shop-17",
+      "name": "Spray Control",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "SPRAY_UPGRADE_COST",
+      "baseCost": "1e50",
+      "costMultiplier": "1e14",
+      "parentId": "shop-15",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 9
+      }
+    },
+    "economy-feat-base": {
+      "id": "economy-feat-base",
+      "name": "Investment Plan",
+      "maxLevel": 900,
+      "effectPerLevel": 0.0001,
+      "effectType": "FEAT_BASE",
+      "baseCost": "1e85",
+      "costMultiplier": "1.8e0",
+      "parentId": "shop-17",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 14
+      }
+    },
+    "economy-feat-base-2": {
+      "id": "economy-feat-base-2",
+      "name": "Venture Capital",
+      "maxLevel": 100,
+      "effectPerLevel": 0.001,
+      "effectType": "FEAT_BASE",
+      "baseCost": "1e195",
+      "costMultiplier": "1.5e2",
+      "parentId": "economy-feat-base",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 15
+      }
+    },
+    "shop-free-purchases": {
+      "id": "shop-free-purchases",
+      "name": "Free Market",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "FREE_SHOP_PURCHASES",
+      "baseCost": "1e212",
+      "costMultiplier": "1e0",
+      "parentId": "economy-feat-base-2",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 1
+      }
+    },
+    "economy-feat-base-3": {
+      "id": "economy-feat-base-3",
+      "name": "Market Dominance",
+      "maxLevel": 400,
+      "effectPerLevel": 0.005,
+      "effectType": "FEAT_BASE",
+      "baseCost": "1e240",
+      "costMultiplier": "1e5",
+      "parentId": "shop-free-purchases",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 4
+      }
+    },
+    "shop-19": {
+      "id": "shop-19",
+      "name": "Photon Refraction",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "PHOTON_UPGRADE_COST",
+      "baseCost": "1e75",
+      "costMultiplier": "3e15",
+      "parentId": "shop-17",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 14
+      }
+    },
+    "shop-21": {
+      "id": "shop-21",
+      "name": "Gold Leaf Gilding",
+      "maxLevel": 15,
+      "effectPerLevel": 5,
+      "effectType": "GOLD_LEAF_UPGRADE_COST",
+      "baseCost": "1e165",
+      "costMultiplier": "3e18",
+      "parentId": "shop-19",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 25
+      }
+    },
+    "shop-6": {
+      "id": "shop-6",
+      "name": "Graphite Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "GRAPHITE_REWARD",
+      "baseCost": "1.5e2",
+      "costMultiplier": "5e2",
+      "parentId": "shop-1",
+      "category": "shop"
+    },
+    "shop-7": {
+      "id": "shop-7",
+      "name": "Wax Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "WAX_REWARD",
+      "baseCost": "1.5e3",
+      "costMultiplier": "4e2",
+      "parentId": "shop-3",
+      "category": "shop"
+    },
+    "shop-10": {
+      "id": "shop-10",
+      "name": "Charcoal Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "CHARCOAL_REWARD",
+      "baseCost": "1.5e4",
+      "costMultiplier": "3e2",
+      "parentId": "shop-5",
+      "category": "shop"
+    },
+    "shop-9": {
+      "id": "shop-9",
+      "name": "Coffee Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "COFFEE_REWARD",
+      "baseCost": "1.5e5",
+      "costMultiplier": "2e2",
+      "parentId": "shop-8",
+      "category": "shop"
+    },
+    "shop-12": {
+      "id": "shop-12",
+      "name": "Ink Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "INK_REWARD",
+      "baseCost": "1.5e6",
+      "costMultiplier": "1.5e2",
+      "parentId": "shop-11",
+      "category": "shop"
+    },
+    "shop-14": {
+      "id": "shop-14",
+      "name": "Marker Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "MARKER_REWARD",
+      "baseCost": "1.5e7",
+      "costMultiplier": "1e2",
+      "parentId": "shop-13",
+      "category": "shop"
+    },
+    "shop-16": {
+      "id": "shop-16",
+      "name": "Acrylic Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "ACRYLIC_REWARD",
+      "baseCost": "1e35",
+      "costMultiplier": "7.5e1",
+      "parentId": "shop-15",
+      "category": "shop"
+    },
+    "shop-18": {
+      "id": "shop-18",
+      "name": "Spray Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "SPRAY_REWARD",
+      "baseCost": "1e60",
+      "costMultiplier": "6e1",
+      "parentId": "shop-17",
+      "category": "shop"
+    },
+    "shop-20": {
+      "id": "shop-20",
+      "name": "Photon Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "PHOTON_REWARD",
+      "baseCost": "1e90",
+      "costMultiplier": "5e1",
+      "parentId": "shop-19",
+      "category": "shop"
+    },
+    "shop-22": {
+      "id": "shop-22",
+      "name": "Gold Leaf Mastery",
+      "maxLevel": 100,
+      "effectPerLevel": 10,
+      "effectType": "GOLD_LEAF_REWARD",
+      "baseCost": "1e174",
+      "costMultiplier": "1e4",
+      "parentId": "shop-21",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 28
+      }
+    },
+    "shop-6-exp": {
+      "id": "shop-6-exp",
+      "name": "Graphite Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "GRAPHITE_REWARD_EXPONENT",
+      "baseCost": "3e0",
+      "costMultiplier": "1e2",
+      "parentId": "shop-6",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 1
+      }
+    },
+    "shop-7-exp": {
+      "id": "shop-7-exp",
+      "name": "Wax Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "WAX_REWARD_EXPONENT",
+      "baseCost": "3e2",
+      "costMultiplier": "1e1",
+      "parentId": "shop-7",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 2
+      }
+    },
+    "shop-10-exp": {
+      "id": "shop-10-exp",
+      "name": "Charcoal Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "CHARCOAL_REWARD_EXPONENT",
+      "baseCost": "3e4",
+      "costMultiplier": "1.5e1",
+      "parentId": "shop-10",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 3
+      }
+    },
+    "shop-9-exp": {
+      "id": "shop-9-exp",
+      "name": "Coffee Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "COFFEE_REWARD_EXPONENT",
+      "baseCost": "3e4",
+      "costMultiplier": "2e1",
+      "parentId": "shop-9",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 4
+      }
+    },
+    "shop-12-exp": {
+      "id": "shop-12-exp",
+      "name": "Ink Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "INK_REWARD_EXPONENT",
+      "baseCost": "3e11",
+      "costMultiplier": "3e1",
+      "parentId": "shop-12",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 5
+      }
+    },
+    "shop-14-exp": {
+      "id": "shop-14-exp",
+      "name": "Marker Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "MARKER_REWARD_EXPONENT",
+      "baseCost": "3e16",
+      "costMultiplier": "4e1",
+      "parentId": "shop-14",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 12
+      }
+    },
+    "shop-16-exp": {
+      "id": "shop-16-exp",
+      "name": "Acrylic Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "ACRYLIC_REWARD_EXPONENT",
+      "baseCost": "3e22",
+      "costMultiplier": "5e1",
+      "parentId": "shop-16",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 7
+      }
+    },
+    "shop-18-exp": {
+      "id": "shop-18-exp",
+      "name": "Spray Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "SPRAY_REWARD_EXPONENT",
+      "baseCost": "1e75",
+      "costMultiplier": "7.5e1",
+      "parentId": "shop-18",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 13
+      }
+    },
+    "shop-20-exp": {
+      "id": "shop-20-exp",
+      "name": "Photon Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "PHOTON_REWARD_EXPONENT",
+      "baseCost": "1e125",
+      "costMultiplier": "1.5e2",
+      "parentId": "shop-20",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 18
+      }
+    },
+    "shop-22-exp": {
+      "id": "shop-22-exp",
+      "name": "Gold Leaf Resonance",
+      "maxLevel": 250,
+      "effectPerLevel": 0.01,
+      "effectType": "GOLD_LEAF_REWARD_EXPONENT",
+      "baseCost": "1e200",
+      "costMultiplier": "4e3",
+      "parentId": "shop-22",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 30
+      }
+    },
+    "shop-6-degen": {
+      "id": "shop-6-degen",
+      "name": "Graphite Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "GRAPHITE_REWARD",
+      "baseCost": "1e250",
+      "costMultiplier": "3e0",
+      "parentId": "shop-6-exp",
+      "category": "shop",
+      "sketchLockId": "transcendent_paragon"
+    },
+    "shop-7-degen": {
+      "id": "shop-7-degen",
+      "name": "Wax Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "WAX_REWARD",
+      "baseCost": "1e100",
+      "costMultiplier": "2.5e0",
+      "parentId": "shop-7-exp",
+      "category": "shop",
+      "sketchLockId": "franklyn"
+    },
+    "shop-10-degen": {
+      "id": "shop-10-degen",
+      "name": "Charcoal Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "CHARCOAL_REWARD",
+      "baseCost": "1e100",
+      "costMultiplier": "2.25e0",
+      "parentId": "shop-10-exp",
+      "category": "shop",
+      "sketchLockId": "art_istotle"
+    },
+    "shop-9-degen": {
+      "id": "shop-9-degen",
+      "name": "Coffee Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "COFFEE_REWARD",
+      "baseCost": "1e100",
+      "costMultiplier": "2e0",
+      "parentId": "shop-9-exp",
+      "category": "shop",
+      "sketchLockId": "show_pen"
+    },
+    "shop-12-degen": {
+      "id": "shop-12-degen",
+      "name": "Ink Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "INK_REWARD",
+      "baseCost": "1e100",
+      "costMultiplier": "1.75e0",
+      "parentId": "shop-12-exp",
+      "category": "shop",
+      "sketchLockId": "wash_ink_ton"
+    },
+    "shop-14-degen": {
+      "id": "shop-14-degen",
+      "name": "Marker Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "MARKER_REWARD",
+      "baseCost": "1e100",
+      "costMultiplier": "1.5e0",
+      "parentId": "shop-14-exp",
+      "category": "shop",
+      "sketchLockId": "marker_polo"
+    },
+    "shop-16-degen": {
+      "id": "shop-16-degen",
+      "name": "Acrylic Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "ACRYLIC_REWARD",
+      "baseCost": "1e120",
+      "costMultiplier": "1.4e0",
+      "parentId": "shop-16-exp",
+      "category": "shop",
+      "sketchLockId": "marie_blur_ie"
+    },
+    "shop-18-degen": {
+      "id": "shop-18-degen",
+      "name": "Spray Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "SPRAY_REWARD",
+      "baseCost": "1e140",
+      "costMultiplier": "1.3e0",
+      "parentId": "shop-18-exp",
+      "category": "shop",
+      "sketchLockId": "new_tone"
+    },
+    "shop-20-degen": {
+      "id": "shop-20-degen",
+      "name": "Photon Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "PHOTON_REWARD",
+      "baseCost": "1e160",
+      "costMultiplier": "1.2e0",
+      "parentId": "shop-20-exp",
+      "category": "shop",
+      "sketchLockId": "teslah"
+    },
+    "shop-22-degen": {
+      "id": "shop-22-degen",
+      "name": "Gold Leaf Degen",
+      "maxLevel": 5000,
+      "effectPerLevel": 100,
+      "effectType": "GOLD_LEAF_REWARD",
+      "baseCost": "1e255",
+      "costMultiplier": "5e0",
+      "parentId": "shop-22-exp",
+      "category": "shop",
+      "sketchLockId": "rose_window"
+    },
+    "shop-2": {
+      "id": "shop-2",
+      "name": "Prepared Studio",
+      "maxLevel": 12,
+      "effectPerLevel": 1,
+      "effectType": "FREE_TOOLS",
+      "baseCost": "1.2e1",
+      "costMultiplier": "1e2",
+      "parentId": "shop-1",
+      "category": "shop"
+    },
+    "fund-1": {
+      "id": "fund-1",
+      "name": "Lasting Impressions",
+      "maxLevel": 50,
+      "effectPerLevel": 0.01,
+      "effectType": "DECAY_FACTOR",
+      "baseCost": "1e1",
+      "costMultiplier": "2.5e0",
+      "parentId": "archive-1",
+      "category": "fundamentals"
+    },
+    "fund-less-decay": {
+      "id": "fund-less-decay",
+      "name": "Less Decay Please",
+      "maxLevel": 400,
+      "effectPerLevel": 0.001,
+      "effectType": "DECAY_FACTOR",
+      "baseCost": "1e12",
+      "costMultiplier": "2.5e2",
+      "parentId": "fund-buy-max",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "scrap",
+        "count": 30
+      }
+    },
+    "archive-portfolio-priority": {
+      "id": "archive-portfolio-priority",
+      "name": "Portfolio Prioritizer",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "PORTFOLIO_PRIORITIZATION",
+      "baseCost": "1e24",
+      "costMultiplier": "2e0",
+      "parentId": "fund-seppuku",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 8
+      }
+    },
+    "archive-portfolio-priority-2": {
+      "id": "archive-portfolio-priority-2",
+      "name": "Portfolio Prioritizer II",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "PORTFOLIO_PRIORITIZATION_2",
+      "baseCost": "1e40",
+      "costMultiplier": "1e0",
+      "parentId": "archive-portfolio-priority",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 2
+      }
+    },
+    "archive-portfolio-priority-3": {
+      "id": "archive-portfolio-priority-3",
+      "name": "Portfolio Prioritizer III",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "PORTFOLIO_PRIORITIZATION_3",
+      "baseCost": "1e80",
+      "costMultiplier": "1e0",
+      "parentId": "archive-portfolio-priority-2",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 11
+      }
+    },
+    "archive-portfolio-priority-4": {
+      "id": "archive-portfolio-priority-4",
+      "name": "Portfolio Prioritizer IV",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "PORTFOLIO_PRIORITIZATION_4",
+      "baseCost": "1e120",
+      "costMultiplier": "1e0",
+      "parentId": "archive-portfolio-priority-3",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 4
+      }
+    },
+    "archive-portfolio-priority-5": {
+      "id": "archive-portfolio-priority-5",
+      "name": "Portfolio Prioritizer V",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "PORTFOLIO_PRIORITIZATION_5",
+      "baseCost": "1e170",
+      "costMultiplier": "1e0",
+      "parentId": "archive-portfolio-priority-4",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 14
+      }
+    },
+    "archive-randomizer-priority": {
+      "id": "archive-randomizer-priority",
+      "name": "Randomizer Prioritizer",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "RANDOMIZER_PRIORITIZATION",
+      "baseCost": "1e110",
+      "costMultiplier": "1e0",
+      "parentId": "archive-portfolio-priority-3",
+      "category": "archive",
+      "sketchLockId": "imp_joker"
+    },
+    "fund-seppuku": {
+      "id": "fund-seppuku",
+      "name": "Seppuku",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "SEPPUKU",
+      "baseCost": "1e16",
+      "costMultiplier": "1e2",
+      "parentId": "fund-less-decay",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 4
+      }
+    },
+    "fund-quintessence-max-victory": {
+      "id": "fund-quintessence-max-victory",
+      "name": "Quintessence Pinnacle",
+      "maxLevel": 1,
+      "effectPerLevel": 10,
+      "effectType": "QUINTESSENCE_PINNACLE",
+      "baseCost": "1e14",
+      "costMultiplier": "1e14",
+      "parentId": "fund-less-decay",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 6
+      }
+    },
+    "fund-more-victories": {
+      "id": "fund-more-victories",
+      "name": "More Victories!",
+      "maxLevel": 10,
+      "effectPerLevel": 10,
+      "effectType": "MAX_VICTORIES",
+      "baseCost": "1e30",
+      "costMultiplier": "2e6",
+      "parentId": "archive-wax-rough-victories",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 14
+      }
+    },
+    "archive-wax-rough-victories": {
+      "id": "archive-wax-rough-victories",
+      "name": "Rough Victory Study",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "WAX_RARITY_VICTORY_CONCEPT_PRODUCTION",
+      "baseCost": "1e20",
+      "costMultiplier": "1e0",
+      "parentId": "fund-quintessence-max-victory",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 10
+      }
+    },
+    "fund-challenge-queue": {
+      "id": "fund-challenge-queue",
+      "name": "Change of Plans",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CHALLENGE_QUEUE",
+      "baseCost": "1e38",
+      "costMultiplier": "1e0",
+      "parentId": "fund-more-victories",
+      "category": "fundamentals"
+    },
+    "archive-charcoal-framed-victories": {
+      "id": "archive-charcoal-framed-victories",
+      "name": "Framed Victory Study",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CHARCOAL_RARITY_VICTORY_CONCEPT_PRODUCTION",
+      "baseCost": "1e60",
+      "costMultiplier": "1e0",
+      "parentId": "fund-challenge-queue",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 10
+      }
+    },
+    "fund-winning": {
+      "id": "fund-winning",
+      "name": "Winning!",
+      "maxLevel": 30,
+      "effectPerLevel": 10,
+      "effectType": "MAX_VICTORIES",
+      "baseCost": "1e125",
+      "costMultiplier": "1e25",
+      "parentId": "archive-charcoal-framed-victories",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 1
+      }
+    },
+    "fund-overoverkill": {
+      "id": "fund-overoverkill",
+      "name": "Overoverkill",
+      "maxLevel": 100,
+      "effectPerLevel": 0.01,
+      "effectType": "OVERKILL_BONUS",
+      "baseCost": "1e29",
+      "costMultiplier": "1e1",
+      "parentId": "fund-quintessence-max-victory",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 16
+      }
+    },
+    "booster-uses": {
+      "id": "booster-uses",
+      "name": "Booster Proliferation",
+      "maxLevel": 3,
+      "effectPerLevel": 1,
+      "effectType": "REWARD_BOOSTER_USE",
+      "baseCost": "1e50",
+      "costMultiplier": "1e175",
+      "parentId": "fund-overoverkill",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 21
+      }
+    },
+    "booster-potency": {
+      "id": "booster-potency",
+      "name": "Booster Overclock",
+      "maxLevel": 2,
+      "effectPerLevel": 25,
+      "effectType": "REWARD_BOOSTER_POTENCY",
+      "baseCost": "1e60",
+      "costMultiplier": "1e540",
+      "parentId": "booster-uses",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 11
+      }
+    },
+    "booster-automation": {
+      "id": "booster-automation",
+      "name": "Tool Presets",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "BOOSTER_AUTOMATION",
+      "baseCost": "1e80",
+      "costMultiplier": "1e0",
+      "parentId": "booster-potency",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 22
+      }
+    },
+    "booster-time-accel": {
+      "id": "booster-time-accel",
+      "name": "Temporal Overclock",
+      "maxLevel": 50,
+      "effectPerLevel": 0.01,
+      "effectType": "TIME_ACCELERATION_BONUS",
+      "baseCost": "1e100",
+      "costMultiplier": "1e4",
+      "parentId": "booster-automation",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 23
+      }
+    },
+    "fund-showdown-opus": {
+      "id": "fund-showdown-opus",
+      "name": "Opus Showdown",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "SHOWDOWN_OPUS",
+      "baseCost": "1e115",
+      "costMultiplier": "1e0",
+      "parentId": "booster-time-accel",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 5
+      }
+    },
+    "fund-showdown-masterpiece": {
+      "id": "fund-showdown-masterpiece",
+      "name": "Masterpiece Showdown",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "SHOWDOWN_MASTERPIECE",
+      "baseCost": "1e250",
+      "costMultiplier": "1e0",
+      "parentId": "fund-showdown-opus",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 5
+      }
+    },
+    "fund-showdown-skipper": {
+      "id": "fund-showdown-skipper",
+      "name": "Showdown Skipper",
+      "maxLevel": 35,
+      "effectPerLevel": 2,
+      "effectType": "SHOWDOWN_SKIP_CHANCE",
+      "baseCost": "1e105",
+      "costMultiplier": "1e19",
+      "parentId": "booster-time-accel",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 25
+      }
+    },
+    "fund-showdown-cooldown": {
+      "id": "fund-showdown-cooldown",
+      "name": "Rapid Showdowns",
+      "maxLevel": 20,
+      "effectPerLevel": 1,
+      "effectType": "SHOWDOWN_COOLDOWN",
+      "baseCost": "1e120",
+      "costMultiplier": "1e30",
+      "parentId": "fund-showdown-skipper",
+      "category": "fundamentals",
+      "sketchLockId": "pack_man"
+    },
+    "booster-framed": {
+      "id": "booster-framed",
+      "name": "Framed Booster",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "REWARD_BOOSTER_FRAMED",
+      "baseCost": "1e105",
+      "costMultiplier": "1e0",
+      "parentId": "booster-potency",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 4
+      }
+    },
+    "booster-retroactive": {
+      "id": "booster-retroactive",
+      "name": "Reward Siphon",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "REWARD_BOOSTER_RETROACTIVE",
+      "baseCost": "1e167",
+      "costMultiplier": "1e0",
+      "parentId": "booster-framed",
+      "category": "fundamentals",
+      "sketchLockId": "motz"
+    },
+    "booster-opus": {
+      "id": "booster-opus",
+      "name": "Opus Booster",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "REWARD_BOOSTER_OPUS",
+      "baseCost": "1e204",
+      "costMultiplier": "1e0",
+      "parentId": "booster-framed",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 24
+      }
+    },
+    "booster-opus-divider": {
+      "id": "booster-opus-divider",
+      "name": "Opus Dampener",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "REWARD_BOOSTER_OPUS_DIVIDER",
+      "baseCost": "9e249",
+      "costMultiplier": "1e0",
+      "parentId": "booster-opus",
+      "category": "fundamentals",
+      "sketchLockId": "old_guitarist"
+    },
+    "booster-masterpiece": {
+      "id": "booster-masterpiece",
+      "name": "Masterpiece Booster",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "REWARD_BOOSTER_MASTERPIECE",
+      "baseCost": "1e1200",
+      "costMultiplier": "1e0",
+      "parentId": "booster-opus",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 10
+      }
+    },
+    "booster-stockpile": {
+      "id": "booster-stockpile",
+      "name": "Booster Stockpile",
+      "maxLevel": 2,
+      "effectPerLevel": 1,
+      "effectType": "REWARD_BOOSTER_USE",
+      "baseCost": "1e1250",
+      "costMultiplier": "1e350",
+      "parentId": "booster-masterpiece",
+      "category": "fundamentals"
+    },
+    "fund-victory-lap": {
+      "id": "fund-victory-lap",
+      "name": "Extra Laps",
+      "maxLevel": 9,
+      "effectPerLevel": 1,
+      "effectType": "EXTRA_VICTORIES_PER_WIN",
+      "baseCost": "1e134",
+      "costMultiplier": "1e16",
+      "parentId": "fund-winning",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 5
+      }
+    },
+    "archive-coffee-opus-victories": {
+      "id": "archive-coffee-opus-victories",
+      "name": "Opus Victory Study",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "COFFEE_RARITY_VICTORY_CONCEPT_PRODUCTION",
+      "baseCost": "1e160",
+      "costMultiplier": "1e0",
+      "parentId": "fund-victory-lap",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 10
+      }
+    },
+    "fund-professional-winner": {
+      "id": "fund-professional-winner",
+      "name": "Professional Winner",
+      "maxLevel": 50,
+      "effectPerLevel": 10,
+      "effectType": "MAX_VICTORIES",
+      "baseCost": "1e200",
+      "costMultiplier": "1e20",
+      "parentId": "archive-coffee-opus-victories",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 4
+      }
+    },
+    "archive-ink-masterpiece-victories": {
+      "id": "archive-ink-masterpiece-victories",
+      "name": "Master Victory Study",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "INK_RARITY_VICTORY_CONCEPT_PRODUCTION",
+      "baseCost": "1e350",
+      "costMultiplier": "1e0",
+      "parentId": "fund-professional-winner",
+      "category": "archive"
+    },
+    "fund-all-the-tools": {
+      "id": "fund-all-the-tools",
+      "name": "All The Tools",
+      "maxLevel": 6,
+      "effectPerLevel": 1,
+      "effectType": "FREE_TOOLS",
+      "baseCost": "1e220",
+      "costMultiplier": "1e10",
+      "parentId": "fund-tool-collector",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 26
+      }
+    },
+    "fund-underdog-commission-photon": {
+      "id": "fund-underdog-commission-photon",
+      "name": "Photon Commission",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "UNDERDOG_COMMISSION_PHOTON",
+      "baseCost": "1e233",
+      "costMultiplier": "1e0",
+      "parentId": "fund-all-the-tools",
+      "category": "shop",
+      "sketchLockId": "duct_taped_banana"
+    },
+    "fund-underdog-commission-spray": {
+      "id": "fund-underdog-commission-spray",
+      "name": "Spray Commission",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "UNDERDOG_COMMISSION_SPRAY",
+      "baseCost": "1e500",
+      "costMultiplier": "1e0",
+      "parentId": "fund-underdog-commission-photon",
+      "category": "shop"
+    },
+    "fund-more-free-tools": {
+      "id": "fund-more-free-tools",
+      "name": "More Free Tools",
+      "maxLevel": 6,
+      "effectPerLevel": 1,
+      "effectType": "FREE_TOOLS",
+      "baseCost": "1e40",
+      "costMultiplier": "1e5",
+      "parentId": "fund-overoverkill",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 33
+      }
+    },
+    "fund-even-more-free-tools": {
+      "id": "fund-even-more-free-tools",
+      "name": "Now The Good Tools",
+      "maxLevel": 8,
+      "effectPerLevel": 1,
+      "effectType": "FREE_TOOLS",
+      "baseCost": "1e105",
+      "costMultiplier": "1e5",
+      "parentId": "fund-tool-autobuy",
+      "category": "shop",
+      "sketchLockId": "awakened_paragon"
+    },
+    "fund-tool-collector": {
+      "id": "fund-tool-collector",
+      "name": "Tool Collector",
+      "maxLevel": 12,
+      "effectPerLevel": 1,
+      "effectType": "FREE_TOOLS",
+      "baseCost": "1e160",
+      "costMultiplier": "1e5",
+      "parentId": "fund-tool-autobuy",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 12
+      }
+    },
+    "clean-slate-buff-retention": {
+      "id": "clean-slate-buff-retention",
+      "name": "Careful Cleanse",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CLEAN_SLATE_BUFF_RETENTION",
+      "baseCost": "1e180",
+      "costMultiplier": "1e0",
+      "parentId": "fund-tool-collector",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 31
+      }
+    },
+    "clean-slate-debuff-removal": {
+      "id": "clean-slate-debuff-removal",
+      "name": "Deep Cleanse",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CLEAN_SLATE_DEBUFF_REMOVAL",
+      "baseCost": "1e200",
+      "costMultiplier": "1e0",
+      "parentId": "clean-slate-buff-retention",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 32
+      }
+    },
+    "clean-slate-proc-chance": {
+      "id": "clean-slate-proc-chance",
+      "name": "Reliable Cleanse",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CLEAN_SLATE_PROC_CHANCE",
+      "baseCost": "1e225",
+      "costMultiplier": "1e0",
+      "parentId": "clean-slate-debuff-removal",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 2
+      }
+    },
+    "clean-slate-proc-chance-2": {
+      "id": "clean-slate-proc-chance-2",
+      "name": "Dependable Cleanse",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CLEAN_SLATE_PROC_CHANCE_2",
+      "baseCost": "1e300",
+      "costMultiplier": "1e0",
+      "parentId": "clean-slate-proc-chance",
+      "category": "shop"
+    },
+    "clean-slate-debuff-removal-2": {
+      "id": "clean-slate-debuff-removal-2",
+      "name": "Deeper Cleanse",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CLEAN_SLATE_DEBUFF_REMOVAL_2",
+      "baseCost": "1e450",
+      "costMultiplier": "1e0",
+      "parentId": "clean-slate-proc-chance-2",
+      "category": "shop"
+    },
+    "clean-slate-buff-preservation": {
+      "id": "clean-slate-buff-preservation",
+      "name": "Immaculate Slate",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CLEAN_SLATE_BUFF_PRESERVATION",
+      "baseCost": "1e700",
+      "costMultiplier": "1e0",
+      "parentId": "clean-slate-debuff-removal-2",
+      "category": "shop"
+    },
+    "fund-swapper-use": {
+      "id": "fund-swapper-use",
+      "name": "Extra Inspiration",
+      "maxLevel": 2,
+      "effectPerLevel": 1,
+      "effectType": "SKETCH_SWAPPER_USE",
+      "baseCost": "1e180",
+      "costMultiplier": "1e1820",
+      "parentId": "fund-tool-autobuy",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 20
+      }
+    },
+    "fund-masterpiece-swapper": {
+      "id": "fund-masterpiece-swapper",
+      "name": "Masterpiece Pivot",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MASTERPIECE_SWAPPER",
+      "baseCost": "1e750",
+      "costMultiplier": "1e0",
+      "parentId": "fund-swapper-use",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 20
+      }
+    },
+    "fund-autobuy-efficiency": {
+      "id": "fund-autobuy-efficiency",
+      "name": "Autobuy Efficiency",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "AUTOBUY_SPEED",
+      "baseCost": "1e180",
+      "costMultiplier": "1e0",
+      "parentId": "fund-even-more-free-tools",
+      "category": "shop"
+    },
+    "fund-tool-autobuy": {
+      "id": "fund-tool-autobuy",
+      "name": "Auto Procurement",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "TOOL_AUTOBUY",
+      "baseCost": "1e48",
+      "costMultiplier": "1e0",
+      "parentId": "fund-more-free-tools",
+      "category": "shop",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 6
+      }
+    },
+    "fund-multi-use-eraser": {
+      "id": "fund-multi-use-eraser",
+      "name": "Multi-Use Eraser",
+      "maxLevel": 2,
+      "effectPerLevel": 1,
+      "effectType": "PRECISE_ERASER_USE",
+      "baseCost": "1e100",
+      "costMultiplier": "1e250",
+      "parentId": "fund-more-free-tools",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 47
+      }
+    },
+    "fund-opus-eraser": {
+      "id": "fund-opus-eraser",
+      "name": "Opus Eraser",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "OPUS_ERASER",
+      "baseCost": "1e160",
+      "costMultiplier": "1e5",
+      "parentId": "fund-multi-use-eraser",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 32
+      }
+    },
+    "fund-masterpiece-eraser": {
+      "id": "fund-masterpiece-eraser",
+      "name": "Masterpiece Eraser",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MASTERPIECE_ERASER",
+      "baseCost": "1e400",
+      "costMultiplier": "1e0",
+      "parentId": "fund-opus-eraser",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 12
+      }
+    },
+    "fund-meditation-recovery": {
+      "id": "fund-meditation-recovery",
+      "name": "Meditation Recovery",
+      "maxLevel": 20,
+      "effectPerLevel": 0.5,
+      "effectType": "MEDITATION_COOLDOWN",
+      "baseCost": "1e51",
+      "costMultiplier": "5e3",
+      "parentId": "fund-more-free-tools",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 41
+      }
+    },
+    "fund-meditation-mastery": {
+      "id": "fund-meditation-mastery",
+      "name": "Meditation Mastery",
+      "maxLevel": 30,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_GOLD_ZONE_EFFECT",
+      "baseCost": "1e70",
+      "costMultiplier": "1e8",
+      "parentId": "fund-meditation-recovery",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 9
+      }
+    },
+    "fund-meditation-zen": {
+      "id": "fund-meditation-zen",
+      "name": "Meditation Zen",
+      "maxLevel": 20,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_TEAL_ZONE_EFFECT",
+      "baseCost": "1e80",
+      "costMultiplier": "1e9",
+      "parentId": "fund-meditation-mastery",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 12
+      }
+    },
+    "fund-meditation-prime": {
+      "id": "fund-meditation-prime",
+      "name": "Meditation Prime",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_PRIME",
+      "baseCost": "1e85",
+      "costMultiplier": "1e500",
+      "parentId": "fund-meditation-zen",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 15
+      }
+    },
+    "fund-meditation-framed": {
+      "id": "fund-meditation-framed",
+      "name": "Meditation Framing",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_FRAMED",
+      "baseCost": "1e113",
+      "costMultiplier": "1e500",
+      "parentId": "fund-meditation-prime",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 4
+      }
+    },
+    "fund-meditation-opus": {
+      "id": "fund-meditation-opus",
+      "name": "Meditation Opus",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_OPUS",
+      "baseCost": "1e600",
+      "costMultiplier": "1e0",
+      "parentId": "fund-meditation-framed",
+      "category": "fundamentals"
+    },
+    "fund-meditation-masterpiece": {
+      "id": "fund-meditation-masterpiece",
+      "name": "Meditation Maxxer",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_MASTERPIECE",
+      "baseCost": "1e1200",
+      "costMultiplier": "1e0",
+      "parentId": "fund-meditation-opus",
+      "category": "fundamentals"
+    },
+    "fund-meditation-shortcut": {
+      "id": "fund-meditation-shortcut",
+      "name": "Quiet Certainty",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_SKIP",
+      "baseCost": "1e169",
+      "costMultiplier": "1e0",
+      "parentId": "fund-rapid-meditations",
+      "category": "fundamentals",
+      "sketchLockId": "edgar_allan_stroke"
+    },
+    "fund-meditation-shortcut-gold": {
+      "id": "fund-meditation-shortcut-gold",
+      "name": "Gilded Certainty",
+      "maxLevel": 1,
+      "effectPerLevel": 25,
+      "effectType": "MEDITATION_SKIP_GOLD_CHANCE",
+      "baseCost": "1e196",
+      "costMultiplier": "1e0",
+      "parentId": "fund-meditation-shortcut",
+      "category": "fundamentals",
+      "sketchLockId": "stipplin_hawking"
+    },
+    "fund-rapid-meditations": {
+      "id": "fund-rapid-meditations",
+      "name": "Rapid Meditations",
+      "maxLevel": 9,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_COOLDOWN",
+      "baseCost": "1e90",
+      "costMultiplier": "1e9",
+      "parentId": "fund-meditation-zen",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 1
+      }
+    },
+    "fund-meditation-choice": {
+      "id": "fund-meditation-choice",
+      "name": "Contemplative Revision",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_CHOICE",
+      "baseCost": "1e140",
+      "costMultiplier": "1e0",
+      "parentId": "fund-rapid-meditations",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 4
+      }
+    },
+    "fund-eternal-practice": {
+      "id": "fund-eternal-practice",
+      "name": "Eternal Practice",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "BEYOND_MAX_VICTORIES",
+      "baseCost": "1e175",
+      "costMultiplier": "1e0",
+      "parentId": "fund-rapid-meditations",
+      "category": "fundamentals",
+      "sketchLockId": "smudge_tzu"
+    },
+    "fund-meditation-defense": {
+      "id": "fund-meditation-defense",
+      "name": "Stillwater Guard",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_DEFENSE",
+      "baseCost": "4e188",
+      "costMultiplier": "1e0",
+      "parentId": "fund-eternal-practice",
+      "category": "fundamentals"
+    },
+    "fund-meditation-offense": {
+      "id": "fund-meditation-offense",
+      "name": "Focused Intent",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "MEDITATION_OFFENSE",
+      "baseCost": "2e247",
+      "costMultiplier": "1e0",
+      "parentId": "fund-meditation-defense",
+      "category": "fundamentals"
+    },
+    "fund-4": {
+      "id": "fund-4",
+      "name": "Perspective Shift",
+      "maxLevel": 9,
+      "effectPerLevel": 1,
+      "effectType": "LOOKAHEAD_BONUS",
+      "baseCost": "1e8",
+      "costMultiplier": "1e22",
+      "parentId": "fund-3",
+      "category": "fundamentals"
+    },
+    "fund-early-max-victories": {
+      "id": "fund-early-max-victories",
+      "name": "Ready For More",
+      "maxLevel": 9,
+      "effectPerLevel": 10,
+      "effectType": "MAX_VICTORIES",
+      "baseCost": "1e4",
+      "costMultiplier": "8e2",
+      "parentId": "shop-2",
+      "category": "fundamentals",
+      "sketchLockId": "fountain_pen_duelist"
+    },
+    "fund-buy-max": {
+      "id": "fund-buy-max",
+      "name": "Iterative Refinement",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "BUY_MAX_SKILL_TREE",
+      "baseCost": "1e9",
+      "costMultiplier": "2e0",
+      "parentId": "fund-early-max-victories",
+      "category": "archive"
+    },
+    "fund-buy-percent": {
+      "id": "fund-buy-percent",
+      "name": "Finetuned Refinement",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "BUY_PERCENT_SKILL_TREE",
+      "baseCost": "5e12",
+      "costMultiplier": "2e0",
+      "parentId": "fund-buy-max",
+      "category": "archive"
+    },
+    "fund-buy-all": {
+      "id": "fund-buy-all",
+      "name": "Leeroy Study",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "BUY_ALL_SKILL_TREE",
+      "baseCost": "1e18",
+      "costMultiplier": "2e0",
+      "parentId": "fund-buy-percent",
+      "category": "archive"
+    },
+    "fund-buy-all-filter": {
+      "id": "fund-buy-all-filter",
+      "name": "Selective Study",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "BUY_ALL_SKILL_FILTER",
+      "baseCost": "1e42",
+      "costMultiplier": "2e0",
+      "parentId": "fund-buy-all",
+      "category": "archive",
+      "sketchLockId": "dumb_door"
+    },
+    "fund-time-accel": {
+      "id": "fund-time-accel",
+      "name": "Temporal Flow",
+      "maxLevel": 5,
+      "effectPerLevel": 0.1,
+      "effectType": "TIME_ACCELERATION_BONUS",
+      "baseCost": "1e1",
+      "costMultiplier": "1e3",
+      "parentId": "fund-1",
+      "category": "fundamentals"
+    },
+    "fund-2": {
+      "id": "fund-2",
+      "name": "Quick Escape",
+      "maxLevel": 30,
+      "effectPerLevel": 0.1,
+      "effectType": "FLEE_PENALTY",
+      "baseCost": "2e1",
+      "costMultiplier": "5e0",
+      "parentId": "fund-time-accel",
+      "category": "fundamentals"
+    },
+    "fund-3": {
+      "id": "fund-3",
+      "name": "Swift Recovery",
+      "maxLevel": 50,
+      "effectPerLevel": 0.1,
+      "effectType": "DEATH_PENALTY",
+      "baseCost": "2e5",
+      "costMultiplier": "5e2",
+      "parentId": "fund-2",
+      "category": "fundamentals",
+      "sketchLockId": "clockwork_heart"
+    },
+    "fund-escape-artist": {
+      "id": "fund-escape-artist",
+      "name": "Escape Artist",
+      "maxLevel": 10,
+      "effectPerLevel": 0.1,
+      "effectType": "FLEE_PENALTY",
+      "baseCost": "1e200",
+      "costMultiplier": "1e20",
+      "parentId": "fund-4",
+      "category": "fundamentals",
+      "sketchLockId": "hue_dini"
+    },
+    "shop-auto-start": {
+      "id": "shop-auto-start",
+      "name": "Persistent Momentum",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "AUTO_START_ON_REDRAW",
+      "baseCost": "1e12",
+      "costMultiplier": "1e2",
+      "parentId": "fund-early-max-victories",
+      "category": "fundamentals",
+      "sketchLockId": "canvas_flayer"
+    },
+    "shop-battle-speedup": {
+      "id": "shop-battle-speedup",
+      "name": "Battle Speedup",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "BATTLE_SPEEDUP_UNLOCK",
+      "baseCost": "1e15",
+      "costMultiplier": "1e2",
+      "parentId": "shop-auto-start",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 6
+      }
+    },
+    "shop-time-skip": {
+      "id": "shop-time-skip",
+      "name": "Temporal Skip",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "TIME_SKIP_UNLOCK",
+      "baseCost": "1e18",
+      "costMultiplier": "1e2",
+      "parentId": "shop-battle-speedup",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 7
+      }
+    },
+    "archive-rarity-insight": {
+      "id": "archive-rarity-insight",
+      "name": "Rarity Insight",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "RARITY_INSIGHT",
+      "baseCost": "1e60",
+      "costMultiplier": "1e50",
+      "parentId": "archive-targeted-redraw",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 5
+      }
+    },
+    "archive-targeted-redraw": {
+      "id": "archive-targeted-redraw",
+      "name": "Targeted Redraw",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "TARGETED_REDRAW",
+      "baseCost": "1e40",
+      "costMultiplier": "1e50",
+      "parentId": "shop-time-skip",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 2
+      }
+    },
+    "archive-targeted-redraw-exploratory": {
+      "id": "archive-targeted-redraw-exploratory",
+      "name": "Exploratory Redraw",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "TARGETED_REDRAW_EXPLORATORY",
+      "baseCost": "1e85",
+      "costMultiplier": "1e0",
+      "parentId": "archive-targeted-redraw",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 20
+      }
+    },
+    "fund-gen-double": {
+      "id": "fund-gen-double",
+      "name": "Industrial Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "GENERATOR_MULTIPLIER_EXPONENT",
+      "baseCost": "2.5e25",
+      "costMultiplier": "7.5e15",
+      "parentId": "fund-overkill",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 16
+      }
+    },
+    "gen-over-1": {
+      "id": "gen-over-1",
+      "name": "Graphite Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "GRAPHITE_GENERATOR_MULTIPLIER",
+      "baseCost": "1e30",
+      "costMultiplier": "1e60",
+      "parentId": "fund-gen-double",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "scrap",
+        "count": 33
+      }
+    },
+    "gen-over-2": {
+      "id": "gen-over-2",
+      "name": "Wax Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "WAX_GENERATOR_MULTIPLIER",
+      "baseCost": "1e32",
+      "costMultiplier": "1e10",
+      "parentId": "gen-over-1",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "scrap",
+        "count": 39
+      }
+    },
+    "gen-over-3": {
+      "id": "gen-over-3",
+      "name": "Charcoal Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "CHARCOAL_GENERATOR_MULTIPLIER",
+      "baseCost": "1e35",
+      "costMultiplier": "1e12",
+      "parentId": "gen-over-2",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 22
+      }
+    },
+    "gen-over-4": {
+      "id": "gen-over-4",
+      "name": "Coffee Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "COFFEE_GENERATOR_MULTIPLIER",
+      "baseCost": "1e48",
+      "costMultiplier": "1e15",
+      "parentId": "gen-over-3",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "rough",
+        "count": 27
+      }
+    },
+    "gen-over-5": {
+      "id": "gen-over-5",
+      "name": "Ink Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "INK_GENERATOR_MULTIPLIER",
+      "baseCost": "1e70",
+      "costMultiplier": "1e20",
+      "parentId": "gen-over-4",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 8
+      }
+    },
+    "gen-over-6": {
+      "id": "gen-over-6",
+      "name": "Marker Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "MARKER_GENERATOR_MULTIPLIER",
+      "baseCost": "1e80",
+      "costMultiplier": "1e30",
+      "parentId": "gen-over-5",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 15
+      }
+    },
+    "gen-over-7": {
+      "id": "gen-over-7",
+      "name": "Acrylic Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "ACRYLIC_GENERATOR_MULTIPLIER",
+      "baseCost": "1e95",
+      "costMultiplier": "1e45",
+      "parentId": "gen-over-6",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 3
+      }
+    },
+    "gen-over-8": {
+      "id": "gen-over-8",
+      "name": "Spray Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "SPRAY_GENERATOR_MULTIPLIER",
+      "baseCost": "1e125",
+      "costMultiplier": "1e60",
+      "parentId": "gen-over-7",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 12
+      }
+    },
+    "gen-over-9": {
+      "id": "gen-over-9",
+      "name": "Photon Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "PHOTON_GENERATOR_MULTIPLIER",
+      "baseCost": "1e230",
+      "costMultiplier": "1e80",
+      "parentId": "gen-over-8",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 4
+      }
+    },
+    "gen-over-10": {
+      "id": "gen-over-10",
+      "name": "Gold Leaf Overclock",
+      "maxLevel": 15,
+      "effectPerLevel": 1,
+      "effectType": "GOLD_LEAF_GENERATOR_MULTIPLIER",
+      "baseCost": "1e350",
+      "costMultiplier": "1e125",
+      "parentId": "gen-over-9",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "masterpiece",
+        "count": 8
+      }
+    },
+    "archive-paragon-guarantee": {
+      "id": "archive-paragon-guarantee",
+      "name": "Paragon Attainment",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "PARAGON_GUARANTEE",
+      "baseCost": "1e100",
+      "costMultiplier": "1e0",
+      "parentId": "gen-over-6",
+      "category": "rarities",
+      "sketchLockId": "awakened_paragon"
+    },
+    "archive-paragon-efficiency": {
+      "id": "archive-paragon-efficiency",
+      "name": "Paragon Efficiency",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "PARAGON_SLOT_REDUCTION",
+      "baseCost": "1e250",
+      "costMultiplier": "1e0",
+      "parentId": "archive-paragon-guarantee",
+      "category": "rarities",
+      "sketchLockId": "transcendent_paragon"
+    },
+    "archive-paragon-singularity": {
+      "id": "archive-paragon-singularity",
+      "name": "Paragon Singularity",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "PARAGON_SINGLE_SLOT",
+      "baseCost": "1e1500",
+      "costMultiplier": "1e0",
+      "parentId": "archive-paragon-efficiency",
+      "category": "rarities"
+    },
+    "archive-targeted-redraw-shortcuts": {
+      "id": "archive-targeted-redraw-shortcuts",
+      "name": "Lazy Targeting",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "TARGETED_REDRAW_SHORTCUTS",
+      "baseCost": "1e70",
+      "costMultiplier": "1e0",
+      "parentId": "archive-rarity-insight",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 7
+      }
+    },
+    "archive-targeted-redraw-delay": {
+      "id": "archive-targeted-redraw-delay",
+      "name": "Redraw Optimization",
+      "maxLevel": 30,
+      "effectPerLevel": 0.1,
+      "effectType": "REDRAW_DELAY",
+      "baseCost": "1e80",
+      "costMultiplier": "1e4",
+      "parentId": "archive-targeted-redraw-shortcuts",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "framed",
+        "count": 15
+      }
+    },
+    "fund-time-skip-duration": {
+      "id": "fund-time-skip-duration",
+      "name": "Skip Amplification",
+      "maxLevel": 30,
+      "effectPerLevel": 1,
+      "effectType": "TIME_SKIP_DURATION",
+      "baseCost": "1e80",
+      "costMultiplier": "1e12",
+      "parentId": "archive-targeted-redraw-shortcuts",
+      "category": "fundamentals"
+    },
+    "archive-targeted-redraw-min-chance": {
+      "id": "archive-targeted-redraw-min-chance",
+      "name": "Higher Expectations",
+      "maxLevel": 7,
+      "effectPerLevel": 1,
+      "effectType": "TARGETED_REDRAW_MIN_CHANCE",
+      "baseCost": "1e97",
+      "costMultiplier": "1e28",
+      "parentId": "archive-targeted-redraw-delay",
+      "category": "archive",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 1
+      }
+    },
+    "archive-negative-reward-filter": {
+      "id": "archive-negative-reward-filter",
+      "name": "Curator's Cull",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "NEGATIVE_REWARD_FILTER",
+      "baseCost": "1e155",
+      "costMultiplier": "1e0",
+      "parentId": "archive-targeted-redraw-delay",
+      "category": "archive",
+      "sketchLockId": "kingg"
+    },
+    "archive-custom-cull": {
+      "id": "archive-custom-cull",
+      "name": "Curator's Choice",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CUSTOM_CULL",
+      "baseCost": "1e243",
+      "costMultiplier": "1e0",
+      "parentId": "archive-negative-reward-filter",
+      "category": "archive",
+      "sketchLockId": "joan_of_art"
+    },
+    "archive-culled-momentum": {
+      "id": "archive-culled-momentum",
+      "name": "Culled Momentum",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "CULLED_MOMENTUM",
+      "baseCost": "1e295",
+      "costMultiplier": "1e0",
+      "parentId": "archive-negative-reward-filter",
+      "category": "archive"
+    },
+    "archive-battle-speedup-cap": {
+      "id": "archive-battle-speedup-cap",
+      "name": "Speedup Capacity",
+      "maxLevel": 3,
+      "effectPerLevel": 5,
+      "effectType": "BATTLE_SPEEDUP_CAP",
+      "baseCost": "1e90",
+      "costMultiplier": "1e135",
+      "parentId": "fund-time-skip-duration",
+      "category": "fundamentals"
+    },
+    "archive-battle-speedup-charge": {
+      "id": "archive-battle-speedup-charge",
+      "name": "Speedup Charging",
+      "maxLevel": 3,
+      "effectPerLevel": 15,
+      "effectType": "BATTLE_SPEEDUP_CHARGE",
+      "baseCost": "1e125",
+      "costMultiplier": "1e175",
+      "parentId": "archive-battle-speedup-cap",
+      "category": "fundamentals"
+    },
+    "archive-battle-speedup-refinement": {
+      "id": "archive-battle-speedup-refinement",
+      "name": "Speedup Refinement",
+      "maxLevel": 10,
+      "effectPerLevel": 1,
+      "effectType": "BATTLE_SPEEDUP_CHARGE",
+      "baseCost": "1e215",
+      "costMultiplier": "1e147",
+      "parentId": "archive-battle-speedup-charge",
+      "category": "fundamentals",
+      "rarityLock": {
+        "rarity": "opus",
+        "count": 35
+      }
+    },
+    "archive-time-skip-cap": {
+      "id": "archive-time-skip-cap",
+      "name": "Temporal Extension",
+      "maxLevel": 6,
+      "effectPerLevel": 1,
+      "effectType": "TIME_SKIP_CAP_BONUS",
+      "baseCost": "1e150",
+      "costMultiplier": "1e75",
+      "parentId": "archive-battle-speedup-cap",
+      "category": "fundamentals"
+    },
+    "fund-frequent-timewarps": {
+      "id": "fund-frequent-timewarps",
+      "name": "Frequent Timewarps",
+      "maxLevel": 12,
+      "effectPerLevel": 20,
+      "effectType": "TIME_SKIP_CHARGE_REDUCTION",
+      "baseCost": "1e188",
+      "costMultiplier": "1e188",
+      "parentId": "archive-time-skip-cap",
+      "category": "fundamentals"
+    },
+    "archive-targeted-redraw-instant": {
+      "id": "archive-targeted-redraw-instant",
+      "name": "Streamlined Search",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "TARGETED_REDRAW_INSTANT",
+      "baseCost": "1e150",
+      "costMultiplier": "1e0",
+      "parentId": "archive-targeted-redraw-min-chance",
+      "category": "archive",
+      "sketchLockId": "froyd"
+    },
+    "archive-targeted-redraw-exclusion": {
+      "id": "archive-targeted-redraw-exclusion",
+      "name": "Selective Explorer",
+      "maxLevel": 1,
+      "effectPerLevel": 1,
+      "effectType": "EXPLORATORY_EXCLUSION",
+      "baseCost": "1e105",
+      "costMultiplier": "1e0",
+      "parentId": "archive-targeted-redraw-exploratory",
+      "category": "archive",
+      "sketchLockId": "draftception"
     }
   },
   "combatMechanics": {

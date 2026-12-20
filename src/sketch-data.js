@@ -31,9 +31,10 @@ export function readOnlyGameBundle(dataPath) {
 export function readGameBundle(dataPath) {
   if (path.extname(dataPath) === ".json") {
     const catalog = JSON.parse(fs.readFileSync(dataPath, "utf8"));
-    const { metadata, sketches, shopUpgrades, combatMechanics } = catalog;
+    const { metadata, sketches, shopUpgrades, skillTree, combatMechanics } = catalog;
     return { dataMetadata: metadata, sketches, catalogRevision: sha256(archivedCatalogText(catalog)),
-      ...(combatMechanics && { combatMechanics }), ...(shopUpgrades && { shopUpgrades }) };
+      ...(combatMechanics && { combatMechanics }), ...(shopUpgrades && { shopUpgrades }),
+      ...(skillTree && { skillTree }) };
   }
   // The updater replaces the source and its metadata one file at a time. Retry a read that
   // straddles a publication instead of pairing sketches with another revision's metadata.

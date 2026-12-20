@@ -15,6 +15,7 @@ import {
   Amount, comparePendingQuintessence, estimateSteamQuintessence, InvalidProjection,
   pinnacleMultiplier, RARITY_VICTORY_BOOSTS, rarityVictoryConceptMultiplier,
 } from "./steam-quintessence.js";
+import { projectPostRedrawSkillPurchases } from "./steam-skill-tree.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
@@ -701,7 +702,7 @@ export function buildPresetTasks({ sketches, state, presets = [{ name: "save", l
 }
 
 /** Rank evaluated rows using one transitive metric across the entire comparison. */
-export function finalizeRedrawQPresets({ rows, threshold, boards, basis, qHorizonSeconds }) {
+export function finalizeRedrawQPresets({ rows, threshold, boards, basis, qHorizonSeconds, skillPurchases = null }) {
   const evaluated = rows.filter(row => row.boards > 0);
   const useExpectedQ = evaluated.some(row => row.qBasis === "synthesis" && row.qLog10 == null
     && row.expectedQ != null && Amount.from(row.expectedQ).m > 0);
@@ -766,6 +767,7 @@ export function finalizeRedrawQPresets({ rows, threshold, boards, basis, qHorizo
     qBasis,
     rankingMetric: useExpectedQ ? "expectedQ" : (qBasis === "synthesis" ? "geometricMeanQ" : "multipliers"),
     qHorizonSeconds,
+    ...(skillPurchases?.applied && { skillPurchases }),
     best,
     rows: [...ranked, ...rows.filter(row => !(row.boards > 0))],
   };
@@ -781,19 +783,26 @@ export function planRedrawQPresets({
   sketches, state, baseStats, presets = [{ name: "save", loadout: {} }], candidates = null, boards = 12,
   trials = 24, maxSeconds = 300, waitSeconds = 3600, qHorizonSeconds = DEFAULT_Q_HORIZON_SECONDS,
   seed = "redraw-q-presets", onProgress = null, includePivot = true, includeMeditation = true,
+  buySkills = true, skillStrategy = "cheapest",
 }) {
   if (!isFullSteamSave(state)) return { status: "steam_only", rows: [] };
-  const threshold = toNumber(state.fundamentals?.targetedRedrawMinChance, 0);
-  const start = nextRedrawStart(state, baseStats);
-  const tasks = buildPresetTasks({ sketches, state, presets, candidates });
+  const purchased = projectPostRedrawSkillPurchases(state, {
+    sketches, strategy: buySkills ? skillStrategy : "none",
+  });
+  const effectiveState = purchased.state;
+  const threshold = toNumber(effectiveState.fundamentals?.targetedRedrawMinChance, 0);
+  const start = nextRedrawStart(effectiveState, baseStats);
+  const tasks = buildPresetTasks({ sketches, state: effectiveState, presets, candidates });
   const rows = [];
   for (const { preset, candidate } of tasks) {
     const row = evaluatePresetSetting({
-      sketches, state, start, preset, candidate, boards, trials, maxSeconds, waitSeconds, qHorizonSeconds,
+      sketches, state: effectiveState, start, preset, candidate, boards, trials, maxSeconds, waitSeconds, qHorizonSeconds,
       seed, includePivot, includeMeditation,
     });
     rows.push(row);
     if (row.allowed) onProgress?.(row);
   }
-  return finalizeRedrawQPresets({ rows, threshold, boards, basis: start.basis, qHorizonSeconds });
+  return finalizeRedrawQPresets({
+    rows, threshold, boards, basis: start.basis, qHorizonSeconds, skillPurchases: purchased.summary,
+  });
 }

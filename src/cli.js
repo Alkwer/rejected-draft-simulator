@@ -74,6 +74,7 @@ import {
 } from "./report.js";
 import { readGameBundle } from "./sketch-data.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { enemyFromSketch, sketchForEncounter, sketchWithEnemyStats } from "./combat/steam-encounter.js";
 import { validateStrategyInputs } from "./strategy-inputs.js";
 import { createStrategyPlan } from "./strategy-planner.js";
@@ -104,8 +105,9 @@ if (args.save === true) {
 }
 const save = args.save ? readSaveFile(resolveSavePath(args.save, { downloadsDir: args["downloads-dir"] })) : null;
 const dataPath = args.data ?? (save && !isSteamSave(save) ? LEGACY_DATA_PATH : runtimeSteamCatalog());
-const { sketches, dataMetadata, shopUpgrades } = readGameBundle(dataPath);
+const { sketches, dataMetadata, shopUpgrades, skillTree } = readGameBundle(dataPath);
 if (save && shopUpgrades) save.state[STEAM_SHOP_CATALOG] = shopUpgrades;
+if (save && skillTree) save.state[STEAM_SKILL_CATALOG] = skillTree;
 
 if (args["list-targets"]) {
   const rarity = args.rarity;
@@ -171,6 +173,8 @@ if (args.trials !== undefined && String(args.trials).toLowerCase() !== "auto" &&
 const seed = args.seed ?? `${targetId ?? "calibration"}:${Date.now()}`;
 const combatAssumptions = combatAssumptionsFromSave(save);
 
+const skillStrategy = String(args["skill-buy-mode"] ?? "cheapest").toLowerCase();
+
 if (args["generate-preset"]) {
   if (!isFullSteamSave(save)) {
     console.error("--generate-preset needs a full Steam save.");
@@ -186,6 +190,7 @@ if (args["generate-preset"]) {
     seed: args.seed ?? "preset-gen",
     trials: trialsSetting.mode === "fixed" ? Math.min(trials, 64) : 12,
     maxSeconds: Math.min(maxSeconds, 120),
+    skillStrategy,
   });
   if (args.out) {
     fs.writeFileSync(args.out, JSON.stringify(generated.preset, null, 2) + "\n", "utf8");
@@ -214,6 +219,7 @@ if (args["plan-q-presets"]) {
     boards: Number(args.boards ?? 12), trials: trialsSetting.mode === "fixed" ? trials : 24, maxSeconds,
     qHorizonSeconds: qHorizonHours * 3600, seed: args.seed ?? "redraw-q-presets",
     workers: args.workers !== undefined ? Number(args.workers) : undefined,
+    skillStrategy,
     onProgress: wantsJsonOutput(args) || wantsMarkdownOutput(args) ? null : row => console.error(`  farmed ${row.preset} ${row.minimums}`),
   });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ redrawQPresets }, null, 2));
@@ -414,7 +420,7 @@ if (args["strategy-plan"] || args.strategy) {
 if (args["redraw-farm"]) {
   const goal = targetWinRate ?? 0.5;
   const redrawFarmPlan = planRedrawFarm({ sketches, state: projectionStateFromSave(save), baseStats: player, targetId,
-    targetWinRate: goal, trials, maxSeconds, seed });
+    targetWinRate: goal, trials, maxSeconds, seed, skillStrategy });
   if (wantsJsonOutput(args)) console.log(JSON.stringify({ redrawFarmPlan }, null, 2));
   else if (wantsMarkdownOutput(args)) console.log(renderRedrawFarmMarkdown({ target, goal, redrawFarmPlan }));
   else {
@@ -738,6 +744,10 @@ function printRedrawQPresets(plan) {
   const horizonHours = (plan.qHorizonSeconds ?? 86_400) / 3600;
   const horizonLabel = plan.qBasis === "synthesis" ? ` · ${Number.isInteger(horizonHours) ? horizonHours : horizonHours.toFixed(1)}h synthesis Q` : "";
   console.log(`Most Q redraw settings · ${plan.boardsPerSetting} boards each${horizonLabel} · Targeted Redraw needs ${threshold}%`);
+  if (plan.skillPurchases?.applied) {
+    const sp = plan.skillPurchases;
+    console.log(`  Post-redraw Q purchases (${sp.strategy}): +${sp.totalLevels} levels across ${sp.skillsPurchased} skills (spent ${formatCompactAmount(sp.spentQuintessence)} Q)`);
+  }
   if (plan.status !== "ranked") console.log("  No allowed setting could be farmed.");
   for (const row of plan.rows) {
     const label = `  ${row.preset.padEnd(18)} ${row.minimums.padEnd(12)} ${(100 * row.minimumChance).toFixed(2).padStart(6)}%`;
@@ -842,6 +852,7 @@ Options:
   --boards <n>           Boards farmed per setting for --plan-q-presets. Default: 12.
   --q-horizon-hours <n>  Synthesis Q horizon in hours for --plan-q-presets. Default: 24.
   --workers <n>          Worker threads for --plan-q-presets (1-32).
+  --skill-buy-mode <m>   Post-redraw Q skill purchases: cheapest (default), buy-all-max, buy-all-percent, or none.
   --generate-preset      Generate a game-ready Auto-*.json preset for the save.
   --preset-goal <g>      Goal for --generate-preset: most_q or target.
   --out <file>           Write generated preset JSON to a file.

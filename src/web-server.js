@@ -25,6 +25,8 @@ import { targetProfile, catalogCountermeasures } from "./target-profile.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { decodeSaveText, findActiveSteamSave, isFullSteamSave, isSteamSave, normalizeStats, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
+import { VALID_SKILL_BUY_STRATEGIES } from "./steam-skill-tree.js";
 import { validateSteamFightForecastInput } from "./steam-fight-forecast.js";
 import { createSteamFightMonitor, handleSteamFightRequest, prepareSteamArchive, previewSteamArchive } from "./steam-fight-log.js";
 import {
@@ -374,8 +376,13 @@ export function createWebServer({
         const bundle = readGameBundle(dataPath);
         const state = projectionStateFromSave(save);
         if (bundle.shopUpgrades) state[STEAM_SHOP_CATALOG] = bundle.shopUpgrades;
+        if (bundle.skillTree) state[STEAM_SKILL_CATALOG] = bundle.skillTree;
         const baseStats = normalizeStats(state.playerStats);
         const signal = analysisSignal(res);
+        const skillStrategy = body.skillStrategy == null ? "cheapest" : String(body.skillStrategy).toLowerCase();
+        if (!VALID_SKILL_BUY_STRATEGIES.includes(skillStrategy)) {
+          throw requestError("Choose skillStrategy cheapest, buy-all-max, buy-all-percent or none.");
+        }
 
         if (url.pathname === "/api/generate-preset") {
           const goal = body.goal === "target" ? "target" : "most_q";
@@ -384,7 +391,9 @@ export function createWebServer({
             throw requestError("Choose a valid target sketch for preset generation.");
           }
           const generated = await runSimulationJob("generate-preset", {
-            sketches: bundle.sketches, state, baseStats, goal, targetId, shopUpgrades: bundle.shopUpgrades ?? null,
+            sketches: bundle.sketches, state, baseStats, goal, targetId,
+            shopUpgrades: bundle.shopUpgrades ?? null, skillTree: bundle.skillTree ?? null,
+            skillStrategy,
             seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "preset-gen",
           }, { signal });
           logInfo(`POST /api/generate-preset goal=${goal} ok ${formatDurationMs(performance.now() - startedAt)}`);
@@ -429,6 +438,7 @@ export function createWebServer({
           const plan = await planRedrawQPresetsParallel({
             sketches: bundle.sketches, state, baseStats, presets, candidates, boards, trials, maxSeconds,
             qHorizonSeconds: qHorizonHours * 3600,
+            skillStrategy,
             seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "redraw-q-presets",
             signal,
             onProgress: streaming ? (row, meta) => sendProgress({ progress: { ...meta, preset: row.preset, minimums: row.minimums } }) : null,
