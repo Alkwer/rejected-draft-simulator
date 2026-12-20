@@ -473,6 +473,25 @@
           </div>
         </details>
 
+        <details id="allPercentDetails" class="disclosure">
+          <summary>Skill Tree purchases · ALL %</summary>
+          <div class="tool-content">
+            <section class="control-section">
+              <p>Plan the fewest ALL % clicks to match cheapest-first purchases within your skill priorities.</p>
+              <div class="tool-actions">
+                <label for="allPercentBudget">Q budget</label>
+                <select id="allPercentBudget">
+                  <option value="wallet">Current wallet</option>
+                  <option value="redraw">After redraw (estimate)</option>
+                </select>
+                <button id="planAllPercent" class="mini-button" type="button">Plan purchases</button>
+              </div>
+              <p id="allPercentStatus" role="status"></p>
+              <div id="allPercentResult"></div>
+            </section>
+          </div>
+        </details>
+
         <details id="qPresetsDetails" class="disclosure">
           <summary>Q redraw presets &amp; Auto preset generator</summary>
           <div id="qPresetsContent" class="tool-content">

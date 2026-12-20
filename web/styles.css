@@ -1309,6 +1309,14 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .export-controls .file-picker { width: fit-content; }
 .export-controls textarea { min-height: 72px; }
 .export-actions, .tool-actions, .tool-links { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#allPercentBudget { width: auto; max-width: 100%; }
+#allPercentResult { max-width: 38rem; font-variant-numeric: tabular-nums; }
+#allPercentResult ol, #allPercentResult ul { padding-inline-start: 1.6rem; margin-block: 8px; }
+#allPercentResult li { padding: 6px 0; overflow-wrap: anywhere; }
+#allPercentResult ol li { border-bottom: 1px solid var(--line); }
+#allPercentResult strong { display: inline-block; min-width: 5rem; }
+#allPercentResult span { color: var(--muted-dark); }
+#allPercentStatus:empty, #allPercentResult:empty { display: none; }
 /* Actions run something; links open another page. Keep them in separate rows so neither wraps into the other. */
 .tool-links { gap: 4px 20px; margin: 0; padding: 0; list-style: none; }
 #saveSourceLabel, #bundleStatus { color: var(--muted-dark); font-size: 13px; overflow-wrap: anywhere; }

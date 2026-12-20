@@ -253,6 +253,19 @@ npm.cmd run simulate -- --save "C:\path\to\save.txt" --target duct_taped_banana 
 
 With saved Steam rarity chances, the redraw planners sample ordinary boards of variable size. They apply guarantees, discovery rolls, the Paragon chain, retirement and banishment. Targeted Redraw reports how many boards met the requested minimums and estimates the target chance among those boards. Find New Sketches follows the active Exploratory Exclusion rarity, including Scrap when eligible. An explicit fixed-size or weighted scenario uses the approximate planner.
 
+**Plan Skill Tree purchases with ALL %**
+
+Load a full Steam save, open **Skill Tree purchases · ALL %**, then select **Plan purchases**. The default uses the current Q wallet. **After redraw (estimate)** includes the payout for redrawing now. Check the actual wallet again after the game saves, especially in universes with random payouts.
+
+In the game, set **Budget** to each percentage in order and click **ALL** once per step. Repeat a percentage when it appears twice. Each click sets a per-skill limit from the balance at the start of that click. If you have already bought something or changed priorities, refresh the save and plan again. The simulator never spends Q in the game.
+
+```powershell
+npm.cmd run simulate -- --save latest --plan-all-percent
+npm.cmd run simulate -- --save latest --plan-all-percent --after-redraw --json
+```
+
+The planner aims for the same final skill levels as `cheapest` within the saved priorities. It searches ALL 1% through ALL 9% in breadth-first order. An exact match uses the fewest clicks. Otherwise it maximizes matching levels without buying unwanted levels, breaks ties by fewer clicks, and lists the manual purchases left. If the search reaches its 1,500-state expansion limit, the result is marked `limited` and a better sequence may exist.
+
 Compare Targeted Redraw settings and loadout presets for the most Q:
 
 ```powershell

@@ -491,6 +491,34 @@ async function checkRedrawWatch(browser, url, dir) {
   }
 }
 
+async function checkAllPercent(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(url);
+    await openDetails(page, "#otherSave");
+    const state = {
+      playerStats: { maxHp: 100, attack: 10, attackSpeed: 500 }, skillLevels: {},
+      skillTreeBuyAllUnlocked: true, skillTreeBuyPercentUnlocked: true,
+      quintessence: "0", pendingQuintessence: "1000", redrawCount: 1,
+    };
+    await page.locator("#saveInput").fill(JSON.stringify({ meta: { profile: "steam" }, state }));
+    await openDetails(page, "#allPercentDetails");
+    const plan = page.locator("#planAllPercent");
+    await plan.press("Enter");
+    await page.locator("#allPercentStatus").getByText(/No affordable levels/).waitFor();
+    await page.locator("#allPercentBudget").selectOption("redraw");
+    assert.equal(await page.locator("#allPercentStatus").textContent(), "");
+    await plan.click();
+    await page.locator("#allPercentResult ol").waitFor();
+    assert.match(await page.locator("#allPercentResult").innerText(), /ALL [1-9]%/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    await page.locator("#saveInput").fill("");
+    assert.equal(await page.locator("#allPercentResult").textContent(), "");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkFramedQ(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const state = { lastOpenedGameVersion: "v0.978", redrawCount: 0, pendingQuintessence: "990", conceptMilestones: { Graphite: 1 }, concepts: { Graphite: 1 },
@@ -2041,6 +2069,7 @@ const scenarios = [
   ["MarieObservation", (browser, server, url, testDir) => checkMarieObservation(browser, testDir)],
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
+  ["AllPercent", (browser, _server, url) => checkAllPercent(browser, url)],
   ["NextMoveQ", (browser, _server, url) => checkNextMoveQ(browser, url)],
   ["PivotQ", (browser, server, url) => checkPivotQ(browser, url)],
   ["PivotFarmNote", (browser, server, url) => checkPivotFarmNote(browser, url)],

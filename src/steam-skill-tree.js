@@ -756,6 +756,36 @@ function runBuyAllMode({ mode, percentBuyAmount, nodes, byId, requiredAncestor, 
   return { remaining, entries };
 }
 
+// Prepare the fixed purchase rules once. Each ALL % click starts with its own wallet and levels.
+export function prepareSkillPurchases(state, sketches, nodes) {
+  const beforeLevels = Object.fromEntries(
+    Object.entries(state.skillLevels).map(([id, value]) => [id, Math.max(0, Math.floor(toNumber(value)))]),
+  );
+  const noEffect = noEffectSkillIds(state, nodes);
+  const { byId, requiredAncestor, dependents } = buildAncestorGraph(nodes, noEffect);
+  const maxLevels = new Map(nodes.map(node => [node.id, skillMaxLevel(node, state)]));
+  const costScale = skillCostScale(state);
+  const glossarySet = new Set(toList(state.glossaryUnlocks));
+  const glossaryCounts = glossaryCountsForState(state, sketches);
+  const eligible = node => {
+    if (node.rarityLock && (toNumber(glossaryCounts[node.rarityLock.rarity]) < node.rarityLock.count)) return false;
+    if (node.sketchLockId && !glossarySet.has(node.sketchLockId)) return false;
+    return true;
+  };
+  const priorities = state.skillTreeAllPurchasePriorities ?? {};
+  const rules = { nodes, byId, requiredAncestor, dependents, noEffect, maxLevels, costScale, priorities, eligible };
+  function purchase(initialLevels, budget, strategy, percentBuyAmount) {
+    const levels = { ...initialLevels };
+    const filterEnabled = (levels["fund-buy-all-filter"] ?? 0) > 0;
+    const options = { ...rules, levels, budget, filterEnabled };
+    const result = strategy === "cheapest"
+      ? runCheapestFirst(options)
+      : runBuyAllMode({ ...options, mode: strategy, percentBuyAmount });
+    return { ...result, levels };
+  }
+  return { beforeLevels, purchase };
+}
+
 function summarizeFundamentalChanges(before = {}, after = {}) {
   const changes = {};
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
@@ -840,29 +870,10 @@ export function projectPostRedrawSkillPurchases(state, {
     };
   }
 
-  const beforeLevels = Object.fromEntries(
-    Object.entries(state.skillLevels).map(([id, value]) => [id, Math.max(0, Math.floor(toNumber(value)))]),
-  );
-  const levels = { ...beforeLevels };
-  const noEffect = noEffectSkillIds(state, nodes);
-  const { byId, requiredAncestor, dependents } = buildAncestorGraph(nodes, noEffect);
-  const maxLevels = new Map(nodes.map(node => [node.id, skillMaxLevel(node, state)]));
-  const costScale = skillCostScale(state);
-  const glossarySet = new Set(toList(state.glossaryUnlocks));
-  const glossaryCounts = glossaryCountsForState(state, sketches);
-  const eligible = node => {
-    if (node.rarityLock && (toNumber(glossaryCounts[node.rarityLock.rarity]) < node.rarityLock.count)) return false;
-    if (node.sketchLockId && !glossarySet.has(node.sketchLockId)) return false;
-    return true;
-  };
-  const priorities = state.skillTreeAllPurchasePriorities ?? {};
-  const filterEnabled = (levels["fund-buy-all-filter"] ?? 0) > 0;
+  const { beforeLevels, purchase } = prepareSkillPurchases(state, sketches, nodes);
   const pct = percentBuyAmount ?? toNumber(state.percentBuyAmount, 5);
-
-  const runResult = strategy === "cheapest"
-    ? runCheapestFirst({ nodes, requiredAncestor, noEffect, levels, maxLevels, costScale, budget, priorities, filterEnabled, eligible })
-    : runBuyAllMode({ mode: strategy, percentBuyAmount: pct, nodes, byId, requiredAncestor, dependents, noEffect, levels, maxLevels, costScale, budget, priorities, filterEnabled, eligible });
-
+  const runResult = purchase(beforeLevels, budget, strategy, pct);
+  const { levels } = runResult;
   const totalLevels = runResult.entries.reduce((sum, entry) => sum + entry.levels, 0);
   const spent = budget.minus(runResult.remaining);
   const { fundamentals, sideEffects } = totalLevels > 0

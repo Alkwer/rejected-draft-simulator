@@ -1,4 +1,5 @@
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { planAllPercent } from "./all-percent-plan.js";
 import { generateAutoPreset } from "./preset-generator.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { estimateFarmQuintessence, farmFreshBoard, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
@@ -32,6 +33,10 @@ export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, skillTree
 }
 
 const JOBS = {
+  "all-percent": ({ skillTree, ...options }) => {
+    if (skillTree) options.state[STEAM_SKILL_CATALOG] = skillTree;
+    return planAllPercent(options);
+  },
   "board-q": payload => evaluateRedrawnBoardQ(payload),
   "generate-preset": ({ shopUpgrades, skillTree, ...options }) => {
     if (shopUpgrades && options.state) options.state[STEAM_SHOP_CATALOG] = shopUpgrades;
