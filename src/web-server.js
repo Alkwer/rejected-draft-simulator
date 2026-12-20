@@ -362,7 +362,7 @@ export function createWebServer({
           routeStepLimit: limits.routeSteps,
         });
       }
-      if (["/api/q-presets", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/all-percent", "/api/q-presets", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         let save;
         if (body.saveSource === "steam") {
@@ -379,6 +379,15 @@ export function createWebServer({
         if (bundle.skillTree) state[STEAM_SKILL_CATALOG] = bundle.skillTree;
         const baseStats = normalizeStats(state.playerStats);
         const signal = analysisSignal(res);
+        if (url.pathname === "/api/all-percent") {
+          if (body.afterRedraw !== undefined && typeof body.afterRedraw !== "boolean") {
+            throw requestError("afterRedraw must be a boolean.");
+          }
+          const plan = await runSimulationJob("all-percent", {
+            state, sketches: bundle.sketches, skillTree: bundle.skillTree, afterRedraw: body.afterRedraw,
+          }, { signal });
+          return sendJson(res, { ok: true, plan });
+        }
         const skillStrategy = body.skillStrategy == null ? "cheapest" : String(body.skillStrategy).toLowerCase();
         if (!VALID_SKILL_BUY_STRATEGIES.includes(skillStrategy)) {
           throw requestError("Choose skillStrategy cheapest, buy-all-max, buy-all-percent or none.");

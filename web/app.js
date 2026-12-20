@@ -15,7 +15,7 @@ import { boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
 import { initBatchSweep } from "./batch-sweep.js";
 import { initDecisionExport } from "./decision-export.js";
 import { renderPatchDiff } from "./patch-diff.js";
-import { initQPresets } from "./q-presets.js";
+import { initAllPercent, initQPresets } from "./q-presets.js";
 import { initShortcuts } from "./shortcuts.js";
 import { renderUiDiagnostics as renderUiDiagnosticsPanel } from "./ui-diagnostics.js";
 
@@ -236,6 +236,7 @@ const updateDecisionExport = initDecisionExport({
   getAnalysis: () => state.lastAnalysis,
   onStatus: (text) => showMessage(text, "ok"),
 });
+const clearAllPercent = initAllPercent(savePayloadForTools);
 initQPresets({
   getSavePayload: savePayloadForTools,
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,
@@ -433,6 +434,7 @@ function resetInvalidRedrawWindow() {
 }
 
 function resetSaveAnalysis() {
+  clearAllPercent();
   // The goal controls are hidden until the new save's first recommendation.
   resetInvalidRedrawWindow();
   clearWhatIf();
@@ -674,6 +676,7 @@ async function importBundle() {
 
 async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null } = {}) {
   if (state.isBusy) return;
+  if (loadSlot || replay) clearAllPercent();
   if (!replay && !planningTarget && !validRedrawWindow()) {
     // Loading a save must not stall on an unfinished goal field: restore its defaults instead.
     if (loadSlot || importing) resetInvalidRedrawWindow();
@@ -790,6 +793,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       if (sourceAccepted) return;
       sourceAccepted = true;
       if (loadSlot || data.slotChanged || data.runChanged || (data.slotName ?? null) !== state.slotName) {
+        clearAllPercent();
         // Follow-up plans must not combine this save with the previous save's completed analysis.
         state.lastAnalysis = null;
         checkpoint.update();

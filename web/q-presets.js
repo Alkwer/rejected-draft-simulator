@@ -18,6 +18,90 @@ function downloadJson(filename, data) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function initAllPercent(getSavePayload) {
+  const budget = document.querySelector("#allPercentBudget");
+  const button = document.querySelector("#planAllPercent");
+  const status = document.querySelector("#allPercentStatus");
+  const result = document.querySelector("#allPercentResult");
+  let controller;
+
+  function clear() {
+    controller?.abort();
+    controller = null;
+    button.disabled = false;
+    status.textContent = "";
+    result.replaceChildren();
+  }
+
+  function show(plan) {
+    if (plan.message) {
+      status.textContent = plan.message;
+      return;
+    }
+    const balance = compactAmount(plan.budgetQ) + " Q";
+    if (plan.status === "empty") {
+      status.textContent = `No affordable levels for ${balance} with your current priorities.`;
+      return;
+    }
+    const match = plan.status === "exact" ? "Exact match" : "Manual purchases needed";
+    status.textContent = `${balance} · ${plan.bought} of ${plan.targetLevels} levels via ALL % · ${match}`;
+    if (plan.status === "limited") result.append("Search limit reached. A better sequence may exist. ");
+    if (plan.steps.length) {
+      result.append("Set Budget and click ALL once per step, including repeated percentages.");
+      const list = document.createElement("ol");
+      for (const step of plan.steps) {
+        const row = document.createElement("li");
+        const click = document.createElement("strong");
+        click.textContent = `ALL ${step.percent}%`;
+        const detail = document.createElement("span");
+        detail.textContent = `+${step.added} ${step.added === 1 ? "level" : "levels"} · ${compactAmount(step.remainingQ)} Q left`;
+        row.append(click, detail);
+        list.append(row);
+      }
+      result.append(list);
+    }
+    if (plan.manual.length) {
+      result.append("Buy these levels manually to match cheapest-first purchases.");
+      const list = document.createElement("ul");
+      for (const item of plan.manual) {
+        const row = document.createElement("li");
+        row.textContent = `${item.name} +${item.levels} (to level ${item.afterLevel})`;
+        list.append(row);
+      }
+      result.append(list);
+    }
+    if (plan.afterRedraw) result.append("Recheck your current wallet after redraw before buying.");
+  }
+
+  budget.addEventListener("change", clear);
+  button.addEventListener("click", async () => {
+    clear();
+    const save = getSavePayload();
+    if (!save) {
+      status.textContent = "Load a full Steam save first.";
+      return;
+    }
+    controller = new AbortController();
+    const { signal } = controller;
+    button.disabled = true;
+    status.textContent = "Checking ALL % sequences…";
+    try {
+      const response = await fetch("/api/all-percent", {
+        method: "POST", headers: { "content-type": "application/json" }, signal,
+        body: JSON.stringify({ ...save, afterRedraw: budget.value === "redraw" }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error ?? "Could not plan purchases.");
+      if (!signal.aborted) show(data.plan);
+    } catch (error) {
+      if (!signal.aborted) status.textContent = error.message;
+    } finally {
+      if (!signal.aborted) button.disabled = false;
+    }
+  });
+  return clear;
+}
+
 export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
   const root = document.querySelector("#qPresetsContent");
   if (!root) return { refresh() {} };

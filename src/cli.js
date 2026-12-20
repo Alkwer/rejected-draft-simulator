@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
+import { planAllPercent } from "./all-percent-plan.js";
 import { analyzeBuildAdvice } from "./build-advisor.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import {
@@ -108,6 +109,26 @@ const dataPath = args.data ?? (save && !isSteamSave(save) ? LEGACY_DATA_PATH : r
 const { sketches, dataMetadata, shopUpgrades, skillTree } = readGameBundle(dataPath);
 if (save && shopUpgrades) save.state[STEAM_SHOP_CATALOG] = shopUpgrades;
 if (save && skillTree) save.state[STEAM_SKILL_CATALOG] = skillTree;
+
+if (args["plan-all-percent"]) {
+  const plan = planAllPercent({ state: save && projectionStateFromSave(save), sketches, afterRedraw: args["after-redraw"] });
+  if (wantsJsonOutput(args)) console.log(JSON.stringify(plan, null, 2));
+  else if (plan.message) console.error(plan.message);
+  else {
+    const markdown = wantsMarkdownOutput(args);
+    console.log(`${markdown ? "## " : ""}ALL % — ${plan.afterRedraw ? "after redraw (estimate)" : "current wallet"}\n`);
+    console.log(`Budget ${plan.budgetQ} Q. ${plan.bought}/${plan.targetLevels} cheapest-first levels (${plan.status}).\n`);
+    for (const [i, step] of plan.steps.entries()) {
+      console.log(`${i + 1}. ALL ${step.percent}% (+${step.added} ${step.added === 1 ? "level" : "levels"}, ${step.remainingQ} Q left)`);
+    }
+    if (plan.status === "empty") console.log("No affordable skill levels.");
+    if (plan.status === "limited") console.log("Search limit reached. A better sequence may exist.");
+    if (plan.manual.length) console.log("\nFinish manually\n");
+    for (const item of plan.manual) console.log(`- ${item.name} +${item.levels} (to level ${item.afterLevel})`);
+  }
+  process.exitCode = plan.message ? 1 : 0;
+  process.exit();
+}
 
 if (args["list-targets"]) {
   const rarity = args.rarity;
@@ -846,6 +867,8 @@ Options:
   --game-version <v>     Version to check with --patch-sanity. Default from data metadata.
   --plan-redraw          Estimate Targeted Redraw odds and keep/redraw decision.
   --redraw-farm          Find boards and ordered farm wins for the selected target.
+  --plan-all-percent     Plan Skill Tree ALL % clicks for the Steam wallet, targeting cheapest-first levels.
+  --after-redraw         Include the estimated redraw payout in --plan-all-percent.
   --plan-q-presets       Compare Targeted Redraw minimums and loadout presets for the most Q. No target needed.
                          Uses --redraw-candidates, or every highest setting Targeted Redraw allows.
   --preset-files <x>     Loadout preset JSON files separated by ~, optionally name=file. Default: the save's loadout.
