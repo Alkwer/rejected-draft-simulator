@@ -48,8 +48,9 @@ import {
   renderStrategyPlanMarkdown,
   renderTargetsMarkdown,
 } from "./cli-markdown.js";
+import { optimizerProgress, optimizerSummary, qLeaderNote, qRatioRange } from "../web/q-leader.js";
 import { generateAutoPreset } from "./preset-generator.js";
-import { planRedrawQPresetsParallel } from "./q-presets-worker.js";
+import { optimizePresetParallel, planRedrawQPresetsParallel } from "./q-presets-worker.js";
 import { validatePresetLoadout } from "./redraw-q-presets.js";
 import {
   estimateFindNewSketchOdds,
@@ -221,6 +222,34 @@ if (args["generate-preset"]) {
   else if (wantsMarkdownOutput(args)) console.log(renderGeneratedPresetMarkdown(generated));
   else console.log(JSON.stringify(generated.preset, null, 2));
   process.exit(generated.status === "ok" ? 0 : 2);
+}
+
+if (args["optimize-preset"]) {
+  if (!isFullSteamSave(save)) {
+    console.error("--optimize-preset needs a full Steam save.");
+    process.exit(1);
+  }
+  const files = args["preset-files"] ? readPresetFiles(args["preset-files"], sketches) : [];
+  const settings = args["redraw-candidates"] ? parseCandidateSettings(args["redraw-candidates"]) : [];
+  if (files.length > 1 || settings.length > 1) {
+    console.error("--optimize-preset starts from one preset file and at most one --redraw-candidates setting.");
+    process.exit(1);
+  }
+  const optimized = await optimizePresetParallel({
+    sketches, state: projectionStateFromSave(save), baseStats: player, preset: files[0]?.loadout ?? null, minimums: settings[0]?.minimums ?? null,
+    budgetSeconds: Number(args["optimize-minutes"] ?? 5) * 60, qHorizonSeconds: Number(args["q-horizon-hours"] ?? 24) * 3600,
+    trials: trialsSetting.mode === "fixed" ? trials : 12, maxSeconds, seed: args.seed ?? "preset-optimizer",
+    workers: args.workers !== undefined ? Number(args.workers) : undefined, skillStrategy,
+    onProgress: wantsJsonOutput(args) || wantsMarkdownOutput(args) ? null : progress => console.error(`  ${optimizerProgress(progress)}`),
+  });
+  if (args.out && optimized.preset) fs.writeFileSync(args.out, JSON.stringify(optimized.preset, null, 2) + "\n", "utf8");
+  if (wantsJsonOutput(args)) console.log(JSON.stringify(optimized, null, 2));
+  else {
+    const summary = optimizerSummary(optimized);
+    console.log(wantsMarkdownOutput(args) ? ["# Preset search", "", summary[0], "", ...summary.slice(1).map(line => `- ${line}`)].join("\n") : summary.join("\n"));
+    if (args.out && optimized.preset && !wantsMarkdownOutput(args)) console.log(`Wrote preset to ${args.out}`);
+  }
+  process.exit(["improved", "unconfirmed", "unchanged"].includes(optimized.status) ? 0 : 2);
 }
 
 if (args["plan-q-presets"]) {
@@ -783,7 +812,8 @@ function printRedrawQPresets(plan) {
     const byRarity = ["rough", "framed", "opus", "masterpiece"].filter(rarity => row.maxedByRarity[rarity] > 0)
       .map(rarity => `${rarity[0].toUpperCase()} ${row.maxedByRarity[rarity].toFixed(1)}`).join(" ");
     const spread = row.maxedStandardError == null ? "" : ` ±${row.maxedStandardError.toFixed(1)}`;
-    const versus = formatQVersusBest(row, plan.best);
+    const range = qRatioRange(row);
+    const versus = formatQVersusBest(row, plan.best) + (range ? ` [95% range ${range}${row.tiedWithBest ? ", tied" : ""}]` : "");
     if (row.qBasis === "synthesis") {
       const softcap = row.softcapSeconds == null ? "no softcap" : `softcap ${(row.softcapSeconds / 3600).toFixed(1)}h`;
       const milestones = row.avgMilestones == null ? "" : ` M ${row.avgMilestones.toFixed(1)}`;
@@ -794,6 +824,8 @@ function printRedrawQPresets(plan) {
   }
   if (plan.best) {
     console.log(`Best: ${plan.best.preset} with ${plan.best.minimums} (Rough/Framed/Opus/Masterpiece).`);
+    const note = qLeaderNote(plan);
+    if (note) console.log(note);
     if (plan.qBasis === "synthesis") {
       console.log(`Q forecasts full synthesis over ${Number.isInteger(horizonHours) ? horizonHours : horizonHours.toFixed(1)}h with Concept milestones, Temporal Skips and softcap (ranked by geometric mean Q).`);
     } else {
@@ -876,6 +908,9 @@ Options:
   --q-horizon-hours <n>  Synthesis Q horizon in hours for --plan-q-presets. Default: 24.
   --workers <n>          Worker threads for --plan-q-presets (1-32).
   --skill-buy-mode <m>   Post-redraw Q skill purchases: cheapest (default), buy-all-max, buy-all-percent, or none.
+  --optimize-preset      Search single loadout changes for more Q, starting from the save or one --preset-files entry.
+                         Writes the result with --out. --redraw-candidates fixes the starting minimums.
+  --optimize-minutes <n> Search time for --optimize-preset. Default: 5.
   --generate-preset      Generate a game-ready Auto-*.json preset for the save.
   --preset-goal <g>      Goal for --generate-preset: most_q or target.
   --out <file>           Write generated preset JSON to a file.

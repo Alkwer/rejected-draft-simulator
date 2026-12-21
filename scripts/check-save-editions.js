@@ -519,6 +519,61 @@ async function checkAllPercent(browser, url) {
   }
 }
 
+async function checkPresetSearch(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const ndjson = records => ({ status: 200, contentType: "application/x-ndjson; charset=utf-8", body: records.map(record => JSON.stringify(record) + "\n").join("") });
+  const row = { allowed: true, boards: 8, minimumChance: 0.1, maxed: 100, boardSize: 110, geometricMeanQ: "1.5e140", avgMilestones: 4, softcapSeconds: null };
+  const best = { ...row, preset: "save", minimums: "20/16/3/0", qRatioToBest: 1, qVersusBest: 0 };
+  const rival = { ...row, preset: "max-q", minimums: "20/16/3/0", qRatioToBest: 0.9, qVersusBest: -0.1, qRatioInterval: { lower: 0.7, upper: 1.15 }, tiedWithBest: true };
+  const improved = { status: "improved", stopped: "time_budget", accepted: [{ label: "Auto booster: add Pack Man" }], preset: { pack_man: 1 },
+    minimums: { rough: 20, framed: 16, opus: 3, masterpiece: 0 }, originalMinimums: { rough: 21, framed: 16, opus: 3, masterpiece: 0 },
+    verification: { ratio: 1.12, lower: 1.05, upper: 1.2, boards: 48 }, coverage: { screened: 40, proposed: 60, boardsFarmed: 700, seconds: 60 } };
+  try {
+    await page.goto(url);
+    await openDetails(page, "#qPresetsDetails");
+    const search = page.locator("#optimizePresetButton");
+    await search.click();
+    await page.locator("#optimizeStatus").getByText("Load a Steam save first.").waitFor();
+    await openDetails(page, "#otherSave");
+    await page.locator("#saveInput").fill('{"state":{"playerStats":{"maxHp":1,"attack":1,"attackSpeed":500}}}');
+    // The first request reaches the server, which refuses a partial save.
+    await search.click();
+    await page.locator("#optimizeStatus").getByText(/full Steam save/).waitFor();
+    assert.ok(await search.isEnabled());
+    await page.route("**/api/q-presets", route => route.fulfill(ndjson([{ ok: true, warnings: [],
+      plan: { status: "ranked", qBasis: "synthesis", boardsPerSetting: 8, leader: { status: "tied", tied: 1 }, best, rows: [best, rival] } }])));
+    await page.locator("#runQPresetsButton").click();
+    await page.locator("#qPresetsStatus").getByText(/No clear leader: 1 other setting/).waitFor();
+    const table = page.locator("#qPresetsResults");
+    assert.match(await table.innerText(), /-10\.0% \(tied\)/);
+    assert.match(await table.innerText(), /70%–115%/);
+    assert.equal(await table.locator("tbody tr").first().getByRole("cell", { name: "best", exact: true }).count(), 1);
+    let request;
+    await page.route("**/api/optimize-preset", route => {
+      request = route.request().postDataJSON();
+      return route.fulfill(ndjson([{ progress: { stage: "screening", round: 1, completed: 8, total: 60, elapsedMs: 1000, budgetMs: 60000 } }, { ok: true, optimized: improved, warnings: [] }]));
+    });
+    await page.locator("#qPresetFiles").setInputFiles({ name: "Auto-Mine.json", mimeType: "application/json", buffer: Buffer.from('{"pack_man":2}') });
+    await page.locator("#optimizeSource").selectOption({ label: "Auto-Mine" });
+    await search.click();
+    await page.locator("#optimizeStatus").getByText("Q +12.0% against the starting preset on 48 new boards (95% range +5.0% to +20.0%).").waitFor();
+    assert.deepEqual([request.preset, request.minutes], [{ pack_man: 2 }, 5]);
+    assert.match(await page.locator("#optimizeOutput").innerText(), /Auto booster: add Pack Man[\s\S]*20\/16\/3\/0 \(started at 21\/16\/3\/0\)/);
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download improved preset" }).click();
+    assert.equal((await download).suggestedFilename(), "Auto-Improved.json");
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.locator("#qPresetsDetails").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "presets-" + width + ".png") });
+    }
+    await page.getByRole("button", { name: "Use minimums in Auto-Redraw" }).click();
+    assert.equal(await page.locator("#autoRedrawCustomMinimums").inputValue(), "20/16/3/0");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkFramedQ(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const state = { lastOpenedGameVersion: "v0.978", redrawCount: 0, pendingQuintessence: "990", conceptMilestones: { Graphite: 1 }, concepts: { Graphite: 1 },
@@ -2070,6 +2125,7 @@ const scenarios = [
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
   ["AllPercent", (browser, _server, url) => checkAllPercent(browser, url)],
+  ["PresetSearch", (browser, _server, url) => checkPresetSearch(browser, url)],
   ["NextMoveQ", (browser, _server, url) => checkNextMoveQ(browser, url)],
   ["PivotQ", (browser, server, url) => checkPivotQ(browser, url)],
   ["PivotFarmNote", (browser, server, url) => checkPivotFarmNote(browser, url)],

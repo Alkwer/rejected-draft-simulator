@@ -12,7 +12,7 @@ import { createAnalysisRunner } from "./analysis-worker.js";
 import { runBatchLoadouts } from "./batch-loadouts.js";
 import { diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
 import { ANALYSIS_MODEL_VERSION, LAST_NATIVE_VALIDATED_BUILD, LAST_NATIVE_VALIDATED_MODEL } from "./model-version.js";
-import { planRedrawQPresetsParallel } from "./q-presets-worker.js";
+import { optimizePresetParallel, planRedrawQPresetsParallel } from "./q-presets-worker.js";
 import { parseCandidateSettings } from "./redraw-planner.js";
 import { validatePresetLoadout } from "./redraw-q-presets.js";
 import { runSimulationJob } from "./simulation-job-worker.js";
@@ -97,6 +97,7 @@ export function createWebServer({
     maxQueued: maxQueuedAnalyses,
     onWorkerError: logger ? (error) => logger.error(`Forecast worker failed: ${error.message ?? String(error)}`, error) : undefined,
   });
+  let optimizing = false;
   const pendingCaptures = new Map();
   const importObservations = createObservationImporter(libraryDir);
   const server = http.createServer(async (req, res) => {
@@ -362,7 +363,7 @@ export function createWebServer({
           routeStepLimit: limits.routeSteps,
         });
       }
-      if (["/api/all-percent", "/api/q-presets", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/all-percent", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         let save;
         if (body.saveSource === "steam") {
@@ -407,6 +408,39 @@ export function createWebServer({
           }, { signal });
           logInfo(`POST /api/generate-preset goal=${goal} ok ${formatDurationMs(performance.now() - startedAt)}`);
           return sendJson(res, { ok: true, generated });
+        }
+
+        if (url.pathname === "/api/optimize-preset") {
+          const minutes = Number(body.minutes ?? 5);
+          const qHorizonHours = Number(body.qHorizonHours ?? 24);
+          if (!Number.isFinite(minutes) || minutes < 1 || minutes > 60) throw requestError("Choose a search time from 1 to 60 minutes.");
+          if (!Number.isFinite(qHorizonHours) || qHorizonHours <= 0 || qHorizonHours > 168) throw requestError("Choose a Q horizon from 0.1 to 168 hours.");
+          let warnings = [];
+          if (body.preset != null) {
+            try { ({ warnings } = validatePresetLoadout(body.preset, bundle.sketches, "preset")); }
+            catch (error) { throw requestError(error.message, 400); }
+          }
+          const settings = typeof body.minimums === "string" && body.minimums.trim() ? parseCandidateSettings(body.minimums.trim()) : [];
+          if (settings.length > 1) throw requestError("Choose one starting setting for the search.");
+          if (optimizing) throw requestError("A preset search is already running. Cancel it first.", 409);
+          optimizing = true;
+          try {
+            res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+            const result = await optimizePresetParallel({
+              sketches: bundle.sketches, state, baseStats, preset: body.preset ?? null, minimums: settings[0]?.minimums ?? null,
+              budgetSeconds: minutes * 60, qHorizonSeconds: qHorizonHours * 3600, skillStrategy, signal,
+              seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "preset-optimizer",
+              onProgress: progress => { if (!res.destroyed) res.write(JSON.stringify({ progress }) + "\n"); },
+            });
+            logInfo(`POST /api/optimize-preset ${result.status} ${formatDurationMs(performance.now() - startedAt)}`);
+            if (!res.destroyed) res.end(JSON.stringify({ ok: true, optimized: result, warnings }) + "\n");
+          } catch (error) {
+            // The response has started, so the error travels as the last record.
+            if (!res.destroyed) res.end(JSON.stringify({ ok: false, error: error.message }) + "\n");
+          } finally {
+            optimizing = false;
+          }
+          return;
         }
 
         if (url.pathname === "/api/q-presets") {

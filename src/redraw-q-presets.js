@@ -4,6 +4,7 @@ import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { addFarmGeneratorIncome, farmSeconds } from "./farm-timing.js";
 import { freshFarmAssumptions, prepareFarmTools, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { guaranteedGoldMeditations, projectGoldMeditation } from "./meditation-plan.js";
+import { pairedInterval } from "./paired-comparison.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { analyzeTargetedRedrawLimits, formatMinimums } from "./redraw-planner.js";
@@ -669,6 +670,8 @@ export function evaluatePresetSetting({
     qBasis: useSynthesis ? "synthesis" : "multipliers",
     qLog10,
     qStandardError: standardError(qValues),
+    // One log10 Q per board, in draw order, so settings can be compared board by board.
+    qLog10Boards: useSynthesis ? synthesis.map(item => item.log10Q ?? null) : qValues,
     pinnacleLog10: mean(multipliers.map(item => item.pinnacle)),
     conceptLog10: mean(multipliers.map(item => item.concepts)),
   });
@@ -699,6 +702,31 @@ export function buildPresetTasks({ sketches, state, presets = [{ name: "save", l
     for (const candidate of settings) tasks.push({ preset, candidate });
   }
   return tasks;
+}
+
+/**
+ * Mark which settings the sampled boards cannot tell apart from the best one. The interval
+ * covers the ratio of geometric mean Q, corrected for comparing every setting with the leader.
+ */
+function compareWithLeader(ranked, best, logRanking) {
+  if (!best) return { status: "none", tied: 0 };
+  const rivals = ranked.filter(row => row !== best);
+  if (!rivals.length) return { status: "only", tied: 0 };
+  let tied = 0;
+  let unresolved = !logRanking;
+  for (const row of rivals) {
+    const interval = logRanking ? pairedInterval(row.qLog10Boards, best.qLog10Boards, { comparisons: rivals.length }) : null;
+    if (!interval) {
+      // A setting whose boards all end without Q loses to a leader that always produces some.
+      if (logRanking && row.qLog10 == null && best.qLog10 != null && best.boards > 1) row.tiedWithBest = false;
+      else unresolved = true;
+      continue;
+    }
+    row.qRatioInterval = { lower: 10 ** interval.lower, upper: 10 ** interval.upper };
+    row.tiedWithBest = interval.upper >= 0;
+    if (row.tiedWithBest) tied++;
+  }
+  return { status: unresolved ? "unresolved" : tied ? "tied" : "clear", tied };
 }
 
 /** Rank evaluated rows using one transitive metric across the entire comparison. */
@@ -761,6 +789,7 @@ export function finalizeRedrawQPresets({ rows, threshold, boards, basis, qHorizo
   const qBasis = ranked.length && ranked.every(row => row.qBasis === "synthesis") ? "synthesis" : "multipliers";
   return {
     status: best ? "ranked" : "no_allowed_setting",
+    leader: compareWithLeader(ranked, best, !useExpectedQ),
     minimumChanceThreshold: threshold,
     boardsPerSetting: boards,
     basis,

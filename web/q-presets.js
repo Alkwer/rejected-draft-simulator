@@ -1,4 +1,5 @@
 import { readAnalysisResponse } from "./analysis-response.js";
+import { optimizerProgress, optimizerSummary, qLeaderNote, qRatioRange } from "./q-leader.js";
 
 function compactAmount(value) {
   const match = String(value ?? "").match(/^(\d+(?:\.\d+)?)e([+-]?\d+)$/i);
@@ -120,12 +121,32 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
   const genStatus = root.querySelector("#generatePresetStatus");
   const genOutput = root.querySelector("#generatePresetOutput");
 
+  const optimizeSource = root.querySelector("#optimizeSource");
+  const optimizeMinutes = root.querySelector("#optimizeMinutes");
+  const optimizeMinimums = root.querySelector("#optimizeMinimums");
+  const optimizeButton = root.querySelector("#optimizePresetButton");
+  const cancelOptimize = root.querySelector("#cancelOptimizeButton");
+  const optimizeStatus = root.querySelector("#optimizeStatus");
+  const optimizeOutput = root.querySelector("#optimizeOutput");
+
   let uploadedPresets = [];
+  let optimizeController = null;
   let generatedPreset = null;
   let controller = null;
 
+  function listSources() {
+    const options = [new Option("Save’s loadout and priorities", "save"),
+      ...uploadedPresets.map((preset, index) => new Option(preset.name, String(index)))];
+    if (generatedPreset) options.push(new Option("Generated preset", "generated"));
+    const previous = optimizeSource.value;
+    optimizeSource.replaceChildren(...options);
+    if (options.some(option => option.value === previous)) optimizeSource.value = previous;
+  }
+
   filesInput?.addEventListener("change", async () => {
     uploadedPresets = [];
+    optimizeSource.value = "save";
+    listSources();
     const files = [...(filesInput.files ?? [])].slice(0, 12);
     for (const file of files) {
       try {
@@ -136,6 +157,7 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
         return;
       }
     }
+    listSources();
     statusEl.textContent = uploadedPresets.length
       ? `Loaded ${uploadedPresets.length} preset file(s): ${uploadedPresets.map(p => p.name).join(", ")}.`
       : "Using the active save's loadout.";
@@ -155,8 +177,8 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
     const thead = table.createTHead();
     const headRow = thead.insertRow();
     const headers = plan.qBasis === "synthesis"
-      ? ["Preset", "Minimums", "Chance", "Maxed", "Geom. Q", "Softcap", "Milestones", "vs Best", "Action"]
-      : ["Preset", "Minimums", "Chance", "Maxed", "vs Best", "Action"];
+      ? ["Preset", "Minimums", "Chance", "Maxed", "Geom. Q", "Softcap", "Milestones", "vs Best", "95% range", "Action"]
+      : ["Preset", "Minimums", "Chance", "Maxed", "vs Best", "95% range", "Action"];
     for (const label of headers) {
       const th = document.createElement("th");
       th.textContent = label;
@@ -172,8 +194,8 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
       ];
       if (!row.allowed) {
         cells.push(`blocked (${(row.reasons ?? []).join(", ") || "threshold"})`);
-        if (plan.qBasis === "synthesis") cells.push("—", "—", "—", "—");
-        else cells.push("—");
+        if (plan.qBasis === "synthesis") cells.push("—", "—", "—", "—", "—");
+        else cells.push("—", "—");
       } else {
         cells.push(`${row.maxed?.toFixed(1) ?? "0"} / ${row.boardSize?.toFixed(1) ?? "0"}`);
         if (plan.qBasis === "synthesis") {
@@ -183,11 +205,12 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
             row.avgMilestones != null ? row.avgMilestones.toFixed(1) : "—",
           );
         }
-        const vsBest = row === plan.best ? "best"
+        // The response lists the best setting first; its copy in plan.best is a separate object here.
+        const vsBest = plan.best && row === plan.rows[0] ? "best"
           : row.qRatioToBest != null && row.qRatioToBest < 0.5
             ? `${row.qRatioToBest.toFixed(2)}x`
             : `${(100 * (row.qVersusBest ?? 0)).toFixed(1)}%`;
-        cells.push(vsBest);
+        cells.push(row.tiedWithBest ? `${vsBest} (tied)` : vsBest, qRatioRange(row) || "—");
       }
       for (const value of cells) {
         const td = tr.insertCell();
@@ -250,7 +273,7 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
       }
       renderPlan(result.plan);
       statusEl.textContent = result.plan?.best
-        ? `Best: ${result.plan.best.preset} with ${result.plan.best.minimums} (${result.plan.workersUsed ?? 1} worker(s)).`
+        ? `${result.plan.leader?.status === "tied" ? "Highest" : "Best"}: ${result.plan.best.preset} with ${result.plan.best.minimums}. ${qLeaderNote(result.plan)}`.trim()
         : "Completed with no allowed settings.";
     } catch (error) {
       if (error.name === "AbortError") statusEl.textContent = "Q preset comparison canceled.";
@@ -264,6 +287,72 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
 
   runButton?.addEventListener("click", () => void runComparison());
   cancelButton?.addEventListener("click", () => controller?.abort());
+
+  function showOptimized(result) {
+    const [headline, ...lines] = optimizerSummary(result);
+    optimizeStatus.textContent = headline;
+    if (!result.preset) return;
+    const list = document.createElement("ul");
+    for (const line of lines) {
+      const item = document.createElement("li");
+      item.textContent = line;
+      list.append(item);
+    }
+    optimizeOutput.replaceChildren(list);
+    if (!result.accepted.length) return;
+    const actions = document.createElement("div");
+    actions.className = "tool-actions";
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "mini-button";
+    save.textContent = "Download improved preset";
+    save.addEventListener("click", () => downloadJson("Auto-Improved.json", result.preset));
+    actions.append(save);
+    if (onUseMinimums) {
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "mini-button";
+      use.textContent = "Use minimums in Auto-Redraw";
+      const { rough = 0, framed = 0, opus = 0, masterpiece = 0 } = result.minimums;
+      use.addEventListener("click", () => onUseMinimums([rough, framed, opus, masterpiece].join("/")));
+      actions.append(use);
+    }
+    optimizeOutput.append(actions);
+  }
+
+  optimizeButton.addEventListener("click", async () => {
+    const savePayload = getSavePayload();
+    if (!savePayload) {
+      optimizeStatus.textContent = "Load a Steam save first.";
+      return;
+    }
+    if (!optimizeMinutes.reportValidity()) return;
+    const source = optimizeSource.value;
+    const preset = source === "save" ? null : source === "generated" ? generatedPreset.preset : uploadedPresets[Number(source)].loadout;
+    optimizeController = new AbortController();
+    const { signal } = optimizeController;
+    optimizeButton.disabled = true;
+    cancelOptimize.hidden = false;
+    optimizeOutput.replaceChildren();
+    optimizeStatus.textContent = "Starting the preset search…";
+    try {
+      const response = await fetch("/api/optimize-preset", {
+        method: "POST", headers: { "content-type": "application/json", accept: "application/x-ndjson" }, signal,
+        body: JSON.stringify({ ...savePayload, preset, minutes: optimizeMinutes.valueAsNumber,
+          qHorizonHours: Number(horizonInput.value || 24), minimums: optimizeMinimums.value.trim() || undefined }),
+      });
+      const data = await readAnalysisResponse(response, ({ progress }) => { optimizeStatus.textContent = optimizerProgress(progress); }, undefined, "optimized");
+      showOptimized(data.optimized);
+    } catch (error) {
+      optimizeStatus.textContent = signal.aborted ? "Preset search canceled." : error.message;
+    } finally {
+      const hadFocus = document.activeElement === cancelOptimize;
+      optimizeButton.disabled = false;
+      cancelOptimize.hidden = true;
+      if (hadFocus) optimizeButton.focus();
+    }
+  });
+  cancelOptimize.addEventListener("click", () => optimizeController?.abort());
 
   genButton?.addEventListener("click", async () => {
     const savePayload = getSavePayload();
@@ -288,6 +377,7 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error ?? "Preset generation failed.");
       generatedPreset = data.generated;
+      listSources();
       const { summary } = generatedPreset;
       const dl = document.createElement("dl");
       dl.className = "log-stats";
