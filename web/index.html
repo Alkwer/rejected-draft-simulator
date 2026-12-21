@@ -493,7 +493,7 @@
         </details>
 
         <details id="qPresetsDetails" class="disclosure">
-          <summary>Q redraw presets &amp; Auto preset generator</summary>
+          <summary>Q redraw presets, search &amp; generator</summary>
           <div id="qPresetsContent" class="tool-content">
             <section class="control-section">
               <h2>Compare Targeted Redraw settings for Most Q</h2>
@@ -518,6 +518,29 @@
               <p id="qPresetsStatus" role="status"></p>
               <ul id="qPresetsWarnings" class="patch-diff-list"></ul>
               <div id="qPresetsResults" class="table-wrap" tabindex="0" role="region" aria-label="Q redraw presets results"></div>
+            </section>
+            <section class="control-section">
+              <h2>Improve a preset</h2>
+              <p>Tries single changes to guarantees, banishes, auto tools, fight priorities and minimums. A change is kept only when it still gains Q on boards the search has not seen.</p>
+              <div class="compact-grid">
+                <label>Start from
+                  <select id="optimizeSource">
+                    <option value="save">Save’s loadout and priorities</option>
+                  </select>
+                </label>
+                <label>Search time (minutes)
+                  <input id="optimizeMinutes" type="number" min="1" max="60" step="1" value="5">
+                </label>
+                <label>Starting minimums (optional)
+                  <input id="optimizeMinimums" type="text" placeholder="Best allowed setting">
+                </label>
+              </div>
+              <div class="tool-actions">
+                <button id="optimizePresetButton" type="button" class="mini-button">Search for a better preset</button>
+                <button id="cancelOptimizeButton" type="button" class="text-button" hidden>Cancel search</button>
+              </div>
+              <p id="optimizeStatus" role="status"></p>
+              <div id="optimizeOutput"></div>
             </section>
             <section class="control-section">
               <h2>Generate Auto-*.json preset</h2>

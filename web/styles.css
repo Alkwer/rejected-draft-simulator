@@ -1316,7 +1316,10 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 #allPercentResult ol li { border-bottom: 1px solid var(--line); }
 #allPercentResult strong { display: inline-block; min-width: 5rem; }
 #allPercentResult span { color: var(--muted-dark); }
-#allPercentStatus:empty, #allPercentResult:empty { display: none; }
+#optimizeOutput { max-width: 44rem; font-variant-numeric: tabular-nums; }
+#optimizeOutput ul { padding-inline-start: 1.2rem; margin-block: 8px 12px; }
+#optimizeOutput li { padding: 3px 0; overflow-wrap: anywhere; }
+#optimizeStatus:empty, #allPercentStatus:empty, #allPercentResult:empty { display: none; }
 /* Actions run something; links open another page. Keep them in separate rows so neither wraps into the other. */
 .tool-links { gap: 4px 20px; margin: 0; padding: 0; list-style: none; }
 #saveSourceLabel, #bundleStatus { color: var(--muted-dark); font-size: 13px; overflow-wrap: anywhere; }

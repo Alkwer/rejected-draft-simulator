@@ -186,6 +186,16 @@ test("CLI compares preset files for the most Q without a target", () => {
     assert.match(text.stdout, /9\/9\/0\/0 .* blocked/);
     assert.match(text.stdout, /Best: save with 2\/1\/0\/0/);
     assert.equal(run("--boards", "0").status, 1);
+    // The largest sampled Q leads and every other row carries a paired range.
+    assert.match(run("--preset-files", `${preset}~wall=${preset}`).stdout, /95% range/);
+    const optimized = path.join(dir, "Auto-better.json");
+    const search = spawnSync(process.execPath, ["src/cli.js", "--save", save, "--data", catalog, "--optimize-preset", "--optimize-minutes", "0.5",
+      "--redraw-candidates", "2/1/0/0", "--max-seconds", "5", "--workers", "2", "--out", optimized, "--json"], { cwd: projectRoot, encoding: "utf8" });
+    assert.equal(search.status, 0, search.stderr);
+    const result = JSON.parse(search.stdout);
+    assert.ok(["improved", "unconfirmed", "unchanged"].includes(result.status));
+    assert.deepEqual(JSON.parse(fs.readFileSync(optimized, "utf8")), result.preset);
+    assert.equal(run("--optimize-minutes", "0").status, 1);
     assert.equal(run("--q-horizon-hours", "0").status, 1);
     assert.equal(run("--preset-files", path.join(dir, "missing.json")).status, 1);
   } finally {

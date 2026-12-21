@@ -260,6 +260,18 @@ No target is needed. A preset file replaces whichever of the save's guarantees, 
 
 Every allowed setting farms the same number of boards drawn for the next redraw, with the same seeds for every setting. Before rolling boards, the forecast collects the save's pending Q (using Steam's redraw payout rules) and models buying permanent Skill Tree upgrades with the combined Q wallet (`--skill-buy-mode cheapest`, `buy-all-max`, `buy-all-percent`, or `none`; default `cheapest`, respecting skill priorities, prerequisites, rarity/sketch locks, and multiverse constraints), so newly bought rarity odds, Targeted Redraw thresholds, guarantee/banish slots, starting stats, generators, and Concept boosts all feed into the next redraw. A farm starts from the next redraw's stats. The first Free Tools in the game's shop order start unlocked, including their generators, and the other run tools stay locked until the board's rewards pay for them. Buying Victory Lap switches it on, so later wins credit 2 + Extra Victories per win. Auto Swapper acts once Sketch Swapper is unlocked and swaps sketches that are still unbeaten. A board you have already drawn uses the pivots the game pre-selected at that redraw. Each pass, in catalog order, maxes every sketch the lookahead has revealed and that it wins at least half the time. Overkill payouts count at their smallest sampled amount. Slow fights that time out above 60s re-probe up to 1800s and credit wins within a 30-minute per-sketch budget so milestone-unlocking bosses are counted without assuming multi-hour maxing. After each sketch the farm buys shop upgrades with the rewards and the generator income earned during those fights. When the save includes synthesis state, each board's farm phases are forecast through the continuous Steam Q model over `--q-horizon-hours` (default 24h) including Concept milestones, generators, Temporal Skips and softcap, and settings are ranked by geometric mean Q; saves without synthesis state fall back to Pinnacle and rarity victory boost multipliers.
 
+The **95% range** column shows each setting's Q as a share of the leader's, from board-by-board differences and corrected for the number of settings compared. A setting marked **tied** is within sampling error of the leader. Raise **Boards per setting** (`--boards`) to separate them. The range covers luck between sampled boards, not errors in the model.
+
+**Improve a preset**
+
+Open **Q redraw presets, search & generator → Improve a preset**, choose a starting preset and select **Search for a better preset**. The search tries single changes to guarantees, banishes, auto boosters, erasers and swappers, fight priorities and rarity minimums. It keeps a change only when the gain holds on boards the search has not seen, then compares the result with the starting preset on another separate set. **Keep the starting preset** means no change passed. Small gains can stay undetected, and a longer search checks more changes.
+
+```powershell
+npm.cmd run simulate -- --save latest --optimize-preset --preset-files "Auto-Max-Q.json" --optimize-minutes 10 --out Auto-Improved.json
+```
+
+Without `--preset-files` the search starts from the save's loadout and fight priorities. `--redraw-candidates` fixes the starting minimums. Presets have no minimums of their own, so set the reported ones in the game.
+
 Useful redraw planner options:
 
 - `--redraw-minimums 38/15/7/1` means Rough/Framed/Opus/Masterpiece minimums.

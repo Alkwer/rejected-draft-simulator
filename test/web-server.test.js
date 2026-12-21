@@ -1103,6 +1103,35 @@ test("web server serves Q presets, preset generator, batch loadouts and extensio
   assert.equal(qBody.plan.status, "ranked");
   assert.equal(qBody.plan.rows[0].minimums, "2/1/0/0");
 
+  const optimize = (body, signal) => fetch(`${base}/api/optimize-preset`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ saveText, ...body }), signal,
+  });
+  for (const [body, message] of [
+    [{ minutes: 0 }, /1 to 60 minutes/], [{ qHorizonHours: 500 }, /Q horizon/],
+    [{ preset: "abc" }, /expected a JSON object/], [{ minimums: "1/0/0/0~2/0/0/0" }, /one starting setting/],
+  ]) {
+    const rejected = await optimize(body);
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json()).error, message);
+  }
+  const search = new AbortController();
+  const running = await optimize({ minutes: 1 }, search.signal);
+  assert.equal(running.status, 200);
+  assert.match(running.headers.get("content-type"), /ndjson/);
+  const first = new TextDecoder().decode((await running.body.getReader().read()).value).split("\n")[0];
+  assert.ok(JSON.parse(first).progress.stage);
+  assert.equal((await optimize({ minutes: 1 })).status, 409);
+  // Closing the page's request stops the workers and frees the single search slot.
+  search.abort();
+  const deadline = Date.now() + 20_000;
+  let retry;
+  do {
+    const again = new AbortController();
+    retry = await optimize({ minutes: 1 }, again.signal);
+    again.abort();
+  } while (retry.status === 409 && Date.now() < deadline);
+  assert.equal(retry.status, 200);
+
   const batchRes = await fetch(`${base}/api/batch-loadouts`, {
     method: "POST",
     headers: { "content-type": "application/json" },

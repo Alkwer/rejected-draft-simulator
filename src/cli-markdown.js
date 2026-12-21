@@ -1,3 +1,4 @@
+import { qLeaderNote, qRatioRange } from "../web/q-leader.js";
 import { formatNiceNumber } from "./cli-convenience.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 
@@ -105,33 +106,35 @@ export function renderQPresetsMarkdown(plan) {
     "",
   ];
   const headers = plan.qBasis === "synthesis"
-    ? ["Preset", "Minimums", "Chance", "Maxed", "Geom. Q", "Mean Q", "Softcap", "Milestones", "vs Best"]
-    : ["Preset", "Minimums", "Chance", "Maxed", "vs Best"];
+    ? ["Preset", "Minimums", "Chance", "Maxed", "Geom. Q", "Mean Q", "Softcap", "Milestones", "vs Best", "95% range"]
+    : ["Preset", "Minimums", "Chance", "Maxed", "vs Best", "95% range"];
   const rows = (plan.rows ?? []).map(row => {
     if (!row.allowed) {
       const blocked = `blocked (${(row.reasons ?? []).join(", ") || "threshold"})`;
       return plan.qBasis === "synthesis"
-        ? [row.preset, row.minimums, pct(row.minimumChance, 2), blocked, "—", "—", "—", "—", "—"]
-        : [row.preset, row.minimums, pct(row.minimumChance, 2), blocked, "—"];
+        ? [row.preset, row.minimums, pct(row.minimumChance, 2), blocked, "—", "—", "—", "—", "—", "—"]
+        : [row.preset, row.minimums, pct(row.minimumChance, 2), blocked, "—", "—"];
     }
     const vsBest = row === plan.best ? "best"
       : row.qRatioToBest != null && row.qRatioToBest < 0.5
         ? `${row.qRatioToBest.toFixed(2)}x Q`
-        : `${(100 * (row.qVersusBest ?? 0)).toFixed(1)}%`;
+        : `${(100 * (row.qVersusBest ?? 0)).toFixed(1)}%${row.tiedWithBest ? " (tied)" : ""}`;
     const maxed = `${row.maxed?.toFixed(1) ?? "0"} / ${row.boardSize?.toFixed(1) ?? "0"}`;
     if (plan.qBasis === "synthesis") {
       const softcap = row.softcapSeconds == null ? "no softcap" : `${(row.softcapSeconds / 3600).toFixed(1)}h`;
       return [
         row.preset, row.minimums, pct(row.minimumChance, 2), maxed,
         compactAmount(row.geometricMeanQ), compactAmount(row.expectedQ),
-        softcap, row.avgMilestones?.toFixed(1) ?? "—", vsBest,
+        softcap, row.avgMilestones?.toFixed(1) ?? "—", vsBest, qRatioRange(row) || "—",
       ];
     }
-    return [row.preset, row.minimums, pct(row.minimumChance, 2), maxed, vsBest];
+    return [row.preset, row.minimums, pct(row.minimumChance, 2), maxed, vsBest, qRatioRange(row) || "—"];
   });
   lines.push(mdTable(headers, rows));
   if (plan.best) {
     lines.push("", `**Best:** \`${plan.best.preset}\` with \`${plan.best.minimums}\` (Rough/Framed/Opus/Masterpiece).`);
+    const note = qLeaderNote(plan);
+    if (note) lines.push("", note);
   }
   return lines.join("\n");
 }
