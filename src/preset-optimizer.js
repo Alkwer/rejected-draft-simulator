@@ -1,3 +1,4 @@
+// @ts-check
 import { pairedInterval } from "./paired-comparison.js";
 import { nextRunToolState } from "./preset-generator.js";
 import { createRng } from "./rng.js";
@@ -20,7 +21,11 @@ const MIN_GAIN_LOG10 = Math.log10(1.01);
 
 const last = (list, count) => list.slice(Math.max(0, list.length - count));
 
-/** A complete, editable copy of a loadout: every selection list is present. */
+/**
+ * A complete, editable copy of a loadout: every selection list is present.
+ * @param {Record<string, any>} [preset]
+ * @returns {Record<string, any>}
+ */
 export function normalizePreset(preset = {}) {
   const copy = { ...preset };
   for (const field of Object.values(MAPS)) {
@@ -128,6 +133,11 @@ function shuffled(items, rng) {
  *
  * `evaluate(tasks)` farms `{ preset, minimums, boards, seed }` tasks and resolves to one array of
  * log10 Q per board for each task, or null for a setting the game rejects.
+ * @param {{ preset: Record<string, any>, minimums: Record<string, number> | null,
+ *   moves: (setting: { preset: Record<string, any>, minimums: Record<string, number> | null }) => any,
+ *   evaluate: (tasks: any[]) => Promise<any[]>, budgetMs?: number, now?: () => number, seed?: string,
+ *   onProgress?: ((progress: Record<string, any>) => void) | null, signal?: AbortSignal | null, screenBoards?: number,
+ *   narrowBoards?: number, confirmBoards?: number, verifyBoards?: number, measured?: { boards: number, ms: number } }} options
  */
 export async function optimizePreset({
   preset, minimums, moves: propose, evaluate, budgetMs = 300_000, now = () => performance.now(), seed = "preset-optimizer",
@@ -219,7 +229,7 @@ export async function optimizePreset({
     const [base, ...samples] = await farm([incumbent, ...finalists.map(item => item.move)], confirmBoards, `confirm:${round}`);
     const confirmed = finalists
       .map((item, index) => ({ move: item.move, gain: pairedInterval(samples[index], base, { confidence: 0.9, comparisons: finalists.length }) }))
-      .filter(item => item.gain && item.gain.lower > 0 && item.gain.mean >= MIN_GAIN_LOG10).sort((a, b) => b.gain.mean - a.gain.mean);
+      .flatMap(({ move, gain }) => (gain && gain.lower > 0 && gain.mean >= MIN_GAIN_LOG10 ? [{ move, gain }] : [])).sort((a, b) => b.gain.mean - a.gain.mean);
     if (!confirmed.length) {
       if (settle()) break;
       continue;
@@ -231,6 +241,7 @@ export async function optimizePreset({
     report("accepted", round, { label: move.label });
   }
 
+  /** @type {ReturnType<typeof ratioInterval>} */
   let verification = null;
   if (accepted.length) {
     report("verifying", accepted.length);
@@ -245,6 +256,7 @@ export async function optimizePreset({
   };
 }
 
+/** @param {ReturnType<typeof pairedInterval>} interval */
 function ratioInterval(interval) {
   return interval && { ratio: 10 ** interval.mean, lower: 10 ** interval.lower, upper: 10 ** interval.upper, boards: interval.pairs };
 }

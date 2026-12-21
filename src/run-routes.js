@@ -1,8 +1,15 @@
+// @ts-check
 import { requestError } from "./web-request-limits.js";
 
-/** Run journal and webhook settings. Returns the JSON answer. The caller checks that the request is local. */
+/**
+ * Run journal and webhook settings. Returns the JSON answer. The caller checks that the request is local.
+ * @param {{ journal: ReturnType<typeof import("./run-journal.js").createRunJournal>,
+ *   notifier: ReturnType<typeof import("./notifications.js").createNotifier>, pathname: string, method: string,
+ *   headers: import("node:http").IncomingHttpHeaders, readBody: () => Promise<Record<string, any>> }} request
+ */
 export async function handleRunRequest({ journal, notifier, pathname, method, headers, readBody }) {
   if (!["GET", "POST"].includes(method)) throw requestError("Unsupported operation.", 405);
+  /** @type {Record<string, any> | null} */
   let body = null;
   if (method === "POST") {
     // A custom header needs a preflight, so another site cannot send this form for the user.

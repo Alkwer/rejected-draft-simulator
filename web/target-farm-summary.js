@@ -1,3 +1,4 @@
+// @ts-check
 const percentage = value => (value * 100).toFixed(1);
 const percent = value => `${percentage(value)}%`;
 const statLabel = stat => stat.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/\bhp\b/g, "HP").replace(/\bdmg\b/g, "damage");

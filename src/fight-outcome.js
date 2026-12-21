@@ -1,3 +1,4 @@
+// @ts-check
 const outcomeLabels = {
   win: new Set(["player", "attacker", "win", "wins", "winning", "won", "victory", "success", "successful", "successfully", "clear", "cleared"]),
   loss: new Set(["enemy", "target", "defender", "loss", "lose", "loses", "lost", "death", "defeat", "defeated", "fail", "failed", "failure"]),

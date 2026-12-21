@@ -26,6 +26,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run lint
+      - run: npm run typecheck
       - run: npm test
       - name: Exercise Windows redraw controls in an isolated Chromium window
         if: matrix.node == 24 && runner.os == 'Windows'

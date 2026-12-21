@@ -1,3 +1,4 @@
+// @ts-check
 import { toNumber } from "./save.js";
 
 const MAX_OVERKILL_CREDITS = 1000;

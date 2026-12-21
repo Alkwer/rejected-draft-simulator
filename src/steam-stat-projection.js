@@ -1,3 +1,4 @@
+// @ts-check
 import { isFullSteamSave, toNumber } from "./save.js";
 import {
   STEAM_PLAYER_BASE_STATS, STEAM_PLAYER_STAT_FUNDAMENTALS, STEAM_PLAYER_STAT_GROUPS, steamShopUpgrades,

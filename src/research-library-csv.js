@@ -1,3 +1,4 @@
+// @ts-check
 import { requestError } from "./web-request-limits.js";
 import { normalizeCombatLogEntry } from "./calibration.js";
 

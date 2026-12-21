@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp } from "./math.js";
 import { stat } from "./stats.js";
 

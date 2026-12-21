@@ -1,3 +1,4 @@
+// @ts-check
 const percent = value => (100 * value).toFixed(1) + "%";
 const score = sample => `${sample.wins}/${sample.trials}`;
 const formatMinutes = seconds => {

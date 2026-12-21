@@ -1,3 +1,4 @@
+// @ts-check
 const TARGET_PROFILES = {
   duct_taped_banana: {
     id: "duct_taped_banana",

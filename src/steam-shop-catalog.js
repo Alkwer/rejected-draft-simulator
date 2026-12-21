@@ -1,3 +1,4 @@
+// @ts-check
 // Keep installed catalog definitions separate from user-supplied save fields.
 export const STEAM_SHOP_CATALOG = Symbol("Steam shop catalog");
 

@@ -1,3 +1,4 @@
+// @ts-check
 // Reference build for the modeled encounter parameters. Real-fight calibration is separate.
 export const VERIFIED_STEAM_BUILD = "27222381";
 export const VERIFIED_STEAM_BUILDS = new Set(["26885190", "26933131", "27080706", "27189221", VERIFIED_STEAM_BUILD]);

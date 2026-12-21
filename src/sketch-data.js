@@ -1,3 +1,4 @@
+// @ts-check
 import fs from "node:fs";
 import path from "node:path";
 import { archivedCatalogText, sha256 } from "./catalog-identity.js";

@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +20,12 @@ const TIMING_MS = 5 * 60_000;
 const QUIET_MS = 10 * 60_000;
 const MAX_LABEL = 60;
 
+/** @typedef {{ seconds: number, log10Q: number | null }} ForecastPoint */
+/** @typedef {{ redraws: number, seconds: number, since?: { at: number, redraw: number } }} Search */
+/** @typedef {NonNullable<ReturnType<typeof observeRun>>} Observation */
+/** @typedef {ReturnType<typeof finishRun>} Run */
+/** @typedef {{ first: Observation, last: Observation, activeAt: number, forecast: ForecastPoint[] | null, search: Search | null, notified: boolean }} CurrentRun */
+
 const median = values => {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
   if (!sorted.length) return null;
@@ -39,7 +46,11 @@ function loadoutSummary(loadout, minimums) {
   return `${RARITIES.slice(1).map(rarity => minimums[rarity] ?? 0).join("/")}${parts.length ? ` · ${parts.join(", ")}` : ""}`;
 }
 
-/** The journal's view of one save, or null when it is not a complete Steam run. */
+/**
+ * The journal's view of one save, or null when it is not a complete Steam run.
+ * @param {Record<string, any>} save
+ * @param {Record<string, any>} [sketches]
+ */
 export function observeRun(save, sketches = {}) {
   const state = save?.state;
   if (!isFullSteamSave(save) || !Number.isSafeInteger(state.redrawCount) || !Number.isSafeInteger(state.lastRedrawTime)
@@ -61,7 +72,11 @@ export function observeRun(save, sketches = {}) {
 
 const isFarm = observation => observation.victories >= MIN_VICTORIES && log10Q(observation.pendingQ) != null;
 
-/** The finished run, given its first and last read and the first read of a later board. */
+/**
+ * The finished run, given its first and last read and the first read of a later board.
+ * @param {{ first: Observation, last: Observation, forecast?: ForecastPoint[] | null, search?: Search | null }} current
+ * @param {Observation} next
+ */
 export function finishRun({ first, last, forecast = null, search = null }, next) {
   const consecutive = next.redraw === last.redraw + 1;
   const endedAt = consecutive ? Math.max(next.startedAt, last.savedAt) : last.savedAt;
@@ -75,9 +90,14 @@ export function finishRun({ first, last, forecast = null, search = null }, next)
     search: search && { redraws: search.redraws, seconds: search.seconds }, forecast };
 }
 
-/** Forecast Q at a run's real length, interpolated on log scales, as log10. */
+/**
+ * Forecast Q at a run's real length, interpolated on log scales, as log10.
+ * @param {ForecastPoint[] | null} forecast
+ * @param {number} seconds
+ * @returns {number | null}
+ */
 export function forecastAt(forecast, seconds) {
-  const points = (forecast ?? []).filter(point => point.seconds > 0 && Number.isFinite(point.log10Q));
+  const points = (forecast ?? []).flatMap(({ seconds: at, log10Q: value }) => (at > 0 && value != null && Number.isFinite(value) ? [{ seconds: at, log10Q: value }] : []));
   const after = points.findIndex(point => point.seconds >= seconds);
   // Outside the simulated horizons there is nothing to compare with.
   if (after < 0 || (after === 0 && points[0].seconds !== seconds)) return null;
@@ -86,7 +106,11 @@ export function forecastAt(forecast, seconds) {
   return a.log10Q + (b.log10Q - a.log10Q) * Math.log(seconds / a.seconds) / Math.log(b.seconds / a.seconds);
 }
 
-/** Per-run rates and one row per loadout, best median Q per hour first. */
+/**
+ * Per-run rates and one row per loadout, best median Q per hour first.
+ * @param {Run[]} records
+ * @param {Record<string, string>} [labels]
+ */
 export function summarizeRuns(records, labels = {}) {
   const unique = new Map(records.map(run => [`${run.scope}/${run.redraw}/${run.startedAt}`, run]));
   const runs = [...unique.values()].sort((a, b) => b.startedAt - a.startedAt).map(({ forecast, ...run }) => {
@@ -107,7 +131,7 @@ export function summarizeRuns(records, labels = {}) {
 
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")) ?? fallback; }
-  catch (error) {
+  catch (/** @type {any} */ error) {
     if (error.code === "ENOENT" || error instanceof SyntaxError) return fallback;
     throw error;
   }
@@ -122,22 +146,30 @@ export function writeJsonFile(file, value) {
 
 /**
  * Records finished runs of the active slot while the simulator is open. It only reads the
- * game's save. `forecast(save, board)` may return the predicted Q at several run lengths.
+ * game's save. `forecast(save)` may return the predicted Q at several run lengths.
+ * @param {{ root: string, steamSaveDir?: string, getSketches?: () => Record<string, any>,
+ *   forecast?: ((save: Record<string, any>, options: { signal: AbortSignal }) => Promise<ForecastPoint[]>) | null,
+ *   onEvent?: (event: Record<string, any>) => void, onError?: (error: any) => void, now?: () => number,
+ *   readSave?: () => Record<string, any> | null, changed?: () => boolean }} options
  */
 export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), forecast = null, onEvent, onError = () => {},
   now = Date.now, readSave = () => { const file = findActiveSteamSave(steamSaveDir); return file ? readSaveFile(file) : null; },
   changed = saveChangeCheck(steamSaveDir) }) {
   const files = { runs: path.join(root, "runs.jsonl"), current: path.join(root, "current.json"), labels: path.join(root, "labels.json") };
+  /** @type {CurrentRun | null | undefined} */
   let current;
+  /** @type {Record<string, any> | null} */
   let freshSave = null;
+  /** @type {NodeJS.Timeout | null} */
   let timer = null;
   let checkedTimingAt = 0;
   let controller = new AbortController();
 
+  /** @returns {Run[]} */
   function records() {
     let text;
     try { text = fs.readFileSync(files.runs, "utf8"); }
-    catch (error) { if (error.code === "ENOENT") return []; throw error; }
+    catch (/** @type {any} */ error) { if (error.code === "ENOENT") return []; throw error; }
     // A crash can cut the last line short. It loses that run, not the journal.
     return text.split("\n").flatMap(line => {
       try { const run = JSON.parse(line); return run?.startedAt && run.loadout ? [run] : []; } catch { return []; }
@@ -157,7 +189,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
   }
 
   function requestForecast() {
-    if (!forecast || !freshSave || current.forecast) return;
+    if (!forecast || !freshSave || !current || current.forecast) return;
     const run = current;
     const source = freshSave;
     freshSave = null;
@@ -170,26 +202,32 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     }).catch(error => { if (!signal.aborted) onError(error); });
   }
 
-  /** Feed one read of the active save. Returns the run it finished, if any. */
+  /**
+   * Feed one read of the active save. Returns the run it finished, if any.
+   * @param {Record<string, any>} saveFile
+   * @returns {Run | null}
+   */
   function observe(saveFile) {
     const observation = observeRun(saveFile, getSketches());
     if (!observation) return null;
     if (current === undefined) current = readJson(files.current, null);
     const last = current?.last;
+    /** @type {Run | null} */
     let finished = null;
-    if (last && last.scope === observation.scope && last.redraw === observation.redraw && last.startedAt === observation.startedAt) {
+    if (current && last && last.scope === observation.scope && last.redraw === observation.redraw && last.startedAt === observation.startedAt) {
       if (observation.savedAt <= last.savedAt) return null;
       if (observation.victories !== last.victories || observation.maxed !== last.maxed) current.activeAt = observation.savedAt;
       current.last = observation;
-    } else if (last && last.scope === observation.scope && observation.redraw > last.redraw && observation.startedAt > last.startedAt) {
+    } else if (current && last && last.scope === observation.scope && observation.redraw > last.redraw && observation.startedAt > last.startedAt) {
       // The time from the last farm's end to this board's redraw is the search for it.
       const gap = observation.savedAt - last.savedAt > QUIET_MS && observation.redraw !== last.redraw + 1;
       let since;
       if (isFarm(last)) {
-        finished = finishRun(current, observation);
-        append(finished);
-        onEvent?.({ type: "run-finished", run: finished });
-        since = { at: finished.endedAt, redraw: finished.redraw };
+        const run = finishRun(current, observation);
+        append(run);
+        onEvent?.({ type: "run-finished", run });
+        since = { at: run.endedAt, redraw: run.redraw };
+        finished = run;
       } else since = current.search?.since ?? null;
       const search = since && !gap ? { since, redraws: observation.redraw - since.redraw,
         seconds: Math.max(0, (observation.startedAt - since.at) / 1000) } : null;
@@ -198,7 +236,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
       // Another slot, a new universe or a restored save. The unfinished run has no known result.
       begin(observation, saveFile, null);
     }
-    if (isFarm(current.last)) requestForecast();
+    if (current && isFarm(current.last)) requestForecast();
     save();
     return finished;
   }
@@ -238,7 +276,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
       timer.unref();
       poll();
     },
-    stop() { clearInterval(timer); timer = null; controller.abort(); },
+    stop() { clearInterval(timer ?? undefined); timer = null; controller.abort(); },
     get watching() { return timer != null; },
     setLabel(loadout, label) {
       const text = String(label ?? "").trim().slice(0, MAX_LABEL);
@@ -249,7 +287,9 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     known(loadout) { return typeof loadout === "string" && (records().some(run => run.loadout === loadout) || current?.first.loadout === loadout); },
     overview({ limit = 50 } = {}) {
       const summary = summarizeRuns(records(), labels());
+      /** @type {ReturnType<typeof planRedrawTiming> | null} */
       let timing = null;
+      /** @type {Observation | null} */
       let state = null;
       try {
         const saveFile = readSave();

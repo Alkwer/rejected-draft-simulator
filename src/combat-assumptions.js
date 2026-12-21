@@ -1,3 +1,4 @@
+// @ts-check
 import { isFullSteamSave, steamSaveGameVersion, sketchIds, toNumber } from "./save.js";
 import { steamEncounterContext } from "./combat/steam-encounter.js";
 import { victoryCreditRules } from "./victory-limit.js";

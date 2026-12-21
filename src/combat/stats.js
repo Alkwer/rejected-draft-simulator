@@ -1,3 +1,4 @@
+// @ts-check
 export function stat(combatant, key, fallback = 0) {
   const value = Number(combatant?.stats?.[key] ?? combatant?.[key] ?? fallback);
   return Number.isNaN(value) ? fallback : value;

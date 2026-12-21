@@ -1,3 +1,4 @@
+// @ts-check
 import { Amount, estimateSteamQuintessence, InvalidProjection } from "./steam-quintessence.js";
 import { isFullSteamSave } from "./save.js";
 

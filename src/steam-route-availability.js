@@ -1,3 +1,4 @@
+// @ts-check
 import { isFullSteamSave, toNumber } from "./save.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 

@@ -26,7 +26,7 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   const elapsedSeconds = toNumber(state.activeTime) + toNumber(state.offlineTime);
   /** @param {number} seconds */
   const point = seconds => {
-    const forecast = /** @type {Record<string, any>} */ (estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: seconds > 0, milestonePolicy: "bridge" }));
+    const forecast = estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: seconds > 0, milestonePolicy: "bridge" });
     if (forecast.status === "unsupported") return null;
     const pending = seconds > 0 ? forecast.projectedPendingQuintessence : forecast.pendingQuintessence;
     const logQ = log10(redrawCollectedQuintessence({ ...state, offlineTime: toNumber(state.offlineTime) + seconds }, { extraPendingQuintessence: pending }).collectedQuintessence);

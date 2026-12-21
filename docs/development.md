@@ -1,0 +1,43 @@
+# Development
+
+Checks, benchmarks and limits of the local HTTP API.
+
+Quality and performance checks:
+
+```powershell
+npm.cmd ci
+npm.cmd test
+npm.cmd run lint
+npm.cmd run typecheck
+npm.cmd run benchmark -- --trials 1000
+npm.cmd run benchmark -- --trials 1000 --json
+npm.cmd run benchmark -- --scenario direct --trials 1000
+npm.cmd run benchmark -- --scenario regen-wall --max-seconds 120 --trials 100
+npm.cmd run benchmark:dashboard
+```
+
+For a same-machine dashboard performance check, run `npm run benchmark:dashboard -- --write-baseline baseline.json` before a change and `npm run benchmark:dashboard -- --compare-baseline baseline.json` after it. Use the same Node runtime and game catalog. The comparison checks decision latency, complete render time and the worker comparison stage. A median above 135% of the baseline plus 50 ms fails the check.
+
+`npm run lint` runs ESLint with its recommended rules over Node, browser and userscript code. It reports syntax errors and undeclared identifiers. `npm run benchmark` measures simulations per second. The default `status` scenario exercises status effects. Use `direct` for a short fight won by direct hits or `regen-wall` for a fight prolonged by enemy healing. Use the same scenario, seed, trial count and time limit when comparing performance.
+
+`npm run benchmark:dashboard` measures time from clicking **Run simulation** until four stages appear in the browser: the opponent list, fight odds, first recommendation and completed analysis. It uses headless Chrome (or `PLAYWRIGHT_CHANNEL`), a local server and three synthetic saves. It prints the median and three individual timings after one warm-up for each scenario, with the catalog build and simulated fight duration. The report also gives median worker time after the first decision for diagnostics, comparisons, strategy and redraw planning.
+
+`npm run test:browser` checks save imports and the displayed confidence interval in headless Chrome. To use Edge on Windows, set `$env:PLAYWRIGHT_CHANNEL = "msedge"` in PowerShell.
+
+The local HTTP API accepts up to 1 MiB of JSON, or 16 MiB for a companion fight fixture with snapshots. Dashboard and companion analysis accept 1–4,000 trials or `auto`. Each worker queue runs one job and holds two waiting jobs. Oversized requests return HTTP 413, invalid settings return 400 and a full queue returns 503 with `Retry-After`. Canceling a dashboard request releases its place.
+
+## Type checks
+
+`npm run typecheck` runs TypeScript over the files in `src` and `web` that start with `// @ts-check`. Nothing is compiled. Add the line to a file once it passes, and describe shared shapes with JSDoc `@typedef`.
+
+## Release a Windows package
+
+1. Set the new version in `package.json` and `package-lock.json`, for example with `npm version 0.2.0 --no-git-tag-version`, and merge it to `main`.
+2. Tag that commit with the same version and push the tag:
+
+   ```powershell
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+The Release workflow checks that the tag matches the version and belongs to `main`. It then runs the checks, builds and tests the package, and creates a draft release with the ZIP and its SHA-256. Review the draft on GitHub and publish it.

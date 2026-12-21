@@ -1,3 +1,4 @@
+// @ts-check
 import { STEAM_DECAY_IMMUNE_STATS } from "./combat/steam-universes.js";
 import { toNumber } from "./save.js";
 

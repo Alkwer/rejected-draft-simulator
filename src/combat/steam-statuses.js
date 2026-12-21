@@ -1,3 +1,4 @@
+// @ts-check
 import { rollPercent, rollStacks } from "./math.js";
 import { stat } from "./stats.js";
 import { SELF_BUFF_TO_STAT, STATUS_CAPS, STATUS_TO_STAT, addStatus } from "./statuses.js";

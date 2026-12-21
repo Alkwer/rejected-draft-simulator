@@ -1,3 +1,4 @@
+// @ts-check
 import { parseIdList } from "./rewards.js";
 
 export function parseRouteSpecs(value) {

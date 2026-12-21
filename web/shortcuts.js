@@ -1,3 +1,4 @@
+// @ts-check
 function isEditableTarget(target) {
   if (!target) return false;
   const tag = target.tagName;

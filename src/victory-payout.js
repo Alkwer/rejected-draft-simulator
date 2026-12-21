@@ -1,3 +1,4 @@
+// @ts-check
 import { remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 // Each outcome represents credits from one winning fight, clamped to the

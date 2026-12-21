@@ -578,6 +578,10 @@ function pendingRate(simulation) {
  * lists the purchases Steam leaves to the player in manualMilestones; "bridge"
  * applies only the levels Steam autosynthesizes. With timeSkips, the forecast
  * uses every unlocked Temporal Skip charge as soon as it is whole.
+ * @param {Record<string, any>} state
+ * @param {{ phases?: Record<string, any>[], horizonSeconds?: number, maxWaitSeconds?: number,
+ *   milestonePolicy?: "affordable" | "bridge" | "fixed", pendingGoal?: any, timeSkips?: boolean }} [options]
+ * @returns {Record<string, any>}
  */
 export function estimateSteamQuintessence(state, {
   phases = [], horizonSeconds, maxWaitSeconds = 1800, milestonePolicy = "affordable", pendingGoal, timeSkips = false,

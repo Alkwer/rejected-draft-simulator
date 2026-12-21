@@ -1,3 +1,4 @@
+// @ts-check
 import { stat } from "./stats.js";
 import { vulnerabilityMultiplier } from "./vulnerability.js";
 
