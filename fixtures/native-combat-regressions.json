@@ -124,5 +124,75 @@
       "selfAttack": 0,
       "balloon": 0
     }
+  },
+  {
+    "model": "33",
+    "build": "27222381",
+    "target": "ominous_sphere",
+    "setupHash": "b06493c4999cd2889962861f63a3adf28be167ff41f23e9d3d563b420fd9227c",
+    "seed": "native-validation-1:11",
+    "winner": "player",
+    "seconds": 59.58080573,
+    "incoming": {
+      "enemyAttack": 37435518.55,
+      "selfAttack": 0,
+      "balloon": 19643912
+    }
+  },
+  {
+    "model": "33",
+    "build": "27222381",
+    "target": "ominous_sphere",
+    "setupHash": "be35a6dd64511a3daf3b3b7a687af72843093126ffcd23dc5aad8ef23f8cbf0d",
+    "seed": "native-validation-1:11",
+    "winner": "enemy",
+    "seconds": 25.52122699,
+    "incoming": {
+      "enemyAttack": 15667380.24,
+      "selfAttack": 0,
+      "balloon": 6430715
+    }
+  },
+  {
+    "model": "33",
+    "build": "27222381",
+    "target": "draftception",
+    "setupHash": "d1fc47f664d503172bbf8076b400410a90e7c060f069c06a07b7bf76d7c2ac3a",
+    "seed": "native-validation-1:11",
+    "winner": "enemy",
+    "seconds": 44.66944785,
+    "incoming": {
+      "enemyAttack": 3046962786,
+      "selfAttack": 0,
+      "balloon": 0
+    }
+  },
+  {
+    "model": "33",
+    "build": "27222381",
+    "target": "step_hero",
+    "setupHash": "e3dde2dce5121771f8ce4761d24b2d8cc6a4e83d2f095881459a5d4edb2e9820",
+    "seed": "native-validation-1:11",
+    "winner": "enemy",
+    "seconds": 15.54343558,
+    "incoming": {
+      "enemyAttack": 111952458.4,
+      "selfAttack": 0,
+      "balloon": 0
+    }
+  },
+  {
+    "model": "33",
+    "build": "27222381",
+    "target": "step_hero",
+    "setupHash": "b06493c4999cd2889962861f63a3adf28be167ff41f23e9d3d563b420fd9227c",
+    "seed": "native-validation-1:11",
+    "winner": "player",
+    "seconds": 33.92573005,
+    "incoming": {
+      "enemyAttack": 111435210.6,
+      "selfAttack": 0,
+      "balloon": 0
+    }
   }
 ]

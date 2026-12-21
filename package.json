@@ -12,6 +12,7 @@
     "benchmark:dashboard": "node scripts/benchmark-dashboard.js",
     "simulate": "node src/cli.js",
     "update-data": "node src/update-data.js",
+    "native-suite": "node scripts/run-native-suite.js",
     "combat-reference": "node src/extract-combat-reference.js",
     "combat-parity": "node src/extract-combat-parity-map.js",
     "dev": "node src/dev-server.js",

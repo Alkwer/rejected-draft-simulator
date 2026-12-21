@@ -1,0 +1,111 @@
+{
+  "description": "Controlled native fights repeated after each Steam patch. playerStats are effective pre-fight stats; a scenario overrides only the stats it tests.",
+  "playerStats": {
+    "maxHp": 96925316.95049216,
+    "attack": 24562964.51159253,
+    "minDamage": 125.96611276519201,
+    "maxDamage": 285.9367303107338,
+    "attackSpeed": 1850.4706521446867,
+    "regen": 6215.889975488066,
+    "dodge": 4.173954508042578,
+    "lifesteal": 0.9990511380665391,
+    "critChance": 9.279765018346406,
+    "critDmg": 203.44843376200146,
+    "armor": 495923.48957977473,
+    "accuracy": 2.0999118611238763,
+    "armorPen": 2303509.538196164,
+    "execute": 136.66696829634247,
+    "berserk": 105.19284338099999,
+    "parry": 1.784570195840144,
+    "parryDmg": 6.598684913217432,
+    "glancingBlow": 4.198121679613342,
+    "counter": 1.295753142193716,
+    "bleedChance": 8.872467275092452,
+    "burnChance": 3.030127969689925,
+    "burnDamage": 3785.5899813790816,
+    "hinderChance": 95.98984317502143,
+    "plagueChance": 2.2122153008142873,
+    "poisonChance": 0.20802530584216497,
+    "hypnotizeChance": 10.437947770279807,
+    "slowChance": 67.34183153341385,
+    "frailtyChance": 28.595534502904293,
+    "freezeChance": 2.904544245363557,
+    "multiStrikeChance": 6.900295506760125,
+    "blockChance": 4.579221229788575,
+    "blockAmount": 712671.0184533403,
+    "hasteChance": 27.687202338759466,
+    "leapChance": 17.396025326290502,
+    "energyWaveChance": 0,
+    "absorb": 1.1716306814754407,
+    "opacity": 1.1201763577790758,
+    "remedy": 10.3856867620303,
+    "electrocuteChance": 0,
+    "curseChance": 0.4338698630136989,
+    "blackFlameChance": 0.0910208928480893,
+    "bananaPeelChance": 0,
+    "varnish": 0,
+    "surrealism": 0,
+    "inspirationChance": 0,
+    "balloonChance": 0,
+    "hotPotatoChance": 1.29821084525378,
+    "brittleChance": 0,
+    "thornsChance": 6.01026795611212,
+    "goldenLuckChance": 0,
+    "goldenLuckDamage": 150,
+    "irradiateChance": 0,
+    "isolation": 0.8451822483072491,
+    "exacerbateChance": 0.328241613426192,
+    "resonanceChance": 0,
+    "purgeChance": 0,
+    "interceptChance": 0,
+    "woundChance": 2.284851087630735,
+    "paralysisChance": 1.2462824114349462,
+    "grappleChance": 1.46950773701883,
+    "elementalManipulationChance": 0,
+    "diseaseSpreadChance": 0
+  },
+  "scenarios": [
+    {
+      "name": "baseline",
+      "targetId": "ominous_sphere",
+      "maxSeconds": 70,
+      "repeats": 6,
+      "playerStats": {}
+    },
+    {
+      "name": "counter",
+      "targetId": "ominous_sphere",
+      "maxSeconds": 70,
+      "repeats": 4,
+      "playerStats": {
+        "counter": 100
+      }
+    },
+    {
+      "name": "stack",
+      "targetId": "draftception",
+      "maxSeconds": 75,
+      "repeats": 4,
+      "playerStats": {
+        "multiStrikeChance": 200,
+        "varnish": 250,
+        "balloonChance": 12000
+      }
+    },
+    {
+      "name": "universe",
+      "targetId": "step_hero",
+      "maxSeconds": 75,
+      "repeats": 4,
+      "universeId": "mv-medium-2",
+      "playerStats": {}
+    },
+    {
+      "name": "mixed-odds",
+      "targetId": "step_hero",
+      "maxSeconds": 75,
+      "repeats": 6,
+      "playerStats": {}
+    }
+  ]
+}

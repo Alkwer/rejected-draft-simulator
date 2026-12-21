@@ -4,7 +4,7 @@
 
 | Build and model | Evidence | Completion criterion |
 | --- | --- | --- |
-| Steam 27222381 (v0.9782), model 33 | Combat and synthesis rules updated through PR #79; last full controlled native combat series covered model 31 on build 27080706 (four loadouts, including one alternate universe). | Collect repeated native v0.9782 attempts under model 33 across representative loadouts and compare outcome counts, durations and damage sources before claiming full calibration for the new build. |
+| Steam 27222381 (v0.9782), model 33 | Forty controlled native fights in five scenarios agree with the forecasts. See the [model 33 validation](docs/steam-model33-validation.md). | Extend the suite to loadouts it does not cover, such as Meditation buffs, Precise Eraser and high Varnish against other opponents. |
 | Future Steam patches | Encounter rules and catalog identity are versioned. | On each renderer change, review the mechanics diff surfaced on catalog refresh and rerun regression and native comparisons for affected opponents. |
 
 ## History
@@ -13,7 +13,7 @@ Delivered work, earlier audits and the original numbered proposals are kept in [
 
 ## Best Work Order
 
-1. Collect a fresh controlled native series on Steam v0.9782 (build 27222381) under model 33 to validate the post-model-31 combat and planner parity changes (including Creative Pivot, Meditation and Temporal Skips). The [model 31 validation report](docs/steam-model31-validation.md) documents the recording harness and baseline comparison format.
+1. After each Steam patch, refresh the catalog and run `npm run native-suite -- --out <folder>`. Investigate every scenario marked `review`. The [model 33 validation](docs/steam-model33-validation.md) documents the scenarios and the method.
 2. Cross-check any resulting mechanic change with another loadout and alternate universe before using it as a general calibration.
 3. After each Steam patch, keep old observations tagged with their build, review the catalog and mechanics diff on refresh, and run a fresh comparison on the new build. Track legacy web reference checks separately in the [accuracy backlog](docs/combat-engine-accuracy-backlog.md).
 

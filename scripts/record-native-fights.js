@@ -100,7 +100,7 @@ async function measure(exe, trial) {
     catch (error) {
       throw new Error("Could not start the copied slot. Renderer screen: " + (await page.locator("body").innerText()).slice(0, 600), { cause: error });
     }
-    const capture = await page.evaluate(async ({ assets, archivedStats, universeId }) => {
+    const capture = await page.evaluate(async ({ assets, archivedStats, universeId, targetId }) => {
       const [storeExports, skillExports] = await Promise.all(assets.map(asset => import(new URL(asset, document.URL))));
       const store = Object.values(storeExports).find(v => typeof v?.getState === "function" && v.getState().challengeSketch);
       const tracker = Object.values(skillExports).find(v => typeof v?.getEncounter === "function");
@@ -112,6 +112,8 @@ async function measure(exe, trial) {
       if (store.getState().combatState.isFighting) store.getState().fleeBattle();
       // Keep the copied pre-fight loadout fixed across independent launches, including offline purchases.
       if (universeId) store.setState({ multiverse: { ...store.getState().multiverse, currentUniverseId: universeId } });
+      // The game refuses to challenge a sketch at its victory limit. Only this isolated copy forgets those wins.
+      store.setState({ sketchVictories: { ...store.getState().sketchVictories, [targetId]: 0 } });
       const fixed = { ...store.getState().playerStats };
       for (const [key, stat] of Object.entries(fixed)) {
         if (typeof stat?.plus === "function" && Object.hasOwn(archivedStats, key)) fixed[key] = new stat.constructor(archivedStats[key]);
@@ -168,7 +170,7 @@ async function measure(exe, trial) {
       return serialize({ playerStats: s.playerStats, fundamentals: s.fundamentals, multiverse: s.multiverse, combatState: s.combatState,
         skillLevels: s.skillLevels, seppukuConfig: s.seppukuConfig, erasedSketchIds: s.erasedSketchIds, activeBattleSpeedupRemainingSeconds: s.activeBattleSpeedupRemainingSeconds,
         autoRetryActive: s.autoRetryActive, autoChallengeActive: s.autoChallengeActive, lastOpenedGameVersion: s.lastOpenedGameVersion });
-    }, { assets, archivedStats: { ...original.state.playerStats, ...scenario.playerStats }, universeId: scenario.universeId });
+    }, { assets, archivedStats: { ...original.state.playerStats, ...scenario.playerStats }, universeId: scenario.universeId, targetId });
     if (scenario.universeId) assert.equal(capture.multiverse.currentUniverseId, scenario.universeId);
     const save = { ...original, meta: { ...original.meta, gameVersion: bundle.dataMetadata.gameVersion, savedAt: Date.now() },
       state: { ...original.state, ...capture } };

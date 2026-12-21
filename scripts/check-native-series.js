@@ -7,8 +7,9 @@ import { createRng } from "../src/rng.js";
 
 const references = JSON.parse(fs.readFileSync(new URL("../fixtures/native-combat-regressions.json", import.meta.url), "utf8"));
 const checked = new Set();
-const lines = ["30", "31"].flatMap(model => {
-  const file = new URL("../docs/evidence/steam-model" + model + "-v0978.jsonl.gz", import.meta.url);
+const archives = { 30: "v0978", 31: "v0978", 33: "v09782" };
+const lines = Object.entries(archives).flatMap(([model, version]) => {
+  const file = new URL(`../docs/evidence/steam-model${model}-${version}.jsonl.gz`, import.meta.url);
   return gunzipSync(fs.readFileSync(file)).toString().trimEnd().split("\n").map(line => ({ model, record: JSON.parse(line) }));
 });
 const groups = new Map();
@@ -76,7 +77,7 @@ for (const {model, record} of lines) {
   }
 }
 assert.equal(checked.size, references.length);
-assert.deepEqual([...groups.values()].map(g => g.trials.size).sort((a, b) => a - b), [3, 3, 4, 4, 4, 6, 6, 8, 8]);
+assert.deepEqual([...groups.values()].map(g => g.trials.size).sort((a, b) => a - b), [3, 3, 4, 4, 4, 6, 6, 8, 8, 8, 8, 8, 8, 8]);
 for (const [key, g] of groups) {
   const n = g.trials.size;
   console.log(key, JSON.stringify({ n, observed: g.observed, expected: g.expected.map(v => +(v / n).toFixed(4)),
