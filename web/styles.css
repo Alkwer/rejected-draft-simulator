@@ -1183,9 +1183,12 @@ body[data-density="dense"] td {
 .watch-action:hover:not(:disabled) { color: var(--ink); }
 #watchStale:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 6px; color: var(--muted-dark); }
 #redrawWatchSettings > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
-:is(#autoRedrawSettings, #auditSettings) > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
+:is(#autoRedrawSettings, #auditSettings, #alertSettings) > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
 .audit-grid { width: min(100%, 28rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 .audit-grid label:last-child { grid-column: auto; }
+.alert-grid { width: min(100%, 36rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.alert-events { display: grid; }
+.alert-grid label:last-child { grid-column: auto; }
 .auto-redraw-controls .watch-toggle input { flex-shrink: 0; }
 .auto-redraw-controls { display: grid; justify-items: start; gap: 8px; padding-block: 4px 12px; }
 .auto-redraw-controls select { max-width: 100%; }
@@ -1316,6 +1319,16 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 #allPercentResult ol li { border-bottom: 1px solid var(--line); }
 #allPercentResult strong { display: inline-block; min-width: 5rem; }
 #allPercentResult span { color: var(--muted-dark); }
+#redrawTiming strong { font-size: 17px; }
+#redrawTiming ul { max-width: 68ch; padding-inline-start: 1.2rem; margin-block: 8px 0; font-variant-numeric: tabular-nums; }
+#redrawTiming li { padding: 3px 0; }
+:is(#runLoadouts, #runHistory):empty { display: none; }
+:is(#runLoadouts, #runHistory) { padding-inline: 0; }
+:is(#runLoadouts, #runHistory) caption { padding-bottom: 8px; color: var(--muted-dark); font-size: 13px; text-align: start; }
+:is(#runLoadouts, #runHistory) td { font-variant-numeric: tabular-nums; }
+#runHistory .run-setup { display: block; min-width: 11rem; white-space: normal; }
+.run-loadout { display: grid; gap: 4px; min-width: 15rem; }
+.run-loadout span { color: var(--muted-dark); white-space: normal; }
 #optimizeOutput { max-width: 44rem; font-variant-numeric: tabular-nums; }
 #optimizeOutput ul { padding-inline-start: 1.2rem; margin-block: 8px 12px; }
 #optimizeOutput li { padding: 3px 0; overflow-wrap: anywhere; }

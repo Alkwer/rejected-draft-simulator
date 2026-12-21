@@ -48,6 +48,8 @@ import {
   renderStrategyPlanMarkdown,
   renderTargetsMarkdown,
 } from "./cli-markdown.js";
+import { timingSummary } from "../web/run-journal-text.js";
+import { planRedrawTiming } from "./redraw-timing.js";
 import { optimizerProgress, optimizerSummary, qLeaderNote, qRatioRange } from "../web/q-leader.js";
 import { generateAutoPreset } from "./preset-generator.js";
 import { optimizePresetParallel, planRedrawQPresetsParallel } from "./q-presets-worker.js";
@@ -222,6 +224,20 @@ if (args["generate-preset"]) {
   else if (wantsMarkdownOutput(args)) console.log(renderGeneratedPresetMarkdown(generated));
   else console.log(JSON.stringify(generated.preset, null, 2));
   process.exit(generated.status === "ok" ? 0 : 2);
+}
+
+if (args["redraw-timing"]) {
+  if (!isFullSteamSave(save)) {
+    console.error("--redraw-timing needs a full Steam save.");
+    process.exit(1);
+  }
+  const timing = planRedrawTiming(projectionStateFromSave(save));
+  if (wantsJsonOutput(args)) console.log(JSON.stringify(timing, null, 2));
+  else {
+    const [headline, ...details] = timingSummary(timing);
+    console.log(wantsMarkdownOutput(args) ? ["# Redraw timing", "", headline, "", ...details.map(line => `- ${line}`)].join("\n") : [headline, ...details].join("\n"));
+  }
+  process.exit(timing.status === "unsupported" ? 2 : 0);
 }
 
 if (args["optimize-preset"]) {
@@ -908,6 +924,7 @@ Options:
   --q-horizon-hours <n>  Synthesis Q horizon in hours for --plan-q-presets. Default: 24.
   --workers <n>          Worker threads for --plan-q-presets (1-32).
   --skill-buy-mode <m>   Post-redraw Q skill purchases: cheapest (default), buy-all-max, buy-all-percent, or none.
+  --redraw-timing        Show when this run reaches its best Quintessence per hour.
   --optimize-preset      Search single loadout changes for more Q, starting from the save or one --preset-files entry.
                          Writes the result with --out. --redraw-candidates fixes the starting minimums.
   --optimize-minutes <n> Search time for --optimize-preset. Default: 5.

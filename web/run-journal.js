@@ -1,0 +1,146 @@
+// The server records runs from the active Steam slot. This panel shows them and the redraw timing.
+import { formatDuration, formatQ, timingSummary } from "./run-journal-text.js";
+
+const REFRESH_MS = 60_000;
+const fromLog10 = value => (Number.isFinite(value) ? formatQ(`${10 ** (value - Math.floor(value))}e${Math.floor(value)}`) : "—");
+/** Actual Q relative to the forecast, such as "0.85x". */
+const ratio = log10 => {
+  if (!Number.isFinite(log10)) return "—";
+  return Math.abs(log10) >= 3 ? `1e${log10 > 0 ? "+" : ""}${log10.toFixed(0)}x` : `${Number((10 ** log10).toPrecision(2))}x`;
+};
+const post = body => ({ method: "POST", headers: { "content-type": "application/json", "x-redraw-control": "1" }, body: JSON.stringify(body) });
+
+function table(caption, headers, rows) {
+  const element = document.createElement("table");
+  element.createCaption().textContent = caption;
+  const head = element.createTHead().insertRow();
+  for (const label of headers) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = label;
+    head.append(cell);
+  }
+  const body = element.createTBody();
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) row.insertCell().append(value);
+  }
+  return element;
+}
+
+export function initRunJournal({ api }) {
+  const panel = document.querySelector("#runJournalDetails");
+  const timing = panel.querySelector("#redrawTiming");
+  const status = panel.querySelector("#runJournalStatus");
+  const loadouts = panel.querySelector("#runLoadouts");
+  const history = panel.querySelector("#runHistory");
+  let timer;
+  let generation = 0;
+
+  async function rename(input, loadout) {
+    try {
+      const next = await api("/api/run-journal", post({ action: "label", loadout, label: input.value }));
+      show(next);
+    } catch (error) { status.textContent = error.message; }
+  }
+
+  function loadoutCell({ loadout, label, setup }) {
+    const cell = document.createElement("div");
+    cell.className = "run-loadout";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 60;
+    input.value = label;
+    input.placeholder = "Name this loadout";
+    input.setAttribute("aria-label", `Name for loadout ${setup}`);
+    input.addEventListener("change", () => rename(input, loadout));
+    const detail = document.createElement("span");
+    detail.textContent = setup;
+    cell.append(input, detail);
+    return cell;
+  }
+
+  function setupCell({ label, setup }) {
+    const text = document.createElement("span");
+    text.className = "run-setup";
+    text.textContent = label || setup;
+    return text;
+  }
+
+  function show(journal) {
+    const [headline, ...details] = timingSummary(journal.timing);
+    const lead = document.createElement("strong");
+    lead.textContent = headline;
+    const list = document.createElement("ul");
+    list.append(...details.map(text => Object.assign(document.createElement("li"), { textContent: text })));
+    timing.replaceChildren(lead, ...(details.length ? [list] : []));
+    const count = `${journal.total} ${journal.total === 1 ? "run" : "runs"} recorded.`;
+    const search = journal.medianSearchSeconds == null ? "" : ` Finding a board takes ${formatDuration(journal.medianSearchSeconds)} (median).`;
+    status.textContent = journal.total ? count + search
+      : journal.watching ? "No finished runs yet. A run is recorded at your next redraw while the simulator is open."
+        : "No finished runs yet. Start the simulator with its launcher to record runs.";
+    loadouts.replaceChildren();
+    history.replaceChildren();
+    if (!journal.total) return;
+    loadouts.append(table("Loadouts by median Q per hour, search time included", ["Loadout", "Runs", "Q per hour", "Q", "Length", "Actual / forecast"],
+      journal.loadouts.map(item => [loadoutCell(item), String(item.runs), fromLog10(item.medianLog10PerHour), fromLog10(item.medianLog10Q),
+        formatDuration(item.medianSeconds), ratio(item.medianLog10ForecastRatio)])));
+    history.append(table("Latest runs", ["Redraw", "Ended", "Loadout", "Q", "Q per hour", "Length", "Wins", "Maxed", "Actual / forecast"],
+      journal.runs.map(run => [`#${run.redraw}`, new Date(run.endedAt).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }),
+        setupCell(run), `${run.exact ? "" : "at least "}${formatQ(run.quintessence)}`, fromLog10(run.log10PerHour), formatDuration(run.seconds),
+        String(run.victories), String(run.maxed), ratio(run.log10ForecastRatio)])));
+  }
+
+  async function refresh() {
+    const current = ++generation;
+    window.clearTimeout(timer);
+    if (!panel.open) return;
+    // A refresh would drop a name that is still being typed.
+    if (!loadouts.contains(document.activeElement) && !document.hidden) {
+      try {
+        const journal = await api("/api/run-journal");
+        if (current === generation && !loadouts.contains(document.activeElement)) show(journal);
+      } catch (error) { if (current === generation) status.textContent = error.message; }
+    }
+    if (current === generation && panel.open) timer = window.setTimeout(refresh, REFRESH_MS);
+  }
+  panel.addEventListener("toggle", refresh);
+}
+
+export function initAlertSettings({ api }) {
+  const panel = document.querySelector("#alertSettings");
+  const type = panel.querySelector("#alertType");
+  const url = panel.querySelector("#alertUrl");
+  const status = panel.querySelector("#alertStatus");
+  const [save, test, remove] = ["#alertSave", "#alertTest", "#alertRemove"].map(id => panel.querySelector(id));
+  const events = [...panel.querySelectorAll("[data-alert-event]")];
+  const placeholders = { discord: "https://discord.com/api/webhooks/…", ntfy: "https://ntfy.sh/your-topic", json: "https://example.com/hook" };
+  let config = { configured: false };
+
+  function render(message) {
+    const saved = config.configured && config.type === type.value;
+    url.placeholder = saved ? `Saved: ${config.address}` : placeholders[type.value];
+    test.disabled = remove.disabled = !config.configured;
+    status.textContent = message ?? (!config.configured ? "" : config.last?.ok === false
+      ? `Last alert failed. ${config.last.error}` : `Alerts go to ${config.address}.`);
+  }
+  async function send(body, message) {
+    for (const button of [save, test, remove]) button.disabled = true;
+    try {
+      config = await api("/api/notifications", body ? post(body) : {});
+      if (body?.action !== "test" && config.configured) {
+        type.value = config.type;
+        for (const box of events) box.checked = config.events.includes(box.dataset.alertEvent);
+      }
+      if (body?.action === "save" || body?.action === "remove") url.value = "";
+      render(message);
+    } catch (error) { render(error.message); }
+    save.disabled = false;
+  }
+  type.addEventListener("change", () => render());
+  save.addEventListener("click", () => send({ action: "save", type: type.value, url: url.value,
+    events: events.filter(box => box.checked).map(box => box.dataset.alertEvent) }, "Saved. Send a test alert to check it."));
+  test.addEventListener("click", () => send({ action: "test" }, "Test alert sent."));
+  remove.addEventListener("click", () => send({ action: "remove" }, "Alerts are off and the address is deleted."));
+  panel.addEventListener("toggle", () => { if (panel.open) void send(); });
+}

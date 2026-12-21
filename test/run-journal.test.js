@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
+import { alertFor, createNotifier, validateWebhook, webhookRequest } from "../src/notifications.js";
+import { planRedrawTiming } from "../src/redraw-timing.js";
+import { createRunJournal, forecastAt, rolledBoard, summarizeRuns } from "../src/run-journal.js";
+import { evaluateRedrawnBoardCurve, evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
+import { createWebServer } from "../src/web-server.js";
+import { formatDuration, formatQ, timingSummary } from "../web/run-journal-text.js";
+
+const HOUR = 3600;
+const T0 = Date.UTC(2026, 0, 1);
+const { sketches, state: fixtureState } = synthesisFixture();
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-journal-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** A save of redraw `redraw`, started and saved at the given minutes after T0. */
+function saveAt({ redraw, start, saved, pending = "0", lifetime = "1e30", victories = 0, slot = 1, ...state }) {
+  return { meta: { profile: "steam", slot, savedAt: T0 + saved * 60_000, gameVersion: "0.9782" }, state: { ...fixtureState,
+    redrawCount: redraw, lastRedrawTime: T0 + start * 60_000, activeTime: (saved - start) * 60, offlineTime: 0,
+    pendingQuintessence: pending, totalQuintessenceGained: lifetime, redrawVictories: victories, maxedSketchesThisRedraw: 0, timeSkipCharges: 0, ...state } };
+}
+
+test("the journal records farms, skips rejected boards and measures the search between them", t => {
+  const root = tempDir(t);
+  const events = [];
+  const journal = createRunJournal({ root, onEvent: event => events.push(event) });
+  journal.observe(saveAt({ redraw: 10, start: 0, saved: 0.1 }));
+  journal.observe(saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 }));
+  // The next board is read right after its redraw, so lifetime Q holds the exact final amount.
+  const finished = journal.observe(saveAt({ redraw: 11, start: 61, saved: 61.1, lifetime: "1.2e100" }));
+  assert.equal(finished.quintessence, "1.2e100");
+  assert.equal(finished.exact, true);
+  assert.equal(finished.seconds, 61 * 60);
+  assert.equal(finished.search, null);
+  // Rejected boards 11-14 add search time, not runs.
+  assert.equal(journal.observe(saveAt({ redraw: 14, start: 65, saved: 65.1, lifetime: "1.2e100" })), null);
+  journal.observe(saveAt({ redraw: 16, start: 71, saved: 71.1, lifetime: "1.2e100" }));
+  journal.observe(saveAt({ redraw: 16, start: 71, saved: 130, lifetime: "1.2e100", pending: "5e100", victories: 400 }));
+  const second = journal.observe(saveAt({ redraw: 17, start: 131, saved: 131.1, lifetime: "6.2e100" }));
+  assert.deepEqual(second.search, { redraws: 6, seconds: 600 });
+  assert.equal(second.quintessence, "5e100");
+  assert.deepEqual(events.map(event => event.type), ["run-finished", "run-finished"]);
+  assert.equal(fs.readFileSync(path.join(root, "runs.jsonl"), "utf8").trim().split("\n").length, 2);
+});
+
+test("a run whose end was not seen keeps the last known amount and no search time", t => {
+  const journal = createRunJournal({ root: tempDir(t) });
+  journal.observe(saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 }));
+  // The simulator was closed for hours and other runs may have finished in between.
+  const run = journal.observe(saveAt({ redraw: 40, start: 900, saved: 901, lifetime: "9e120" }));
+  assert.deepEqual([run.quintessence, run.exact, run.seconds], ["1e100", false, HOUR]);
+  journal.observe(saveAt({ redraw: 40, start: 900, saved: 960, lifetime: "9e120", pending: "1e121", victories: 500 }));
+  assert.equal(journal.observe(saveAt({ redraw: 41, start: 961, saved: 961.1, lifetime: "1.9e121" })).search, null);
+});
+
+test("another slot, universe or an older save never finishes a run", t => {
+  const journal = createRunJournal({ root: tempDir(t) });
+  const farm = { redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 };
+  for (const other of [
+    { redraw: 11, start: 61, saved: 61.1, slot: 2 },
+    { redraw: 11, start: 61, saved: 61.1, multiverse: { currentUniverseId: "mv-hard-5" } },
+    { redraw: 9, start: -60, saved: 62 },
+  ]) {
+    journal.observe(saveAt(farm));
+    assert.equal(journal.observe(saveAt(other)), null);
+  }
+  assert.equal(journal.observe({ meta: {}, state: {} }), null);
+});
+
+test("the journal survives a restart and a line cut short by a crash", t => {
+  const root = tempDir(t);
+  createRunJournal({ root }).observe(saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 }));
+  fs.writeFileSync(path.join(root, "runs.jsonl"), '{"startedAt": 5, "loa');
+  const journal = createRunJournal({ root, readSave: () => null });
+  assert.ok(journal.observe(saveAt({ redraw: 11, start: 61, saved: 61.1, lifetime: "1e100" })));
+  const { runs, loadouts } = journal.overview();
+  assert.equal(runs.length, 1);
+  assert.equal(journal.known(loadouts[0].loadout), true);
+  journal.setLabel(loadouts[0].loadout, "  Long farm ");
+  assert.equal(journal.overview().loadouts[0].label, "Long farm");
+  journal.setLabel(loadouts[0].loadout, "");
+  assert.equal(journal.overview().runs[0].label, "");
+});
+
+test("only a kept board is forecast, from the save right after its redraw", async t => {
+  const requested = [];
+  const journal = createRunJournal({ root: tempDir(t), readSave: () => null, forecast: async save => {
+    requested.push([save.state.redrawCount, save.state.redrawVictories]);
+    return [{ seconds: HOUR, log10Q: 100 }, { seconds: 4 * HOUR, log10Q: 102 }];
+  } });
+  journal.observe(saveAt({ redraw: 10, start: 0, saved: 0.1 }));
+  journal.observe(saveAt({ redraw: 11, start: 1, saved: 1.1 }));
+  journal.observe(saveAt({ redraw: 11, start: 1, saved: 30, pending: "1e90", victories: 50 }));
+  journal.observe(saveAt({ redraw: 11, start: 1, saved: 120, pending: "1e102", victories: 60 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requested, [[11, 0]]);
+  journal.observe(saveAt({ redraw: 12, start: 121, saved: 121.1, lifetime: "1e102" }));
+  const [run] = journal.overview().runs;
+  assert.ok(Math.abs(run.log10Forecast - 101) < 1e-9);
+  assert.ok(Math.abs(run.log10ForecastRatio - 1) < 1e-9);
+  // The first read of redraw 30 came too late to know its starting state.
+  journal.observe(saveAt({ redraw: 30, start: 200, saved: 260, pending: "1e90", victories: 50 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requested.length, 1);
+});
+
+test("run summaries compare loadouts by median Q per hour and count duplicates once", () => {
+  const run = (redraw, loadout, quintessence, seconds, extra) => ({ scope: "a", redraw, startedAt: T0 + redraw, endedAt: T0, loadout, setup: loadout,
+    quintessence, seconds, search: null, forecast: null, ...extra });
+  const records = [run(1, "x", "1e100", HOUR), run(1, "x", "1e100", HOUR), run(2, "x", "1e102", HOUR), run(3, "x", "1e101", HOUR),
+    run(4, "y", "1e103", 9 * HOUR, { search: { redraws: 5, seconds: HOUR } })];
+  const { runs, loadouts, medianSearchSeconds } = summarizeRuns(records, { y: "Long" });
+  assert.equal(runs.length, 4);
+  assert.equal(medianSearchSeconds, HOUR);
+  assert.deepEqual(loadouts.map(item => [item.loadout, item.label, item.runs, Math.round(item.medianLog10PerHour * 100) / 100]),
+    [["y", "Long", 1, 102], ["x", "", 3, 101]]);
+  assert.equal(forecastAt([{ seconds: 10, log10Q: 1 }, { seconds: 20, log10Q: 2 }], 5), null);
+  assert.equal(forecastAt([{ seconds: 10, log10Q: 1 }, { seconds: 20, log10Q: 2 }], 30), null);
+  assert.equal(forecastAt([{ seconds: 10, log10Q: 1 }, { seconds: 20, log10Q: 2 }], 20), 2);
+});
+
+test("the board curve agrees with the single forecast at its horizon", () => {
+  const save = { meta: { profile: "steam" }, state: fixtureState };
+  const options = { sketches, save, board: rolledBoard({ availableSketches: ["r1", "f1"], sketchRunVictories: { r1: 2, f1: 0 } }), seed: "curve" };
+  const curve = evaluateRedrawnBoardCurve({ ...options, horizons: [HOUR, 24 * HOUR] });
+  const single = evaluateRedrawnBoardQ(options);
+  const [mantissa, exponent = 0] = String(single).split("e").map(Number);
+  assert.ok(Math.abs(curve[1].log10Q - (Math.log10(mantissa) + exponent)) < 1e-9);
+  assert.ok(curve[0].log10Q <= curve[1].log10Q);
+});
+
+test("redraw timing maximizes Q per hour of the whole run including the next search", () => {
+  const { state } = saveAt({ redraw: 5, start: 0, saved: 60, pending: "1e6" });
+  const plan = planRedrawTiming(state, { overheadSeconds: 600 });
+  assert.ok(["now", "wait", "rising"].includes(plan.status), plan.status);
+  assert.equal(plan.elapsedSeconds, HOUR);
+  const rates = plan.points.map(point => Number(point.perHour));
+  assert.equal(Number(plan.points[0].perHour).toPrecision(6), (1e6 / (4200 / HOUR)).toPrecision(6));
+  if (plan.status !== "now") assert.equal(Number(plan.best.perHour), Math.max(...rates));
+  assert.equal(planRedrawTiming({}).status, "unsupported");
+  assert.equal(planRedrawTiming({ ...state, pendingQuintessence: "1e300" }).status, "now");
+});
+
+test("redraw alerts wait until the run stops winning and fire once per run", t => {
+  const events = [];
+  const peaked = { redraw: 10, start: 0, pending: "1e300", victories: 500 };
+  let save;
+  let clock = T0;
+  const journal = createRunJournal({ root: tempDir(t), onEvent: event => events.push(event.type), readSave: () => save, changed: () => true, now: () => clock,
+    onError: error => { throw error; } });
+  for (const [saved, victories] of [[60, 500], [65, 501], [70, 501], [76, 501], [90, 501]]) {
+    clock = T0 + saved * 60_000;
+    save = saveAt({ ...peaked, saved, victories });
+    journal.poll();
+    assert.deepEqual(events, saved < 76 ? [] : ["redraw-due"], String(saved));
+  }
+});
+
+test("the CLI prints the redraw timing of a full Steam save", t => {
+  const dir = tempDir(t);
+  const run = (name, save, ...extra) => {
+    fs.writeFileSync(path.join(dir, name), JSON.stringify(save));
+    return spawnSync(process.execPath, ["src/cli.js", "--save", path.join(dir, name), "--redraw-timing", ...extra],
+      { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8" });
+  };
+  const save = saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e300" });
+  assert.match(run("save.json", save).stdout, /^Redraw now\./);
+  assert.equal(JSON.parse(run("save.json", save, "--json").stdout).status, "now");
+  const partial = run("partial.json", { state: { playerStats: { maxHp: 1, attack: 1, attackSpeed: 500 } } });
+  assert.equal(partial.status, 1);
+  assert.match(partial.stderr, /full Steam save/);
+});
+
+test("timing and amounts read clearly", () => {
+  assert.deepEqual([90, 3600, 5400, 200_000].map(formatDuration), ["2 min", "1 h", "1 h 30 min", "2.3 days"]);
+  assert.deepEqual(["1.23456e154", "9.999e10", "1234", "0", null].map(formatQ), ["1.23e154", "1.00e11", "1234", "0", "—"]);
+  const point = { seconds: 7200, quintessence: "2e10", perHour: "1e10" };
+  const plan = { status: "wait", elapsedSeconds: 3600, overheadSeconds: 300, current: point, best: point, gain: 1.5 };
+  assert.match(timingSummary(plan)[0], /^Redraw in about 2 h\.$/);
+  assert.match(timingSummary({ ...plan, status: "now" })[0], /^Redraw now/);
+  assert.equal(timingSummary({ status: "no_q" }).length, 1);
+});
+
+test("webhooks need https outside the local network and a matching address", () => {
+  const events = ["matched"];
+  assert.equal(validateWebhook({ type: "ntfy", url: " https://ntfy.sh/topic ", events }).url, "https://ntfy.sh/topic");
+  assert.ok(validateWebhook({ type: "json", url: "http://192.168.1.5:8080/hook", events }));
+  for (const [input, message] of [
+    [{ type: "json", url: "http://example.com/hook" }, /Use https/], [{ type: "json", url: "http://172.32.0.1/" }, /Use https/],
+    [{ type: "json", url: "nope" }, /full webhook address/], [{ type: "json", url: "https://a:b@example.com/" }, /user name/],
+    [{ type: "discord", url: "https://example.com/api/webhooks/1" }, /Discord webhook/], [{ type: "ntfy", url: "https://ntfy.sh/" }, /topic/],
+    [{ type: "sms", url: "https://example.com" }, /Choose Discord/], [{ type: "json", url: "https://example.com", events: [] }, /one alert/],
+  ]) assert.throws(() => validateWebhook({ events, ...input }), message);
+  const discord = JSON.parse(webhookRequest({ type: "discord" }, { event: "error", title: "T", message: "@everyone" }).body);
+  assert.deepEqual(discord.allowed_mentions, { parse: [] });
+  assert.equal(alertFor({ type: "stopped" }), null);
+  assert.equal(alertFor({ type: "matched", number: 7, hits: ["f1"], projectedQ: "1.5e40" }, id => id.toUpperCase()).message, "Kept redraw #7: F1, projected Q 1.50e40.");
+});
+
+async function listen(t, server) {
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve); }));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test("the notifier delivers chosen alerts and reports failures without the address", async t => {
+  const received = [];
+  let status = 200;
+  const hook = await listen(t, http.createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    received.push(JSON.parse(text));
+    res.writeHead(status, status === 302 ? { location: "/elsewhere" } : {}).end();
+  }));
+  const errors = [];
+  const notifier = createNotifier({ file: path.join(tempDir(t), "notifications.json"), onError: error => errors.push(error.message) });
+  assert.equal(notifier.notify({ type: "error", message: "x" }), null);
+  await assert.rejects(notifier.test(), /Save a webhook first/);
+  notifier.save({ type: "json", url: `${hook}/secret-token`, events: ["error"] });
+  assert.ok(!JSON.stringify(notifier.get()).includes("secret-token"));
+  assert.equal(notifier.notify({ type: "matched", number: 1 }), null);
+  await notifier.notify({ type: "error", message: "Game closed" });
+  assert.deepEqual(received, [{ event: "error", title: "Redraw stopped", message: "Game closed" }]);
+  assert.equal(notifier.get().last.ok, true);
+  notifier.save({ type: "json", url: "", events: ["matched"] });
+  assert.deepEqual(notifier.get().events, ["matched"]);
+  status = 500;
+  await assert.rejects(notifier.test(), /status 500/);
+  // A redirect could forward the alert to an address nobody chose.
+  status = 302;
+  await assert.rejects(notifier.test(), /Could not reach/);
+  assert.equal(received.length, 3);
+  assert.ok(errors.every(message => !message.includes("secret-token")));
+  notifier.remove();
+  assert.deepEqual(notifier.get(), { configured: false, last: null });
+});
+
+test("journal and alert routes are local, guarded and hide the webhook address", async t => {
+  const dir = tempDir(t);
+  const dataPath = path.join(dir, "catalog.json");
+  fs.writeFileSync(dataPath, JSON.stringify({ metadata: { platform: "steam", gameVersion: "v0.9782" }, sketches, shopUpgrades: {} }));
+  fs.writeFileSync(path.join(dir, "last-slot.txt"), "1");
+  fs.writeFileSync(path.join(dir, "slot-1.json"), JSON.stringify(saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 })));
+  const base = await listen(t, createWebServer({ dataPath, steamSaveDir: dir, journalDir: path.join(dir, "journal"),
+    notificationsPath: path.join(dir, "notifications.json"), watchRunsOnStart: true, updateDataOnImport: false }));
+  const post = (route, body, headers = { "x-redraw-control": "1" }) => fetch(base + route, { method: "POST",
+    headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const journal = await (await fetch(`${base}/api/run-journal`)).json();
+  assert.equal(journal.watching, true);
+  assert.equal(journal.current.redraw, 10);
+  assert.ok(journal.timing.status);
+  assert.equal((await post("/api/run-journal", { action: "label", loadout: "missing", label: "x" })).status, 400);
+  const labeled = await (await post("/api/run-journal", { action: "label", loadout: journal.current.loadout, label: "Mine" })).json();
+  assert.equal(labeled.current.label, "Mine");
+  const webhook = { action: "save", type: "ntfy", url: "https://ntfy.sh/private-topic", events: ["redrawDue"] };
+  assert.equal((await post("/api/notifications", webhook, {})).status, 403);
+  assert.equal((await fetch(`${base}/api/notifications`, { headers: { origin: "https://example.com" } })).status, 403);
+  const saved = await (await post("/api/notifications", webhook)).json();
+  assert.equal(saved.address, "ntfy.sh/…opic");
+  assert.equal((await (await post("/api/notifications", { action: "remove" })).json()).configured, false);
+  assert.equal((await post("/api/notifications", { action: "launch" })).status, 400);
+});

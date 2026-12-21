@@ -54,7 +54,7 @@ function logStartupContext() {
 }
 
 function listen(port) {
-  const server = createWebServer({ dataPath, watchSteamFightsOnStart: true, logger });
+  const server = createWebServer({ dataPath, watchSteamFightsOnStart: true, watchRunsOnStart: true, logger });
   server.once("error", (error) => {
     // Windows reserves whole port blocks (EACCES); past the nearby ports, let the OS pick a free one.
     if ((error.code === "EADDRINUSE" || error.code === "EACCES") && port !== 0) {

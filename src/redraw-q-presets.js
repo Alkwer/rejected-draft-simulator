@@ -218,7 +218,7 @@ function generatorDelta(before, after) {
   return Object.keys(unlocked).length ? unlocked : null;
 }
 
-function amountLog10(value) {
+export function amountLog10(value) {
   const amount = Amount.from(value);
   return amount.m > 0 ? Math.log10(amount.m) + amount.e : null;
 }

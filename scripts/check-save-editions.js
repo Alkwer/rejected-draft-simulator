@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { chromium, firefox } from "playwright-core";
@@ -9,6 +10,7 @@ import { DEFAULT_DATA_PATH } from "../src/game-data-update.js";
 import { ANALYSIS_MODEL_VERSION } from "../src/model-version.js";
 import { completedAnalysis } from "./browser-analysis.js";
 import { redrawFarmFixture } from "../fixtures/redraw-farm.js";
+import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
 
 async function openDetails(page, selector) {
   const details = page.locator(selector);
@@ -569,6 +571,71 @@ async function checkPresetSearch(browser, url) {
     }
     await page.getByRole("button", { name: "Use minimums in Auto-Redraw" }).click();
     assert.equal(await page.locator("#autoRedrawCustomMinimums").inputValue(), "20/16/3/0");
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkRunJournal(browser, url, dir) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const { sketches, state } = synthesisFixture();
+  const start = Date.UTC(2026, 0, 1);
+  const run = (redraw, loadout, setup, quintessence, hours, extra = {}) => ({ scope: "a", slot: 1, redraw, startedAt: start + redraw * 1e6, endedAt: start + redraw * 1e6 + hours * 36e5,
+    seconds: hours * 3600, quintessence, exact: true, victories: 900, maxed: 80, board: {}, gameVersion: "v0.9782", loadout, setup, search: { redraws: 12, seconds: 480 }, forecast: null, ...extra });
+  await mkdir(path.join(dir, "journal"), { recursive: true });
+  await writeFile(path.join(dir, "journal", "runs.jsonl"), [
+    run(100, "aaa", "20/16/3/0 · 9 guaranteed, 4 banished, 3 boosted, 2 erased", "4.2e150", 6, { forecast: [{ seconds: 3600, log10Q: 149 }, { seconds: 86400, log10Q: 152 }] }),
+    run(140, "bbb", "18/14/4/0 · 9 guaranteed", "9.1e151", 9), run(170, "aaa", "20/16/3/0 · 9 guaranteed, 4 banished, 3 boosted, 2 erased", "6e150", 5, { exact: false }),
+  ].map(JSON.stringify).join("\n"));
+  await writeFile(path.join(dir, "last-slot.txt"), "1");
+  await writeFile(path.join(dir, "slot-1.json"), JSON.stringify({ meta: { profile: "steam", slot: 1, savedAt: start + 36e5, gameVersion: "0.9782" },
+    state: { ...state, currentSaveSlot: 1, redrawCount: 171, lastRedrawTime: start, activeTime: 3600, offlineTime: 0, pendingQuintessence: "1e300", redrawVictories: 500 } }));
+  assert.ok(sketches);
+  try {
+    await page.goto(url);
+    await openDetails(page, "#runJournalDetails");
+    await page.getByText("Redraw now. Waiting no longer raises Q per hour.").waitFor();
+    await page.getByText("3 runs recorded. Finding a board takes 8 min (median).").waitFor();
+    const loadouts = page.locator("#runLoadouts tbody tr");
+    assert.equal(await loadouts.count(), 2);
+    // The longer run earns more Q per hour, so its loadout leads.
+    assert.match(await loadouts.first().innerText(), /18\/14\/4\/0/);
+    const name = loadouts.first().getByRole("textbox");
+    await name.fill("Opus push");
+    await name.press("Tab");
+    await page.locator("#runHistory").getByRole("cell", { name: "Opus push", exact: true }).waitFor();
+    assert.match(await page.locator("#runHistory").innerText(), /at least 6\.00e150/);
+
+    await openDetails(page, "#alertSettings");
+    const status = page.locator("#alertStatus");
+    await page.locator("#alertUrl").fill("https://example.com/not-discord");
+    await page.locator("#alertSave").click();
+    await status.getByText(/A Discord webhook starts with/).waitFor();
+    // The hook runs on this computer, so the scenario sends nothing outside.
+    const received = [];
+    const hook = http.createServer(async (req, res) => { let text = ""; for await (const chunk of req) text += chunk; received.push(JSON.parse(text)); res.end(); });
+    await new Promise(resolve => hook.listen(0, "127.0.0.1", resolve));
+    try {
+      await page.locator("#alertType").selectOption("json");
+      await page.locator("#alertUrl").fill(`http://127.0.0.1:${hook.address().port}/private-path`);
+      await page.locator("#alertSave").click();
+      await status.getByText("Saved. Send a test alert to check it.").waitFor();
+      assert.equal(await page.locator("#alertUrl").inputValue(), "");
+      await page.locator("#alertTest").click();
+      await status.getByText("Test alert sent.").waitFor();
+      assert.equal(received[0].event, "test");
+      assert.ok(!(await page.content()).includes("private-path"));
+    } finally { await new Promise(resolve => { hook.close(resolve); hook.closeAllConnections(); }); }
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) {
+        await page.locator("#runJournalDetails").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "journal-" + width + ".png") });
+        await page.locator("#alertSettings").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "alerts-" + width + ".png") });
+      }
+    }
+    await page.locator("#alertRemove").click();
+    await status.getByText("Alerts are off and the address is deleted.").waitFor();
   } finally {
     await page.close();
   }
@@ -2126,6 +2193,7 @@ const scenarios = [
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
   ["AllPercent", (browser, _server, url) => checkAllPercent(browser, url)],
   ["PresetSearch", (browser, _server, url) => checkPresetSearch(browser, url)],
+  ["RunJournal", (browser, _server, url, testDir) => checkRunJournal(browser, url, testDir)],
   ["NextMoveQ", (browser, _server, url) => checkNextMoveQ(browser, url)],
   ["PivotQ", (browser, server, url) => checkPivotQ(browser, url)],
   ["PivotFarmNote", (browser, server, url) => checkPivotFarmNote(browser, url)],
@@ -2139,7 +2207,8 @@ try {
   for (const [name, run] of selected) {
     const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
     const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false,
-      fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, libraryDir: path.join(testDir, "research-library") });
+      fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir,
+      journalDir: path.join(testDir, "journal"), notificationsPath: path.join(testDir, "notifications.json"), libraryDir: path.join(testDir, "research-library") });
     let lastScreen = "";
     const scenarioBrowser = {
       async newPage(...args) {

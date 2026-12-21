@@ -16,7 +16,20 @@ const WORKER_TAG = "simulation-job-worker";
  * the pivots the game pre-selected at that redraw. With Adaptive Audit
  * settings {opening, opus}, the farm follows the audit's stages.
  */
-export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, skillTree = null, save, board, seed = "auto-redraw", audit = null }) {
+export function evaluateRedrawnBoardQ(options) {
+  const farmed = farmRedrawnBoard(options);
+  return farmed && (estimateFarmQuintessence(farmed.state, farmed.farm, { sketches: options.sketches, alreadyRedrawn: true })
+    ?.projectedPendingQuintessence ?? null);
+}
+
+/** The same farm's Q at several run lengths, as [{ seconds, log10Q }], for the run journal. */
+export function evaluateRedrawnBoardCurve({ horizons, ...options }) {
+  const farmed = farmRedrawnBoard(options);
+  return farmed && horizons.map(seconds => ({ seconds, log10Q: estimateFarmQuintessence(farmed.state, farmed.farm,
+    { sketches: options.sketches, alreadyRedrawn: true, horizonSeconds: seconds })?.log10Q ?? null }));
+}
+
+function farmRedrawnBoard({ sketches, shopUpgrades = null, skillTree = null, save, board, seed = "auto-redraw", audit = null }) {
   if (!save || !isFullSteamSave(save)) return null;
   const state = projectionStateFromSave(save);
   if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
@@ -28,8 +41,7 @@ export function evaluateRedrawnBoardQ({ sketches, shopUpgrades = null, skillTree
     sketches, start, saved: state, loadout: presetLoadout(state), board: ids, priorities,
     trials: 8, maxSeconds: 60, waitSeconds: 0, seed, audit, drawn: state,
   });
-  const forecast = estimateFarmQuintessence(state, farm, { sketches, alreadyRedrawn: true });
-  return forecast?.projectedPendingQuintessence ?? null;
+  return { state, farm };
 }
 
 const JOBS = {
@@ -38,6 +50,7 @@ const JOBS = {
     return planAllPercent(options);
   },
   "board-q": payload => evaluateRedrawnBoardQ(payload),
+  "board-curve": payload => evaluateRedrawnBoardCurve(payload),
   "generate-preset": ({ shopUpgrades, skillTree, ...options }) => {
     if (shopUpgrades && options.state) options.state[STEAM_SHOP_CATALOG] = shopUpgrades;
     if (skillTree && options.state) options.state[STEAM_SKILL_CATALOG] = skillTree;

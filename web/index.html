@@ -161,6 +161,36 @@
               <button id="auditStart" type="button" class="mini-button" disabled>Start audit on current board</button>
             </div>
           </details>
+          <details id="alertSettings">
+            <summary>Phone and webhook alerts</summary>
+            <div class="auto-redraw-controls">
+              <p>The simulator posts alerts to this address while it runs. The address stays on this computer.</p>
+              <div class="compact-grid alert-grid">
+                <label>Service
+                  <select id="alertType">
+                    <option value="discord">Discord webhook</option>
+                    <option value="ntfy">ntfy topic</option>
+                    <option value="json">JSON webhook</option>
+                  </select>
+                </label>
+                <label>Address
+                  <input id="alertUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…">
+                </label>
+              </div>
+              <div class="alert-events">
+                <label class="watch-toggle"><input data-alert-event="matched" type="checkbox" checked> Redraw matched</label>
+                <label class="watch-toggle"><input data-alert-event="audit" type="checkbox" checked> Audit complete</label>
+                <label class="watch-toggle"><input data-alert-event="error" type="checkbox" checked> Redraw or audit stopped by an error</label>
+                <label class="watch-toggle"><input data-alert-event="redrawDue" type="checkbox" checked> Time to redraw, once Q per hour has peaked</label>
+              </div>
+              <div class="tool-actions">
+                <button id="alertSave" type="button" class="mini-button">Save alerts</button>
+                <button id="alertTest" type="button" class="mini-button" disabled>Send test alert</button>
+                <button id="alertRemove" type="button" class="text-button" disabled>Delete address</button>
+              </div>
+              <p id="alertStatus" role="status"></p>
+            </div>
+          </details>
           <div class="auto-redraw-result">
             <p id="autoRedrawStatus" role="status"></p>
             <button id="autoRedrawStop" type="button" class="mini-button" hidden>Stop automatic redraw</button>
@@ -488,6 +518,22 @@
               </div>
               <p id="allPercentStatus" role="status"></p>
               <div id="allPercentResult"></div>
+            </section>
+          </div>
+        </details>
+
+        <details id="runJournalDetails" class="disclosure">
+          <summary>Redraw timing and run journal</summary>
+          <div class="tool-content">
+            <section class="control-section">
+              <h2>When to redraw for the most Q per hour</h2>
+              <div id="redrawTiming" role="status">Reading the active Steam slot…</div>
+            </section>
+            <section class="control-section">
+              <h2>Run journal</h2>
+              <p id="runJournalStatus" role="status"></p>
+              <div id="runLoadouts" class="table-wrap" tabindex="0" role="region" aria-label="Loadouts by Q per hour"></div>
+              <div id="runHistory" class="table-wrap" tabindex="0" role="region" aria-label="Latest runs"></div>
             </section>
           </div>
         </details>
