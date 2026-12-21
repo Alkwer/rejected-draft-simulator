@@ -1,0 +1,286 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { planRedrawTiming, DEFAULT_REDRAW_OVERHEAD_SECONDS } from "./redraw-timing.js";
+import { amountLog10, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
+import { findActiveSteamSave, isFullSteamSave, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
+import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
+import { Amount } from "./steam-quintessence.js";
+
+const RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
+const POLL_MS = 15_000;
+// A shorter run is a rejected board of a redraw search, not a farm.
+const MIN_VICTORIES = 10;
+// Lifetime Q keeps about 15 digits. A run far below it would be lost in the difference.
+const LIFETIME_DIGITS = 12;
+// A forecast needs the state right after the redraw. Later saves already include run upgrades.
+const FRESH_BOARD_SECONDS = 600;
+const TIMING_MS = 5 * 60_000;
+const QUIET_MS = 10 * 60_000;
+const MAX_LABEL = 60;
+
+const median = values => {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+const log10Q = value => {
+  const log = amountLog10(value);
+  return Number.isFinite(log) ? log : null;
+};
+
+function loadoutSummary(loadout, minimums) {
+  const count = value => (Array.isArray(value) ? value.length : value && typeof value === "object"
+    ? Object.values(value).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0) : 0);
+  const parts = [["guaranteedSketchSelections", "guaranteed"], ["banishedSketchSelections", "banished"],
+    ["autoBoosterSketches", "boosted"], ["autoEraserSketches", "erased"]]
+    .map(([field, label]) => [count(loadout[field]), label]).filter(([n]) => n).map(([n, label]) => `${n} ${label}`);
+  return `${RARITIES.slice(1).map(rarity => minimums[rarity] ?? 0).join("/")}${parts.length ? ` · ${parts.join(", ")}` : ""}`;
+}
+
+/** The journal's view of one save, or null when it is not a complete Steam run. */
+export function observeRun(save, sketches = {}) {
+  const state = save?.state;
+  if (!isFullSteamSave(save) || !Number.isSafeInteger(state.redrawCount) || !Number.isSafeInteger(state.lastRedrawTime)
+    || !Number.isSafeInteger(save.meta?.savedAt)) return null;
+  const minimums = Object.fromEntries(RARITIES.map(rarity => [rarity, toNumber(state.targetedRedrawMins?.[rarity])]));
+  const loadout = presetLoadout(state);
+  const priorities = presetFightPriorities(state.sketchPriorities ?? {}, sketches);
+  return {
+    scope: JSON.stringify([save.meta.slot ?? null, state.multiverse?.currentUniverseId ?? null, state.multiverse?.currentUniverseStartedAt ?? null]),
+    slot: save.meta.slot ?? null, redraw: state.redrawCount, startedAt: state.lastRedrawTime, savedAt: save.meta.savedAt,
+    gameVersion: save.meta.gameVersion ?? null,
+    pendingQ: String(state.pendingQuintessence ?? "0"), payoutQ: redrawCollectedQuintessence(state).collectedQuintessence.toString(), lifetimeQ: String(state.totalQuintessenceGained ?? "0"),
+    victories: toNumber(state.redrawVictories), maxed: toNumber(state.maxedSketchesThisRedraw),
+    board: Object.fromEntries(RARITIES.map(rarity => [rarity, toNumber(state.runTotalSketchCountsByRarity?.[rarity])])),
+    loadout: createHash("sha256").update(JSON.stringify([loadout, minimums, priorities])).digest("hex").slice(0, 16),
+    setup: loadoutSummary(loadout, minimums),
+  };
+}
+
+const isFarm = observation => observation.victories >= MIN_VICTORIES && log10Q(observation.pendingQ) != null;
+
+/** The finished run, given its first and last read and the first read of a later board. */
+export function finishRun({ first, last, forecast = null, search = null }, next) {
+  const consecutive = next.redraw === last.redraw + 1;
+  const endedAt = consecutive ? Math.max(next.startedAt, last.savedAt) : last.savedAt;
+  // Skipped redraws pay into the same lifetime total, so only the very next one proves the amount.
+  const gained = Amount.from(next.lifetimeQ).minus(Amount.from(last.lifetimeQ));
+  const exact = consecutive && gained.m > 0 && Amount.from(next.lifetimeQ).e - gained.e < LIFETIME_DIGITS;
+  const quintessence = exact ? gained.toString() : last.payoutQ;
+  const { scope, slot, redraw, startedAt, gameVersion, board } = last;
+  return { scope, slot, redraw, startedAt, endedAt, seconds: Math.max(1, (endedAt - startedAt) / 1000), quintessence, exact,
+    victories: last.victories, maxed: last.maxed, board, gameVersion, loadout: first.loadout, setup: first.setup,
+    search: search && { redraws: search.redraws, seconds: search.seconds }, forecast };
+}
+
+/** Forecast Q at a run's real length, interpolated on log scales, as log10. */
+export function forecastAt(forecast, seconds) {
+  const points = (forecast ?? []).filter(point => point.seconds > 0 && Number.isFinite(point.log10Q));
+  const after = points.findIndex(point => point.seconds >= seconds);
+  // Outside the simulated horizons there is nothing to compare with.
+  if (after < 0 || (after === 0 && points[0].seconds !== seconds)) return null;
+  if (points[after].seconds === seconds) return points[after].log10Q;
+  const [a, b] = [points[after - 1], points[after]];
+  return a.log10Q + (b.log10Q - a.log10Q) * Math.log(seconds / a.seconds) / Math.log(b.seconds / a.seconds);
+}
+
+/** Per-run rates and one row per loadout, best median Q per hour first. */
+export function summarizeRuns(records, labels = {}) {
+  const unique = new Map(records.map(run => [`${run.scope}/${run.redraw}/${run.startedAt}`, run]));
+  const runs = [...unique.values()].sort((a, b) => b.startedAt - a.startedAt).map(({ forecast, ...run }) => {
+    const logQ = log10Q(run.quintessence);
+    const predicted = forecastAt(forecast, run.seconds);
+    return { ...run, label: labels[run.loadout] ?? "", log10Q: logQ,
+      log10PerHour: logQ == null ? null : logQ - Math.log10((run.seconds + (run.search?.seconds ?? 0)) / 3600),
+      log10Forecast: predicted, log10ForecastRatio: predicted == null || logQ == null ? null : logQ - predicted };
+  });
+  const groups = Map.groupBy(runs, run => run.loadout);
+  const loadouts = [...groups].map(([loadout, items]) => ({
+    loadout, label: labels[loadout] ?? "", setup: items[0].setup, runs: items.length, lastRunAt: items[0].endedAt,
+    medianLog10Q: median(items.map(run => run.log10Q)), medianLog10PerHour: median(items.map(run => run.log10PerHour)),
+    medianSeconds: median(items.map(run => run.seconds)), medianLog10ForecastRatio: median(items.map(run => run.log10ForecastRatio)),
+  })).sort((a, b) => (b.medianLog10PerHour ?? -Infinity) - (a.medianLog10PerHour ?? -Infinity));
+  return { runs, loadouts, medianSearchSeconds: median(runs.map(run => run.search?.seconds)) };
+}
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")) ?? fallback; }
+  catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return fallback;
+    throw error;
+  }
+}
+
+export function writeJsonFile(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(value));
+  fs.renameSync(temporary, file);
+}
+
+/**
+ * Records finished runs of the active slot while the simulator is open. It only reads the
+ * game's save. `forecast(save, board)` may return the predicted Q at several run lengths.
+ */
+export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), forecast = null, onEvent, onError = () => {},
+  now = Date.now, readSave = () => { const file = findActiveSteamSave(steamSaveDir); return file ? readSaveFile(file) : null; },
+  changed = saveChangeCheck(steamSaveDir) }) {
+  const files = { runs: path.join(root, "runs.jsonl"), current: path.join(root, "current.json"), labels: path.join(root, "labels.json") };
+  let current;
+  let freshSave = null;
+  let timer = null;
+  let checkedTimingAt = 0;
+  let controller = new AbortController();
+
+  function records() {
+    let text;
+    try { text = fs.readFileSync(files.runs, "utf8"); }
+    catch (error) { if (error.code === "ENOENT") return []; throw error; }
+    // A crash can cut the last line short. It loses that run, not the journal.
+    return text.split("\n").flatMap(line => {
+      try { const run = JSON.parse(line); return run?.startedAt && run.loadout ? [run] : []; } catch { return []; }
+    });
+  }
+  const labels = () => readJson(files.labels, {});
+  const save = () => writeJsonFile(files.current, current);
+
+  function append(run) {
+    fs.mkdirSync(root, { recursive: true });
+    fs.appendFileSync(files.runs, `\n${JSON.stringify(run)}`);
+  }
+
+  function begin(observation, saveFile, search) {
+    current = { first: observation, last: observation, activeAt: observation.savedAt, forecast: null, search, notified: false };
+    freshSave = observation.savedAt - observation.startedAt <= FRESH_BOARD_SECONDS * 1000 ? saveFile : null;
+  }
+
+  function requestForecast() {
+    if (!forecast || !freshSave || current.forecast) return;
+    const run = current;
+    const source = freshSave;
+    freshSave = null;
+    const { signal } = controller;
+    // One forecast per kept board. Rejected search boards never reach this point.
+    Promise.resolve().then(() => forecast(source, { signal })).then(points => {
+      if (signal.aborted || current !== run || !Array.isArray(points)) return;
+      run.forecast = points;
+      save();
+    }).catch(error => { if (!signal.aborted) onError(error); });
+  }
+
+  /** Feed one read of the active save. Returns the run it finished, if any. */
+  function observe(saveFile) {
+    const observation = observeRun(saveFile, getSketches());
+    if (!observation) return null;
+    if (current === undefined) current = readJson(files.current, null);
+    const last = current?.last;
+    let finished = null;
+    if (last && last.scope === observation.scope && last.redraw === observation.redraw && last.startedAt === observation.startedAt) {
+      if (observation.savedAt <= last.savedAt) return null;
+      if (observation.victories !== last.victories || observation.maxed !== last.maxed) current.activeAt = observation.savedAt;
+      current.last = observation;
+    } else if (last && last.scope === observation.scope && observation.redraw > last.redraw && observation.startedAt > last.startedAt) {
+      // The time from the last farm's end to this board's redraw is the search for it.
+      const gap = observation.savedAt - last.savedAt > QUIET_MS && observation.redraw !== last.redraw + 1;
+      let since;
+      if (isFarm(last)) {
+        finished = finishRun(current, observation);
+        append(finished);
+        onEvent?.({ type: "run-finished", run: finished });
+        since = { at: finished.endedAt, redraw: finished.redraw };
+      } else since = current.search?.since ?? null;
+      const search = since && !gap ? { since, redraws: observation.redraw - since.redraw,
+        seconds: Math.max(0, (observation.startedAt - since.at) / 1000) } : null;
+      begin(observation, saveFile, search);
+    } else {
+      // Another slot, a new universe or a restored save. The unfinished run has no known result.
+      begin(observation, saveFile, null);
+    }
+    if (isFarm(current.last)) requestForecast();
+    save();
+    return finished;
+  }
+
+  function overhead() {
+    return summarizeRuns(records()).medianSearchSeconds ?? DEFAULT_REDRAW_OVERHEAD_SECONDS;
+  }
+
+  function checkTiming(saveFile) {
+    if (!onEvent || !current || current.notified || !isFarm(current.last) || now() - checkedTimingAt < TIMING_MS) return;
+    // Recent wins mean the run still grows in ways the timing forecast leaves out.
+    if (current.last.savedAt - current.activeAt < QUIET_MS) return;
+    checkedTimingAt = now();
+    const timing = planRedrawTiming(projectionStateFromSave(saveFile), { overheadSeconds: overhead() });
+    if (timing.status !== "now") return;
+    current.notified = true;
+    save();
+    onEvent({ type: "redraw-due", number: current.last.redraw, timing });
+  }
+
+  function poll() {
+    try {
+      if (!changed()) return;
+      const saveFile = readSave();
+      if (!saveFile) return;
+      observe(saveFile);
+      checkTiming(saveFile);
+    } catch (error) { onError(error); }
+  }
+
+  return {
+    observe, poll,
+    start() {
+      if (timer) return;
+      controller = new AbortController();
+      timer = setInterval(poll, POLL_MS);
+      timer.unref();
+      poll();
+    },
+    stop() { clearInterval(timer); timer = null; controller.abort(); },
+    get watching() { return timer != null; },
+    setLabel(loadout, label) {
+      const text = String(label ?? "").trim().slice(0, MAX_LABEL);
+      const next = labels();
+      if (text) next[loadout] = text; else delete next[loadout];
+      writeJsonFile(files.labels, next);
+    },
+    known(loadout) { return typeof loadout === "string" && (records().some(run => run.loadout === loadout) || current?.first.loadout === loadout); },
+    overview({ limit = 50 } = {}) {
+      const summary = summarizeRuns(records(), labels());
+      let timing = null;
+      let state = null;
+      try {
+        const saveFile = readSave();
+        if (saveFile && isFullSteamSave(saveFile)) {
+          state = observeRun(saveFile, getSketches());
+          timing = planRedrawTiming(projectionStateFromSave(saveFile), { overheadSeconds: summary.medianSearchSeconds ?? undefined });
+        }
+      } catch (error) { onError(error); }
+      return { watching: timer != null, total: summary.runs.length, ...summary, runs: summary.runs.slice(0, limit), timing,
+        current: state && { redraw: state.redraw, startedAt: state.startedAt, savedAt: state.savedAt, quintessence: state.pendingQ,
+          victories: state.victories, maxed: state.maxed, loadout: state.loadout, setup: state.setup, label: labels()[state.loadout] ?? "" } };
+    },
+  };
+}
+
+/** True when the active slot's file changed since the last call that returned true. */
+function saveChangeCheck(steamSaveDir) {
+  let seen = "";
+  return () => {
+    const file = findActiveSteamSave(steamSaveDir);
+    if (!file) return false;
+    const { mtimeMs, size } = fs.statSync(file);
+    const key = `${file}/${mtimeMs}/${size}`;
+    if (key === seen) return false;
+    seen = key;
+    return true;
+  };
+}
+
+/** The rolled board of a save: sketches still open, already beaten or removed by a first win. */
+export function rolledBoard(state) {
+  const beaten = Object.keys(state.sketchRunVictories ?? {}).filter(id => state.sketchRunVictories[id] > 0);
+  return [...new Set([...sketchIds(state.availableSketches) ?? [], ...beaten, ...sketchIds(state.sketchesRemovedByFirstVictory) ?? []])];
+}

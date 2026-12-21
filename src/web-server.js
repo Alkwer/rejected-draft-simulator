@@ -13,8 +13,11 @@ import { runBatchLoadouts } from "./batch-loadouts.js";
 import { diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
 import { ANALYSIS_MODEL_VERSION, LAST_NATIVE_VALIDATED_BUILD, LAST_NATIVE_VALIDATED_MODEL } from "./model-version.js";
 import { optimizePresetParallel, planRedrawQPresetsParallel } from "./q-presets-worker.js";
+import { createNotifier } from "./notifications.js";
 import { parseCandidateSettings } from "./redraw-planner.js";
 import { validatePresetLoadout } from "./redraw-q-presets.js";
+import { createRunJournal, rolledBoard } from "./run-journal.js";
+import { handleRunRequest } from "./run-routes.js";
 import { runSimulationJob } from "./simulation-job-worker.js";
 import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
 import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "./steam-auto-redraw.js";
@@ -36,6 +39,8 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
+// Run lengths the journal forecasts, in hours.
+const JOURNAL_HORIZONS = [0.25, 0.5, 1, 2, 4, 8, 12, 24, 48, 72].map(hours => hours * 3600);
 const APP_VERSION = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8")).version;
 
 export function createWebServer({
@@ -49,6 +54,9 @@ export function createWebServer({
   checkpointPath = path.join(PROJECT_ROOT, ".local", "farm-checkpoint.json"),
   libraryDir = DEFAULT_LIBRARY,
   watchSteamFightsOnStart = false,
+  journalDir = path.join(PROJECT_ROOT, ".local", "run-journal"),
+  notificationsPath = path.join(PROJECT_ROOT, ".local", "notifications.json"),
+  watchRunsOnStart = false,
   updateDataOnImport = true,
   updateGameDataImpl = updateGameData,
   requestLimits,
@@ -70,12 +78,35 @@ export function createWebServer({
       seed: `auto-redraw:${board.number}`, audit,
     }, { signal });
   };
+  const notifier = createNotifier({
+    file: notificationsPath,
+    nameFor: id => readGameBundle(dataPath).sketches[id]?.name ?? id,
+    onError: error => logger?.warn(`Webhook alert failed: ${error.message}`),
+  });
+  const notify = event => { void Promise.resolve(notifier.notify(event)).catch(error => logger?.warn(`Webhook alert failed: ${error.message}`)); };
+  const journal = createRunJournal({
+    root: journalDir, steamSaveDir,
+    getSketches: () => readGameBundle(dataPath).sketches,
+    forecast: (save, { signal }) => {
+      const { sketches, shopUpgrades } = readGameBundle(dataPath);
+      return runSimulationJob("board-curve", { sketches, shopUpgrades: shopUpgrades ?? null, save, board: rolledBoard(save.state),
+        seed: `run-journal:${save.state.redrawCount}`, horizons: JOURNAL_HORIZONS }, { signal });
+    },
+    onEvent: event => {
+      if (event.type === "run-finished") logger?.info(`Run journal recorded redraw #${event.run.redraw}.`);
+      else notify(event);
+    },
+    onError: error => logger?.warn(`Run journal: ${error.message}`),
+  });
   const autoRedrawController = autoRedraw ?? createAutoRedraw({
     read: () => readRedrawSlot(steamSaveDir),
     getSketches: () => readGameBundle(dataPath).sketches,
     input: windowsRedrawInput(steamDir),
     evaluateBoardQ,
-    onEvent: logger ? (event) => logAutoRedrawEvent(logger, event) : undefined,
+    onEvent: event => {
+      if (logger) logAutoRedrawEvent(logger, event);
+      notify(event);
+    },
   });
   const warnSteamArchive = (error) => {
     if (logger) logger.warn(`Steam archive: ${error.message}`);
@@ -185,6 +216,12 @@ export function createWebServer({
         const { sketches } = readGameBundle(dataPath);
         return sendJson(res, await autoRedrawController.start(body, id => Object.hasOwn(sketches, id)
           && ["scrap", "rough", "framed", "opus", "masterpiece"].includes(sketches[id].rarity) && !id.startsWith("training_dummy_")));
+      }
+      if (url.pathname === "/api/run-journal" || url.pathname === "/api/notifications") {
+        res.setHeader("cache-control", "no-store");
+        if (!isLocalRequest(req)) throw requestError("Open the simulator on localhost to use the run journal and alerts.", 403);
+        return sendJson(res, await handleRunRequest({ journal, notifier, pathname: url.pathname, method: req.method,
+          headers: req.headers, readBody: () => readJsonBody(req, 8192) }));
       }
       if (url.pathname === "/api/steam-board" && req.method === "GET") {
         res.setHeader("cache-control", "no-store");
@@ -754,7 +791,8 @@ export function createWebServer({
     }
   });
   if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(warnSteamArchive); });
-  server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); });
+  if (watchRunsOnStart) server.once("listening", () => journal.start());
+  server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());
   return server;

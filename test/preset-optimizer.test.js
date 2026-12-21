@@ -177,6 +177,17 @@ test("the time budget ends the search and still reserves the final check", async
   assert.deepEqual([none.status, none.stopped], ["unchanged", "no_q_forecast"]);
 });
 
+test("a slow first measurement does not end the search before it starts", async () => {
+  let clock = 0;
+  const { evaluate } = objective(preset => 0.4 * preset.autoBoosterSketches.length);
+  const timed = async tasks => { clock += tasks.reduce((sum, task) => sum + task.boards, 0); return evaluate(tasks); };
+  // Twelve boards that seemed to take a second each, while a warm board takes a millisecond.
+  const options = { preset: {}, minimums: null, evaluate: timed, moves: boosterMoves(["a", "b", "c"]), now: () => clock, measured: { boards: 12, ms: 12_000 } };
+  assert.ok((await optimizePreset({ ...options, budgetMs: 60_000 })).accepted.length > 0);
+  // Without any time left nothing is farmed.
+  assert.equal((await optimizePreset({ ...options, budgetMs: 0 })).coverage.boardsFarmed, 0);
+});
+
 test("the worker search improves a deliberately poor loadout and stops when canceled", async () => {
   const { sketches, state: base } = redrawQPresetsFixture();
   // Guaranteeing the unbeatable wall wastes the slot; replacing it raises the farmed multipliers.

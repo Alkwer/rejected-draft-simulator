@@ -309,6 +309,22 @@ Steam saves supply generator unlocks and accumulated battle income. The planner 
 
 The strategy output also includes an economy section: shop upgrade ROI, buy-now vs delay recommendations, softcap wait EV, generator income split by currency, Secret Stash EV, Photon/Gold Leaf forecasts, wasted rewards and current currency bottlenecks.
 
+### When should I redraw?
+
+Open **Redraw timing and run journal**. The first line says whether to redraw now, wait or keep the run. It compares Quintessence per hour of the whole run at each possible end, including the time to find the next board. The forecast covers synthesis, Concept milestones, Temporal Skips and the softcap. It assumes no further wins, upgrades or Concept milestones you would buy yourself, so keep playing while the run still wins fights.
+
+```powershell
+npm.cmd run simulate -- --save latest --redraw-timing
+```
+
+**Run journal**
+
+While the simulator is open, it reads the active Steam slot and records each finished run: Quintessence, length, wins, maxed sketches, loadout and the search that led to it. Boards rejected during a redraw search count as search time. Name a loadout to compare its median Quintessence per hour with others. **Actual / forecast** compares the result with a forecast made from the save right after the redraw. **At least** marks a run whose end the simulator did not see. The journal stays in `.local/run-journal`.
+
+**Phone and webhook alerts**
+
+Under **Steam redraw watch → Phone and webhook alerts**, add a Discord webhook, an [ntfy](https://ntfy.sh) topic or any JSON endpoint. Alerts cover a matched redraw, a finished audit, errors and the moment to redraw. They are off until you save an address. The address is stored in `.local/notifications.json` and the dashboard never shows it in full. Anyone who knows an ntfy topic name can read it, so choose one that is hard to guess.
+
 ### Will farming Framed help reach the next Q softcap?
 
 Load a full Steam save, choose **Plan a farm → Q farm**, then set **Custom farm settings → Farm window (s)** to the time you can spend (for example, `600` for ten minutes). The **Framed farming and the next Q softcap** comparison appears immediately below the settings. Both routes start at the saved pending Q and target the same next tier. Each reports its pending Q at the deadline. When only some sampled paths cross the softcap, the comparison shows their share and their average arrival time. The verdict favors the route more likely to reach the cap, then the faster route. The **Softcap (s)** field belongs to the separate wait-vs-redraw comparison.

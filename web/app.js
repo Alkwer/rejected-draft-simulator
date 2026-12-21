@@ -16,6 +16,7 @@ import { initBatchSweep } from "./batch-sweep.js";
 import { initDecisionExport } from "./decision-export.js";
 import { renderPatchDiff } from "./patch-diff.js";
 import { initAllPercent, initQPresets } from "./q-presets.js";
+import { initAlertSettings, initRunJournal } from "./run-journal.js";
 import { initShortcuts } from "./shortcuts.js";
 import { renderUiDiagnostics as renderUiDiagnosticsPanel } from "./ui-diagnostics.js";
 
@@ -237,6 +238,8 @@ const updateDecisionExport = initDecisionExport({
   onStatus: (text) => showMessage(text, "ok"),
 });
 const clearAllPercent = initAllPercent(savePayloadForTools);
+initRunJournal({ api });
+initAlertSettings({ api });
 initQPresets({
   getSavePayload: savePayloadForTools,
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,

@@ -141,9 +141,10 @@ export async function optimizePreset({
   const accepted = [];
   const rejected = new Set();
   let boardsFarmed = 0;
-  // Cost per board, seeded by boards the caller already farmed. A handful of boards on idle
-  // workers would overstate it and end a short search early.
-  const cost = { ...measured };
+  // Cost per board. The caller's boards include the start of its workers, so they only stand in
+  // until the search has farmed a batch of its own.
+  let cost = { ...measured };
+  let ownCost = false;
   let screened = 0;
   const proposed = new Set();
   let stopped = "no_better_change";
@@ -156,16 +157,18 @@ export async function optimizePreset({
     const samples = await evaluate(settings.map(setting => ({ preset: setting.preset, minimums: setting.minimums, boards, seed: `${seed}:${boardSeed}` })));
     const farmed = samples.reduce((sum, logs) => sum + (logs?.length ?? 0), 0);
     boardsFarmed += farmed;
-    if (farmed >= 2 * screenBoards || !cost.boards) {
-      cost.boards += farmed;
-      cost.ms += now() - before;
-    }
+    const batch = { boards: farmed, ms: now() - before };
+    if (farmed >= 2 * screenBoards) {
+      cost = ownCost ? { boards: cost.boards + batch.boards, ms: cost.ms + batch.ms } : batch;
+      ownCost = true;
+    } else if (!cost.boards) cost = batch;
     return samples;
   };
   const report = (stage, round, extra = {}) => onProgress?.({ stage, round, accepted: accepted.length, boardsFarmed,
     elapsedMs: now() - startedAt, budgetMs, ...extra });
 
   for (let round = 1; round <= MAX_ROUNDS; round++) {
+    if (now() - startedAt >= budgetMs) { stopped = "time_budget"; break; }
     const options = shuffled(propose(incumbent).filter(move => !rejected.has(presetKey(move.preset, move.minimums))), rng);
     if (round === 1 && !options.length) { stopped = "no_changes_available"; break; }
     const [baseline] = await farm([incumbent], screenBoards, `screen:${round}`);
@@ -177,8 +180,9 @@ export async function optimizePreset({
     let complete = true;
     const before = screened;
     for (let i = 0; i < options.length; i += chunk) {
-      // Leave time to confirm what has been found so far.
-      if (!affordable(chunk * screenBoards + (FINALISTS + 1) * (narrowBoards + confirmBoards))) { complete = false; break; }
+      // Leave time to confirm what has been found so far. The first group always runs, because
+      // only its boards show what one really costs.
+      if (screened > 0 && !affordable(chunk * screenBoards + (FINALISTS + 1) * (narrowBoards + confirmBoards))) { complete = false; break; }
       const group = options.slice(i, i + chunk);
       const samples = await farm(group, screenBoards, `screen:${round}`);
       group.forEach((move, index) => {
