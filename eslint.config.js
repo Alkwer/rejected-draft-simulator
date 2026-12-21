@@ -1,9 +1,11 @@
+import js from "@eslint/js";
 import globals from "globals";
 
 export default [
-  { ignores: ["node_modules/**", ".local/**"] },
+  { ignores: ["node_modules/**", ".local/**", "tmp/**"] },
+  js.configs.recommended,
   {
-    files: ["**/*.js"],
+    files: ["**/*.{js,mjs}"],
     rules: {
       "no-undef": ["error", { typeof: true }],
       "no-unused-vars": ["error", {
@@ -16,7 +18,7 @@ export default [
       "no-constant-condition": ["error", { checkLoops: false }],
     },
   },
-  { files: ["eslint.config.js", "src/**/*.js", "test/**/*.js", "scripts/**/*.js", "fixtures/**/*.js"],
+  { files: ["eslint.config.js", "src/**/*.js", "test/**/*.js", "scripts/**/*.{js,mjs}", "fixtures/**/*.js"],
     languageOptions: { globals: globals.nodeBuiltin } },
   { files: ["web/**/*.js", "companion/**/*.js"], languageOptions: { globals: globals.browser } },
   { files: ["companion/**/*.js"], languageOptions: { globals: { GM_xmlhttpRequest: "readonly", GM_getValue: "readonly", GM_setValue: "readonly", GM_registerMenuCommand: "readonly", GM_openInTab: "readonly", unsafeWindow: "readonly" } } },

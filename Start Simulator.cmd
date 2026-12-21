@@ -10,7 +10,7 @@ if exist "%~dp0runtime\node.exe" (
 )
 where node >nul 2>nul
 if errorlevel 1 (
-  echo Node.js was not found. Install Node.js 20+ and run this file again.
+  echo Node.js was not found. Install Node.js 22+ and run this file again.
   echo Alternatively, run manually: npm.cmd run dev
   pause
   exit /b 1
