@@ -1,3 +1,4 @@
+// @ts-check
 import { forecastQuintessence } from "./quintessence-amount.js";
 import { toNumber } from "./save.js";
 

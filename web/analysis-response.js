@@ -1,3 +1,4 @@
+// @ts-check
 // A streamed report can include the roster and fight odds before the recommendation.
 export async function readAnalysisResponse(response, onPrimary, onBoard, resultKey = "analysis") {
   if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {

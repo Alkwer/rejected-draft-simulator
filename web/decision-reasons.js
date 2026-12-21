@@ -1,3 +1,4 @@
+// @ts-check
 const descriptions = {
   low_trials: "Few fights were simulated.",
   medium_trials: "The estimate uses a limited sample.",

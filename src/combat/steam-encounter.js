@@ -1,3 +1,4 @@
+// @ts-check
 import { sketchIds, toNumber } from "../save.js";
 import {
   STEAM_ENEMY_BASE_STATS,

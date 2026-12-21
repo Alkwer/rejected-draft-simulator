@@ -1,3 +1,4 @@
+// @ts-check
 export const REDRAW_MINIMUM_RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
 
 export function validRedrawMinimums(minimums) {

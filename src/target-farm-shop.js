@@ -1,3 +1,4 @@
+// @ts-check
 import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { projectRouteEconomy, SHOP_UPGRADES, upgradeCost } from "./route.js";
 import { toNumber } from "./save.js";

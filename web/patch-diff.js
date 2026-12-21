@@ -1,3 +1,4 @@
+// @ts-check
 function formatDiffValue(value) {
   if (typeof value === "string" && /^[a-f0-9]{32,}$/i.test(value)) return `${value.slice(0, 12)}…`;
   return JSON.stringify(value);

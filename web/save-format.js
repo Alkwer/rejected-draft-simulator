@@ -1,3 +1,4 @@
+// @ts-check
 const LEGACY_STAT_SOURCES = ["playerStats", "battleStats", "currentRunStats"];
 
 export function parseSaveEnvelope(text, decodeBase64 = decodeBase64Text) {

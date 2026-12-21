@@ -1,3 +1,4 @@
+// @ts-check
 /** Text for redraw timing and the run journal, shared by the dashboard, CLI and phone alerts. */
 
 export function formatDuration(seconds) {

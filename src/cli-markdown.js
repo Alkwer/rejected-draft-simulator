@@ -1,3 +1,4 @@
+// @ts-check
 import { qLeaderNote, qRatioRange } from "../web/q-leader.js";
 import { formatNiceNumber } from "./cli-convenience.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";

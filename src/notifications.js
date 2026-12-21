@@ -1,3 +1,4 @@
+// @ts-check
 import fs from "node:fs";
 import { isIP } from "node:net";
 import { formatDuration, formatQ } from "../web/run-journal-text.js";
@@ -33,7 +34,12 @@ export function validateWebhook({ type, url, events }) {
   return { type, url: parsed.href, events: [...new Set(events)] };
 }
 
-/** The request for one alert. Discord mentions stay off because sketch names are free text. */
+/**
+ * The request for one alert. Discord mentions stay off because sketch names are free text.
+ * @param {{ type: string }} config
+ * @param {Alert} alert
+ * @returns {{ headers: Record<string, string>, body: string }}
+ */
 export function webhookRequest({ type }, { event, title, message }) {
   const text = message.slice(0, MAX_TEXT);
   if (type === "ntfy") return { headers: { "content-type": "text/plain; charset=utf-8", title }, body: text };
@@ -41,7 +47,12 @@ export function webhookRequest({ type }, { event, title, message }) {
   return { headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
 }
 
-/** The alert for an automation or journal event, or null when the event needs none. */
+/**
+ * The alert for an automation or journal event, or null when the event needs none.
+ * @param {Record<string, any>} event
+ * @param {(id: string) => string} [nameFor]
+ * @returns {Alert | null}
+ */
 export function alertFor(event, nameFor = id => id) {
   if (event.type === "matched") {
     const detail = [...(event.hits ?? []).map(nameFor), ...(event.projectedQ ? [`projected Q ${formatQ(event.projectedQ)}`] : [])].join(", ");
@@ -57,25 +68,36 @@ export function alertFor(event, nameFor = id => id) {
   return null;
 }
 
-/** Sends alerts to one webhook. The address stays in a local file and is never returned in full. */
+/** @typedef {{ type: string, url: string, events: string[] }} WebhookConfig */
+/** @typedef {{ event: string, title: string, message: string }} Alert */
+
+/**
+ * Sends alerts to one webhook. The address stays in a local file and is never returned in full.
+ * @param {{ file: string, nameFor?: (id: string) => string, onError?: (error: Error) => void, fetchImpl?: typeof fetch }} options
+ */
 export function createNotifier({ file, nameFor, onError = () => {}, fetchImpl = fetch }) {
+  /** @type {{ at: number, ok: boolean, error: string | null } | null} */
   let last = null;
+  /** @returns {WebhookConfig | null} */
   function read() {
     try { const config = JSON.parse(fs.readFileSync(file, "utf8")); return config?.url ? config : null; }
-    catch (error) { if (error.code === "ENOENT" || error instanceof SyntaxError) return null; throw error; }
+    catch (/** @type {any} */ error) { if (error.code === "ENOENT" || error instanceof SyntaxError) return null; throw error; }
   }
+  /** @param {WebhookConfig} config @param {Alert} alert */
   async function deliver(config, alert) {
+    /** @type {string | null} */
     let failure = null;
     try {
       const response = await fetchImpl(config.url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS), ...webhookRequest(config, alert) });
       await response.body?.cancel();
       if (!response.ok) failure = `The webhook answered with status ${response.status}.`;
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       failure = error.name === "TimeoutError" ? "The webhook did not answer in 10 seconds." : "Could not reach the webhook.";
     }
-    last = { at: Date.now(), ok: !failure, error: failure };
+    const result = { at: Date.now(), ok: !failure, error: failure };
+    last = result;
     if (failure) onError(new Error(failure));
-    return last;
+    return result;
   }
   return {
     get() {
@@ -87,7 +109,7 @@ export function createNotifier({ file, nameFor, onError = () => {}, fetchImpl = 
     save(input) {
       const previous = read();
       // The page never receives the saved address, so an empty field keeps it.
-      const url = String(input.url ?? "").trim() || (previous?.type === input.type ? previous.url : "");
+      const url = String(input.url ?? "").trim() || (previous && previous.type === input.type ? previous.url : "");
       writeJsonFile(file, validateWebhook({ ...input, url }));
       last = null;
     },
@@ -96,12 +118,12 @@ export function createNotifier({ file, nameFor, onError = () => {}, fetchImpl = 
       const config = read();
       if (!config) throw requestError("Save a webhook first.");
       const result = await deliver(config, { event: "test", title: "Rejected Draft Simulator", message: "Test alert. Alerts from this simulator arrive here." });
-      if (!result.ok) throw requestError(result.error, 502);
+      if (!result.ok) throw requestError(result.error ?? "", 502);
     },
     notify(event) {
       const alert = alertFor(event, nameFor);
       const config = alert && read();
-      if (!config?.events.includes(alert.event)) return null;
+      if (!alert || !config?.events.includes(alert.event)) return null;
       return deliver(config, alert);
     },
   };

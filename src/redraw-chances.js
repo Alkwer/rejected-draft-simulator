@@ -1,3 +1,4 @@
+// @ts-check
 import { steamUniverse } from "./combat/steam-encounter.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 

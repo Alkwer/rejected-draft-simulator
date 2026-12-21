@@ -1,3 +1,4 @@
+// @ts-check
 export function parseArgs(argv) {
   const supported = new Set((
     "help save target data seed stats trials max-seconds list-targets rarity patch-sanity game-version inspect-save downloads-dir " +

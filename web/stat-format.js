@@ -1,3 +1,4 @@
+// @ts-check
 // Catalog records use code keys and raw integers. These helpers turn them into the labels and numbers the dashboard shows.
 const statLabels = {
   maxHp: "Max HP",

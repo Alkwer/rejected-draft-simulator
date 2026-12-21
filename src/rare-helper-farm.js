@@ -1,3 +1,4 @@
+// @ts-check
 import { runMonteCarlo } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";

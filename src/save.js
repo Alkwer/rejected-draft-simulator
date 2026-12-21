@@ -1,3 +1,4 @@
+// @ts-check
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,7 +35,7 @@ export function findActiveSteamSave(steamSaveDir = defaultSteamSaveDir()) {
     if (fs.lstatSync(slotMarker, { throwIfNoEntry: false })?.isFile()) {
       lastSlot = fs.readFileSync(slotMarker, "utf8").trim();
     }
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code !== "ENOENT") throw error;
   }
 

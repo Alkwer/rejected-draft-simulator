@@ -1,3 +1,4 @@
+// @ts-check
 import { isAuditThreshold as isThreshold, validAuditThresholds } from "../web/audit-threshold.js";
 import { sketchIds } from "./save.js";
 import { requestError } from "./web-request-limits.js";

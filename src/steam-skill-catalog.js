@@ -1,3 +1,4 @@
+// @ts-check
 // Keep installed skill tree definitions separate from user-supplied save fields.
 export const STEAM_SKILL_CATALOG = Symbol("Steam skill tree catalog");
 

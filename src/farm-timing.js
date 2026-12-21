@@ -1,3 +1,4 @@
+// @ts-check
 import { projectRouteEconomy } from "./route.js";
 import { toNumber } from "./save.js";
 

@@ -1,3 +1,4 @@
+// @ts-check
 /** One sentence on how far the sampled boards support the first row, or an empty string. */
 export function qLeaderNote({ leader, boardsPerSetting }) {
   if (leader?.status === "clear") return "Clear leader at 95% confidence across all compared settings.";

@@ -1,3 +1,4 @@
+// @ts-check
 export function createRng(seed = "default") {
   let state = hashSeed(String(seed));
   return function rng() {

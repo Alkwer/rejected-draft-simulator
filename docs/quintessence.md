@@ -1,0 +1,68 @@
+# Quintessence and redraws
+
+Spend, compare and time runs for more Quintessence. The commands run from the repository folder.
+
+## When to redraw
+
+Open **Redraw timing and run journal**. The first line says whether to redraw now, wait or keep the run. It compares Quintessence per hour of the whole run at each possible end, including the time to find the next board. The forecast covers synthesis, Concept milestones, Temporal Skips and the softcap. It assumes no further wins, upgrades or Concept milestones you would buy yourself, so keep playing while the run still wins fights.
+
+```powershell
+npm.cmd run simulate -- --save latest --redraw-timing
+```
+
+## Run journal
+
+While the simulator is open, it reads the active Steam slot and records each finished run: Quintessence, length, wins, maxed sketches, loadout and the search that led to it. Boards rejected during a redraw search count as search time. Name a loadout to compare its median Quintessence per hour with others. **Actual / forecast** compares the result with a forecast made from the save right after the redraw. **At least** marks a run whose end the simulator did not see. The journal stays in `.local/run-journal`.
+
+## Phone and webhook alerts
+
+Under **Steam redraw watch → Phone and webhook alerts**, add a Discord webhook, an [ntfy](https://ntfy.sh) topic or any JSON endpoint. Alerts cover a matched redraw, a finished audit, errors and the moment to redraw. They are off until you save an address. The address is stored in `.local/notifications.json` and the dashboard never shows it in full. Anyone who knows an ntfy topic name can read it, so choose one that is hard to guess.
+
+## Compare presets and Targeted Redraw settings
+
+Compare Targeted Redraw settings and loadout presets for the most Q:
+
+```powershell
+npm.cmd run simulate -- --save latest --plan-q-presets --preset-files "Auto-Max-Q.json~old=Auto-Teslah.json" --boards 12
+```
+
+No target is needed. A preset file replaces whichever of the save's guarantees, banishes, auto Reward Boosters and auto Precise Erasers it defines; without `--preset-files` the save's own loadout is used. With `--redraw-candidates` only those minimums are compared. Otherwise, for each Framed and Opus minimum, the planner takes the highest Rough minimum that Targeted Redraw allows. A setting is blocked when its chance is below the game's threshold or its guarantees exceed the unlocked slots.
+
+Every allowed setting farms the same number of boards drawn for the next redraw, with the same seeds for every setting. Before rolling boards, the forecast collects the save's pending Q (using Steam's redraw payout rules) and models buying permanent Skill Tree upgrades with the combined Q wallet (`--skill-buy-mode cheapest`, `buy-all-max`, `buy-all-percent`, or `none`; default `cheapest`, respecting skill priorities, prerequisites, rarity/sketch locks, and multiverse constraints), so newly bought rarity odds, Targeted Redraw thresholds, guarantee/banish slots, starting stats, generators, and Concept boosts all feed into the next redraw. A farm starts from the next redraw's stats. The first Free Tools in the game's shop order start unlocked, including their generators, and the other run tools stay locked until the board's rewards pay for them. Buying Victory Lap switches it on, so later wins credit 2 + Extra Victories per win. Auto Swapper acts once Sketch Swapper is unlocked and swaps sketches that are still unbeaten. A board you have already drawn uses the pivots the game pre-selected at that redraw. Each pass, in catalog order, maxes every sketch the lookahead has revealed and that it wins at least half the time. Overkill payouts count at their smallest sampled amount. Slow fights that time out above 60s re-probe up to 1800s and credit wins within a 30-minute per-sketch budget so milestone-unlocking bosses are counted without assuming multi-hour maxing. After each sketch the farm buys shop upgrades with the rewards and the generator income earned during those fights. When the save includes synthesis state, each board's farm phases are forecast through the continuous Steam Q model over `--q-horizon-hours` (default 24h) including Concept milestones, generators, Temporal Skips and softcap, and settings are ranked by geometric mean Q; saves without synthesis state fall back to Pinnacle and rarity victory boost multipliers.
+
+The **95% range** column shows each setting's Q as a share of the leader's, from board-by-board differences and corrected for the number of settings compared. A setting marked **tied** is within sampling error of the leader. Raise **Boards per setting** (`--boards`) to separate them. The range covers luck between sampled boards, not errors in the model.
+
+## Improve a preset
+
+Open **Q redraw presets, search & generator → Improve a preset**, choose a starting preset and select **Search for a better preset**. The search tries single changes to guarantees, banishes, auto boosters, erasers and swappers, fight priorities and rarity minimums. It keeps a change only when the gain holds on boards the search has not seen, then compares the result with the starting preset on another separate set. **Keep the starting preset** means no change passed. Small gains can stay undetected, and a longer search checks more changes.
+
+```powershell
+npm.cmd run simulate -- --save latest --optimize-preset --preset-files "Auto-Max-Q.json" --optimize-minutes 10 --out Auto-Improved.json
+```
+
+Without `--preset-files` the search starts from the save's loadout and fight priorities. `--redraw-candidates` fixes the starting minimums. Presets have no minimums of their own, so set the reported ones in the game.
+
+## Plan Skill Tree purchases with ALL %
+
+Load a full Steam save, open **Skill Tree purchases · ALL %**, then select **Plan purchases**. The default uses the current Q wallet. **After redraw (estimate)** includes the payout for redrawing now. Check the actual wallet again after the game saves, especially in universes with random payouts.
+
+In the game, set **Budget** to each percentage in order and click **ALL** once per step. Repeat a percentage when it appears twice. Each click sets a per-skill limit from the balance at the start of that click. If you have already bought something or changed priorities, refresh the save and plan again. The simulator never spends Q in the game.
+
+```powershell
+npm.cmd run simulate -- --save latest --plan-all-percent
+npm.cmd run simulate -- --save latest --plan-all-percent --after-redraw --json
+```
+
+The planner aims for the same final skill levels as `cheapest` within the saved priorities. It searches ALL 1% through ALL 9% in breadth-first order. An exact match uses the fewest clicks. Otherwise it maximizes matching levels without buying unwanted levels, breaks ties by fewer clicks, and lists the manual purchases left. If the search reaches its 1,500-state expansion limit, the result is marked `limited` and a better sequence may exist.
+
+## Framed farming and the next Q softcap
+
+Load a full Steam save, choose **Plan a farm → Q farm**, then set **Custom farm settings → Farm window (s)** to the time you can spend (for example, `600` for ten minutes). The **Framed farming and the next Q softcap** comparison appears immediately below the settings. Both routes start at the saved pending Q and target the same next tier. Each reports its pending Q at the deadline. When only some sampled paths cross the softcap, the comparison shows their share and their average arrival time. The verdict favors the route more likely to reach the cap, then the faster route. The **Softcap (s)** field belongs to the separate wait-vs-redraw comparison.
+
+The Framed route uses visible opponents on the current board, starting with the highest sampled win chance and breaking ties by fight time. It estimates retries, credits completed fights including Overkill and Victory Lap, and samples fights again as stats improve. Expand the route for credited victories and battle earnings. If the entire board cannot be finished within the window, the planner also models an instant payout of all remaining Framed rewards when that hypothetical clear is possible in the chosen order. That scenario skips fight time and grants each sketch's remaining victories in a single batch.
+
+Both strategies run Concept Synthesis during the whole window, claim newly affordable milestones immediately, use each unlocked Temporal Skip as soon as it is ready, and use the current skills, shop upgrades and tools. Like Steam, a skip adds its minutes of production at once and checks milestones only afterwards. The softcap and Q goal forecasts in the strategy plan make the same assumption. The forecast targets **pending Q** on the current redraw. Fight times are estimates and exclude player input time. Use the CLI for the same comparison:
+
+```powershell
+npm.cmd run simulate -- --save latest --target sharper --strategy-plan --strategy-profile farm-q --farm-seconds 600
+```
