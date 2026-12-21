@@ -40,7 +40,7 @@ test("the preset ranking separates a clear leader from settings inside sampling 
   assert.deepEqual(close.leader, { status: "tied", tied: 1 });
   assert.deepEqual(close.rows.map(item => item.tiedWithBest), [undefined, true, false]);
   assert.match(qLeaderNote(close), /No clear leader: 1 other setting is within sampling error after 4 boards/);
-  assert.match(qRatioRange(close.rows[1]), /^\d+%–\d+%$/);
+  assert.match(qRatioRange(close.rows[1]), /^[\d.]+%–\d+%$/);
   const clear = plan([row("a", [10, 12, 11, 13]), row("c", [7, 9, 8, 10])]);
   assert.equal(clear.leader.status, "clear");
   near(clear.rows[1].qRatioInterval.upper, 0.001, 1e-6);
@@ -55,6 +55,29 @@ function moveInputs(overrides = {}) {
   const start = nextRedrawStart(state, state.playerStats);
   return { sketches, state, ranked: rankPresetSketches({ sketches, state, start }), slots: presetSlots(state, sketches) };
 }
+
+test("equally good settings are rarely called worse than the one that happened to lead", () => {
+  const rng = createRng("coverage");
+  const normal = () => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+  let wrong = 0;
+  for (let i = 0; i < 400; i++) {
+    const rows = Array.from({ length: 12 }, (_, index) => {
+      const logs = Array.from({ length: 8 }, normal);
+      return { preset: `p${index}`, allowed: true, boards: 8, qBasis: "synthesis", maxed: 1, qLog10Boards: logs, qLog10: logs.reduce((a, b) => a + b) / 8, expectedQ: "1" };
+    });
+    if (finalizeRedrawQPresets({ rows, threshold: 0, boards: 8, basis: "x", qHorizonSeconds: 1 }).rows.some(row => row.tiedWithBest === false)) wrong++;
+  }
+  // Correcting only for the pairs with the sampled leader gave about 12%.
+  assert.ok(wrong / 400 < 0.05, `${wrong} of 400`);
+});
+
+test("tools the current run has not bought yet are still planned for the next one", () => {
+  const { state, ranked, slots } = moveInputs();
+  const steam = { ...state, saveProfile: "steam", rewardBoosterUnlocked: false, preciseEraserUnlocked: false };
+  const labels = proposePresetMoves({ preset: {}, ranked: ranked.map(item => ({ ...item, winRate: 0.5 })), slots, state: steam }).map(move => move.label);
+  assert.ok(labels.some(label => label.startsWith("Auto booster: add")));
+  assert.ok(labels.some(label => label.startsWith("Auto eraser: add")));
+});
 
 test("proposed changes respect slots, exclusivity and the portfolio unlock", () => {
   const { sketches, state, ranked, slots } = moveInputs({

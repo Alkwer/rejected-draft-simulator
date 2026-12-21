@@ -706,16 +706,18 @@ export function buildPresetTasks({ sketches, state, presets = [{ name: "save", l
 
 /**
  * Mark which settings the sampled boards cannot tell apart from the best one. The interval
- * covers the ratio of geometric mean Q, corrected for comparing every setting with the leader.
+ * covers the ratio of geometric mean Q. The leader is picked from the same boards, so the
+ * correction covers every pair of settings, not only the pairs with the leader.
  */
 function compareWithLeader(ranked, best, logRanking) {
   if (!best) return { status: "none", tied: 0 };
   const rivals = ranked.filter(row => row !== best);
   if (!rivals.length) return { status: "only", tied: 0 };
+  const comparisons = ranked.length * (ranked.length - 1) / 2;
   let tied = 0;
   let unresolved = !logRanking;
   for (const row of rivals) {
-    const interval = logRanking ? pairedInterval(row.qLog10Boards, best.qLog10Boards, { comparisons: rivals.length }) : null;
+    const interval = logRanking ? pairedInterval(row.qLog10Boards, best.qLog10Boards, { comparisons }) : null;
     if (!interval) {
       // A setting whose boards all end without Q loses to a leader that always produces some.
       if (logRanking && row.qLog10 == null && best.qLog10 != null && best.boards > 1) row.tiedWithBest = false;

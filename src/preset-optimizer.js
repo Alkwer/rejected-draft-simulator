@@ -1,4 +1,5 @@
 import { pairedInterval } from "./paired-comparison.js";
+import { nextRunToolState } from "./preset-generator.js";
 import { createRng } from "./rng.js";
 import { sketchIds } from "./save.js";
 import { boosterRestriction, getPreciseEraserEligibility } from "./tool-rules.js";
@@ -68,11 +69,12 @@ export function proposePresetMoves({ preset, minimums = null, ranked, slots, sta
     editList(`${RARITY_LABELS[rarity]} banish`, value => value.banishedSketchSelections[rarity], slots.banishes[rarity] ?? 0,
       free(worst).filter(item => !item.isParagon).map(item => item.id));
   }
+  const nextRun = nextRunToolState(state);
   const playable = best.filter(item => !banished.has(item.id));
   editList("Auto booster", value => value.autoBoosterSketches, slots.boosters,
-    playable.filter(item => !item.slowing && !boosterRestriction(item.sketch, state)).map(item => item.id));
+    playable.filter(item => !item.slowing && !boosterRestriction(item.sketch, nextRun)).map(item => item.id));
   editList("Auto eraser", value => value.autoEraserSketches, slots.erasers,
-    playable.filter(item => item.winRate < 1 && getPreciseEraserEligibility(item.sketch, state).eligible).map(item => item.id));
+    playable.filter(item => item.winRate < 1 && getPreciseEraserEligibility(item.sketch, nextRun).eligible).map(item => item.id));
   editList("Auto swapper", value => value.autoSwapperSketches, slots.swappers,
     worst.filter(item => !banished.has(item.id) && !guaranteed.has(item.id) && !item.isParagon).map(item => item.id));
 

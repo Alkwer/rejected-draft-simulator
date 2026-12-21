@@ -116,6 +116,11 @@ export function presetSlots(state, sketches) {
   };
 }
 
+/** The next run buys its tools again, so a preset may plan for a tool still locked in this run. */
+export function nextRunToolState(state) {
+  return { ...state, rewardBoosterUnlocked: true, preciseEraserUnlocked: true };
+}
+
 /**
  * Generate a game-compatible Auto-*.json loadout preset (guarantees, banishes,
  * auto boosters/erasers/swappers and per-sketch fight priorities) for Most Q
@@ -145,6 +150,7 @@ export function generateAutoPreset({
   const profile = target ? targetProfile(target, target.id) : null;
   const start = nextRedrawStart(effectiveState, baseStats);
   const slots = presetSlots(effectiveState, sketches);
+  const toolState = nextRunToolState(effectiveState);
 
   const evaluated = rankPresetSketches({ sketches, state: effectiveState, start, target, profile, trials, maxSeconds, seed });
 
@@ -181,7 +187,7 @@ export function generateAutoPreset({
 
   const autoBoosterSketches = evaluated
     .filter(item => !item.isRetired && !banishedAll.has(item.id) && item.known && !item.slowing
-      && item.score > 0 && !boosterRestriction(item.sketch, effectiveState))
+      && item.score > 0 && !boosterRestriction(item.sketch, toolState))
     .sort((a, b) => Number(guaranteedAll.has(b.id)) - Number(guaranteedAll.has(a.id))
       || b.score - a.score || a.id.localeCompare(b.id))
     .slice(0, slots.boosters)
@@ -190,7 +196,7 @@ export function generateAutoPreset({
   const autoEraserSketches = evaluated
     .filter(item => !item.isRetired && !banishedAll.has(item.id) && item.known
       && (item.id === target?.id || (item.score > 2 && item.winRate < 0.9))
-      && getPreciseEraserEligibility(item.sketch, effectiveState).eligible)
+      && getPreciseEraserEligibility(item.sketch, toolState).eligible)
     .sort((a, b) => Number(b.id === target?.id) - Number(a.id === target?.id)
       || Number(guaranteedAll.has(b.id)) - Number(guaranteedAll.has(a.id))
       || b.score - a.score || a.id.localeCompare(b.id))
