@@ -10,6 +10,7 @@ import { alertFor, createNotifier, validateWebhook, webhookRequest } from "../sr
 import { planRedrawTiming } from "../src/redraw-timing.js";
 import { createRunJournal, forecastAt, rolledBoard, summarizeRuns } from "../src/run-journal.js";
 import { evaluateRedrawnBoardCurve, evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
+import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
 import { createWebServer } from "../src/web-server.js";
 import { formatDuration, formatQ, timingSummary } from "../web/run-journal-text.js";
 
@@ -61,6 +62,38 @@ test("a run whose end was not seen keeps the last known amount and no search tim
   assert.deepEqual([run.quintessence, run.exact, run.seconds], ["1e100", false, HOUR]);
   journal.observe(saveAt({ redraw: 40, start: 900, saved: 960, lifetime: "9e120", pending: "1e121", victories: 500 }));
   assert.equal(journal.observe(saveAt({ redraw: 41, start: 961, saved: 961.1, lifetime: "1.9e121" })).search, null);
+});
+
+test("redraws between two close reads never add their payout to the farm", t => {
+  const journal = createRunJournal({ root: tempDir(t) });
+  journal.observe(saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 }));
+  // Redraw 11 paid 5e100 before the next read, one minute later.
+  const run = journal.observe(saveAt({ redraw: 12, start: 60.8, saved: 61, lifetime: "6e100" }));
+  assert.deepEqual([run.quintessence, run.exact], ["1e100", false]);
+});
+
+test("speedrun payouts count in the journal, the forecast and the redraw timing", t => {
+  const journal = createRunJournal({ root: tempDir(t) });
+  const speedrun = { gameMode: "speedrun", victories: 500 };
+  journal.observe(saveAt({ redraw: 10, start: 0, saved: 60, pending: "6e100", ...speedrun }));
+  assert.equal(journal.observe(saveAt({ redraw: 12, start: 60.8, saved: 61, ...speedrun, victories: 0 })).quintessence, "1e99");
+  // Collected Q per hour falls with every minute waited, although pending Q still grows.
+  const { state } = saveAt({ redraw: 5, start: 0, saved: 15, pending: "1e8", ...speedrun });
+  const plan = planRedrawTiming(state);
+  assert.equal(plan.status, "now");
+  assert.equal(Number(plan.current.quintessence).toPrecision(6), (1e8 / 15).toPrecision(6));
+  const curve = gameMode => evaluateRedrawnBoardCurve({ sketches, save: { meta: { profile: "steam" }, state: { ...fixtureState, gameMode } },
+    board: ["r1", "f1"], seed: "curve", horizons: [HOUR] })[0].log10Q;
+  assert.ok(Math.abs(curve("standard") - curve("speedrun") - Math.log10(60)) < 1e-9);
+});
+
+test("timing never counts milestones the player would have to buy", () => {
+  const { state } = saveAt({ redraw: 5, start: 0, saved: 60, pending: "1e6", conceptualBridgeUnlocked: false });
+  const passive = estimateSteamQuintessence(state, { horizonSeconds: 72 * HOUR, timeSkips: true, milestonePolicy: "bridge" });
+  const bought = estimateSteamQuintessence(state, { horizonSeconds: 72 * HOUR, timeSkips: true });
+  assert.notEqual(passive.projectedPendingQuintessence, bought.projectedPendingQuintessence);
+  const last = planRedrawTiming(state).points.at(-1);
+  assert.equal(Number(last.quintessence).toPrecision(6), Number(passive.projectedPendingQuintessence).toPrecision(6));
 });
 
 test("another slot, universe or an older save never finishes a run", t => {

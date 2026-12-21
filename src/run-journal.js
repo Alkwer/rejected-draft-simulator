@@ -4,14 +4,15 @@ import path from "node:path";
 import { planRedrawTiming, DEFAULT_REDRAW_OVERHEAD_SECONDS } from "./redraw-timing.js";
 import { amountLog10, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
 import { findActiveSteamSave, isFullSteamSave, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
+import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
 import { Amount } from "./steam-quintessence.js";
 
 const RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
 const POLL_MS = 15_000;
 // A shorter run is a rejected board of a redraw search, not a farm.
 const MIN_VICTORIES = 10;
-// Lifetime Q covers a finished run only when no unseen run can hide between two reads.
-const CLOSE_READS_SECONDS = 120;
+// Lifetime Q keeps about 15 digits. A run far below it would be lost in the difference.
+const LIFETIME_DIGITS = 12;
 // A forecast needs the state right after the redraw. Later saves already include run upgrades.
 const FRESH_BOARD_SECONDS = 600;
 const TIMING_MS = 5 * 60_000;
@@ -50,7 +51,7 @@ export function observeRun(save, sketches = {}) {
     scope: JSON.stringify([save.meta.slot ?? null, state.multiverse?.currentUniverseId ?? null, state.multiverse?.currentUniverseStartedAt ?? null]),
     slot: save.meta.slot ?? null, redraw: state.redrawCount, startedAt: state.lastRedrawTime, savedAt: save.meta.savedAt,
     gameVersion: save.meta.gameVersion ?? null,
-    pendingQ: String(state.pendingQuintessence ?? "0"), lifetimeQ: String(state.totalQuintessenceGained ?? "0"),
+    pendingQ: String(state.pendingQuintessence ?? "0"), payoutQ: redrawCollectedQuintessence(state).collectedQuintessence.toString(), lifetimeQ: String(state.totalQuintessenceGained ?? "0"),
     victories: toNumber(state.redrawVictories), maxed: toNumber(state.maxedSketchesThisRedraw),
     board: Object.fromEntries(RARITIES.map(rarity => [rarity, toNumber(state.runTotalSketchCountsByRarity?.[rarity])])),
     loadout: createHash("sha256").update(JSON.stringify([loadout, minimums, priorities])).digest("hex").slice(0, 16),
@@ -64,16 +65,10 @@ const isFarm = observation => observation.victories >= MIN_VICTORIES && log10Q(o
 export function finishRun({ first, last, forecast = null, search = null }, next) {
   const consecutive = next.redraw === last.redraw + 1;
   const endedAt = consecutive ? Math.max(next.startedAt, last.savedAt) : last.savedAt;
-  let quintessence = last.pendingQ;
-  let exact = false;
-  if (consecutive || next.savedAt - last.savedAt <= CLOSE_READS_SECONDS * 1000) {
-    const gained = Amount.from(next.lifetimeQ).minus(Amount.from(last.lifetimeQ));
-    // Lifetime Q keeps about 15 digits, so a run far below it can vanish in the difference.
-    if (gained.compare(Amount.from(last.pendingQ)) >= 0) {
-      quintessence = gained.toString();
-      exact = true;
-    }
-  }
+  // Skipped redraws pay into the same lifetime total, so only the very next one proves the amount.
+  const gained = Amount.from(next.lifetimeQ).minus(Amount.from(last.lifetimeQ));
+  const exact = consecutive && gained.m > 0 && Amount.from(next.lifetimeQ).e - gained.e < LIFETIME_DIGITS;
+  const quintessence = exact ? gained.toString() : last.payoutQ;
   const { scope, slot, redraw, startedAt, gameVersion, board } = last;
   return { scope, slot, redraw, startedAt, endedAt, seconds: Math.max(1, (endedAt - startedAt) / 1000), quintessence, exact,
     victories: last.victories, maxed: last.maxed, board, gameVersion, loadout: first.loadout, setup: first.setup,

@@ -2,10 +2,11 @@ import { isMainThread, parentPort, Worker, workerData } from "node:worker_thread
 import { planAllPercent } from "./all-percent-plan.js";
 import { generateAutoPreset } from "./preset-generator.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
-import { estimateFarmQuintessence, farmFreshBoard, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
+import { amountLog10, estimateFarmQuintessence, farmFreshBoard, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
 import { isFullSteamSave, normalizeStats, projectionStateFromSave } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
+import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
 
 const WORKER_TAG = "simulation-job-worker";
 
@@ -22,11 +23,16 @@ export function evaluateRedrawnBoardQ(options) {
     ?.projectedPendingQuintessence ?? null);
 }
 
-/** The same farm's Q at several run lengths, as [{ seconds, log10Q }], for the run journal. */
+/** Q paid by a redraw after several run lengths of the same farm, as [{ seconds, log10Q }], for the run journal. */
 export function evaluateRedrawnBoardCurve({ horizons, ...options }) {
   const farmed = farmRedrawnBoard(options);
-  return farmed && horizons.map(seconds => ({ seconds, log10Q: estimateFarmQuintessence(farmed.state, farmed.farm,
-    { sketches: options.sketches, alreadyRedrawn: true, horizonSeconds: seconds })?.log10Q ?? null }));
+  return farmed && horizons.map(seconds => {
+    const pending = estimateFarmQuintessence(farmed.state, farmed.farm, { sketches: options.sketches, alreadyRedrawn: true, horizonSeconds: seconds })
+      ?.projectedPendingQuintessence;
+    if (pending == null) return { seconds, log10Q: null };
+    const { collectedQuintessence } = redrawCollectedQuintessence({ ...farmed.state, activeTime: seconds, offlineTime: 0 }, { extraPendingQuintessence: pending });
+    return { seconds, log10Q: amountLog10(collectedQuintessence) };
+  });
 }
 
 function farmRedrawnBoard({ sketches, shopUpgrades = null, skillTree = null, save, board, seed = "auto-redraw", audit = null }) {

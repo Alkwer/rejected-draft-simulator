@@ -34,6 +34,6 @@ export function timingSummary(timing) {
     headline,
     `Now: ${formatQ(current.quintessence)} Q after ${formatDuration(elapsedSeconds)}, ${formatQ(current.perHour)} Q per hour.`,
     ...(timing.status === "now" ? [] : [`Then: ${formatQ(best.quintessence)} Q, ${formatQ(best.perHour)} Q per hour (${times(timing.gain)} the current rate).`]),
-    `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins or upgrades in this run.`,
+    `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins, upgrades or manual Concept milestones in this run.`,
   ];
 }

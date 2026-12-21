@@ -311,7 +311,7 @@ The strategy output also includes an economy section: shop upgrade ROI, buy-now 
 
 ### When should I redraw?
 
-Open **Redraw timing and run journal**. The first line says whether to redraw now, wait or keep the run. It compares Quintessence per hour of the whole run at each possible end, including the time to find the next board. The forecast covers synthesis, Concept milestones, Temporal Skips and the softcap. It assumes no further wins or upgrades, so keep playing while the run still wins fights.
+Open **Redraw timing and run journal**. The first line says whether to redraw now, wait or keep the run. It compares Quintessence per hour of the whole run at each possible end, including the time to find the next board. The forecast covers synthesis, Concept milestones, Temporal Skips and the softcap. It assumes no further wins, upgrades or Concept milestones you would buy yourself, so keep playing while the run still wins fights.
 
 ```powershell
 npm.cmd run simulate -- --save latest --redraw-timing
