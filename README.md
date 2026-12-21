@@ -18,7 +18,7 @@ Use `npm run update-data -- --mechanics-diff <revision>` to compare fields, cons
 
 ## Requirements
 
-- Node.js 20 or newer for the simulator. For development and linting, use Node.js 20.19+, 22.13+ or 24+ on a supported release line.
+- Node.js 22 or newer for the simulator. For development and linting, use Node.js 22.13+, 24+ or 26+. Node.js 20 reached end of life in April 2026 and is no longer tested.
 
 ## Examples
 
@@ -149,23 +149,7 @@ Open **Compare recorded fights by setup** to compare observed and expected count
 
 Each group shows observed and expected outcome percentages, the share of comparable durations within the individual forecasts’ p10–p90 ranges, and the number of timings from Steam notifications and manual entries. If the time limit prevents a duration comparison, the group counts it as indeterminate and excludes it from the coverage percentage.
 
-## Legacy web companion
-
-The original browser game has its own save format and balance. Recognized web saves use the archived web catalog. The Tampermonkey overlay below is for that edition. [Developer announcement on save compatibility](https://steamcommunity.com/app/4574820/allnews/)
-
-For a read-only integration with the live game page, install the Tampermonkey script:
-
-```text
-companion/rejected-draft-companion.user.js
-```
-
-Start the local simulator first, then open `https://kuzzigames.com/rejected_draft/`. The overlay reads `localStorage["unnamed-battler-save"]`, sends it to the local endpoint `/api/companion/analyze`, and shows a short recommendation directly on the game page.
-
-Enable `Combat Logging` in the game options before collecting parity data. After a fight, `Capture fight fixture` sends the current save, read-only combat-log candidates, and a short in-memory save history to `/api/companion/fight-fixture`. The simulator compares an observed fight with a deterministic trace when it can identify the original player stats and combat settings. Other captured observations remain downloadable with the status `unverified_setup`. The JSON includes `captureDiagnostics` to help identify missing evidence.
-
-New companion fixtures include the simulation seed, fight time limit and trace settings. Running the downloaded file with `--fight-fixture` reproduces the captured simulation on the same simulator version.
-
-The companion is intentionally read-only: it does not write to game storage, does not click game buttons and does not mutate the save.
+## Command line
 
 List Masterpiece ids:
 
@@ -375,7 +359,7 @@ npm.cmd run benchmark:dashboard
 
 For a same-machine dashboard performance check, run `npm run benchmark:dashboard -- --write-baseline baseline.json` before a change and `npm run benchmark:dashboard -- --compare-baseline baseline.json` after it. Use the same Node runtime and game catalog. The comparison checks decision latency, complete render time and the worker comparison stage. A median above 135% of the baseline plus 50 ms fails the check.
 
-`npm run lint` checks JavaScript syntax and flags undeclared identifiers in Node, browser and userscript code. `npm run benchmark` measures simulations per second. The default `status` scenario exercises status effects. Use `direct` for a short fight won by direct hits or `regen-wall` for a fight prolonged by enemy healing. Use the same scenario, seed, trial count and time limit when comparing performance.
+`npm run lint` runs ESLint with its recommended rules over Node, browser and userscript code. It reports syntax errors and undeclared identifiers. `npm run benchmark` measures simulations per second. The default `status` scenario exercises status effects. Use `direct` for a short fight won by direct hits or `regen-wall` for a fight prolonged by enemy healing. Use the same scenario, seed, trial count and time limit when comparing performance.
 
 `npm run benchmark:dashboard` measures time from clicking **Run simulation** until four stages appear in the browser: the opponent list, fight odds, first recommendation and completed analysis. It uses headless Chrome (or `PLAYWRIGHT_CHANNEL`), a local server and three synthetic saves. It prints the median and three individual timings after one warm-up for each scenario, with the catalog build and simulated fight duration. The report also gives median worker time after the first decision for diagnostics, comparisons, strategy and redraw planning.
 
@@ -390,6 +374,34 @@ npm.cmd run simulate -- --save latest --recommend --target mobius --trials 500
 ```
 
 `--remaining` lists unbeaten visible sketches in the active run with win chance, CI, p90 fight time and likely problem. `--current-run` adds a one-line decision on top of that list. `--recommend` prints one action such as `fight_target`, `finish_first`, `increase_trials`, `farm_current_run` or `redraw`. Use `--build-advice` for the longer stat and tool advice report.
+
+## Batch loadout comparisons
+
+Run longer Steam loadout comparisons outside the dashboard with a wall-clock budget and a worker limit.
+
+```sh
+node scripts/batch-loadouts.js --save steam-save.txt --target duct --loadouts loadouts.json --seconds 90 --workers 4 --replicates 5
+```
+
+The JSON input can be an array of the same loadouts used by What-If, or an object containing explicit `loadouts` and a `matrix` of alternatives. For example, this matrix covers six configurations plus the saved setup. Use sketch IDs from your catalog.
+
+```json
+{
+  "base": { "routeIds": ["rose_window"] },
+  "matrix": {
+    "boostedIds": [[], ["rose_window"]],
+    "erasedIds": [[], ["duct_taped_banana"], ["rose_window"]]
+  }
+}
+```
+
+Matrix fields are `routeIds`, `boostedIds`, `erasedIds`, `guaranteedIds`, `meditation` and `minimums`. Each field lists its alternatives. Omit a tool with an empty list in that alternative, or use `null` for no meditation. A matrix can submit up to 4,096 combinations, including any explicit loadouts. What-If's simulation limits still apply to each sample. Use `--trials` and `--redraw-trials` to change the requested sample size.
+
+The report lists each configuration, the number of completed evaluations, any unexamined payout probability, and rank changes over independent replicates. Each replicate uses the same seed across loadouts. The ranking uses complete replicates when available and labels results provisional when the time budget stops the run before the first full replicate. A stable leader requires at least two complete replicates, the same untied leader in each, and every partial result’s upper bound below that replicate’s leading win rate.
+
+## Legacy web companion
+
+The original browser game has its own save format and balance. Recognized web saves use the archived web catalog. The read-only Tampermonkey overlay for that edition and its fight-fixture capture are described in [Legacy web companion](docs/legacy-web-companion.md). [Developer announcement on save compatibility](https://steamcommunity.com/app/4574820/allnews/)
 
 ## Current Scope
 
@@ -441,27 +453,3 @@ For build comparison, run the same target with the same save and different stat 
 The original simulator code is available under the [MIT License](LICENSE).
 Game data and source excerpts from Rejected Draft are excluded from that license;
 see [Third-party notices](THIRD_PARTY_NOTICES.md) for their provenance and scope.
-
-## Batch loadout comparisons
-
-Run longer Steam loadout comparisons outside the dashboard with a wall-clock budget and a worker limit.
-
-```sh
-node scripts/batch-loadouts.js --save steam-save.txt --target duct --loadouts loadouts.json --seconds 90 --workers 4 --replicates 5
-```
-
-The JSON input can be an array of the same loadouts used by What-If, or an object containing explicit `loadouts` and a `matrix` of alternatives. For example, this matrix covers six configurations plus the saved setup. Use sketch IDs from your catalog.
-
-```json
-{
-  "base": { "routeIds": ["rose_window"] },
-  "matrix": {
-    "boostedIds": [[], ["rose_window"]],
-    "erasedIds": [[], ["duct_taped_banana"], ["rose_window"]]
-  }
-}
-```
-
-Matrix fields are `routeIds`, `boostedIds`, `erasedIds`, `guaranteedIds`, `meditation` and `minimums`. Each field lists its alternatives. Omit a tool with an empty list in that alternative, or use `null` for no meditation. A matrix can submit up to 4,096 combinations, including any explicit loadouts. What-If's simulation limits still apply to each sample. Use `--trials` and `--redraw-trials` to change the requested sample size.
-
-The report lists each configuration, the number of completed evaluations, any unexamined payout probability, and rank changes over independent replicates. Each replicate uses the same seed across loadouts. The ranking uses complete replicates when available and labels results provisional when the time budget stops the run before the first full replicate. A stable leader requires at least two complete replicates, the same untied leader in each, and every partial result’s upper bound below that replicate’s leading win rate.

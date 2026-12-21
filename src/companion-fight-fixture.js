@@ -433,7 +433,7 @@ function normalizeVisibleCombatLog(raw, sketches, expectedTargetId = null) {
     source?.seconds,
     source?.durationSeconds,
     source?.elapsedSeconds,
-    numberFromMatch(text, /Time:\s*([0-9]+(?:[\.,][0-9]+)?)\s*s?/i),
+    numberFromMatch(text, /Time:\s*([0-9]+(?:[.,][0-9]+)?)\s*s?/i),
   );
   const eventCount = firstFiniteOrNull(source?.eventCount, source?.eventsCount, numberFromMatch(text, /Events:\s*([0-9]+)/i));
   const observed = {

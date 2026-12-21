@@ -150,7 +150,7 @@ export function updateSnapshotAnnotation(root, { id, ...input }) {
 function markdownText(value) {
   if (value == null || value === "") return "—";
   return (typeof value === "object" ? JSON.stringify(value) : String(value))
-    .replace(/[\\`*_{}\[\]<>#!|~&]/g, "\\$&").replace(/\r?\n/g, " ");
+    .replace(/[\\`*_{}[\]<>#!|~&]/g, "\\$&").replace(/\r?\n/g, " ");
 }
 
 export function snapshotDecisionMarkdown(root, id) {
@@ -283,7 +283,7 @@ function parseObservations(text, filename) {
   const csv = () => parseObservationCsv(text);
   if (extension === ".csv") return csv();
   if ([".jsonl", ".ndjson"].includes(extension)) return parseCombatLogImport(text, { jsonl: true });
-  if (extension === ".json" || /^[\s\uFEFF]*[\[{]/.test(text)) return parseCombatLogImport(text);
+  if (extension === ".json" || /^[\s\uFEFF]*[[{]/.test(text)) return parseCombatLogImport(text);
   // A malformed first line can still be followed by usable JSONL objects.
   const records = parseCombatLogImport(text, { jsonl: true });
   if (records.logs.length || records.diagnostics.issues.some(issue => issue.code === "invalid_combat_log_record")) return records;

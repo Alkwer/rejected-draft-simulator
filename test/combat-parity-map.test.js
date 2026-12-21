@@ -180,7 +180,7 @@ test("buildCombatParityMap checks the web Counter dispatch and status order in t
   assert.equal(map.checks.find(({ id }) => id === "periodic-status-order").status, "matched");
 
   const changed = inspect(source.replace(
-    /applyInspirationTick,\r?\n  applyBalloonTick,/,
+    /applyInspirationTick,\r?\n {2}applyBalloonTick,/,
     "applyBalloonTick,\n  applyInspirationTick,",
   ));
   assert.equal(changed.checks.find(({ id }) => id === "periodic-status-order").status, "gap");

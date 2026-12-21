@@ -7,7 +7,7 @@
   "scripts": {
     "test": "node scripts/run-tests.js",
     "test:browser": "node scripts/check-save-editions.js",
-    "lint": "node src/lint.js && eslint eslint.config.js src test web companion scripts fixtures",
+    "lint": "eslint eslint.config.js src test web companion scripts fixtures",
     "benchmark": "node src/benchmark.js",
     "benchmark:dashboard": "node scripts/benchmark-dashboard.js",
     "simulate": "node src/cli.js",
@@ -18,9 +18,10 @@
     "dev:open": "node src/dev-server.js --open"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "eslint": "10.17.0",
     "globals": "17.15.0",
     "playwright-core": "1.66.1"

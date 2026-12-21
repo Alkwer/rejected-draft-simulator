@@ -462,8 +462,8 @@ function estimateProfileProgress({ profileGoal, approach, runEV, currentRows, sk
   stopFarming, getFarmProjection }) {
   const type = profileGoal.type;
   let missing = toNumber(profileGoal.missing);
-  let expectedPerRun = 0;
-  let unit = type;
+  let expectedPerRun;
+  let unit;
   let farmProjection = stopFarming;
 
   if ((type === "quintessence" && profileGoal.ready == null) ||

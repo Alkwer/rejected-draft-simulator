@@ -344,13 +344,13 @@
         const result = nativeSetItem.apply(this, arguments);
         try {
           if (String(key) === SAVE_KEY) recordSaveSnapshot(String(value || ""));
-        } catch {}
+        } catch { /* Snapshot capture must never break the game's own save. */ }
         return result;
       };
       wrappedSetItem.__rdscWrapped = true;
       wrappedSetItem.__rdscNative = nativeSetItem;
       prototype.setItem = wrappedSetItem;
-    } catch {}
+    } catch { /* Leave Storage untouched if the page forbids wrapping it. */ }
   }
 
   function recordSaveSnapshot(saveTextOverride) {

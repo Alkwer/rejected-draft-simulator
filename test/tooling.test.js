@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { runBenchmark } from "../src/benchmark.js";
-import { collectJsFiles } from "../src/lint.js";
 import { ESLint } from "eslint";
 
 test("benchmark reports simulations per second", () => {
@@ -39,11 +38,22 @@ test("benchmark CLI rejects invalid settings before reporting throughput", () =>
   }
 });
 
-test("lint file collector includes source and test JavaScript files", () => {
-  const files = collectJsFiles(process.cwd());
+test("lint reports syntax errors in every linted tree", async () => {
+  const eslint = new ESLint();
+  for (const filePath of ["src/sample.js", "test/sample.test.js", "web/sample.js", "companion/sample.user.js",
+    "scripts/sample.js", "scripts/native-measurement/sample.mjs", "fixtures/sample.js"]) {
+    const [result] = await eslint.lintText("const = 1;", { filePath });
+    assert.equal(result.fatalErrorCount, 1, filePath);
+    assert.match(result.messages[0].message, /^Parsing error/, filePath);
+  }
+});
 
-  assert.ok(files.some((file) => file.endsWith("src\\combat.js") || file.endsWith("src/combat.js")));
-  assert.ok(files.some((file) => file.endsWith("test\\tooling.test.js") || file.endsWith("test/tooling.test.js")));
+test("lint applies the recommended rules and Node globals to .mjs scripts", async () => {
+  const eslint = new ESLint();
+  const [script] = await eslint.lintText("console.log(process.env.HOME);\n", { filePath: "scripts/sample.mjs" });
+  assert.deepEqual(script.messages, []);
+  const [empty] = await eslint.lintText("try { JSON.parse(\"\"); } catch {}\n", { filePath: "src/sample.js" });
+  assert.deepEqual(empty.messages.map(({ ruleId }) => ruleId), ["no-empty"]);
 });
 
 test("lint reports undeclared identifiers in server and browser code", async () => {

@@ -293,8 +293,8 @@ export function planCreativePivot({
   function scoreReplacement(sketch) {
     const isDirectTarget = targetFishable && sketch.id === target.id;
     const wish = wishlistById.get(sketch.id);
-    let score = 0;
-    let helpful = false;
+    let score;
+    let helpful;
     let verified = false;
     // Victory rewards need a win; meditation only needs the sketch on the board.
     let meditationHelpful = false;

@@ -247,7 +247,7 @@ test("web UI keeps popups and dropdowns in the dark design system", () => {
 test("web UI completes priority 19 polish, density controls, and diagnostics", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
   const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
-  const improvements = fs.readFileSync(path.join(projectRoot, "IMPROVEMENTS.md"), "utf8");
+  const improvements = fs.readFileSync(path.join(projectRoot, "docs", "improvement-history.md"), "utf8");
 
   for (const id of [
     "densityModeSelect",
