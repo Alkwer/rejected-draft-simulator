@@ -16,7 +16,7 @@ While the simulator is open, it reads the active Steam slot and records each fin
 
 ## Phone and webhook alerts
 
-Under **Steam redraw watch → Phone and webhook alerts**, add a Discord webhook, an [ntfy](https://ntfy.sh) topic or any JSON endpoint. Alerts cover a matched redraw, a finished audit, errors and the moment to redraw. They are off until you save an address. The address is stored in `.local/notifications.json` and the dashboard never shows it in full. Anyone who knows an ntfy topic name can read it, so choose one that is hard to guess.
+Under **Steam redraw watch → Phone and webhook alerts**, add a Discord webhook, an [ntfy](https://ntfy.sh) topic or any JSON endpoint. Alerts cover a matched redraw, a finished audit, errors and the moment to redraw. If the redraw alert does not get through, the simulator checks again after five minutes. They are off until you save an address. The address is stored in `.local/notifications.json` and the dashboard never shows it in full. Anyone who knows an ntfy topic name can read it, so choose one that is hard to guess.
 
 ## Compare presets and Targeted Redraw settings
 

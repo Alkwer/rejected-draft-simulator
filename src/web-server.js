@@ -83,7 +83,11 @@ export function createWebServer({
     nameFor: id => readGameBundle(dataPath).sketches[id]?.name ?? id,
     onError: error => logger?.warn(`Webhook alert failed: ${error.message}`),
   });
-  const notify = event => { void Promise.resolve(notifier.notify(event)).catch(error => logger?.warn(`Webhook alert failed: ${error.message}`)); };
+  // Resolves to false only when an alert was due and did not get through.
+  const notify = async event => {
+    try { return (await notifier.notify(event))?.ok ?? true; }
+    catch (error) { logger?.warn(`Webhook alert failed: ${error.message}`); return false; }
+  };
   const journal = createRunJournal({
     root: journalDir, steamSaveDir,
     getSketches: () => readGameBundle(dataPath).sketches,
@@ -93,8 +97,8 @@ export function createWebServer({
         seed: `run-journal:${save.state.redrawCount}`, horizons: JOURNAL_HORIZONS }, { signal });
     },
     onEvent: event => {
-      if (event.type === "run-finished") logger?.info(`Run journal recorded redraw #${event.run.redraw}.`);
-      else notify(event);
+      if (event.type !== "run-finished") return notify(event);
+      logger?.info(`Run journal recorded redraw #${event.run.redraw}.`);
     },
     onError: error => logger?.warn(`Run journal: ${error.message}`),
   });
@@ -105,7 +109,7 @@ export function createWebServer({
     evaluateBoardQ,
     onEvent: event => {
       if (logger) logAutoRedrawEvent(logger, event);
-      notify(event);
+      void notify(event);
     },
   });
   const warnSteamArchive = (error) => {

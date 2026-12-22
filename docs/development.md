@@ -40,4 +40,4 @@ The local HTTP API accepts up to 1 MiB of JSON, or 16 MiB for a companion fight 
    git push origin v0.2.0
    ```
 
-The Release workflow checks that the tag matches the version and belongs to `main`. It then runs the checks, builds and tests the package, and creates a draft release with the ZIP and its SHA-256. Review the draft on GitHub and publish it.
+The Release workflow checks that the tag matches the version and belongs to `main`. It also runs the whole CI workflow on that commit, builds and tests the package, and creates a draft release with the ZIP and its SHA-256. A version with a hyphen, such as `0.2.0-beta.1`, becomes a pre-release. Running the workflow again for the same tag replaces the files in the existing draft and keeps its notes. It stops if that release is already published. Review the draft on GitHub and publish it.

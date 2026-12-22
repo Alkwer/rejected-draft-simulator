@@ -18,6 +18,7 @@ const LIFETIME_DIGITS = 12;
 const FRESH_BOARD_SECONDS = 600;
 const TIMING_MS = 5 * 60_000;
 const QUIET_MS = 10 * 60_000;
+const FORECAST_ATTEMPTS = 3;
 const MAX_LABEL = 60;
 
 /** @typedef {{ seconds: number, log10Q: number | null }} ForecastPoint */
@@ -147,9 +148,10 @@ export function writeJsonFile(file, value) {
 /**
  * Records finished runs of the active slot while the simulator is open. It only reads the
  * game's save. `forecast(save)` may return the predicted Q at several run lengths.
+ * `onEvent` returns or resolves to false when an alert was not delivered, so it is sent again later.
  * @param {{ root: string, steamSaveDir?: string, getSketches?: () => Record<string, any>,
  *   forecast?: ((save: Record<string, any>, options: { signal: AbortSignal }) => Promise<ForecastPoint[]>) | null,
- *   onEvent?: (event: Record<string, any>) => void, onError?: (error: any) => void, now?: () => number,
+ *   onEvent?: (event: Record<string, any>) => unknown, onError?: (error: any) => void, now?: () => number,
  *   readSave?: () => Record<string, any> | null, changed?: () => boolean }} options
  */
 export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), forecast = null, onEvent, onError = () => {},
@@ -160,9 +162,14 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
   let current;
   /** @type {Record<string, any> | null} */
   let freshSave = null;
+  let forecastAttempts = 0;
   /** @type {NodeJS.Timeout | null} */
   let timer = null;
   let checkedTimingAt = 0;
+  // A changed save stays unread until one read and observe() succeed.
+  let unread = false;
+  let sendingAlert = false;
+  let alertFailed = false;
   let controller = new AbortController();
 
   /** @returns {Run[]} */
@@ -186,6 +193,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
   function begin(observation, saveFile, search) {
     current = { first: observation, last: observation, activeAt: observation.savedAt, forecast: null, search, notified: false };
     freshSave = observation.savedAt - observation.startedAt <= FRESH_BOARD_SECONDS * 1000 ? saveFile : null;
+    forecastAttempts = 0;
   }
 
   function requestForecast() {
@@ -193,13 +201,19 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     const run = current;
     const source = freshSave;
     freshSave = null;
+    forecastAttempts += 1;
     const { signal } = controller;
     // One forecast per kept board. Rejected search boards never reach this point.
     Promise.resolve().then(() => forecast(source, { signal })).then(points => {
       if (signal.aborted || current !== run || !Array.isArray(points)) return;
       run.forecast = points;
       save();
-    }).catch(error => { if (!signal.aborted) onError(error); });
+    }).catch(error => {
+      if (signal.aborted) return;
+      // The next save of this run tries again.
+      if (current === run && forecastAttempts < FORECAST_ATTEMPTS) freshSave = source;
+      onError(error);
+    });
   }
 
   /**
@@ -245,25 +259,42 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     return summarizeRuns(records()).medianSearchSeconds ?? DEFAULT_REDRAW_OVERHEAD_SECONDS;
   }
 
+  /** @param {CurrentRun} run @param {Record<string, any>} event */
+  async function sendAlert(run, event) {
+    sendingAlert = true;
+    let delivered = false;
+    try {
+      delivered = await onEvent?.(event) !== false;
+      if (delivered) {
+        run.notified = true;
+        if (current === run) save();
+      }
+    } catch (error) { onError(error); }
+    alertFailed = !delivered;
+    sendingAlert = false;
+  }
+
   function checkTiming(saveFile) {
-    if (!onEvent || !current || current.notified || !isFarm(current.last) || now() - checkedTimingAt < TIMING_MS) return;
+    if (!onEvent || !current || current.notified || sendingAlert || !isFarm(current.last) || now() - checkedTimingAt < TIMING_MS) return;
     // Recent wins mean the run still grows in ways the timing forecast leaves out.
     if (current.last.savedAt - current.activeAt < QUIET_MS) return;
     checkedTimingAt = now();
     const timing = planRedrawTiming(projectionStateFromSave(saveFile), { overheadSeconds: overhead() });
     if (timing.status !== "now") return;
-    current.notified = true;
-    save();
-    onEvent({ type: "redraw-due", number: current.last.redraw, timing });
+    void sendAlert(current, { type: "redraw-due", number: current.last.redraw, timing });
   }
 
   function poll() {
     try {
-      if (!changed()) return;
+      // The game may be closed by now, so a failed alert does not wait for another save.
+      const retryAlert = alertFailed && now() - checkedTimingAt >= TIMING_MS;
+      if (!changed() && !unread && !retryAlert) return;
+      unread = true;
       const saveFile = readSave();
-      if (!saveFile) return;
-      observe(saveFile);
-      checkTiming(saveFile);
+      if (saveFile) observe(saveFile);
+      unread = false;
+      if (retryAlert) alertFailed = false;
+      if (saveFile) checkTiming(saveFile);
     } catch (error) { onError(error); }
   }
 

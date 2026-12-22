@@ -199,6 +199,91 @@ test("redraw alerts wait until the run stops winning and fire once per run", t =
   }
 });
 
+test("a save that could not be read is read again although it did not change", t => {
+  const root = tempDir(t);
+  const errors = [];
+  let changed = true;
+  let locked = true;
+  let save = saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 });
+  const journal = createRunJournal({ root, onError: error => errors.push(error.message),
+    readSave: () => { if (locked) throw new Error("locked"); return save; },
+    changed: () => { const result = changed; changed = false; return result; } });
+  const victories = () => JSON.parse(fs.readFileSync(path.join(root, "current.json"), "utf8")).last.victories;
+  journal.poll();
+  journal.poll();
+  assert.deepEqual(errors, ["locked", "locked"]);
+  locked = false;
+  journal.poll();
+  assert.equal(victories(), 500);
+  // A save that was read is left alone until it changes.
+  save = saveAt({ redraw: 10, start: 0, saved: 70, pending: "1e101", victories: 600 });
+  journal.poll();
+  assert.equal(victories(), 500);
+  changed = true;
+  journal.poll();
+  assert.equal(victories(), 600);
+});
+
+test("a failed forecast is tried again with the same starting save, up to three times", async t => {
+  const requested = [];
+  let failures = 1;
+  const errors = [];
+  const journal = createRunJournal({ root: tempDir(t), readSave: () => null, onError: error => errors.push(error.message), forecast: async save => {
+    requested.push([save.state.redrawCount, save.state.redrawVictories]);
+    if (failures-- > 0) throw new Error("queue full");
+    return [{ seconds: HOUR, log10Q: 100 }, { seconds: 4 * HOUR, log10Q: 102 }];
+  } });
+  const farm = async (redraw, start) => {
+    journal.observe(saveAt({ redraw, start, saved: start + 0.1 }));
+    for (const minutes of [30, 60, 90, 120, 150]) {
+      journal.observe(saveAt({ redraw, start, saved: start + minutes, pending: "1e102", victories: minutes }));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  await farm(11, 0);
+  assert.deepEqual(requested, [[11, 0], [11, 0]]);
+  failures = Infinity;
+  await farm(12, 200);
+  assert.deepEqual(requested.slice(2), [[12, 0], [12, 0], [12, 0]]);
+  assert.equal(errors.length, 4);
+  journal.observe(saveAt({ redraw: 13, start: 400, saved: 400.1 }));
+  assert.deepEqual(journal.overview().runs.map(run => [run.redraw, run.log10Forecast != null]), [[12, false], [11, true]]);
+});
+
+test("an undelivered redraw alert is sent again without a new save and survives a restart", async t => {
+  const root = tempDir(t);
+  const save = saveAt({ redraw: 10, start: 0, saved: 90, pending: "1e300", victories: 500 });
+  let clock = T0 + 90 * 60_000;
+  let attempts = 0;
+  let deliver = async () => false;
+  const open = () => {
+    let changed = true;
+    return createRunJournal({ root, readSave: () => save, now: () => clock, onError: error => { throw error; },
+      changed: () => { const result = changed; changed = false; return result; },
+      onEvent: () => { attempts += 1; return deliver(); } });
+  };
+  const poll = async (journal, minutes = 0) => {
+    clock += minutes * 60_000;
+    journal.poll();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  // The run was quiet for 30 minutes before the save that the polls read.
+  createRunJournal({ root }).observe(saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e300", victories: 500 }));
+  const journal = open();
+  await poll(journal);
+  await poll(journal, 1);
+  assert.equal(attempts, 1);
+  await poll(journal, 5);
+  assert.equal(attempts, 2);
+  const restarted = open();
+  deliver = async () => true;
+  await poll(restarted);
+  await poll(restarted, 6);
+  assert.equal(attempts, 3);
+  await poll(open(), 6);
+  assert.equal(attempts, 3);
+});
+
 test("the CLI prints the redraw timing of a full Steam save", t => {
   const dir = tempDir(t);
   const run = (name, save, ...extra) => {

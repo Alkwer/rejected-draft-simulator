@@ -10,6 +10,25 @@ import {
   updateGameData,
 } from "./game-data-update.js";
 
+const HELP = `Usage: npm run update-data -- [options]
+
+Without options, refreshes the local catalog from the installed Steam build.
+
+Operations, one at a time:
+  --check                     Compare the catalog with the installed build
+  --fail-if-stale             Like --check, with exit code 2 for a stale catalog
+  --history                   List archived catalog revisions
+  --diff <revision>           Show catalog changes since an archived revision
+  --mechanics-diff <revision> Show combat mechanics changes since an archived revision
+
+Options:
+  --steam-dir <folder>        Use this Steam installation of the game
+  --game-url <url>            Use the legacy web page instead of Steam
+  --data <file>               Use this catalog file
+  --no-offline                Fail instead of keeping the cached catalog
+  --json                      Print the result as JSON
+  --help                      Show this help`;
+
 const args = Object.create(null);
 let gameUrl;
 const jsonOutput = process.argv.slice(2).includes("--json");
@@ -26,7 +45,9 @@ try {
   if (args["fail-if-stale"] !== undefined && args["fail-if-stale"] !== true) {
     throw new Error("--fail-if-stale does not take a value.");
   }
-  if (args["mechanics-diff"]) {
+  if (args.help) {
+    console.log(HELP);
+  } else if (args["mechanics-diff"]) {
     const old = readGameBundle(resolveCatalogFile(dataPath, args["mechanics-diff"]));
     console.log(JSON.stringify(diffSteamCombatMechanics(old.combatMechanics, readGameBundle(dataPath).combatMechanics), null, 2));
   } else if (args.history || args.diff) {
@@ -87,7 +108,7 @@ function printResult(result, json, ok = true) {
 }
 
 function parseArgs(argv) {
-  const switches = new Set(["check", "fail-if-stale", "no-offline", "json", "history"]);
+  const switches = new Set(["check", "fail-if-stale", "no-offline", "json", "history", "help"]);
   const values = new Set(["game-url", "steam-dir", "data", "diff", "mechanics-diff"]);
   const parsed = {};
   for (let index = 0; index < argv.length; index += 1) {
