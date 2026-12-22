@@ -38,6 +38,15 @@ test("benchmark CLI rejects invalid settings before reporting throughput", () =>
   }
 });
 
+test("update-data prints its options without touching the catalog", () => {
+  const file = fileURLToPath(new URL("../src/update-data.js", import.meta.url));
+  const result = spawnSync(process.execPath, [file, "--help"], { encoding: "utf8" });
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, "");
+  for (const option of ["check", "fail-if-stale", "no-offline", "json", "history", "game-url", "steam-dir", "data", "diff", "mechanics-diff"])
+    assert.match(result.stdout, new RegExp(`--${option}\\b`));
+});
+
 test("lint reports syntax errors in every linted tree", async () => {
   const eslint = new ESLint();
   for (const filePath of ["src/sample.js", "test/sample.test.js", "web/sample.js", "companion/sample.user.js",

@@ -7,7 +7,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+
 jobs:
+  # The whole CI matrix on the tagged commit, including the browser and redraw input tests.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   package:
     runs-on: windows-latest
     steps:
@@ -45,7 +52,7 @@ jobs:
 
   # Only this job may write to the repository, and it runs no project code.
   draft:
-    needs: package
+    needs: [checks, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -55,8 +62,25 @@ jobs:
           name: release
           path: release
       - run: cd release && sha256sum --check *.sha256
-      - name: Create a draft release
+      - name: Create or refresh the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --draft --generate-notes --title "Rejected Draft Simulator $GITHUB_REF_NAME"
+        run: |
+          prerelease=false
+          case "$GITHUB_REF_NAME" in *-*) prerelease=true ;; esac
+          # GitHub accepts several drafts for one tag, so another run must reuse the first one.
+          existing=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.GITHUB_REF_NAME) | if .draft then "draft" else "published" end')
+          case "$existing" in
+            "")
+              gh release create "$GITHUB_REF_NAME" release/* --verify-tag --draft --prerelease="$prerelease" --generate-notes --title "Rejected Draft Simulator $GITHUB_REF_NAME"
+              ;;
+            draft)
+              gh release upload "$GITHUB_REF_NAME" release/* --clobber
+              gh release edit "$GITHUB_REF_NAME" --verify-tag --prerelease="$prerelease"
+              ;;
+            *)
+              echo "::error::$GITHUB_REF_NAME is already published or has several drafts. Check its releases on GitHub."
+              exit 1
+              ;;
+          esac
