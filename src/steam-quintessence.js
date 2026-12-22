@@ -296,6 +296,27 @@ function synthesizeAvailableMilestones(simulation) {
   }
 }
 
+/**
+ * Concept milestone levels a redraw keeps, as in Steam v0.9782. Graphite always stays. Wax and
+ * Charcoal stay with their multiverse perk, Coffee in the universe that preserves it, and one
+ * chosen Concept with Concept Spark. A kept Concept restarts with a count of 1.
+ * @param {Record<string, any>} state
+ * @returns {Record<string, number>}
+ */
+export function conceptMilestonesAfterRedraw(state) {
+  const { currentUniverseId, firstClearPerkIds, conceptSparkCurrency } = state.multiverse ?? {};
+  const perks = Array.isArray(firstClearPerkIds) ? firstClearPerkIds : [];
+  const kept = new Set(["Graphite"]);
+  // The Graphite-only universe has no other Concepts to keep.
+  if (currentUniverseId !== "mv-easy-4") {
+    if (perks.includes("preserve-wax-charcoal-milestones")) kept.add("Wax").add("Charcoal");
+    if (currentUniverseId === "mv-easy-3") kept.add("Coffee");
+    if (perks.includes("concept-spark") && conceptSparkCurrency) kept.add(conceptSparkCurrency);
+  }
+  return Object.fromEntries(CURRENCIES.map((currency) =>
+    [currency, kept.has(currency) ? count(state.conceptMilestones?.[currency]) : 0]));
+}
+
 function getMilestones(milestones) {
   return CURRENCIES.map((currency) => {
     const level = count(milestones?.[currency]);
