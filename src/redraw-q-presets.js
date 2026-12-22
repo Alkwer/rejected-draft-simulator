@@ -13,7 +13,7 @@ import { projectRouteEconomy, projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { STEAM_GENERATORS, STEAM_RUN_TOOLS, steamFreeToolFlags, steamShopUpgrades } from "./steam-economy-data.js";
 import {
-  Amount, comparePendingQuintessence, estimateSteamQuintessence, InvalidProjection,
+  Amount, comparePendingQuintessence, conceptMilestonesAfterRedraw, estimateSteamQuintessence, InvalidProjection,
   pinnacleMultiplier, RARITY_VICTORY_BOOSTS, rarityVictoryConceptMultiplier,
 } from "./steam-quintessence.js";
 import { projectPostRedrawSkillPurchases } from "./steam-skill-tree.js";
@@ -530,7 +530,6 @@ export function estimateFarmQuintessence(saved, farm, {
   carryTimeSkipCharges = true, alreadyRedrawn = false,
 } = {}) {
   const zeroCurrencies = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, "0"]));
-  const zeroMilestones = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, 0]));
   // Generators start locked except those the redraw unlocks for free; the farm's phases unlock the rest.
   const freeTools = steamFreeToolFlags(saved.fundamentals);
   const lockedGenerators = Object.fromEntries(STEAM_GENERATORS.map(([flag]) => [flag, freeTools.has(flag)]));
@@ -539,15 +538,17 @@ export function estimateFarmQuintessence(saved, farm, {
     : { ...saved.availableSketchCountsByRarity };
   // A save written just after a redraw already counts the last run's Q as lifetime Q.
   let nextLifetimeQ = saved.totalQuintessenceGained;
-  if (!alreadyRedrawn && (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null)) {
-    try {
+  let keptMilestones;
+  try {
+    keptMilestones = conceptMilestonesAfterRedraw(saved);
+    if (!alreadyRedrawn && (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null)) {
       nextLifetimeQ = Amount.from(saved.totalQuintessenceGained ?? 0)
         .plus(Amount.from(saved.pendingQuintessence ?? 0))
         .toString();
-    } catch (error) {
-      if (error instanceof InvalidProjection) return null;
-      throw error;
     }
+  } catch (error) {
+    if (error instanceof InvalidProjection) return null;
+    throw error;
   }
   const startingCharges = carryTimeSkipCharges && saved.fundamentals?.timeSkipsUnlocked > 0
     ? toNumber(saved.timeSkipCharges, 0)
@@ -566,8 +567,8 @@ export function estimateFarmQuintessence(saved, farm, {
     glossaryMultiplier: toNumber(saved.glossaryMultiplier, 1)
       * (!alreadyRedrawn && saved.multiverse?.currentUniverseId === "mv-hard-5" ? 0.99 : 1),
     availableSketchCountsByRarity: galleryCounts,
-    concepts: zeroCurrencies,
-    conceptMilestones: zeroMilestones,
+    concepts: Object.fromEntries(Object.entries(keptMilestones).map(([currency, level]) => [currency, level > 0 ? "1" : "0"])),
+    conceptMilestones: keptMilestones,
     totalEarnedCurrencies: zeroCurrencies,
     totalBattleEarnedCurrencies: zeroCurrencies,
     timeSkipCharges: startingCharges,

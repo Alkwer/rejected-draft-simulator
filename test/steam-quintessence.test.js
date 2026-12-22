@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { averageSteamQuintessence, estimateSteamQuintessence, refillTimeSkipCharges, TIME_SKIP_DEFAULTS } from "../src/steam-quintessence.js";
+import { averageSteamQuintessence, conceptMilestonesAfterRedraw, estimateSteamQuintessence, refillTimeSkipCharges, TIME_SKIP_DEFAULTS } from "../src/steam-quintessence.js";
 
 function steamState(overrides = {}) {
   return {
@@ -22,6 +22,21 @@ function close(actual, expected) {
   assert.ok(Math.abs(Number(actual) - expected) <= 1e-11 * Math.max(1, Math.abs(expected)),
     `Expected ${actual} to be close to ${expected}`);
 }
+
+test("a redraw keeps the Concept milestones the game keeps", () => {
+  const conceptMilestones = { Graphite: 5, Wax: 4, Charcoal: 3, Coffee: 2, Ink: 1 };
+  const kept = (multiverse) => Object.fromEntries(
+    Object.entries(conceptMilestonesAfterRedraw({ conceptMilestones, multiverse })).filter(([, level]) => level));
+  const waxCharcoal = "preserve-wax-charcoal-milestones";
+  assert.deepEqual(kept(), { Graphite: 5 });
+  assert.deepEqual(kept({ currentUniverseId: "mv-original", firstClearPerkIds: [], conceptSparkCurrency: "Ink" }), { Graphite: 5 });
+  assert.deepEqual(kept({ currentUniverseId: "mv-easy-2", firstClearPerkIds: [waxCharcoal] }), { Graphite: 5, Wax: 4, Charcoal: 3 });
+  assert.deepEqual(kept({ currentUniverseId: "mv-easy-3", firstClearPerkIds: [] }), { Graphite: 5, Coffee: 2 });
+  assert.deepEqual(kept({ currentUniverseId: "mv-original", firstClearPerkIds: ["concept-spark"], conceptSparkCurrency: "Ink" }),
+    { Graphite: 5, Ink: 1 });
+  assert.deepEqual(kept({ currentUniverseId: "mv-easy-4", firstClearPerkIds: [waxCharcoal, "concept-spark"], conceptSparkCurrency: "Ink" }),
+    { Graphite: 5 });
+});
 
 test("Steam synthesis integrates every active concept link with native production modifiers", () => {
   const state = steamState({

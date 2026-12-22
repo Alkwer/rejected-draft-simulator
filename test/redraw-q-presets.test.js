@@ -118,6 +118,24 @@ test("generators the redraw unlocks for free produce from the start of the synth
   assert.ok(free.projectedConceptMilestones.Graphite >= 1 && free.projectedConceptMilestones.Wax >= 1);
 });
 
+test("a fresh board starts with the Graphite milestone the redraw kept", () => {
+  const { sketches, state } = synthesisFixture();
+  const forecast = (level, alreadyRedrawn) => {
+    const saved = { ...state, conceptMilestones: { ...state.conceptMilestones, Graphite: level, Wax: 5 } };
+    const farm = farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats, { alreadyRedrawn }), saved,
+      board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+    return estimateFarmQuintessence(saved, farm, { sketches, horizonSeconds: 3600, alreadyRedrawn });
+  };
+  for (const alreadyRedrawn of [false, true]) {
+    const none = forecast(0, alreadyRedrawn);
+    const kept = forecast(8, alreadyRedrawn);
+    assert.equal(kept.projectedConceptMilestones.Graphite, 8);
+    // Wax has no perk here, so its saved level does not carry over.
+    assert.equal(kept.projectedConceptMilestones.Wax, none.projectedConceptMilestones.Wax);
+    assert.ok(Number(kept.projectedPendingQuintessence) > Number(none.projectedPendingQuintessence) * 1000);
+  }
+});
+
 test("farm Q multipliers combine Pinnacle with the unlocked rarity victory boosts", () => {
   const { state } = redrawQPresetsFixture();
   const farm = { maxed: ["r1", "f1"], victoriesByRarity: { rough: 2, framed: 2, opus: 2 } };
