@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import { compareFights, judgeParity, kolmogorovSmirnov, twoShareP } from "../src/engine-parity.js";
+import { createRng } from "../src/rng.js";
+
+function sample(seed, { count = 2000, win = 0.5, shift = 0 } = {}) {
+  const rng = createRng(seed);
+  const fights = Array.from({ length: count }, () => ({ outcome: rng() < win ? 0 : 1, seconds: 10 + shift + rng(), margin: rng() - 0.5 }));
+  return { outcomes: fights.map(f => f.outcome), seconds: fights.map(f => f.seconds), margins: fights.map(f => f.margin) };
+}
+
+test("the distribution test matches known values and ignores rounding noise", () => {
+  assert.deepEqual(kolmogorovSmirnov([1, 2, 3], [1, 2, 3]), { distance: 0, p: 1 });
+  assert.equal(kolmogorovSmirnov([1, 2], [3, 4]).distance, 1);
+  // Critical distance at p = 0.05 for two samples of 1,000 is about 1.358 / sqrt(500).
+  const step = 1.358 / Math.sqrt(500);
+  const a = Array.from({ length: 1000 }, (_, i) => i / 1000);
+  assert.ok(Math.abs(kolmogorovSmirnov(a, a.map(value => value + step)).p - 0.05) < 0.005);
+  const atoms = Array.from({ length: 500 }, (_, i) => i % 5);
+  assert.equal(kolmogorovSmirnov(atoms, atoms.map(value => value + 1e-9)).distance, 0);
+});
+
+test("the share test matches a hand-computed value and handles certain results", () => {
+  // Pooled 0.55, error 0.0222, corrected gap 0.099: z = 4.45.
+  assert.ok(Math.abs(twoShareP(600, 1000, 500, 1000) / 8.6e-6 - 1) < 0.05);
+  assert.equal(twoShareP(0, 1000, 0, 1000), 1);
+  assert.equal(twoShareP(1000, 1000, 1000, 1000), 1);
+  assert.ok(twoShareP(0, 1000, 1000, 1000) < 1e-12);
+});
+
+test("matching engines pass and one wrong rule is singled out", () => {
+  const rows = Array.from({ length: 60 }, (_, i) => ({ name: String(i), ...compareFights(sample(`game${i}`), sample(`model${i}`)) }));
+  assert.ok(judgeParity(rows).every(row => row.verdict === "consistent"));
+  rows[7] = { name: "7", ...compareFights(sample("game7"), sample("model7", { win: 0.6 })) };
+  rows[9] = { name: "9", ...compareFights(sample("game9"), sample("model9", { shift: 0.2 })) };
+  const review = judgeParity(rows).filter(row => row.verdict === "review");
+  assert.deepEqual(review.map(row => [row.name, row.differs.toSorted()]), [["7", ["loss", "win"]], ["9", ["seconds"]]]);
+});
+
+test("the stat sweep covers every player stat of the native suite except health and attack", () => {
+  const read = name => JSON.parse(fs.readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), "utf8"));
+  const expected = Object.keys(read("native-suite").playerStats).filter(key => !["maxHp", "attack"].includes(key));
+  assert.deepEqual(Object.keys(read("engine-parity").playerStats).toSorted(), expected.toSorted());
+});

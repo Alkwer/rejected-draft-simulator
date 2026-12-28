@@ -528,10 +528,87 @@ test("armorPen immunity blocks armor penetration in combat and armor-wall diagno
 test("Surrealism bypasses Glancing Blow unless the defender is immune to Surrealism", () => {
   const attacker = { ...fixedDamage, maxHp: 1000, attack: 100, critChance: 100, critDmg: 200, surrealism: 100, attackSpeed: 500 };
   const defender = { maxHp: 1000, attack: 0, glancingBlow: 100, attackSpeed: 2000 };
-  for (const assumptions of [steamAssumptions, {}]) {
-    assert.equal(firstAttackBy("player", attacker, defender, { assumptions }).action.totalDamage, 200);
-    assert.equal(firstAttackBy("player", attacker, { ...defender, immunities: ["surrealism"] }, { assumptions }).action.totalDamage, 100);
+  for (const [assumptions, bypassed, glanced] of [[steamAssumptions, 250, 50], [{}, 200, 100]]) {
+    assert.equal(firstAttackBy("player", attacker, defender, { assumptions }).action.totalDamage, bypassed);
+    assert.equal(firstAttackBy("player", attacker, { ...defender, immunities: ["surrealism"] }, { assumptions }).action.totalDamage, glanced);
   }
+});
+
+test("Steam Surrealism adds 1.25 times damage for each bypassed defense", () => {
+  const attacker = { ...fixedDamage, maxHp: 1e6, attack: 100, surrealism: 100, attackSpeed: 500 };
+  const defender = { maxHp: 1e6, attack: 0, attackSpeed: 2000 };
+  const all = { dodge: 100, parry: 100, blockChance: 100, blockAmount: 1, armor: 1, absorb: 1, opacity: 1, counter: 100 };
+  for (const side of ["player", "enemy"]) {
+    for (const [stats, count] of [[{}, 0], [{ dodge: 100 }, 1], [{ dodge: 10 }, 0], [{ blockChance: 100 }, 0], [all, 7]]) {
+      const event = firstAttackBy(side, attacker, { ...defender, ...stats });
+      assert.ok(Math.abs(event.action.totalDamage - 100 * 1.25 ** count) < 1e-6, `${side} ${JSON.stringify(stats)}`);
+      assert.equal(event.mechanics.find(({ type }) => type === "surrealism_bonus")?.bypassedDefenses ?? 0, count);
+    }
+    const immune = firstAttackBy(side, { ...attacker, immunities: ["counter"] }, { ...defender, counter: 100 });
+    assert.equal(immune.action.totalDamage, 100);
+  }
+  assert.equal(firstAttackBy("player", attacker, { ...defender, ...all }, { assumptions: {} }).action.totalDamage, 100);
+});
+
+test("Steam Block rolls up to four more times for a larger blocked amount", () => {
+  const attacker = { ...fixedDamage, maxHp: 1000, attack: 100, attackSpeed: 500 };
+  const defender = { maxHp: 1000, attack: 0, attackSpeed: 2000, blockChance: 50, blockAmount: 10 };
+  for (const [successes, blocked] of [[0, 0], [1, 10], [2, 18], [3, 24], [4, 28], [5, 30], [9, 30]]) {
+    let rolls = 0;
+    const event = firstAttackBy("player", attacker, defender, {
+      rng: (label) => label.startsWith("mitigation.block") ? rolls++ < successes ? 0.1 : 0.9 : 0.5,
+    });
+    assert.ok(Math.abs(event.action.totalDamage - (100 - blocked)) < 1e-9, `${successes} successes`);
+  }
+  const legacy = firstAttackBy("player", attacker, { ...defender, blockChance: 100 }, { assumptions: {} });
+  assert.equal(legacy.action.totalDamage, 90);
+});
+
+test("Steam Frailty damage uses the target's vulnerability and Paralysis exposure doubles Brittle", () => {
+  const attacker = { ...fixedDamage, maxHp: 1e6, attack: 100, attackSpeed: 500 };
+  const defender = { maxHp: 1e6, attack: 0, attackSpeed: 50000 };
+  const secondHit = (stats, target, assumptions = steamAssumptions) => simulateFight({
+    player: { ...attacker, ...stats }, enemy: { ...defender, ...target }, assumptions, rng: () => 0.5, maxSeconds: 1.2, trace: { seconds: 2 },
+  }).trace.filter(({ event }) => event === "attack")[1];
+  const frailty = (vulnerability, assumptions) => {
+    const hit = secondHit({ frailtyChance: 1000 }, { vulnerability }, assumptions);
+    const { stacks, before, after } = hit.mechanics.find(({ type }) => type === "direct_status_modifiers").frailty;
+    return (after / before - 1) / (stacks / 100);
+  };
+  assert.ok(Math.abs(frailty(null) - 1) < 1e-6);
+  assert.ok(Math.abs(frailty(["frailtyChance", 25]) - 25) < 1e-6);
+  assert.ok(Math.abs(frailty(["frailtyChance", 25], {}) - 1) < 1e-6);
+
+  const exposed = simulateFight({
+    player: { ...attacker, attackSpeed: 600, paralysisChance: 100000, brittleChance: 1000 },
+    enemy: { ...defender, attackSpeed: 1000 },
+    assumptions: steamAssumptions, rng: () => 0.5, maxSeconds: 1.3, trace: { seconds: 2 },
+  }).trace.filter(({ event, attackerSide }) => event === "attack" && attackerSide === "player")[1];
+  const { stacks, before, after } = exposed.mechanics.find(({ type }) => type === "direct_status_modifiers").brittle;
+  assert.ok(exposed.mechanics.some(({ type }) => type === "paralysis_exposure"));
+  assert.equal(after - before, stacks * 2);
+});
+
+test("Steam Varnish saves from hits but not from reflected or self-inflicted damage", () => {
+  // The enemy acts at 0.3 s and leaves the player at 20 HP. The player's own attack at 0.5 s then sets off each source.
+  const attacker = { ...fixedDamage, maxHp: 920, attack: 1e6, attackSpeed: 500, varnish: 100 };
+  const defender = { ...fixedDamage, maxHp: 1e9, attack: 900, attackSpeed: 300 };
+  const varnishSources = (enemy, assumptions, player = {}) => simulateFight({
+    player: { ...attacker, ...player }, enemy: { ...defender, ...enemy }, assumptions,
+    rng: (label) => ({ "hotPotato.branch": 0.9, "status.Balloon.pop": 0.1 })[label] ?? 0.5, maxSeconds: 0.55, trace: { seconds: 1 },
+  }).trace.flatMap(({ mechanics }) => mechanics ?? []).filter(({ type }) => type === "varnish").map(({ source }) => source);
+  for (const [enemy, source] of [
+    [{ parry: 100, parryDmg: 100 }, "parry"],
+    [{ thornsChance: 10000 }, "reflect"],
+    [{ curseChance: 1000 }, "status"],
+    [{ bleedChance: 1000 }, "status"],
+    [{ hotPotatoChance: 10000 }, "status"],
+    [{ balloonChance: 10000 }, "status"],
+  ]) {
+    assert.deepEqual(varnishSources(enemy, steamAssumptions), [], JSON.stringify(enemy));
+    assert.deepEqual(varnishSources(enemy, {}), [source], JSON.stringify(enemy));
+  }
+  assert.deepEqual(varnishSources({}, steamAssumptions, { maxHp: 900 }), ["direct"]);
 });
 
 test("dodged and parried attacks still roll on-hit self-buffs and Resonance", () => {

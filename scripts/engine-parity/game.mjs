@@ -1,0 +1,123 @@
+// Runs the game's own combat code. The parent starts this file with Node's permission model:
+// it can read the extracted modules and its job, and cannot write files, start programs or use the network.
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+
+const job = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+console.log = console.info = console.warn = () => {};
+
+// The store needs a few browser objects while it loads. None of them affects combat.
+const noop = () => {};
+const element = () => new Proxy({ style: {}, classList: { add: noop, remove: noop, contains: () => false } },
+  { get: (target, key) => key in target ? target[key] : noop });
+const memory = new Map();
+const define = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+define("window", globalThis);
+define("localStorage", { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, String(value)), removeItem: key => memory.delete(key) });
+define("document", { createElement: element, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+  getElementsByTagName: () => [], addEventListener: noop, removeEventListener: noop, hasFocus: () => true,
+  documentElement: element(), body: element(), head: element(), visibilityState: "visible", hidden: false });
+for (const name of ["addEventListener", "removeEventListener", "requestAnimationFrame", "cancelAnimationFrame"]) define(name, noop);
+// The presence of this bridge selects the Steam profile. Writes go nowhere.
+const saveText = fs.readFileSync(job.save, "utf8");
+define("electron", { saves: { readLastSlot: async () => 1, readSave: async () => saveText, writeSave: async () => true,
+  deleteSave: async () => true, writeLastSlot: async () => true, writeSlotName: async () => true } });
+
+const exported = Object.values(await import(pathToFileURL(job.store)));
+const store = exported.find(value => typeof value?.getState === "function" && value.getState().challengeSketch);
+const selectSlot = exported.filter(value => typeof value === "function" && /\.readLastSlot\(/.test(String(value)));
+if (!store?.persist || selectSlot.length !== 1) throw Error("The game's store or slot loader could not be identified.");
+if (await selectSlot[0]() !== 1) throw Error("The game did not select the copied slot.");
+await store.persist.rehydrate();
+if (!store.persist.hasHydrated()) throw Error("The game did not load the copied save.");
+
+// Same starting point for both engines: no speedup, training or fight in progress. The game checks Seppuku on
+// every frame, and this runner jumps from event to event, so Seppuku would come one event late. Leave it out.
+const loaded = store.getState();
+store.setState({ activeBattleSpeedupRemainingSeconds: 0, challengeCooldownUntil: 0, combatDiscoveryAnimation: null, queuedChallenge: null,
+  autoChallengeActive: false, autoRetryActive: false, randomizerActive: false, erasedSketchIds: new Set(),
+  seppukuConfig: { ...loaded.seppukuConfig, enabled: false },
+  trainingState: { ...loaded.trainingState, isActive: false },
+  combatState: { ...loaded.combatState, isFighting: false, isPlayerDefeated: false, lastVictory: null } });
+const base = store.getState();
+
+process.stdout.write(JSON.stringify(job.capture ? captureState() : job.scenarios.map(simulate)), () => process.exit(0));
+
+function captureState() {
+  const keys = ["playerStats", "fundamentals", "multiverse", "combatState", "trainingState", "skillLevels", "seppukuConfig", "erasedSketchIds",
+    "glossaryUnlocks", "activeBattleSpeedupRemainingSeconds", "autoRetryActive", "autoChallengeActive", "queuedChallenge", "lastOpenedGameVersion"];
+  return Object.fromEntries(keys.map(key => [key, base[key] instanceof Set ? [...base[key]] : base[key]]));
+}
+
+function simulate(scenario) {
+  const template = startFight(scenario);
+  // The game draws from Math.random. An unrelated seeded generator keeps runs repeatable.
+  Math.random = sfc32(`${job.seed}:${scenario.name}`);
+  const outcomes = [], seconds = [], margins = [];
+  for (let fight = 0; fight < job.fights; fight++) {
+    const end = runFight(template, scenario.maxSeconds * 1000);
+    const player = share(end.currentPlayerHp, store.getState().playerStats.maxHp), enemy = share(end.currentEnemyHp, end.enemyMaxHp);
+    outcomes.push(enemy <= 0 ? 0 : player <= 0 ? 1 : 2);
+    seconds.push(outcomes.at(-1) === 2 ? scenario.maxSeconds : end.processedCombatTime / 1000);
+    margins.push(player - enemy);
+  }
+  return { name: scenario.name, outcomes, seconds, margins };
+}
+
+function share(hp, max) {
+  return Math.min(1, Math.max(0, hp.div(max).toNumber()));
+}
+
+// The game's Challenge button builds the opening state, including universe and eraser effects.
+function startFight({ targetId, playerStats, universeId, erased, flowStateLevel }) {
+  const stats = { ...base.playerStats };
+  for (const [key, value] of Object.entries(playerStats)) {
+    if (typeof stats[key]?.plus !== "function") throw Error(`The game has no player stat ${key}.`);
+    stats[key] = new stats[key].constructor(value);
+  }
+  store.setState({ ...base, playerStats: stats, sketchVictories: { ...base.sketchVictories, [targetId]: 0 },
+    glossaryUnlocks: new Set([...base.glossaryUnlocks, targetId]), erasedSketchIds: new Set(erased ? [targetId] : []),
+    multiverse: { ...base.multiverse, currentUniverseId: universeId },
+    fundamentals: { ...base.fundamentals, flowStateLevel: flowStateLevel ?? base.fundamentals.flowStateLevel } });
+  store.getState().challengeSketch(targetId);
+  // A first encounter waits for its animation. Skip it as the game's timer does.
+  if (store.getState().combatDiscoveryAnimation) {
+    store.setState({ combatDiscoveryAnimation: { type: "encounter", sketchId: targetId, blocking: false } });
+    store.getState().challengeSketch(targetId);
+    store.setState({ combatDiscoveryAnimation: null });
+  }
+  const state = store.getState().combatState;
+  if (!state.isFighting || state.enemyId !== targetId) throw Error(`The game did not start a fight with ${targetId}.`);
+  return { ...state, isInFlowState: flowStateLevel != null, startTime: 0, processedCombatTime: 0, lastPlayerAttackTime: 0,
+    lastEnemyAttackTime: 0, lastRegenTick: 0, lastStatusTick: 0 };
+}
+
+// The combat tick takes the time to advance to, so a whole fight resolves without waiting. It returns early
+// after a number of events and asks to be called again.
+function runFight(template, limit) {
+  const state = store.getState();
+  state.combatState = { ...template, statuses: { player: {}, enemy: {} }, pendingCombatEffects: [] };
+  for (let calls = 0; calls < 100_000; calls++) {
+    const { combatState } = state.consolidateCombatTick(limit, false);
+    if (combatState) state.combatState = combatState;
+    const fight = state.combatState;
+    if (fight.currentEnemyHp.lte(0) || fight.currentPlayerHp.lte(0) || !fight.combatCatchupPending) return fight;
+  }
+  throw Error("The game's combat loop made no progress.");
+}
+
+function sfc32(text) {
+  const seed = [0x9e3779b9, 0x243f6a88, 0xb7e15162, 1];
+  for (let i = 0; i < text.length; i++) seed[i % 3] = Math.imul(seed[i % 3] ^ text.charCodeAt(i), 0x01000193);
+  let [a, b, c, d] = seed;
+  const next = () => {
+    const sum = (a + b + d) | 0;
+    d = (d + 1) | 0;
+    a = b ^ (b >>> 9);
+    b = (c + (c << 3)) | 0;
+    c = ((c << 21) | (c >>> 11)) + sum | 0;
+    return (sum >>> 0) / 0x100000000;
+  };
+  for (let i = 0; i < 20; i++) next();
+  return next;
+}

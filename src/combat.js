@@ -53,6 +53,9 @@ const REGEN_TICK_SECONDS = 1.001;
 const STATUS_TICK_SECONDS = 1.002;
 const COUNTER_DELAY_SECONDS = 0.2;
 const TIME_EPSILON = 1e-9;
+const SURREALISM_BYPASS_MULTIPLIER = 1.25;
+// Steam checks Varnish after hits, status ticks and Freeze shatter, but not after these sources.
+const STEAM_VARNISH_EXEMPT_TAGS = new Set(["parry", "thorns", "recoil", "Curse", "Balloon", "HotPotato"]);
 // Real fights stay far below this. Extreme imported stats (a near-zero attack delay or a huge
 // multistrike chance) could otherwise stall a worker indefinitely.
 export const MAX_FIGHT_EVENTS = 2_000_000;
@@ -897,6 +900,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       ...(counterEffect && { isCounter: true }),
     };
     const stages = combat.trace ? [] : null;
+    const surrealBypass = steam && isSurreal ? { count: 0 } : null;
     let damage = baseAttackDamage(rng, attacker, attackerStatuses, offenseTrace, counterEffect?.amount, stages);
     // Aggregate reports only need to know whether Execute contributed damage.
     const mitigationCapture = !combat.winRateOnly && attackerSide === "player" && targetSide === "enemy" ? {} : null;
@@ -912,8 +916,12 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       mitigationCapture,
       stages,
       isSurreal,
+      surrealBypass,
     );
     recordMechanic(combat, offenseTrace);
+    if (surrealBypass) {
+      damage = applySurrealismBonus({ rng, combat, attackerSide, defenderSide: targetSide, damage, bypassed: surrealBypass.count, stages });
+    }
 
     const evasion = resolveEvasion({ rng, combat, attackerSide, defenderSide: targetSide, damage, isSurreal, stages });
     if (evasion.type === "dodge") {
@@ -969,10 +977,13 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
     }
 
     const directModifierCapture = combat.trace ? {} : null;
+    const frailtyMultiplier = steam ? vulnerabilityMultiplier(target, "frailtyChance", "frailtyDamage") : 1;
     damage = applyDirectStatusDamageModifiers(damage, targetStatuses, {
       combat,
       attackerSide,
       defenderSide: targetSide,
+      frailtyMultiplier,
+      brittleMultiplier: paralysisMultiplier,
       capture: directModifierCapture,
       stages,
     });
@@ -989,7 +1000,9 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
     if (mitigationCapture?.damageWithoutExecute != null && appliedDamage > 0) {
       const baseline = mitigationCapture.damageWithoutExecute * paralysisMultiplier;
       const baselineElectrocute = electrocuteTrace ? baseline * (electrocute / 100) * electrocuteTrace.roll : 0;
-      const baselineDirect = applyDirectStatusDamageModifiers(baseline, targetStatuses);
+      const baselineDirect = applyDirectStatusDamageModifiers(baseline, targetStatuses, {
+        frailtyMultiplier, brittleMultiplier: paralysisMultiplier,
+      });
       const baselineDamage = Math.min(targetHpBeforeHit, baselineDirect + baselineElectrocute);
       if (appliedDamage - baselineDamage > Number.EPSILON * appliedDamage * 8) {
         combat.executeContributedDamage = true;
@@ -1151,7 +1164,7 @@ function baseAttackDamage(rng, attacker, attackerStatuses, trace, baseDamage = n
   return damage;
 }
 
-function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, defenderMaxHp, trace, steamAttackerHp, capture, stages, isSurreal = false) {
+function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, defenderMaxHp, trace, steamAttackerHp, capture, stages, isSurreal = false, surrealBypass = null) {
   let result = damage;
   const hpRatio = defenderMaxHp <= 0 ? 1 : defenderHp / defenderMaxHp;
   const execute = stat(attacker, "execute");
@@ -1203,13 +1216,21 @@ function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, 
     };
   }
   if (critSuccess) {
-    const glancingChance = isSurreal ? 0 : stat(defender, "glancingBlow");
-    const glancingSuccess = rollPercent(rng, glancingChance, "hit.glancingBlow");
+    const glancingChance = isSurreal && !surrealBypass ? 0 : stat(defender, "glancingBlow");
+    const glancingRoll = rollPercent(rng, glancingChance, "hit.glancingBlow");
+    const glancingSuccess = glancingRoll && !isSurreal;
+    if (glancingRoll && surrealBypass) surrealBypass.count += 1;
     if (trace) {
       trace.glancing = {
         chance: roundTraceNumber(glancingChance),
         success: glancingSuccess,
+        ...(glancingRoll && isSurreal && { bypassed: true }),
       };
+    }
+    if (glancingSuccess && steamAttackerHp != null) {
+      const before = result;
+      result *= 0.5;
+      recordHitStage(stages, "glancingBlow", before, result);
     }
     if (!glancingSuccess) {
       const beforeCrit = result;
@@ -1257,6 +1278,40 @@ function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, 
   return result;
 }
 
+// Steam multiplies a Surrealism hit by 1.25 for every defense it bypasses.
+function applySurrealismBonus({ rng, combat, attackerSide, defenderSide, damage, bypassed, stages }) {
+  const defender = combat[defenderSide];
+  let count = bypassed;
+  if (rollPercent(rng, stat(defender, "dodge"), "surrealism.dodge")) count += 1;
+  if (rollPercent(rng, stat(defender, "parry"), "surrealism.parry")) count += 1;
+  if (rollPercent(rng, stat(defender, "blockChance"), "surrealism.block") && stat(defender, "blockAmount") > 0) count += 1;
+  if (stat(defender, "armor") > 0) count += 1;
+  if (stat(defender, "absorb") > 0) count += 1;
+  if (stat(defender, "opacity") > 0) count += 1;
+  if (sideStatuses(combat, defenderSide).Leap > 0) count += 1;
+  if (rollPercent(rng, stat(defender, "counter"), "surrealism.counter")
+    && !combat[attackerSide].immunities.has("counter")) count += 1;
+  if (count === 0) return damage;
+  const result = damage * SURREALISM_BYPASS_MULTIPLIER ** count;
+  recordHitStage(stages, "surrealism", damage, result);
+  recordMechanic(combat, {
+    type: "surrealism_bonus",
+    attackerSide,
+    defenderSide,
+    bypassedDefenses: count,
+    before: roundTraceNumber(damage),
+    after: roundTraceNumber(result),
+  });
+  return result;
+}
+
+// Up to four more Block rolls raise the blocked amount to 1.8, 2.4, 2.8 and 3 times Block Amount.
+function steamBlockMultiplier(rng, blockChance) {
+  let grade = 5;
+  for (let step = 4; step > 0 && rollPercent(rng, blockChance, "mitigation.blockGrade"); step -= 1) grade += step;
+  return grade / 5;
+}
+
 function applyDefensiveMitigation(rng, damage, attacker, defender, defenderStatuses, isSurreal, options = {}) {
   let result = damage;
   let damageWithoutExecute = options.capture?.damageWithoutExecute;
@@ -1274,7 +1329,8 @@ function applyDefensiveMitigation(rng, damage, attacker, defender, defenderStatu
     const blockSuccess = rollPercent(rng, blockChance, "mitigation.block");
     if (blockSuccess || blockChance > 0) {
       const before = result;
-      const blockAmount = blockSuccess ? stat(defender, "blockAmount") : 0;
+      const blockMultiplier = blockSuccess && options.combat.assumptions.steam ? steamBlockMultiplier(rng, blockChance) : 1;
+      const blockAmount = blockSuccess ? stat(defender, "blockAmount") * blockMultiplier : 0;
       if (blockSuccess) {
         result = Math.max(0, result - blockAmount);
         recordHitStage(options.stages, "block", before, result);
@@ -1284,6 +1340,7 @@ function applyDefensiveMitigation(rng, damage, attacker, defender, defenderStatu
         chance: roundTraceNumber(blockChance),
         success: blockSuccess,
         amount: roundTraceNumber(blockAmount),
+        ...(blockMultiplier > 1 && { multiplier: roundTraceNumber(blockMultiplier) }),
         before: roundTraceNumber(before),
         after: roundTraceNumber(result),
       };
@@ -1345,7 +1402,7 @@ function applyDirectStatusDamageModifiers(damage, defenderStatuses, options = {}
   const frailty = defenderStatuses.Frailty ?? 0;
   if (frailty > 0) {
     const before = result;
-    result *= 1 + frailty / 100;
+    result *= 1 + frailty / 100 * (options.frailtyMultiplier ?? 1);
     recordHitStage(options.stages, "frailty", before, result);
     if (trace) trace.frailty = {
       stacks: roundTraceNumber(frailty),
@@ -1358,7 +1415,7 @@ function applyDirectStatusDamageModifiers(damage, defenderStatuses, options = {}
   const brittle = defenderStatuses.Brittle ?? 0;
   if (brittle > 0) {
     const before = result;
-    result += brittle;
+    result += brittle * (options.brittleMultiplier ?? 1);
     recordHitStage(options.stages, "brittle", before, result);
     if (trace) trace.brittle = {
       stacks: roundTraceNumber(brittle),
@@ -1875,7 +1932,8 @@ function applyDamageToSide(combat, side, damage, rng, source = "direct", detail 
     && (side === "player" || !combat.assumptions.steam.parryEnemyOverkill);
   combat[hpKey] = clampParry ? Math.max(0, before - damage) : before - damage;
 
-  if (combat[hpKey] <= 0) {
+  const varnishExempt = combat.assumptions.steam && detail.tags?.some((tag) => STEAM_VARNISH_EXEMPT_TAGS.has(tag));
+  if (combat[hpKey] <= 0 && !varnishExempt) {
     const triggersBefore = statuses.VarnishTriggers ?? 0;
     const chance = stat(combatant, "varnish") - triggersBefore;
     const success = rollPercent(rng, chance, "defense.varnish");

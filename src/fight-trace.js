@@ -154,6 +154,9 @@ function formatMechanic(mechanic) {
   if (mechanic.type === "offense") {
     return formatOffenseMechanic(mechanic);
   }
+  if (mechanic.type === "surrealism_bonus") {
+    return `Surrealism bypassed ${mechanic.bypassedDefenses} ${formatNumber(mechanic.before)}->${formatNumber(mechanic.after)}`;
+  }
   if (mechanic.type === "electrocute") {
     return `Electrocute +${formatNumber(mechanic.addedDamage)} ->${formatNumber(mechanic.after)}`;
   }
