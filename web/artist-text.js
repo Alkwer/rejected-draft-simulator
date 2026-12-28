@@ -1,7 +1,7 @@
 // @ts-check
 /** Text for the Artist check, shared by the dashboard and the CLI. */
 import { boardWinLabel } from "./board-odds.js";
-import { formatQ } from "./run-journal-text.js";
+import { formatDuration, formatQ } from "./run-journal-text.js";
 
 const percent = (/** @type {number} */ value) => `${(value * 100).toFixed(value > 0 && value < 0.1 ? 1 : 0)}%`;
 const factor = (/** @type {number} */ value) => `${value.toFixed(value < 10 ? 2 : 0)}x`;
@@ -28,7 +28,46 @@ export function artistSummary(plan) {
   return lines;
 }
 
-/** Skills whose levels stay after the first clear, with their level now. @param {any} plan @returns {string[]} */
+/**
+ * What brings the Artist closest, as table rows, or null when there is nothing to rank.
+ * @param {any} plan @returns {{ intro: string, rows: { action: string, needed: string, time: string }[], notes: string[] } | null}
+ */
+export function artistGains(plan) {
+  const gains = plan?.gains;
+  if (!gains) return null;
+  const { options, board } = gains;
+  const rows = options.map((/** @type {any} */ option) => ({
+    action: option.kind === "farm" ? `Beat ${option.name}, ${option.wins} ${option.wins === 1 ? "victory" : "victories"} left` : `Gold Meditation on ${option.name}`,
+    needed: factor(option.needed),
+    time: option.kind === "farm" ? duration(option.seconds) : option.cooldownSeconds > 0 ? `ready in ${duration(option.cooldownSeconds)}` : "ready now",
+  }));
+  if (board) rows.push({ action: `Beat all ${board.count} opponents you win against at least half the time`, needed: factor(board.needed), time: duration(board.seconds) });
+  if (!rows.length) return { intro: "Nothing on this board brings the Artist noticeably closer. Spend on upgrades or redraw.", rows, notes: [] };
+  const enough = board ? board.needed <= 1 : options.some((/** @type {any} */ option) => option.needed <= 1);
+  return {
+    intro: "What brings the Artist closest on this board, by the attack and max HP boost you would still need:",
+    rows,
+    notes: [
+      ...(enough ? [] : ["This board alone is not enough. The rest has to come from upgrades, permanent skills or a better board."]),
+      "Counts stat rewards up to the victory limit, without upgrades bought from the currency you earn. Times use your current win chances.",
+    ],
+  };
+}
+
+const duration = (/** @type {number} */ seconds) => (seconds < 60 ? "under 1 min" : formatDuration(seconds));
+
+/** Skills whose levels stay after the first clear, with their level and next price. @param {any} plan @returns {string[]} */
 export function artistKeeps(plan) {
-  return (plan?.keeps ?? []).map((/** @type {any} */ skill) => `${skill.name}: ${skill.level > 0 ? `level ${skill.level}` : "not bought"}`);
+  return (plan?.keeps ?? []).map((/** @type {any} */ skill) =>
+    `${skill.name}: ${skill.level > 0 ? `level ${skill.level}` : "not bought"}${nextRank(skill.next)}`);
+}
+
+/** @param {any} next */
+function nextRank(next) {
+  if (!next) return "";
+  if (next.maxed) return ", the highest level";
+  const { lock, affordable } = next;
+  const need = lock?.skill ? `needs ${lock.skill} first` : lock?.rarity ? `needs ${lock.count} ${lock.rarity[0].toUpperCase()}${lock.rarity.slice(1)} sketches in the Glossary`
+    : lock?.sketch ? `needs ${lock.sketch} in the Glossary` : affordable === "now" ? "you can buy it now" : affordable === "redraw" ? "you can buy it after a redraw" : "not affordable yet";
+  return `. Next level: ${formatQ(next.cost)} Q, ${need}`;
 }

@@ -1,4 +1,4 @@
-import { artistKeeps, artistSummary } from "./artist-text.js";
+import { artistGains, artistKeeps, artistSummary } from "./artist-text.js";
 
 /** Panel for the Artist check. Returns a function that clears it when the save changes. */
 export function initArtist(getSavePayload) {
@@ -15,9 +15,26 @@ export function initArtist(getSavePayload) {
 
   const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 
+  function gainsTable(rows) {
+    const table = document.createElement("table");
+    const head = table.createTHead().insertRow();
+    head.append(...["Action", "Boost still needed", "Time"].map(text => Object.assign(element("th", text), { scope: "col" })));
+    const body = table.createTBody();
+    for (const { action, needed, time } of rows) {
+      body.insertRow().append(Object.assign(element("th", action), { scope: "row" }), element("td", needed), element("td", time));
+    }
+    return table;
+  }
+
   function show(plan) {
     const [headline, ...details] = artistSummary(plan);
     result.replaceChildren(element("strong", headline), ...details.map(text => element("p", text)));
+    const gains = artistGains(plan);
+    if (gains) {
+      result.append(element("p", gains.intro));
+      if (gains.rows.length) result.append(gainsTable(gains.rows));
+      result.append(...gains.notes.map(text => element("p", text)));
+    }
     const keeps = artistKeeps(plan);
     if (!keeps.length) return;
     const list = document.createElement("ul");

@@ -1,6 +1,19 @@
 # Compare a Steam fight
 
-Record your setup before a fight, then compare the result with the forecast.
+**Automatic comparison** covers every fight while you play. To check one opponent in detail, record your setup before the fight and compare the result with the forecast.
+
+## Automatic comparison
+
+Unlock the **Combat Log**, enable **Victory** and **Defeat** in the game's notification settings, and start the simulator with its launcher. While it runs, it reads each new save of the active Steam slot, takes the fights from the notifications and compares every one with a forecast. Open **Advanced settings and tools → Steam fight log** to see the totals per opponent. The slot is only read, never changed.
+
+- **Forecast wins** adds up the win chances of the fights. It is a range when the save before the fight and the save after it give different chances, because your stats changed in between.
+- Auto Challenge, Auto Retry and Randomizer carry your health and statuses from a win into the next fight, and the forecast follows them. A defeat starts the next fight fresh.
+- **Fewer wins than forecast** and **More wins than forecast** need at least five fights and a result that luck explains less than 1% of the time, shared across the opponents in the list. The check repeats with every fight, so over a long time a false alarm is more likely than that. Treat one as a reason to look closer.
+- **Too few fights** makes no claim either way.
+
+Fights are skipped when their starting health is unknown or when **Battle Speedup** was switched on or off around them. An unknown start covers fights before the first defeat the simulator sees, fights that follow a gap in the notifications or a longer pause after a win, and fights right after a win without Auto Challenge or Auto Retry on. Opponents outside the catalog are skipped too. Fight times are recorded but not compared. The table shows fights of the current simulator model and game version. Older ones stay in `.local/fight-journal/fights.jsonl`, which keeps at least the latest 20,000 fights.
+
+## Compare one fight in detail
 
 1. For automatic results from the 233 named opponents in the v0.9782 full Steam catalog, unlock the **Combat Log** and enable **Victory** and **Defeat** in the game's notification settings. Save the active Steam slot just before starting the fight.
 2. Open **Advanced settings and tools → Steam fight log**, select your opponent and click **Save pre-fight state**. The simulator copies the slot from disk and stores a forecast alongside it. You can also choose an exported Steam save. The default forecast runs 1,000 fights with a 300-second limit.

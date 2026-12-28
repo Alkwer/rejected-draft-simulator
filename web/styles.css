@@ -1385,6 +1385,9 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 #artistResult { max-width: 38rem; font-variant-numeric: tabular-nums; }
 #artistResult p { margin-block: 6px 0; }
 #artistResult:empty { display: none; }
+#artistResult table { width: 100%; min-width: 0; margin-top: 8px; border-collapse: collapse; background: none; }
+#artistResult :is(th, td) { padding: 7px 12px 7px 0; color: var(--ink); border: 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font: 400 15px/1.35 var(--font-body); white-space: normal; overflow-wrap: anywhere; }
+#artistResult thead th { color: var(--muted-dark); border-top: 0; font-size: 13px; }
 #artistResult ul { padding-inline-start: 1.2rem; margin-block: 8px; }
 #artistResult li { padding: 3px 0; }
 #allPercentBudget { width: auto; max-width: 100%; }

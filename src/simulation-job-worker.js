@@ -1,6 +1,7 @@
 import { planArtist } from "./artist-plan.js";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { planAllPercent } from "./all-percent-plan.js";
+import { judgeFights } from "./fight-journal-model.js";
 import { generateAutoPreset } from "./preset-generator.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { amountLog10, estimateFarmQuintessence, farmFreshBoard, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
@@ -56,10 +57,12 @@ const JOBS = {
     if (skillTree) options.state[STEAM_SKILL_CATALOG] = skillTree;
     return planAllPercent(options);
   },
-  artist: ({ skillTree, ...options }) => {
+  artist: ({ skillTree, shopUpgrades, ...options }) => {
+    if (shopUpgrades) options.state[STEAM_SHOP_CATALOG] = shopUpgrades;
     if (skillTree) options.state[STEAM_SKILL_CATALOG] = skillTree;
     return planArtist(options);
   },
+  "judge-fights": payload => judgeFights(payload),
   "board-q": payload => evaluateRedrawnBoardQ(payload),
   "board-curve": payload => evaluateRedrawnBoardCurve(payload),
   "generate-preset": ({ shopUpgrades, skillTree, ...options }) => {

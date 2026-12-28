@@ -564,6 +564,7 @@ async function checkArtist(browser, url) {
     await openDetails(page, "#otherSave");
     const state = {
       playerStats: { maxHp: 1e8, attack: 1.4e7, attackSpeed: 1500, accuracy: 60 }, skillLevels: { "fund-time-accel": 5 }, currencies: { Graphite: "1e15" },
+      availableSketches: ["stick man", "fountain_pen_duelist"], sketchVictories: {}, sketchRunVictories: {}, shopLevels: {}, fundamentals: { maxVictories: 50, rewardDecay: 1 },
       multiverse: { currentUniverseId: "mv-original", completedUniverseIds: [], homeArtistDifficulty: 0, currentUniverseArtistUnlocked: false },
     };
     await page.locator("#saveInput").fill(JSON.stringify({ meta: { profile: "steam" }, state }));
@@ -573,6 +574,7 @@ async function checkArtist(browser, url) {
     assert.match(text, /For a 90% win chance you need about [\d.]+x your attack and max HP/);
     assert.match(text, /costs 2\.50e15 Graphite\. You have 40% of it/);
     assert.match(text, /: level 5/);
+    assert.match(text, /on this board/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await page.locator("#saveInput").fill("");
     assert.equal(await page.locator("#artistResult").textContent(), "");
@@ -1276,6 +1278,44 @@ async function checkLongFarm(browser, dir) {
   } finally {
     await page.close();
     if (server.listening) await new Promise(resolve => server.close(resolve));
+  }
+}
+
+async function checkFightJournal(browser, url, testDir) {
+  const fight = (targetId, won, chance, index) => JSON.stringify({ targetId, outcome: won ? "win" : "loss", low: chance, high: chance, at: 1e12 + index * 1000,
+    model: String(ANALYSIS_MODEL_VERSION), game: "v0.9782" });
+  // Twelve opponents within luck, and one that loses every fight it should win.
+  const { sketches } = JSON.parse(await readFile(DEFAULT_DATA_PATH, "utf8"));
+  const ids = Object.keys(sketches).slice(0, 13);
+  const lines = ids.flatMap((id, row) => Array.from({ length: 6 }, (_, index) => fight(id, row !== 12, 0.99, row * 10 + index)));
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(`${url}steam-fights.html`);
+    const status = page.locator("#fightJournalStatus");
+    await status.getByText(/No fights compared yet/).waitFor();
+    assert.equal(await page.locator("#fightJournalTable").isVisible(), false);
+    // The journal is read once, so the filled view comes from its own server.
+    const root = path.join(testDir, "filled");
+    await mkdir(root);
+    await writeFile(path.join(root, "fights.jsonl"), lines.join("\n"));
+    const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, steamSaveDir: testDir, fightJournalDir: root });
+    try {
+      await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+      await page.goto(`http://127.0.0.1:${server.address().port}/steam-fights.html`);
+      await status.getByText(/78 fights compared: 72 won, 77\.2 forecast\. 1 opponent differs/).waitFor();
+      const rows = page.locator("#fightJournalTable tbody tr");
+      assert.equal(await rows.count(), 10);
+      assert.match(await rows.first().innerText(), new RegExp(`${sketches[ids[12]].name}.*Fewer wins than forecast`, "s"));
+      const more = page.locator("#fightJournalMore");
+      await more.press("Enter");
+      assert.equal(await rows.count(), 13);
+      assert.equal(await more.getAttribute("aria-expanded"), "true");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+      await more.press("Enter");
+      assert.equal(await rows.count(), 10);
+    } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+  } finally {
+    await page.close();
   }
 }
 
@@ -2376,6 +2416,7 @@ const scenarios = [
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
   ["Artist", (browser, _server, url) => checkArtist(browser, url)],
+  ["FightJournal", (browser, _server, url, testDir) => checkFightJournal(browser, url, testDir)],
   ["AllPercent", (browser, _server, url) => checkAllPercent(browser, url)],
   ["PresetSearch", (browser, _server, url) => checkPresetSearch(browser, url)],
   ["RunJournal", (browser, _server, url, testDir) => checkRunJournal(browser, url, testDir)],
@@ -2393,7 +2434,7 @@ try {
     const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
     const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, steamDir: testDir,
       fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir,
-      journalDir: path.join(testDir, "journal"), notificationsPath: path.join(testDir, "notifications.json"), libraryDir: path.join(testDir, "research-library") });
+      journalDir: path.join(testDir, "journal"), fightJournalDir: path.join(testDir, "fight-journal"), notificationsPath: path.join(testDir, "notifications.json"), libraryDir: path.join(testDir, "research-library") });
     let lastScreen = "";
     const scenarioBrowser = {
       async newPage(...args) {

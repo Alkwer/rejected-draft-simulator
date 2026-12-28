@@ -1,10 +1,12 @@
 // @ts-check
+import { rankArtistGains } from "./artist-gains.js";
 import { runMonteCarlo, runMonteCarloWinRate } from "./combat.js";
 import { STEAM_ARTISTS } from "./combat/steam-artists.js";
 import { freshFarmAssumptions } from "./long-farm-plan.js";
 import { amountRatio, readAmount, scaleAmount } from "./quintessence-amount.js";
 import { sketchIds, toNumber } from "./save.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
+import { nextSkillRanks } from "./steam-skill-tree.js";
 
 export const ARTIST_GOAL = 0.9;
 const MAX_BOOST = 1e6;
@@ -54,26 +56,29 @@ function unlockPrice(state, { currency, cost }) {
   return { currency, price: price.toString(), balance: balance.toString(), share: price.m ? Math.min(1, amountRatio(balance, price) ?? (balance.compare(price) > 0 ? 1 : 0)) : 1 };
 }
 
-/** @param {any} state @param {string} universeId */
-function keptSkills(state, universeId) {
+/** @param {any} state @param {string} universeId @param {Record<string, any> | null} sketches */
+function keptSkills(state, universeId, sketches) {
   const cleared = new Set(sketchIds(state.multiverse.completedUniverseIds) ?? []);
   const already = new Set([...cleared].flatMap(id => (Object.hasOwn(STEAM_ARTISTS, id) ? STEAM_ARTISTS[id].keeps.split(" ") : [])));
-  return STEAM_ARTISTS[universeId].keeps.split(" ").filter(id => !already.has(id)).map(id => ({
-    id, name: state[STEAM_SKILL_CATALOG]?.[id]?.name ?? id, level: toNumber(state.skillLevels?.[id]) }));
+  const ids = STEAM_ARTISTS[universeId].keeps.split(" ").filter(id => !already.has(id));
+  const next = new Map((state[STEAM_SKILL_CATALOG] ? nextSkillRanks(state, ids, sketches) : []).map(rank => [rank.id, rank]));
+  return ids.map(id => ({ id, name: state[STEAM_SKILL_CATALOG]?.[id]?.name ?? id, level: toNumber(state.skillLevels?.[id]),
+    next: next.get(id) ?? null }));
 }
 
 /**
- * Chance to beat the Artist with the saved stats, and the smallest boost that reaches the goal.
- * @param {{ state: any, baseStats: Record<string, any>, trials?: number, maxSeconds?: number, seed?: string }} options
+ * Chance to beat the Artist with the saved stats, and the smallest boost that reaches the goal. With `sketches` it also
+ * ranks what on the current board cuts that boost the most.
+ * @param {{ state: any, baseStats: Record<string, any>, sketches?: Record<string, any> | null, trials?: number, maxSeconds?: number, seed?: string }} options
  */
-export function planArtist({ state, baseStats, trials = 1000, maxSeconds = 600, seed = "artist" }) {
+export function planArtist({ state, baseStats, sketches = null, trials = 1000, maxSeconds = 600, seed = "artist" }) {
   const found = artistFromState(state);
   if (!found) return { status: "unavailable" };
   const { universeId, artist, level, stats: artistStats, enemy } = found;
   const { multiverse } = state;
   const easy = state.gameMode === "easy";
   const base = { universeId, typeCode: artist.typeCode, level, goal: ARTIST_GOAL, unlocked: easy && level > 0 || multiverse.currentUniverseArtistUnlocked === true,
-    keeps: keptSkills(state, universeId) };
+    keeps: keptSkills(state, universeId, sketches) };
   if (multiverse.currentUniverseArtistDefeated === true && !easy) return { ...base, status: "defeated" };
 
   const assumptions = freshFarmAssumptions(state);
@@ -98,8 +103,11 @@ export function planArtist({ state, baseStats, trials = 1000, maxSeconds = 600, 
     }
     return high;
   };
+  const boosts = winRate >= ARTIST_GOAL ? null : { attack: boostFor(["attack"]), maxHp: boostFor(["maxHp"]), both: boostFor(["attack", "maxHp"]) };
+  const gains = boosts?.both && sketches
+    ? rankArtistGains({ state, baseStats, sketches, assumptions, needed: boosts.both, goal: ARTIST_GOAL, fight }) : null;
   return { ...base, status: "ok", winRate, winRateCi95, medianSeconds, medianCensored, timeoutRate, trials: fights, maxSeconds,
     enemy: { maxHp: artistStats.maxHp, attack: artistStats.attack, attackSpeed: artistStats.attackSpeed },
-    boosts: winRate >= ARTIST_GOAL ? null : { attack: boostFor(["attack"]), maxHp: boostFor(["maxHp"]), both: boostFor(["attack", "maxHp"]) },
+    boosts, gains,
     ...(!base.unlocked && { unlock: unlockPrice(state, artist) }) };
 }

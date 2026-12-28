@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { artistFromState, planArtist, scaleArtist } from "../src/artist-plan.js";
+import { rankArtistGains } from "../src/artist-gains.js";
+import { projectVictories } from "../src/route.js";
 import { STEAM_ARTISTS } from "../src/combat/steam-artists.js";
 import { STEAM_UNIVERSES } from "../src/combat/steam-universes.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { runSimulationJob } from "../src/simulation-job-worker.js";
-import { artistKeeps, artistSummary } from "../web/artist-text.js";
+import { nextSkillRanks } from "../src/steam-skill-tree.js";
+import { artistGains, artistKeeps, artistSummary } from "../web/artist-text.js";
 
 function state({ universe = "mv-original", multiverse = {}, ...extra } = {}) {
   return { saveProfile: "steam", gameMode: "standard", fundamentals: {}, currencies: {}, skillLevels: {},
@@ -73,4 +76,63 @@ test("kept skills name their level and skip the ones already kept", async () => 
   assert.equal(again.status, "defeated");
   assert.deepEqual(again.keeps, []);
   assert.equal(planArtist({ state: {}, baseStats: weak }).status, "unavailable");
+});
+
+test("the ranking measures how much each farm cuts the boost still needed", () => {
+  const enemy = { maxHp: 1e6, attack: 1000, attackSpeed: 1500, accuracy: 50 };
+  const sketches = {
+    strong: { id: "strong", name: "Strong", rarity: "scrap", stats: enemy, rewards: [{ statName: "attack", amount: 1e6 }, { statName: "maxHp", amount: 1e7 }] },
+    useless: { id: "useless", name: "Useless", rarity: "scrap", stats: enemy, rewards: [{ statName: "goldenLuckChance", amount: 0 }] },
+    deadly: { id: "deadly", name: "Deadly", rarity: "scrap", stats: { ...enemy, maxHp: 1e13, attack: 1e12 }, rewards: [{ statName: "attack", amount: 1e12 }] },
+    absent: { id: "absent", name: "Absent", rarity: "scrap", stats: enemy, rewards: [{ statName: "attack", amount: 1e12 }] },
+  };
+  const saved = state({ multiverse: { currentUniverseArtistUnlocked: true }, fundamentals: { maxVictories: 50, rewardDecay: 1 }, availableSketches: ["strong", "useless", "deadly"],
+    sketchVictories: {}, sketchRunVictories: {}, battleStats: { attack: weak.attack, maxHp: weak.maxHp, attackSpeed: 0 }, playerStats: weak, shopLevels: {}, glossaryUnlocks: ["strong", "useless", "deadly"], glossaryMultiplier: 1 });
+  const { gains, boosts } = planArtist({ state: saved, baseStats: weak, sketches, ...options });
+  assert.deepEqual(gains.options.map(({ id, wins }) => [id, wins]), [["strong", 50]]);
+  assert.ok(gains.options[0].needed < gains.from && gains.options[0].seconds > 0);
+  assert.ok(Math.abs(Math.log(gains.from / boosts.both)) < 0.2);
+  assert.deepEqual([gains.board.count, gains.board.needed <= gains.options[0].needed * 1.02], [2, true]);
+  const text = artistGains({ gains });
+  assert.match(text.rows[0].action, /^Beat Strong, 50 victories left$/);
+  assert.equal(planArtist({ state: saved, baseStats: weak, ...options }).gains, null);
+  assert.match(artistGains({ gains: { from: 3, options: [], board: null } }).intro, /Nothing on this board/);
+});
+
+test("kept skills show the next price and what locks it", () => {
+  const node = { effectType: "TIME", effectPerLevel: 1, maxLevel: 3, baseCost: "1e3", costMultiplier: "10", parentId: null };
+  const saved = state({ skillLevels: { root: 1, a: 2, b: 3 }, quintessence: "1e6", pendingQuintessence: "0", glossaryUnlocks: ["x"],
+    [STEAM_SKILL_CATALOG]: { root: { ...node, id: "root", name: "Root" }, a: { ...node, id: "a", name: "A", parentId: "root" }, b: { ...node, id: "b", name: "B" },
+      c: { ...node, id: "c", name: "C", parentId: "d" }, d: { ...node, id: "d", name: "D", baseCost: "1e9" }, e: { ...node, id: "e", name: "E", rarityLock: { rarity: "rough", count: 2 } } } });
+  const ranks = nextSkillRanks(saved, ["a", "b", "c", "d", "e", "missing"], { x: { rarity: "rough" } });
+  assert.deepEqual(ranks.map(({ id, maxed, affordable, lock }) => [id, maxed, affordable, lock]), [["a", false, "now", null], ["b", true, null, null],
+    ["c", false, "now", { skill: "D" }], ["d", false, null, null], ["e", false, "now", { rarity: "rough", count: 2 }]]);
+  assert.equal(Number(ranks[0].cost), 1e5);
+  assert.deepEqual(artistKeeps({ keeps: ranks.map(next => ({ name: next.id.toUpperCase(), level: next.maxed ? 3 : 0, next })) }), [
+    "A: not bought. Next level: 100000 Q, you can buy it now", "B: level 3, the highest level", "C: not bought. Next level: 1000 Q, needs D first",
+    "D: not bought. Next level: 1.00e9 Q, not affordable yet", "E: not bought. Next level: 1000 Q, needs 2 Rough sketches in the Glossary"]);
+});
+
+test("a universe that pays less after the first win lowers the farm's gain", () => {
+  const enemy = { maxHp: 1, attack: 1, attackSpeed: 1500, accuracy: 50 };
+  const sketches = { strong: { id: "strong", name: "Strong", rarity: "scrap", stats: enemy, rewards: [{ statName: "attack", amount: 1e12 }, { statName: "maxHp", amount: 1e13 }] } };
+  const saved = state({ universe: "mv-hard-4", multiverse: { currentUniverseArtistUnlocked: true }, fundamentals: { maxVictories: 50, rewardDecay: 1 },
+    availableSketches: ["strong"], sketchVictories: {}, sketchRunVictories: {}, battleStats: { attack: weak.attack, maxHp: weak.maxHp, attackSpeed: 0 },
+    playerStats: weak, shopLevels: {}, glossaryUnlocks: ["strong"], glossaryMultiplier: 1 });
+  const rank = baseStats => rankArtistGains({ state: saved, baseStats, sketches, assumptions: {}, needed: 1000, goal: 0.9,
+    fight: { enemy: { ...enemy, maxHp: weak.attack * 2000, attack: weak.maxHp * 10, accuracy: 100 }, assumptions: {}, maxSeconds: 60, seed: "x" } });
+  const spread = projectVictories({ state: saved, baseStats: weak, sketches, ids: Array(50).fill("strong"), requireAvailability: true }).stats;
+  const lump = projectVictories({ state: saved, baseStats: weak, sketches, ids: ["strong"], requireAvailability: true, steamVictoriesPerFight: 50 }).stats;
+  const { from, options: [{ needed }] } = rank(weak);
+  const close = (one, other) => Math.abs(Math.log(one / other)) < 0.03;
+  assert.ok(needed < from && close(needed, rank(spread).from), `${needed} of ${from}`);
+  assert.ok(!close(needed, rank(lump).from));
+});
+
+test("a boost that never reaches the goal leaves the ranking out and keeps the plan", () => {
+  const player = { maxHp: 1e6, attack: 1e10, attackSpeed: 500, accuracy: 18, surrealism: 3, minDamage: 100, maxDamage: 100 };
+  const saved = state({ universe: "mv-easy-2", availableSketches: [], sketchVictories: {} });
+  const plan = planArtist({ state: saved, baseStats: player, sketches: {} });
+  assert.equal(plan.status, "ok");
+  assert.equal(plan.gains, null);
 });

@@ -399,7 +399,7 @@ test("journal and alert routes are local, guarded and hide the webhook address",
   fs.writeFileSync(dataPath, JSON.stringify({ metadata: { platform: "steam", gameVersion: "v0.9782" }, sketches, shopUpgrades: {} }));
   fs.writeFileSync(path.join(dir, "last-slot.txt"), "1");
   fs.writeFileSync(path.join(dir, "slot-1.json"), JSON.stringify(saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 })));
-  const base = await listen(t, createWebServer({ dataPath, steamSaveDir: dir, journalDir: path.join(dir, "journal"),
+  const base = await listen(t, createWebServer({ dataPath, steamSaveDir: dir, journalDir: path.join(dir, "journal"), fightJournalDir: path.join(dir, "fight-journal"),
     notificationsPath: path.join(dir, "notifications.json"), watchRunsOnStart: true, updateDataOnImport: false }));
   const post = (route, body, headers = { "x-redraw-control": "1" }) => fetch(base + route, { method: "POST",
     headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
