@@ -284,6 +284,8 @@ function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnl
     player: prepared.player,
     enemy: prepared.enemy,
     assumptions: prepared.assumptions,
+    // Archived forecasts of models 30 to 33 set legacyHitRules to replay without the model 35 rules.
+    steamHitRules: steam && prepared.assumptions.steam.legacyHitRules !== true,
     trace: traceRecorder,
     winRateOnly,
     playerHp: carried ? Math.min(carried.hp, prepared.playerHp) : prepared.playerHp,
@@ -900,7 +902,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       ...(counterEffect && { isCounter: true }),
     };
     const stages = combat.trace ? [] : null;
-    const surrealBypass = steam && isSurreal ? { count: 0 } : null;
+    const surrealBypass = combat.steamHitRules && isSurreal ? { count: 0 } : null;
     let damage = baseAttackDamage(rng, attacker, attackerStatuses, offenseTrace, counterEffect?.amount, stages);
     // Aggregate reports only need to know whether Execute contributed damage.
     const mitigationCapture = !combat.winRateOnly && attackerSide === "player" && targetSide === "enemy" ? {} : null;
@@ -917,6 +919,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       stages,
       isSurreal,
       surrealBypass,
+      combat.steamHitRules,
     );
     recordMechanic(combat, offenseTrace);
     if (surrealBypass) {
@@ -977,13 +980,14 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
     }
 
     const directModifierCapture = combat.trace ? {} : null;
-    const frailtyMultiplier = steam ? vulnerabilityMultiplier(target, "frailtyChance", "frailtyDamage") : 1;
+    const brittleMultiplier = combat.steamHitRules ? paralysisMultiplier : 1;
+    const frailtyMultiplier = combat.steamHitRules ? vulnerabilityMultiplier(target, "frailtyChance", "frailtyDamage") : 1;
     damage = applyDirectStatusDamageModifiers(damage, targetStatuses, {
       combat,
       attackerSide,
       defenderSide: targetSide,
       frailtyMultiplier,
-      brittleMultiplier: paralysisMultiplier,
+      brittleMultiplier,
       capture: directModifierCapture,
       stages,
     });
@@ -1001,7 +1005,7 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
       const baseline = mitigationCapture.damageWithoutExecute * paralysisMultiplier;
       const baselineElectrocute = electrocuteTrace ? baseline * (electrocute / 100) * electrocuteTrace.roll : 0;
       const baselineDirect = applyDirectStatusDamageModifiers(baseline, targetStatuses, {
-        frailtyMultiplier, brittleMultiplier: paralysisMultiplier,
+        frailtyMultiplier, brittleMultiplier,
       });
       const baselineDamage = Math.min(targetHpBeforeHit, baselineDirect + baselineElectrocute);
       if (appliedDamage - baselineDamage > Number.EPSILON * appliedDamage * 8) {
@@ -1164,7 +1168,7 @@ function baseAttackDamage(rng, attacker, attackerStatuses, trace, baseDamage = n
   return damage;
 }
 
-function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, defenderMaxHp, trace, steamAttackerHp, capture, stages, isSurreal = false, surrealBypass = null) {
+function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, defenderMaxHp, trace, steamAttackerHp, capture, stages, isSurreal = false, surrealBypass = null, halveGlancedCrits = false) {
   let result = damage;
   const hpRatio = defenderMaxHp <= 0 ? 1 : defenderHp / defenderMaxHp;
   const execute = stat(attacker, "execute");
@@ -1227,7 +1231,7 @@ function applyOffensiveMultipliers(rng, damage, attacker, defender, defenderHp, 
         ...(glancingRoll && isSurreal && { bypassed: true }),
       };
     }
-    if (glancingSuccess && steamAttackerHp != null) {
+    if (glancingSuccess && halveGlancedCrits) {
       const before = result;
       result *= 0.5;
       recordHitStage(stages, "glancingBlow", before, result);
@@ -1329,7 +1333,7 @@ function applyDefensiveMitigation(rng, damage, attacker, defender, defenderStatu
     const blockSuccess = rollPercent(rng, blockChance, "mitigation.block");
     if (blockSuccess || blockChance > 0) {
       const before = result;
-      const blockMultiplier = blockSuccess && options.combat.assumptions.steam ? steamBlockMultiplier(rng, blockChance) : 1;
+      const blockMultiplier = blockSuccess && options.combat.steamHitRules ? steamBlockMultiplier(rng, blockChance) : 1;
       const blockAmount = blockSuccess ? stat(defender, "blockAmount") * blockMultiplier : 0;
       if (blockSuccess) {
         result = Math.max(0, result - blockAmount);
@@ -1932,7 +1936,7 @@ function applyDamageToSide(combat, side, damage, rng, source = "direct", detail 
     && (side === "player" || !combat.assumptions.steam.parryEnemyOverkill);
   combat[hpKey] = clampParry ? Math.max(0, before - damage) : before - damage;
 
-  const varnishExempt = combat.assumptions.steam && detail.tags?.some((tag) => STEAM_VARNISH_EXEMPT_TAGS.has(tag));
+  const varnishExempt = combat.steamHitRules && detail.tags?.some((tag) => STEAM_VARNISH_EXEMPT_TAGS.has(tag));
   if (combat[hpKey] <= 0 && !varnishExempt) {
     const triggersBefore = statuses.VarnishTriggers ?? 0;
     const chance = stat(combatant, "varnish") - triggersBefore;

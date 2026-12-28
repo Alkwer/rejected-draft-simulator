@@ -17,13 +17,10 @@ export function kolmogorovSmirnov(a, b) {
   const left = Float64Array.from(a).sort(), right = Float64Array.from(b).sort();
   let i = 0, j = 0, distance = 0;
   while (i < left.length && j < right.length) {
-    // Values closer than the tolerance count as one step.
-    let edge = Math.min(left[i], right[j]);
-    for (let moved = true; moved;) {
-      moved = false;
-      while (i < left.length && left[i] <= edge + SAME_VALUE) { edge = Math.max(edge, left[i++]); moved = true; }
-      while (j < right.length && right[j] <= edge + SAME_VALUE) { edge = Math.max(edge, right[j++]); moved = true; }
-    }
+    // Values within the tolerance of the lowest one count as one step.
+    const edge = Math.min(left[i], right[j]) + SAME_VALUE;
+    while (i < left.length && left[i] <= edge) i++;
+    while (j < right.length && right[j] <= edge) j++;
     distance = Math.max(distance, Math.abs(i / left.length - j / right.length));
   }
   const root = Math.sqrt(left.length * right.length / (left.length + right.length));

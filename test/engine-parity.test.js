@@ -19,6 +19,8 @@ test("the distribution test matches known values and ignores rounding noise", ()
   assert.ok(Math.abs(kolmogorovSmirnov(a, a.map(value => value + step)).p - 0.05) < 0.005);
   const atoms = Array.from({ length: 500 }, (_, i) => i % 5);
   assert.equal(kolmogorovSmirnov(atoms, atoms.map(value => value + 1e-9)).distance, 0);
+  const dense = Array.from({ length: 1000 }, (_, i) => i * 5e-7);
+  assert.ok(Math.abs(kolmogorovSmirnov(dense, dense.map(value => value + 0.00025)).distance - 0.5) < 0.01);
 });
 
 test("the share test matches a hand-computed value and handles certain results", () => {
