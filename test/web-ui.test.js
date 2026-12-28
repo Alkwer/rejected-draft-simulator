@@ -325,6 +325,21 @@ test("board win chance uses one format and states the upper bound of a zero samp
   assert.equal(boardWinMeter({ winRate: null }), null);
 });
 
+test("the board shows how close losses come and how long a win takes", async () => {
+  const { boardAttemptDetails, boardAttemptNote, boardTime } = await import("../web/board-odds.js");
+  const lost = { winRate: 0, wins: 0, trials: 100, timeoutRate: 0, enemyHpLeft: { median: 0.0204, closest: 0.0004 },
+    timeToWin: { p50: 270, p90: 900, p99: 1800, lowerBound: true } };
+  assert.equal(boardAttemptNote(lost), "Enemy left at 2.1% HP");
+  assert.deepEqual(boardAttemptDetails(lost).rows.map(([, value]) => value), ["≥ 5 min", "≥ 15 min", "≥ 30 min", "2.1%", "<0.1%"]);
+  const some = { ...lost, winRate: 0.03, wins: 3, timeToWin: { p50: 45, p90: 7200, p99: 9e5, lowerBound: false } };
+  assert.equal(boardAttemptNote(some), "50% within 45s");
+  assert.match(boardAttemptDetails(some).note, /With 3 sampled wins, they are rough/);
+  assert.equal(boardAttemptNote({ ...some, winRate: 0.95 }), "");
+  assert.equal(boardAttemptNote({ winRate: null }), "");
+  assert.deepEqual(boardAttemptDetails({}), { rows: [], note: "" });
+  assert.equal(boardTime(1e9), "over a year");
+});
+
 test("dashboard puts the decision before optional tools and names one heading per section", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
   assert.equal(html.match(/<h2>Strategy planner<\/h2>/g)?.length, 1);

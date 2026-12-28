@@ -163,7 +163,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
   if (!samples) return null;
   const meditation = rareOpening?.meditation;
   const setupSeconds = meditation?.cooldownSeconds ?? 0;
-  const openingSeconds = setupSeconds + expectedSecondsPerWin(row, state);
+  const openingSeconds = setupSeconds + expectedSecondsPerWin(row, state, setupSeconds);
   let best = null;
   const builds = new WeakMap();
   const projections = new WeakMap();
@@ -257,7 +257,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
     for (const [index, path] of order.entries()) {
       if (!remainingSketchVictories(path.result.state, id)) continue;
       const fight = helperFight(row, path.result.stats);
-      const duration = expectedSecondsPerWin(fight, path.result.state);
+      const duration = expectedSecondsPerWin(fight, path.result.state, path.seconds);
       if (!Number.isFinite(duration)) return withOpening();
       const payouts = fight === row ? credits : payoutCounts(fight);
       const total = [...payouts.values()].reduce((sum, frequency) => sum + frequency, 0);

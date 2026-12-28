@@ -102,6 +102,9 @@ function meditationSetups(state, baseStats, sketches, helpers) {
 }
 
 function compareOpenings(a, b) {
-  const time = pair => expectedSecondsPerWin(pair.sample, pair.state) + (pair.meditation?.cooldownSeconds ?? 0);
+  const time = pair => {
+    const setup = pair.meditation?.cooldownSeconds ?? 0;
+    return setup + expectedSecondsPerWin(pair.sample, pair.state, setup);
+  };
   return time(a) - time(b) || b.sample.avgSeconds - a.sample.avgSeconds;
 }

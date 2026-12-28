@@ -180,6 +180,9 @@ export function createMonteCarloAccumulator({
   };
   const durations = [];
   let totalSeconds = 0;
+  const outcomeSeconds = { player: [], enemy: [], timeout: [] };
+  const enemyHpShares = [];
+  const { battleSpeedup } = normalizeCombatAssumptions(assumptions);
   const victoryCreditRules = assumptions.steam && assumptions.victoryCredits;
   let winCreditCounts;
   const effectiveEnemy = buildSteamEnemy(enemy, assumptions.steam);
@@ -213,7 +216,9 @@ export function createMonteCarloAccumulator({
         const cause = classifyDefeatCause({ result, player, enemy: effectiveEnemy });
         summary.defeatCauses[cause] = (summary.defeatCauses[cause] ?? 0) + 1;
       }
+      if (result.winner !== "player") enemyHpShares.push(result.enemyHpShare);
       totalSeconds += result.seconds;
+      outcomeSeconds[result.winner].push(result.seconds);
       durations.push({ seconds: result.seconds, censored: result.winner === "timeout" });
     }
     return winRateCi95();
@@ -230,6 +235,7 @@ export function createMonteCarloAccumulator({
     const median = percentile(durations, 0.5, null);
     const p90 = percentile(durations, 0.9, null);
     const safeTrials = Math.max(1, summary.trials);
+    enemyHpShares.sort((a, b) => a - b);
     return {
       ...summary,
       // With no histogram, each win counts for one victory.
@@ -239,6 +245,13 @@ export function createMonteCarloAccumulator({
       winRateCi95: winRateCi95(),
       avgSeconds: totalSeconds / safeTrials,
       avgCensored: summary.timeouts > 0,
+      winSeconds: timeProfile(outcomeSeconds.player),
+      lossSeconds: timeProfile(outcomeSeconds.enemy),
+      ...(summary.timeouts && { timeoutSeconds: maxSeconds }),
+      // The share of the enemy's health left in the fights that were not won.
+      ...(enemyHpShares.length && { enemyHpLeft: { median: percentile(enemyHpShares, 0.5), closest: enemyHpShares[0] } }),
+      // The sampled fight times include this speedup, so farm timing needs to know when it ends.
+      ...(battleSpeedup && { battleSpeedup }),
       p10Seconds: p10?.seconds ?? 0,
       p10Censored: p10?.censored ?? false,
       medianSeconds: median?.seconds ?? 0,
@@ -250,6 +263,13 @@ export function createMonteCarloAccumulator({
   }
 
   return { advanceTo, finish };
+}
+
+// Evenly spaced fight times, enough to redraw their distribution without keeping every fight.
+function timeProfile(values, size = 32) {
+  const sorted = values.sort((a, b) => a - b);
+  const count = Math.min(size, sorted.length);
+  return Array.from({ length: count }, (_, index) => sorted[Math.floor((index + 0.5) * sorted.length / count)]);
 }
 
 export function simulateFight({ rng = Math.random, player, enemy, maxSeconds = 300, assumptions = {}, trace = null }) {
@@ -558,11 +578,11 @@ function finish(winner, reason, combat, extra = {}) {
     deathCause, lethalEvent, dominantDamageCause,
     ...extra,
   };
+  const enemyMaxHp = Math.max(0, combatantMaxHp(combat.enemy)) || 1;
   if (winner === "player") {
     result.victoryCause = classifyVictoryCause(combat);
-    const maxHp = combatantMaxHp(combat.enemy);
-    result.overkillRatio = Math.max(0, -combat.enemyHp) / (maxHp > 0 ? maxHp : 1);
-  }
+    result.overkillRatio = Math.max(0, -combat.enemyHp) / enemyMaxHp;
+  } else result.enemyHpShare = Math.min(1, result.enemyHp / enemyMaxHp);
   if (combat.trace) {
     recordTrace(combat, "finish", { winner, reason, deathCause });
     result.trace = combat.trace.events;

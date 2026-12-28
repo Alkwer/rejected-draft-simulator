@@ -69,7 +69,7 @@ export function createPivotFarmOutlook({
 
   // Generators keep producing while those fights run, at the odds and fight length sampled now.
   function withGeneratorIncome(projected, farmed) {
-    const seconds = farmed.reduce((total, { row, wins }) => total + farmSeconds(row, state, wins), 0);
+    const seconds = farmed.reduce((total, { row, wins }) => total + farmSeconds(row, state, wins, total), 0);
     try {
       return addFarmGeneratorIncome({ state: projected.state, stats: projected.stats, seconds, ratesFrom: state });
     } catch (error) {
