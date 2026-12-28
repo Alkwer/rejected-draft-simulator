@@ -84,12 +84,13 @@ export function planArtist({ state, baseStats, trials = 1000, maxSeconds = 600, 
     /** @param {number} factor */
     const reaches = factor => runMonteCarloWinRate({ ...fight, trials: SEARCH_TRIALS,
       player: { ...baseStats, ...Object.fromEntries(stats.map(name => [name, toNumber(baseStats[name]) * factor])) } }) >= ARTIST_GOAL;
+    let low = 1;
     let high = 2;
     while (!reaches(high)) {
-      high *= high;
-      if (high > MAX_BOOST) return null;
+      if (high >= MAX_BOOST) return null;
+      low = high;
+      high = Math.min(MAX_BOOST, high * high);
     }
-    let low = high === 2 ? 1 : Math.sqrt(high);
     for (let step = 0; step < SEARCH_STEPS; step += 1) {
       const middle = Math.sqrt(low * high);
       if (reaches(middle)) high = middle;

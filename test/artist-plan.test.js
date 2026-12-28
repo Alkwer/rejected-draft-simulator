@@ -47,6 +47,12 @@ test("the suggested boost reaches the goal and a smaller one does not", () => {
   assert.match(artistSummary(strong)[0], /^Ready: /);
 });
 
+test("a very weak build still gets the largest boosts checked", () => {
+  const saved = state({ multiverse: { currentUniverseArtistUnlocked: true } });
+  const { boosts } = planArtist({ state: saved, baseStats: { maxHp: 1000, attack: 150, attackSpeed: 1500, accuracy: 60 }, trials: 60 });
+  assert.ok(boosts.both > 65536 && boosts.both <= 1e6, String(boosts.both));
+});
+
 test("the unlock price follows discounts and the wallet", () => {
   const saved = state({ fundamentals: { graphiteUpgradeCost: 50 }, currencies: { Graphite: "1.25e14" }, multiverse: { resolvedEffects: { toolCostMultiplier: 1 } } });
   const plan = planArtist({ state: saved, baseStats: weak, ...options });
