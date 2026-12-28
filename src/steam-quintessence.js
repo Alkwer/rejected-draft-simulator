@@ -439,6 +439,7 @@ function applyPhase(simulation, phase) {
     simulation.galleryCounts[victoryRarity] = Math.max(0, (simulation.galleryCounts[victoryRarity] ?? 0) - addedMaxed);
   }
   Object.assign(simulation.galleryCounts, phase.availableSketchCountsByRarity);
+  if (phase.equippedBrushEffects) simulation.equipped = phase.equippedBrushEffects;
   synthesizeAvailableMilestones(simulation);
 }
 
@@ -524,7 +525,8 @@ function useTimeSkips(simulation) {
   }
 }
 
-function advance(simulation, duration) {
+// `observe` sees each stretch of constant rates before it runs.
+function advance(simulation, duration, observe = null) {
   const end = simulation.elapsed + duration;
   while (simulation.elapsed < end) {
     const generators = generatorRates(simulation);
@@ -548,6 +550,7 @@ function advance(simulation, duration) {
       if (seconds < interval) arrivals.length = 0;
       interval = Math.min(interval, seconds);
     }
+    observe?.(interval);
     produce(simulation, generators, interval);
     simulation.elapsed = Math.min(end, simulation.elapsed + interval);
     if (refills) skips.charges = charged ? Math.min(1, cap) : Math.min(cap, skips.charges + interval / recharge);
@@ -674,6 +677,48 @@ export function estimateSteamQuintessence(state, {
   } catch (error) {
     if (!(error instanceof InvalidProjection)) throw error;
     return { status: "unsupported", reason: error.message };
+  }
+}
+
+/**
+ * Synthesis without any equipped Brush. Each step lists its stretches of constant rates, which end when a
+ * milestone arrives on its own or Q stops at its time cap. Brushes multiply these rates and never move a
+ * milestone, so one timeline serves every Brush schedule. Amounts are natural logarithms.
+ * `rates[i]` turns Concept i into Concept i - 1, and Graphite Concepts (i = 0) into Q. `unlocked` lists the
+ * Concepts that start with a count of 1 at this stretch.
+ * @param {Record<string, any>} state
+ * @param {number[]} durations Seconds of each step.
+ * @returns {{ concepts: number[], steps: { seconds: number, rates: number[], unlocked: number[] }[][] } | null}
+ */
+export function synthesisTimeline(state, durations) {
+  try {
+    const simulation = getProjectionState(state, "bridge", false);
+    simulation.equipped = {};
+    synthesizeAvailableMilestones(simulation);
+    const ln = (/** @type {Amount} */ amount) => (amount.m > 0 ? Math.log(amount.m) + amount.e * Math.LN10 : -Infinity);
+    const concepts = simulation.concepts.map(ln);
+    let levels = [...simulation.milestones];
+    const steps = durations.map((duration) => {
+      /** @type {{ seconds: number, rates: number[], unlocked: number[] }[]} */
+      const stretches = [];
+      const observe = (/** @type {number} */ seconds) => {
+        if (!(seconds > 0)) return;
+        const rates = synthesisRates(simulation).map(ln);
+        if (simulation.runTime + simulation.elapsed >= simulation.qTimeCap) rates[0] = -Infinity;
+        const unlocked = simulation.milestones.flatMap((level, index) => (level > 0 && levels[index] === 0 ? [index] : []));
+        levels = [...simulation.milestones];
+        stretches.push({ seconds, rates, unlocked });
+      };
+      const untilCap = simulation.qTimeCap - simulation.runTime - simulation.elapsed;
+      const first = untilCap > 0 && untilCap < duration ? untilCap : duration;
+      advance(simulation, first, observe);
+      if (first < duration) advance(simulation, duration - first, observe);
+      return stretches;
+    });
+    return { concepts, steps };
+  } catch (error) {
+    if (!(error instanceof InvalidProjection)) throw error;
+    return null;
   }
 }
 

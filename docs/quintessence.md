@@ -16,6 +16,16 @@ npm.cmd run simulate -- --save latest --redraw-timing
 npm.cmd run simulate -- --save latest --redraw-timing --closed-hours 48
 ```
 
+### Brushes
+
+The timing keeps the Brushes equipped in the save for the whole forecast. When another Brush in your inventory could change Q, the panel says so. Preset timers exist only in the running game, so the simulator cannot see them.
+
+**Brush swaps before a redraw** plans which Brushes to wear until a redraw you choose, and when to switch. It covers two Brushes at once when you have unlocked Ambidextrous. With Advanced Brush Settings, save each choice as a preset and enter its minutes under **Equip in X minutes**. For a redraw more than an hour away, swap times are rounded to 1/60 of the wait. Swaps worth under 1% together are left out. The plan ignores Temporal Skips and the currency rewards on Brushes.
+
+```powershell
+npm.cmd run simulate -- --save latest --redraw-timing --brush-minutes 90
+```
+
 ## Run journal
 
 While the simulator is open, it reads the active Steam slot and records each finished run: Quintessence, length, wins, maxed sketches, loadout and the search that led to it. Boards rejected during a redraw search count as search time. Name a loadout to compare its median Quintessence per hour with others. **Actual / forecast** compares the result with a forecast made from the save right after the redraw. **At least** marks a run whose end the simulator did not see. The journal stays in `.local/run-journal`.

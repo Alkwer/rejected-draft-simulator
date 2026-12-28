@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { planBrushes } from "./brush-plan.js";
 import { planClosedGame, planRedrawTiming, DEFAULT_REDRAW_OVERHEAD_SECONDS } from "./redraw-timing.js";
 import { amountLog10, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
 import { findActiveSteamSave, isFullSteamSave, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
@@ -316,13 +317,15 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
       writeJsonFile(files.labels, next);
     },
     known(loadout) { return typeof loadout === "string" && (records().some(run => run.loadout === loadout) || current?.first.loadout === loadout); },
-    /** @param {{ limit?: number, closedHours?: number }} [options] */
-    overview({ limit = 50, closedHours } = {}) {
+    /** @param {{ limit?: number, closedHours?: number, brushMinutes?: number }} [options] The Brush plan is only made for given minutes. */
+    overview({ limit = 50, closedHours, brushMinutes } = {}) {
       const summary = summarizeRuns(records(), labels());
       /** @type {ReturnType<typeof planRedrawTiming> | null} */
       let timing = null;
       /** @type {ReturnType<typeof planClosedGame> | null} */
       let closed = null;
+      /** @type {ReturnType<typeof planBrushes> | null} */
+      let brushPlan = null;
       /** @type {Observation | null} */
       let state = null;
       try {
@@ -332,9 +335,10 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
           const projection = projectionStateFromSave(saveFile);
           closed = planClosedGame(projection, { hours: closedHours });
           timing = planRedrawTiming(projection, { overheadSeconds: summary.medianSearchSeconds ?? undefined });
+          if (brushMinutes) brushPlan = planBrushes(projection, { minutes: brushMinutes });
         }
       } catch (error) { onError(error); }
-      return { watching: timer != null, total: summary.runs.length, ...summary, runs: summary.runs.slice(0, limit), timing, closed,
+      return { watching: timer != null, total: summary.runs.length, ...summary, runs: summary.runs.slice(0, limit), timing, closed, brushPlan,
         current: state && { redraw: state.redraw, startedAt: state.startedAt, savedAt: state.savedAt, quintessence: state.pendingQ,
           victories: state.victories, maxed: state.maxed, loadout: state.loadout, setup: state.setup, label: labels()[state.loadout] ?? "" } };
     },

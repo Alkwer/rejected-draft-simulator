@@ -589,7 +589,9 @@ async function checkRunJournal(browser, url, dir) {
   ].map(JSON.stringify).join("\n"));
   await writeFile(path.join(dir, "last-slot.txt"), "1");
   await writeFile(path.join(dir, "slot-1.json"), JSON.stringify({ meta: { profile: "steam", slot: 1, savedAt: start + 36e5, gameVersion: "0.9782" },
-    state: { ...state, currentSaveSlot: 1, redrawCount: 171, lastRedrawTime: start, activeTime: 3600, offlineTime: 0, pendingQuintessence: "1e300", redrawVictories: 500 } }));
+    state: { ...state, currentSaveSlot: 1, redrawCount: 171, lastRedrawTime: start, activeTime: 3600, offlineTime: 0, pendingQuintessence: "1e300", redrawVictories: 500,
+      multiverse: { ...state.multiverse, firstClearPerkIds: ["advanced-brush-settings"], collectibles: { ...state.multiverse?.collectibles, equipped: ["a"], equippedEffects: { qe: 12.5 },
+        recycled: {}, presets: [], brushes: [{ id: "a", tier: 2, effects: { qe: 12.5 } }, { id: "b", tier: 3, effects: { "concept:Wax": 180, "reward:Ink": 20 } }] } } } }));
   assert.ok(sketches);
   try {
     await page.goto(url);
@@ -616,6 +618,11 @@ async function checkRunJournal(browser, url, dir) {
     await late;
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
     assert.match(await page.locator("#closedGame").innerText(), /^Closed for 2\.0 days: /);
+    await page.locator("#redrawTiming").getByText(/Assumes the equipped Brush effects stay on: Q 13x/).waitFor();
+    await page.getByLabel("Minutes until redraw").fill("90");
+    await page.getByRole("button", { name: "Plan swaps" }).press("Enter");
+    await page.locator("#brushPlan strong").getByText(/^(1 swap in 1 h 30 min|Wear one choice for all 1 h 30 min): .* Q\.$/).waitFor();
+    assert.match(await page.locator("#brushPlan").innerText(), /Tier III Brush \(Wax Concepts 180x\)/);
     const loadouts = page.locator("#runLoadouts tbody tr");
     assert.equal(await loadouts.count(), 2);
     // The longer run earns more Q per hour, so its loadout leads.

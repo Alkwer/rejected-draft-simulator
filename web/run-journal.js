@@ -1,5 +1,5 @@
 // The server records runs from the active Steam slot. This panel shows them and the redraw timing.
-import { closedGameSummary, formatDuration, formatQ, timingSummary } from "./run-journal-text.js";
+import { brushPlanSummary, closedGameSummary, formatDuration, formatQ, timingSummary } from "./run-journal-text.js";
 
 const REFRESH_MS = 60_000;
 const fromLog10 = value => (Number.isFinite(value) ? formatQ(`${10 ** (value - Math.floor(value))}e${Math.floor(value)}`) : "—");
@@ -28,11 +28,22 @@ function table(caption, headers, rows) {
   return element;
 }
 
+function verdict(headline, details) {
+  const lead = document.createElement("strong");
+  lead.textContent = headline;
+  const list = document.createElement("ul");
+  list.append(...details.map(text => Object.assign(document.createElement("li"), { textContent: text })));
+  return details.length ? [lead, list] : [lead];
+}
+
 export function initRunJournal({ api }) {
   const panel = document.querySelector("#runJournalDetails");
   const timing = panel.querySelector("#redrawTiming");
   const closedHours = panel.querySelector("#closedHours");
   const closedResult = panel.querySelector("#closedGame");
+  const brushForm = panel.querySelector("#brushPlanForm");
+  const brushMinutes = panel.querySelector("#brushMinutes");
+  const brushResult = panel.querySelector("#brushPlan");
   const status = panel.querySelector("#runJournalStatus");
   const loadouts = panel.querySelector("#runLoadouts");
   const history = panel.querySelector("#runHistory");
@@ -83,11 +94,7 @@ export function initRunJournal({ api }) {
 
   function show(journal) {
     const [headline, ...details] = timingSummary(journal.timing);
-    const lead = document.createElement("strong");
-    lead.textContent = headline;
-    const list = document.createElement("ul");
-    list.append(...details.map(text => Object.assign(document.createElement("li"), { textContent: text })));
-    timing.replaceChildren(lead, ...(details.length ? [list] : []));
+    timing.replaceChildren(...verdict(headline, details));
     showClosed(journal.closed);
     const count = `${journal.total} ${journal.total === 1 ? "run" : "runs"} recorded.`;
     const search = journal.medianSearchSeconds == null ? "" : ` Finding a board takes ${formatDuration(journal.medianSearchSeconds)} (median).`;
@@ -126,6 +133,19 @@ export function initRunJournal({ api }) {
     try {
       showClosed((await api(journalUrl())).closed);
     } catch (error) { status.textContent = error.message; }
+  });
+  // Planning can take a moment with many Brushes, so it runs only when asked.
+  brushForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = brushForm.querySelector("button");
+    button.disabled = true;
+    brushResult.textContent = "Planning swaps…";
+    try {
+      const { brushPlan } = await api(`${journalUrl()}&brushMinutes=${encodeURIComponent(brushMinutes.value)}`);
+      const [headline, ...details] = brushPlanSummary(brushPlan);
+      brushResult.replaceChildren(...verdict(headline, details));
+    } catch (error) { brushResult.textContent = error.message; }
+    button.disabled = false;
   });
   panel.addEventListener("toggle", refresh);
 }

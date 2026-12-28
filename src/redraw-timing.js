@@ -1,5 +1,6 @@
 // @ts-check
 import { Amount, estimateSteamQuintessence } from "./steam-quintessence.js";
+import { brushAssumption } from "./brush-plan.js";
 import { toNumber } from "./save.js";
 import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
 
@@ -43,7 +44,7 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   };
   /** @param {{ seconds: number, logQ: number, logRate: number }} item */
   const present = ({ seconds, logQ, logRate }) => ({ seconds, quintessence: fromLog10(logQ), perHour: fromLog10(logRate) });
-  const base = { elapsedSeconds, overheadSeconds };
+  const base = { elapsedSeconds, overheadSeconds, brushes: brushAssumption(state) };
 
   const sampled = HORIZONS.map(point);
   const points = sampled.flatMap(item => (item ? [item] : []));

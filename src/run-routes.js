@@ -1,4 +1,5 @@
 // @ts-check
+import { isBrushMinutes, MAX_BRUSH_MINUTES } from "./brush-plan.js";
 import { isClosedHours, MAX_CLOSED_HOURS } from "./redraw-timing.js";
 import { requestError } from "./web-request-limits.js";
 
@@ -22,11 +23,13 @@ export async function handleRunRequest({ journal, notifier, pathname, searchPara
   if (pathname === "/api/run-journal") {
     const closedHours = searchParams.has("closedHours") ? Number(searchParams.get("closedHours")) : undefined;
     if (closedHours !== undefined && !isClosedHours(closedHours)) throw requestError(`Enter more than 0 and at most ${MAX_CLOSED_HOURS} hours.`);
+    const brushMinutes = searchParams.has("brushMinutes") ? Number(searchParams.get("brushMinutes")) : undefined;
+    if (brushMinutes !== undefined && !isBrushMinutes(brushMinutes)) throw requestError(`Enter whole minutes from 1 to ${MAX_BRUSH_MINUTES}.`);
     if (body) {
       if (body.action !== "label" || !journal.known(body.loadout)) throw requestError("Choose a loadout from the journal.");
       journal.setLabel(body.loadout, body.label);
     }
-    return { ok: true, ...journal.overview({ closedHours }) };
+    return { ok: true, ...journal.overview({ closedHours, brushMinutes }) };
   }
   if (body?.action === "save") notifier.save(body);
   else if (body?.action === "remove") notifier.remove();
