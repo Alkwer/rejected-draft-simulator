@@ -1,0 +1,53 @@
+# Engine parity check
+
+`npm run engine-parity` runs the combat code of the installed Steam game beside this simulator and compares the results. The [native suite](steam-model33-validation.md) plays a few fights in the real game. This check plays thousands without opening it.
+
+```powershell
+npm.cmd run engine-parity
+npm.cmd run engine-parity -- --groups sketches --only stonehenge --fights 5000
+npm.cmd run engine-parity -- --fights 2000 --out parity.json
+```
+
+The default run takes 75 to 95 seconds with 12 processes and compares 1,000 fights per scenario. Use `--fights 2000` to find smaller differences. The exit code is 0 for agreement, 2 when a scenario needs review and 1 when the check fails.
+
+## What it compares
+
+| Group | Scenarios |
+| --- | --- |
+| `suite` | The five scenarios of the native suite |
+| `stats` | Each player stat raised on its own, Precise Eraser and Flow State, against two opponents |
+| `universes` | Every universe against three opponents |
+| `sketches` | All 237 sketches in the catalog |
+
+Outside `suite`, the player's stats are scaled until this simulator wins about half of its fights. A certain win or loss would hide most differences.
+
+Each scenario compares the shares of wins, losses and timeouts, the distribution of fight times, and the health both sides have left. **REVIEW** means at least one of these differs. The threshold allows one false alarm in about a hundred complete runs. **KS** is the largest gap between two distributions, from 0 to 1.
+
+## How it runs the game's code
+
+- The script copies the store module and its imports from `app.asar` to a temporary folder, checks them against the game's build manifest and removes them afterwards. They are the developer's property, so never commit them.
+- The game's code runs in separate Node processes under Node's permission model. They can read that folder and the runner script. They cannot write files, start programs or use the network.
+- The active slot is copied first. It supplies combat speed, stack caps and skill effects. The player's stats come from `fixtures/native-suite.json`.
+- The game starts each fight through its own Challenge action and resolves it with its own combat tick.
+
+## Limits
+
+- Seppuku is switched off. The game checks it on every frame, while this check jumps from event to event.
+- Battle Speedup, Auto Challenge chains, Artists, rewards and currencies are not covered.
+- A universe scenario changes only the current universe. Collectible effects stay as they are in the save.
+- After a patch that renames the store's functions, the script stops with an error instead of comparing the wrong code.
+
+## First results
+
+On December 28, 2026, model 34 differed from build 27222381 in 35 of 423 scenarios at 2,000 fights each. The catalog stats matched. The differences came from six rules missing in `src/combat.js`:
+
+| Rule in the game | Model 34 |
+| --- | --- |
+| A successful Block rolls Block Chance up to four more times. The blocked amount is 1, 1.8, 2.4, 2.8 or 3 times Block Amount. | Always 1 times |
+| A critical hit that meets Glancing Blow deals half damage. | Normal damage |
+| A Surrealism hit deals 1.25 times more damage for each defense it bypasses. | No bonus |
+| Frailty damage is multiplied by a Frailty vulnerability. | Not multiplied |
+| Varnish does not save a side from Thorns, Curse, Bleed recoil, Balloon, Hot Potato or reflected Parry damage. | Saves from all damage |
+| Exposure after Paralysis also doubles Brittle damage. | Not doubled |
+
+Model 35 adds these rules for Steam fights. Archived web fights keep their earlier behavior. At 2,000 fights each, 1 of 423 scenarios still needs review: Transcendent Paragon. The difference repeated on three new seeds at 10,000 fights each. The player loses about 1% of these fights in the game and never in the simulator. The cause is not known.

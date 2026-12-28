@@ -1,0 +1,47 @@
+// Runs the same scenarios on this simulator, after choosing player stats that give uncertain fights.
+import fs from "node:fs";
+import { createSeededFight, runMonteCarloWinRate } from "../../src/combat.js";
+import { buildSteamEnemy, enemyFromSketch } from "../../src/combat/steam-encounter.js";
+import { readGameBundle } from "../../src/sketch-data.js";
+import { steamFightSetup } from "../../src/steam-fight-forecast.js";
+
+const SCALED_STATS = ["maxHp", "attack", "armor", "armorPen", "regen", "blockAmount", "burnDamage"];
+const CODES = { player: 0, enemy: 1, timeout: 2 };
+const job = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const { sketches } = readGameBundle(job.catalog);
+
+process.stdout.write(JSON.stringify(job.scenarios.map(scenario => {
+  const playerStats = scenario.balance ? balancedStats(scenario) : scenario.playerStats;
+  const { player, enemy, assumptions } = setup({ ...scenario, playerStats });
+  const fight = createSeededFight({ player, enemy, assumptions, seed: `${job.seed}:${scenario.name}`, maxSeconds: scenario.maxSeconds });
+  const outcomes = [], seconds = [], margins = [];
+  for (let trial = 0; trial < job.fights; trial++) {
+    const result = fight(trial);
+    outcomes.push(CODES[result.winner]);
+    seconds.push(result.seconds);
+    margins.push(Math.min(1, result.playerHp / player.maxHp) - Math.min(1, result.enemyHp / enemy.maxHp));
+  }
+  return { name: scenario.name, playerStats, outcomes, seconds, margins };
+})));
+
+function setup({ targetId, playerStats, universeId, erased, flowStateLevel }) {
+  const state = { ...job.capture, playerStats: { ...job.capture.playerStats, ...playerStats },
+    multiverse: { ...job.capture.multiverse, currentUniverseId: universeId }, erasedSketchIds: erased ? [targetId] : [] };
+  const { player, assumptions } = steamFightSetup({ ...job.envelope, state: { ...job.envelope.state, ...state } }, targetId);
+  if (flowStateLevel != null) Object.assign(assumptions, { flowStateActive: true, flowStateLevel, flowStateKnownTargetIds: [targetId] });
+  return { player, assumptions, enemy: buildSteamEnemy(enemyFromSketch(sketches[targetId], targetId), assumptions.steam) };
+}
+
+// Certain results hide differences, so scale the player until the model wins about half of its fights.
+function balancedStats(scenario) {
+  const scaled = factor => ({ ...scenario.playerStats,
+    ...Object.fromEntries(SCALED_STATS.map(key => [key, scenario.playerStats[key] * factor])) });
+  let low = -10, high = 10;
+  for (let step = 0; step < 14; step++) {
+    const middle = (low + high) / 2;
+    const { player, enemy, assumptions } = setup({ ...scenario, playerStats: scaled(10 ** middle) });
+    const winRate = runMonteCarloWinRate({ player, enemy, assumptions, trials: step < 8 ? 9 : 60, seed: `balance:${scenario.name}`, maxSeconds: scenario.maxSeconds });
+    if (winRate < 0.5) low = middle; else high = middle;
+  }
+  return scaled(10 ** high);
+}

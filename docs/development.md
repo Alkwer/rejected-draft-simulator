@@ -26,6 +26,10 @@ For a same-machine dashboard performance check, run `npm run benchmark:dashboard
 
 The local HTTP API accepts up to 1 MiB of JSON, or 16 MiB for a companion fight fixture with snapshots. Dashboard and companion analysis accept 1–4,000 trials or `auto`. Each worker queue runs one job and holds two waiting jobs. Oversized requests return HTTP 413, invalid settings return 400 and a full queue returns 503 with `Retry-After`. Canceling a dashboard request releases its place.
 
+## Engine parity check
+
+`npm run engine-parity` runs the combat code of the installed Steam game beside this simulator and compares the results. See [Engine parity check](engine-parity.md).
+
 ## Type checks
 
 `npm run typecheck` runs TypeScript over the files in `src` and `web` that start with `// @ts-check`. Nothing is compiled. Add the line to a file once it passes, and describe shared shapes with JSDoc `@typedef`.

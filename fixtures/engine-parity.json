@@ -1,0 +1,17 @@
+{
+  "description": "Player stats raised one at a time for the engine parity check. Values reach stacks above 100% where the game allows them.",
+  "maxSeconds": 60,
+  "opponents": ["step_hero", "ominous_sphere"],
+  "vulnerableOpponent": "hyena_hulk",
+  "playerStats": {
+    "minDamage": 40, "maxDamage": 600, "attackSpeed": 700, "regen": 2000000, "dodge": 45, "lifesteal": 25, "critChance": 60, "critDmg": 500,
+    "armor": 9000000, "accuracy": 60, "armorPen": 20000000, "execute": 600, "berserk": 500, "parry": 40, "parryDmg": 60, "glancingBlow": 60,
+    "counter": 60, "bleedChance": 300, "burnChance": 300, "burnDamage": 2000000, "hinderChance": 400, "plagueChance": 300, "poisonChance": 300,
+    "hypnotizeChance": 200, "slowChance": 800, "frailtyChance": 500, "freezeChance": 400, "multiStrikeChance": 250, "blockChance": 60,
+    "blockAmount": 40000000, "hasteChance": 800, "leapChance": 300, "energyWaveChance": 300, "absorb": 30, "opacity": 40, "remedy": 300,
+    "electrocuteChance": 300, "curseChance": 300, "blackFlameChance": 200, "bananaPeelChance": 200, "varnish": 250, "surrealism": 40,
+    "inspirationChance": 400, "balloonChance": 1200, "hotPotatoChance": 300, "brittleChance": 300, "thornsChance": 500, "goldenLuckChance": 40,
+    "goldenLuckDamage": 900, "irradiateChance": 300, "isolation": 40, "exacerbateChance": 200, "resonanceChance": 200, "purgeChance": 200,
+    "interceptChance": 40, "woundChance": 300, "paralysisChance": 300, "grappleChance": 40, "elementalManipulationChance": 200, "diseaseSpreadChance": 200
+  }
+}
