@@ -41,31 +41,81 @@ function renderCurve(curve) {
     },
   });
   const details = document.createElement("details");
-  const wrap = Object.assign(document.createElement("div"), { className: "table-wrap", tabIndex: 0 });
-  wrap.setAttribute("role", "region");
-  wrap.setAttribute("aria-label", "Win chance by stat value");
-  const table = Object.assign(document.createElement("table"), { className: "chart-table" });
-  const head = table.createTHead().insertRow();
-  for (const text of ["Multiple", "Value", "Win chance", "95% range"]) head.append(Object.assign(document.createElement("th"), { scope: "col", textContent: text }));
-  const body = table.createTBody();
-  for (const { factor, value, winRate, lower, upper } of points) {
-    const row = body.insertRow();
-    for (const text of [times(factor), formatAmount(value), percent(winRate), `${percent(lower)} to ${percent(upper)}`]) row.insertCell().textContent = text;
-  }
-  wrap.append(table);
+  const wrap = valueTable("Win chance by stat value", ["Multiple", "Value", "Win chance", "95% range"],
+    points.map(({ factor, value, winRate, lower, upper }) => [times(factor), formatAmount(value), percent(winRate), `${percent(lower)} to ${percent(upper)}`]));
   details.append(Object.assign(document.createElement("summary"), { textContent: "Show values" }), wrap);
   const note = Object.assign(document.createElement("small"), {
     textContent: `${trials} fights per point with a ${maxSeconds} s limit. Only this stat changes. Assumed victories are not included.` });
   return [chart, note, details];
 }
 
-/** @param {{ api: (path: string, options: object) => Promise<{ curve: StatCurve }>, requestSettings: () => Record<string, any> }} options */
+/** @typedef {{ change: number, lower: number, upper: number }} Change */
+/** @typedef {{ status: string, reason?: string, targetName: string, trials: number, maxSeconds: number, winRate: number, enemyHpLeft: number,
+ *   measure: "win" | "enemyHp", rows: { stat: string, value: number, win: Change, enemyHp: Change, clear: boolean }[] }} StatRanking */
+
+const points = (/** @type {number} */ value) => {
+  const rounded = Number((value * 100).toFixed(1));
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)}`;
+};
+
+/** The stats that clearly help, or why none stands out. @param {StatRanking} ranking */
+export function rankingSummary({ rows, measure, winRate, enemyHpLeft, trials }) {
+  if (winRate === 1) return `You won all ${trials} sampled fights, so more stats cannot raise the win chance.`;
+  const best = rows.filter(({ clear }) => clear).slice(0, 3).map(({ stat }) => statLabel(stat));
+  const now = winRate > 0 ? `You win ${percent(winRate)} now.` : `No sampled win yet. The opponent keeps ${percent(enemyHpLeft)} of its health on average.`;
+  if (!best.length) return `${now} No single stat makes a clear difference with 10% more.`;
+  const names = best.length > 1 ? `${best.slice(0, -1).join(", ")} and ${best[best.length - 1]}` : best[0];
+  return `${now} ${measure === "win" ? "The win chance rises most" : "The opponent loses the most extra health"} with ${names}.`;
+}
+
+/** @param {string} label @param {string[]} headings @param {string[][]} rows */
+function valueTable(label, headings, rows) {
+  const wrap = Object.assign(document.createElement("div"), { className: "table-wrap", tabIndex: 0 });
+  wrap.setAttribute("role", "region");
+  wrap.setAttribute("aria-label", label);
+  const table = Object.assign(document.createElement("table"), { className: "chart-table" });
+  const head = table.createTHead().insertRow();
+  for (const text of headings) head.append(Object.assign(document.createElement("th"), { scope: "col", textContent: text }));
+  const body = table.createTBody();
+  for (const cells of rows) {
+    const row = body.insertRow();
+    for (const text of cells) row.insertCell().textContent = text;
+  }
+  wrap.append(table);
+  return wrap;
+}
+
+/** @param {StatRanking} ranking */
+function renderRanking(ranking) {
+  const { rows, trials, maxSeconds, winRate } = ranking;
+  const summary = Object.assign(document.createElement("p"), { className: "stat-ranking-summary", textContent: rankingSummary(ranking) });
+  if (winRate === 1) return [summary];
+  const range = (/** @type {Change} */ { change, lower, upper }) => `${points(change)} (${points(lower)} to ${points(upper)})`;
+  const table = (/** @type {StatRanking["rows"]} */ shown) => valueTable("Effect of 10% more of each stat",
+    ["Stat", "Now", "Win chance, points", "Opponent health left, points"],
+    shown.map(({ stat, value, win, enemyHp }) => [statLabel(stat), formatAmount(value), range(win), range(enemyHp)]));
+  const clear = rows.filter(row => row.clear);
+  const rest = rows.filter(row => !row.clear);
+  const note = Object.assign(document.createElement("small"), {
+    textContent: `${trials} fights per stat with a ${maxSeconds} s limit. The ranges allow for comparing every stat at once. Attack speed and stats at 0 are left out. Assumed victories are not included.` });
+  if (!rest.length) return [summary, table(clear), note];
+  const details = document.createElement("details");
+  details.append(Object.assign(document.createElement("summary"), { textContent: `${rest.length} ${rest.length === 1 ? "stat" : "stats"} without a clear gain` }), table(rest));
+  return [summary, ...(clear.length ? [table(clear)] : []), note, details];
+}
+
+/** @param {{ api: (path: string, options: object) => Promise<{ curve: StatCurve, ranking: StatRanking }>, requestSettings: () => Record<string, any> }} options */
 export function initStatCurve({ api, requestSettings }) {
   const panel = /** @type {HTMLElement} */ (document.querySelector("#statCurvePanel"));
   const select = /** @type {HTMLSelectElement} */ (document.querySelector("#statCurveStat"));
   const button = /** @type {HTMLButtonElement} */ (document.querySelector("#drawStatCurve"));
   const status = /** @type {HTMLElement} */ (document.querySelector("#statCurveStatus"));
   const output = /** @type {HTMLElement} */ (document.querySelector("#statCurveResult"));
+  const rankButton = /** @type {HTMLButtonElement} */ (document.querySelector("#rankStats"));
+  const rankStatus = /** @type {HTMLElement} */ (document.querySelector("#statRankingStatus"));
+  const rankOutput = /** @type {HTMLElement} */ (document.querySelector("#statRankingResult"));
+  /** @type {AbortController | null} */
+  let rankController = null;
   /** @type {{ id: string, name: string } | null} */
   let target = null;
   /** @type {AbortController | null} */
@@ -87,6 +137,11 @@ export function initStatCurve({ api, requestSettings }) {
     select.replaceChildren(...available.map(stat => Object.assign(document.createElement("option"), { value: stat, textContent: statLabel(stat) })));
     if (available.includes(chosen)) select.value = chosen;
     panel.hidden = !available.length;
+    rankController?.abort();
+    rankController = null;
+    rankOutput.replaceChildren();
+    rankStatus.textContent = "";
+    rankButton.disabled = !next;
     reset();
   }
 
@@ -108,6 +163,25 @@ export function initStatCurve({ api, requestSettings }) {
       if (!current.signal.aborted) status.textContent = error instanceof Error ? error.message : String(error);
     } finally {
       if (!current.signal.aborted) button.disabled = false;
+    }
+  });
+  rankButton.addEventListener("click", async () => {
+    if (!target || rankButton.disabled) return;
+    const current = new AbortController();
+    rankController = current;
+    rankButton.disabled = true;
+    rankOutput.replaceChildren();
+    rankStatus.textContent = `Simulating ${target.name} with 10% more of each stat…`;
+    try {
+      const { ranking } = await api("/api/stat-ranking", { method: "POST", signal: current.signal,
+        body: JSON.stringify({ ...requestSettings(), targetId: target.id }) });
+      if (current.signal.aborted) return;
+      rankStatus.textContent = ranking.status === "ok" ? "" : ranking.reason ?? "The comparison is unavailable.";
+      if (ranking.status === "ok") rankOutput.replaceChildren(...renderRanking(ranking));
+    } catch (error) {
+      if (!current.signal.aborted) rankStatus.textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (!current.signal.aborted) rankButton.disabled = false;
     }
   });
   return { setTarget };

@@ -5,8 +5,9 @@
  * each of the four outcome pairs (Agresti-Min), so a small sample without a single difference still reports some doubt.
  * @param {ReadonlyArray<boolean>} before
  * @param {ReadonlyArray<boolean>} after
+ * @param {number} [z] Normal quantile of the interval. Raise it when many changes are compared at once.
  */
-export function pairedRateChange(before, after) {
+export function pairedRateChange(before, after, z = 1.96) {
   const trials = Math.min(before.length, after.length);
   if (!trials) return { change: 0, lower: -1, upper: 1 };
   let gained = 0;
@@ -17,8 +18,24 @@ export function pairedRateChange(before, after) {
   }
   const net = gained - lost;
   const center = net / (trials + 2);
-  const margin = 1.96 * Math.sqrt(gained + lost + 1 - net ** 2 / (trials + 2)) / (trials + 2);
+  const margin = z * Math.sqrt(gained + lost + 1 - net ** 2 / (trials + 2)) / (trials + 2);
   return { change: net / trials, lower: Math.max(-1, center - margin), upper: Math.min(1, center + margin) };
+}
+
+/**
+ * Mean change between two runs of the same seeded trials, with a normal interval.
+ * @param {ReadonlyArray<number>} before
+ * @param {ReadonlyArray<number>} after
+ * @param {number} [z]
+ */
+export function pairedMeanChange(before, after, z = 1.96) {
+  const trials = Math.min(before.length, after.length);
+  if (trials < 2) return { change: 0, lower: -Infinity, upper: Infinity };
+  const changes = Array.from({ length: trials }, (_, index) => after[index] - before[index]);
+  const change = changes.reduce((sum, value) => sum + value, 0) / trials;
+  const variance = changes.reduce((sum, value) => sum + (value - change) ** 2, 0) / (trials - 1);
+  const margin = z * Math.sqrt(variance / trials);
+  return { change, lower: change - margin, upper: change + margin };
 }
 
 /**

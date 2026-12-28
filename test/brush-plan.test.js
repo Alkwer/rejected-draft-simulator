@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { brushAssumption, isBrushMinutes, planBrushes } from "../src/brush-plan.js";
+import { brushAssumption, isBrushMinutes, isBrushSoftcaps, planBrushes, planBrushesToSoftcap } from "../src/brush-plan.js";
 import { planRedrawTiming } from "../src/redraw-timing.js";
 import { estimateSteamQuintessence, synthesisTimeline } from "../src/steam-quintessence.js";
-import { brushPlanSummary, timingSummary } from "../web/run-journal-text.js";
+import { brushPlanSummary, softcapPlanSummary, timingSummary } from "../web/run-journal-text.js";
 
 const CONCEPTS = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
 const brush = (id, effects, extra) => ({ id, tier: 2, effects, ...extra });
@@ -105,4 +105,37 @@ test("the plan reads as instructions", () => {
   assert.match(text[1], /^Now: Tier II Brush \(Coffee Concepts 7\.00x\)\.$/);
   assert.ok(text.some(line => /Equip in X minutes/.test(line)));
   assert.match(brushPlanSummary(planBrushes(state()))[0], /No Brush in your inventory/);
+});
+
+test("the softcap plan arrives no later than any schedule of whole-minute swaps", () => {
+  const saved = { ...state({ brushes: BRUSHES }), totalQuintessenceGained: "1e10", pendingQuintessence: "0" };
+  const softcaps = 2;
+  const plan = planBrushesToSoftcap(saved, { softcaps });
+  assert.equal(plan.status, "ok");
+  assert.equal(plan.tier, plan.currentTier + softcaps);
+  assert.equal(Number(plan.goal), 1e10 * 2 ** (plan.tier - 1));
+  const minutes = Math.ceil(plan.seconds / 60);
+  assert.ok(minutes > 3 && minutes <= 7, `${minutes} min`);
+  const arrival = choices => estimateSteamQuintessence({ ...saved, multiverse: { ...saved.multiverse,
+    collectibles: { ...saved.multiverse.collectibles, equippedEffects: BRUSHES[choices[0]].effects } } }, {
+    horizonSeconds: 3600, milestonePolicy: "bridge", pendingGoal: plan.goal,
+    phases: choices.slice(1).map(choice => ({ seconds: 60, equippedBrushEffects: BRUSHES[choice].effects })),
+  }).secondsToPendingGoal ?? Infinity;
+  let best = Infinity;
+  for (let code = 0; code < 3 ** minutes; code += 1) {
+    best = Math.min(best, arrival(Array.from({ length: minutes }, (_, index) => Math.floor(code / 3 ** index) % 3)));
+  }
+  // The search drops swaps worth under 1% of Q, which can cost a moment.
+  assert.ok(plan.seconds <= best * 1.01 && plan.seconds >= best * (1 - 1e-9), `${plan.seconds} against ${best}`);
+  assert.ok(plan.seconds <= plan.singleSeconds && plan.singleSeconds <= plan.currentSeconds);
+  assert.match(softcapPlanSummary(plan)[0], new RegExp(`^Softcap ${plan.tier} \\(.* Q, now at softcap ${plan.currentTier}\\) in `));
+});
+
+test("the softcap plan says when it cannot help", () => {
+  assert.match(softcapPlanSummary(planBrushesToSoftcap(state()))[0], /No Brush in your inventory/);
+  assert.equal(planBrushesToSoftcap(state({ brushes: BRUSHES, universe: "mv-hard-3" })).status, "locked");
+  const far = planBrushesToSoftcap(state({ brushes: BRUSHES }), { softcaps: 100 });
+  assert.equal(far.status, "out_of_reach");
+  assert.match(softcapPlanSummary(far)[0], /more than 3 days away/);
+  assert.deepEqual([1, 100, 0, 101, 1.5, "1"].map(isBrushSoftcaps), [true, true, false, false, false, false]);
 });

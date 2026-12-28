@@ -685,6 +685,12 @@ async function checkRunJournal(browser, url, dir) {
     await page.getByRole("button", { name: "Plan swaps" }).press("Enter");
     await page.locator("#brushPlan strong").getByText(/^(1 swap in 1 h 30 min|Wear one choice for all 1 h 30 min): .* Q\.$/).waitFor();
     assert.match(await page.locator("#brushPlan").innerText(), /Tier III Brush \(Wax Concepts 180x\)/);
+    await page.locator("#brushGoal").selectOption("softcap");
+    assert.equal(await page.locator("#brushPlan").innerText(), "");
+    assert.equal(await page.getByLabel("Minutes until redraw").isVisible(), false);
+    await page.getByLabel("Softcaps to pass").fill("2");
+    await page.getByRole("button", { name: "Plan swaps" }).press("Enter");
+    await page.locator("#brushPlan strong").getByText(/^Softcap \d+ \(.* Q, now at softcap \d+\) /).waitFor();
     const loadouts = page.locator("#runLoadouts tbody tr");
     assert.equal(await loadouts.count(), 2);
     // The longer run earns more Q per hour, so its loadout leads.
@@ -1061,6 +1067,16 @@ async function checkCharts(browser, url) {
     await panel.locator(".chart-readout").getByText(/95% range/).waitFor();
     await page.mouse.move(0, 0);
     if (shots) await panel.screenshot({ path: path.join(shots, "charts-curve.png") });
+    await page.route("**/api/stat-ranking", route => route.fulfill({ status: 503, json: { ok: false, error: "Ranking failed." } }), { times: 1 });
+    const rank = panel.getByRole("button", { name: "Compare all stats" });
+    await rank.press("Enter");
+    await panel.getByText("Ranking failed.").waitFor();
+    await rank.press("Enter");
+    await panel.locator(".stat-ranking-summary").getByText(/^(You win .* now|No sampled win yet|You won all)/).waitFor();
+    if (await panel.locator("#statRankingResult details").count()) await panel.locator("#statRankingResult details > summary").press("Enter");
+    assert.ok(await panel.locator("#statRankingResult tbody tr").count() > 5);
+    if (shots) await panel.locator(".stat-ranking").screenshot({ path: path.join(shots, "charts-ranking.png") });
+    assert.ok(await panel.getByRole("img", { name: /^Attack now: / }).isVisible(), "the curve stays next to the ranking");
     await openDetails(page, ".forecast-details");
     const times = page.locator("#fightTimeChart");
     assert.match(await times.getByRole("img").getAttribute("aria-label"), /^Of \d+ fights, /);
@@ -1078,8 +1094,97 @@ async function checkCharts(browser, url) {
     await health.getByRole("img").waitFor();
     assert.match(await health.getByRole("img").getAttribute("aria-label"), /Health at the end: you .*, opponent /);
     if (shots) await health.locator("xpath=..").screenshot({ path: path.join(shots, "charts-health.png") });
+    const fights = page.locator("#traceFight");
+    const kinds = await fights.locator("option").evaluateAll(options => options.map(option => option.value));
+    assert.ok(kinds.length >= 1 && kinds.every(kind => ["win", "loss", "timeout", "closest"].includes(kind)), kinds.join());
+    const seen = new Set();
+    for (const kind of kinds.length > 1 ? kinds : []) {
+      await fights.selectOption(kind);
+      seen.add(await health.getByRole("img").getAttribute("aria-label"));
+    }
+    if (kinds.length > 1) assert.equal(seen.size, kinds.length);
     await panel.locator("#statCurveStat").evaluate(node => { node.value = "maxHp"; node.dispatchEvent(new Event("change")); });
     assert.equal(await panel.locator("#statCurveResult").innerText(), "");
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkSlotFollow(browser, url, dir) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const file = path.join(dir, "slot-1.json");
+  const write = async (attack, redrawCount = 5) => {
+    await writeFile(file, JSON.stringify({ version: 87, meta: { profile: "steam", slot: 1 }, state: { redrawCount,
+      availableSketches: ["little_stapler", "rorschach_bat"], playerStats: { maxHp: 45000, attack, attackSpeed: 800 } } }));
+  };
+  try {
+    await write(100);
+    await writeFile(path.join(dir, "last-slot.txt"), "1");
+    await page.clock.install();
+    await page.goto(url);
+    const follow = page.getByLabel("Update after each Steam save");
+    assert.equal(await follow.isVisible(), false);
+    const load = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#startSteamButton").click();
+    await completedAnalysis(load);
+    await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+    const history = await page.evaluate(() => localStorage.getItem("rd-sim-history"));
+    await follow.check();
+    const status = page.locator("#slotFollowStatus");
+    await status.getByText("Up to date with the last save.").waitFor();
+    const sent = [];
+    page.on("request", request => { if (request.url().endsWith("/api/analyze")) sent.push(request.postDataJSON()); });
+    // The next save arrives on its own and keeps keyboard focus on the same opponent.
+    await page.waitForTimeout(20);
+    await write(200);
+    const opponent = page.locator('#boardRows button[data-opponent="little_stapler"]');
+    await opponent.focus();
+    const updated = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.clock.fastForward(5000);
+    assert.equal((await completedAnalysis(updated)).analysis.finalStats.attack, 200);
+    await page.waitForFunction(() => document.activeElement?.dataset.opponent === "little_stapler");
+    await status.getByText("Up to date with the last save.").waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("rd-sim-history")), history);
+    assert.equal(sent.length, 1);
+    if (process.env.AUDIT_SCREENSHOTS) for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, `follow-${width}.png`) });
+    }
+    for (const width of [320, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+    // Another view and assumed victories hold the update back.
+    await showView(page, "plan");
+    await write(300);
+    await page.clock.fastForward(20000);
+    await status.getByText("Paused while another view is open.").waitFor();
+    assert.equal(sent.length, 1);
+    await openDetails(page, "#farmPlanner");
+    const assumed = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator('[data-sketch-id="little_stapler"] .assume-one-button').click();
+    await completedAnalysis(assumed);
+    await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+    await showView(page, "now");
+    await page.waitForTimeout(20);
+    await write(400);
+    await page.clock.fastForward(20000);
+    await status.getByText("Paused while assumed victories or a route are set.").waitFor();
+    assert.equal(sent.length, 2);
+    // A new run clears them with the reload button and following goes on.
+    const reload = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#startSteamButton").click();
+    assert.equal((await completedAnalysis(reload)).analysis.finalStats.attack, 400);
+    await page.clock.fastForward(5000);
+    await status.getByText("Up to date with the last save.").waitFor();
+    await writeFile(file, "broken");
+    await page.clock.fastForward(5000);
+    await status.getByText(/^Waiting for the Steam save\./).waitFor();
+    await follow.uncheck();
+    assert.equal(await status.innerText(), "");
+    assert.deepEqual(errors, []);
   } finally {
     await page.close();
   }
@@ -2479,6 +2584,7 @@ const scenarios = [
   ["LongFarm", (browser, server, url, testDir) => checkLongFarm(browser, testDir)],
   ["MarieObservation", (browser, server, url, testDir) => checkMarieObservation(browser, testDir)],
   ["Charts", (browser, _server, url) => checkCharts(browser, url)],
+  ["SlotFollow", (browser, _server, url, testDir) => checkSlotFollow(browser, url, testDir)],
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
   ["Artist", (browser, _server, url) => checkArtist(browser, url)],

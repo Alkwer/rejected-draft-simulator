@@ -28,6 +28,12 @@ Board farming starts with up to 100 trials per opponent at the configured fight 
 
 Loading a Steam slot or an export uses a repeatable sample for each opponent. The same save, settings, catalog and model version give the same fight odds, even after reopening the dashboard. Under **Advanced settings and tools**, **Draw new sample** rolls a fresh set of fights. **Run simulation** and settings changes reuse the current sample. Reload the slot or export to return to the default sample.
 
+### Follow the active slot
+
+**Update after each Steam save**, next to **Other save**, repeats the analysis when Steam writes a new save. It checks the active slot every four seconds and updates at most every 15 seconds. The switch appears once a Steam slot is loaded, and your browser remembers it. The numbers change in one step when the new analysis is complete, and these updates are not added to the history.
+
+An update waits while another view is open, a calculation is running or you are typing in a field. It also stays paused while assumed victories or a route are set, because the new save may already include those wins. **Reload Steam slot** clears them. An update clears comparisons made from the previous save, such as a stat curve, just as a reload does.
+
 ## Beat a selected target
 
 **Beat the selected target** starts with the current win chance shown on the board. In auto mode, the planner can use a smaller sample to shortlist two farm opponents, then checks their batches using the same target fights as the board. If neither improves the odds, it checks the remaining opponents. The recommendation shows the odds after the suggested wins and purchases. Its gain per minute counts only the improvement over what your current balance can already buy. Expand **Farm calculation** for the odds without purchases and the planned upgrade levels.
@@ -40,7 +46,9 @@ To choose a meditation for a fight, select the opponent under **Plan a farm → 
 
 **Target forecast → Win chance by stat** shows how the odds change as one stat grows from half to 32 times its saved value. Choose a stat and select **Draw curve**. The text names the smallest tested multiple that reaches a 50% and a 90% win chance. The shaded area is the 95% range. The curve starts from the saved build, so assumed victories are left out, and it needs a full Steam save. A slow fight can end the simulation early with fewer fights per point. The note under the chart gives the count.
 
-**Fight details** shows which share of the simulated fights was won or lost by each moment. **Advanced settings and tools → Diagnostics → Fight trace** draws the health of both sides in one simulated fight. Point at a chart to read its values.
+**Compare all stats** gives each stat 10% more, one at a time, and lists the stats that clearly help, best first. All builds fight with the same seeds, up to 400 fights each. When no stat clearly raises the win chance, for example against an opponent you never beat, the list goes by how much health the opponent keeps. A won fight counts as none left. The ranges are wider than in the curve, because they allow for comparing about 25 stats at once. Attack speed is left out, and so are stats at 0.
+
+**Fight details** shows which share of the simulated fights was won or lost by each moment. **Advanced settings and tools → Diagnostics → Fight trace** draws the health of both sides in one simulated fight. **Fight** picks which one: a typical win, a typical loss, a typical unfinished fight or the one that came closest to a win. They are replayed from the forecast’s own sample. Typical means the median length for that outcome, or the median opponent health for unfinished fights. The most common outcome shows first. Point at a chart to read its values.
 
 ## Most Q this run
 
