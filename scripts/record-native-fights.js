@@ -130,6 +130,8 @@ async function measure(exe, trial) {
       hook("setResolutionTime", t => { timestamp = t; });
       hook("beginAction", () => { action++; });
       hook("recordOutcome", event => {
+        // A first encounter opens, is interrupted at once and opens again. Keep only the fight itself.
+        if (event.sub === "EncounterStart") events.length = action = 0;
         if (encounter) events.push({ ...serialize(event), sequence: events.length + 1, actionId: action,
           elapsedMs: Math.max(events.at(-1)?.elapsedMs ?? 0, timestamp - start) });
       });

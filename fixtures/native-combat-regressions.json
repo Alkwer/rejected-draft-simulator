@@ -194,5 +194,117 @@
       "selfAttack": 0,
       "balloon": 0
     }
+  },
+  {
+    "model": "36",
+    "build": "27222381",
+    "target": "ominous_sphere",
+    "setupHash": "0e87947ecf041e623bf92cb8677162d58f2cb27db90cab4497af7d5ebacdac5c",
+    "seed": "native-validation-1:11",
+    "winner": "enemy",
+    "seconds": 50.9444375,
+    "incoming": {
+      "enemyAttack": 33185502.73,
+      "selfAttack": 53259685.34,
+      "balloon": 17476739
+    }
+  },
+  {
+    "model": "36",
+    "build": "27222381",
+    "target": "ominous_sphere",
+    "setupHash": "2d7779247acdd08c5e5dfe7a329f7194fc8ae3bf5ecc051afc7a9aba575a4234",
+    "seed": "native-validation-1:11",
+    "winner": "enemy",
+    "seconds": 16.11695796,
+    "incoming": {
+      "enemyAttack": 10704967.45,
+      "selfAttack": 129730615.7,
+      "balloon": 3872328
+    }
+  },
+  {
+    "model": "36",
+    "build": "27222381",
+    "target": "draftception",
+    "setupHash": "a6697c51c102266a4aeccf6bfc575443bb6347112050dec731e092a1f137f2dd",
+    "seed": "native-validation-1:11",
+    "winner": "enemy",
+    "seconds": 47.05875,
+    "incoming": {
+      "enemyAttack": 3043427042,
+      "selfAttack": 0,
+      "balloon": 0
+    }
+  },
+  {
+    "model": "36",
+    "build": "27222381",
+    "target": "step_hero",
+    "setupHash": "7b209b2f05df697ef41c41aea41700a31d2defc4136ede931e291de3b55cce34",
+    "seed": "native-validation-1:11",
+    "winner": "enemy",
+    "seconds": 25.557,
+    "incoming": {
+      "enemyAttack": 113928078.8,
+      "selfAttack": 0,
+      "balloon": 0
+    }
+  },
+  {
+    "model": "36",
+    "build": "27222381",
+    "target": "step_hero",
+    "setupHash": "0e87947ecf041e623bf92cb8677162d58f2cb27db90cab4497af7d5ebacdac5c",
+    "seed": "native-validation-1:11",
+    "winner": "player",
+    "seconds": 34.49530828,
+    "incoming": {
+      "enemyAttack": 78635211.55,
+      "selfAttack": 0,
+      "balloon": 0
+    }
+  },
+  {
+    "model": "36",
+    "build": "27222381",
+    "target": "stonehenge",
+    "setupHash": "624aa592cb34d0bd6d20b6290ee58602f574fe6579239b56d9110d2c6fca8f9a",
+    "seed": "native-validation-1:11",
+    "winner": "player",
+    "seconds": 49.4125407,
+    "incoming": {
+      "enemyAttack": 0,
+      "selfAttack": 0,
+      "balloon": 0
+    }
+  },
+  {
+    "model": "36",
+    "build": "27222381",
+    "target": "nervous_rock",
+    "setupHash": "96730b05f47a0a8e547a7bb4ea94a0ddf7a27018b81e795a884f1059b701cc2b",
+    "seed": "native-validation-1:11",
+    "winner": "enemy",
+    "seconds": 9.645625,
+    "incoming": {
+      "enemyAttack": 2621.367567,
+      "selfAttack": 0,
+      "balloon": 0
+    }
+  },
+  {
+    "model": "36",
+    "build": "27222381",
+    "target": "joan_of_art",
+    "setupHash": "0ced88b9b0705265aeb5429e38c59e0dbf303a3b891e3bebb33bf11d1e0ad056",
+    "seed": "native-validation-1:11",
+    "winner": "player",
+    "seconds": 13.86352137,
+    "incoming": {
+      "enemyAttack": 57603307700,
+      "selfAttack": 0,
+      "balloon": 0
+    }
   }
 ]

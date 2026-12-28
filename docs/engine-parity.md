@@ -1,6 +1,6 @@
 # Engine parity check
 
-`npm run engine-parity` runs the combat code of the installed Steam game beside this simulator and compares the results. The [native suite](steam-model33-validation.md) plays a few fights in the real game. This check plays thousands without opening it.
+`npm run engine-parity` runs the combat code of the installed Steam game beside this simulator and compares the results. The [native suite](steam-model36-validation.md) plays a few fights in the real game. This check plays thousands without opening it.
 
 ```powershell
 npm.cmd run engine-parity
@@ -14,7 +14,7 @@ The default run takes 75 to 95 seconds with 12 processes and compares 1,000 figh
 
 | Group | Scenarios |
 | --- | --- |
-| `suite` | The five scenarios of the native suite |
+| `suite` | The eight scenarios of the native suite |
 | `stats` | Each player stat raised on its own, Precise Eraser and Flow State, against two opponents |
 | `universes` | Every universe against three opponents |
 | `sketches` | All 237 sketches in the catalog |

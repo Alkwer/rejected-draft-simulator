@@ -4,8 +4,7 @@
 
 | Build and model | Evidence | Completion criterion |
 | --- | --- | --- |
-| Steam 27222381 (v0.9782), model 33 | Forty controlled native fights in five scenarios agree with the forecasts. See the [model 33 validation](docs/steam-model33-validation.md). | Extend the suite to loadouts it does not cover, such as Meditation buffs, Precise Eraser and high Varnish against other opponents. |
-| Steam 27222381 (v0.9782), model 36 | The [engine parity check](docs/engine-parity.md) compares 423 scenarios with the game's own combat code. | Rerun the native suite, last completed with model 33. |
+| Steam 27222381 (v0.9782), model 36 | Sixty-four controlled native fights in eight scenarios agree with the forecasts. See the [model 36 validation](docs/steam-model36-validation.md). The [engine parity check](docs/engine-parity.md) compares 426 scenarios with the game's own combat code. | Extend the native suite to loadouts it does not cover, such as Meditation buffs, Precise Eraser, Surrealism and Purge. |
 | Future Steam patches | Encounter rules and catalog identity are versioned. | On each renderer change, review the mechanics diff surfaced on catalog refresh and rerun regression and native comparisons for affected opponents. |
 
 ## History
@@ -14,7 +13,7 @@ Delivered work, earlier audits and the original numbered proposals are kept in [
 
 ## Best Work Order
 
-1. After each Steam patch, refresh the catalog and run `npm run native-suite -- --out <folder>`. Investigate every scenario marked `review`. The [model 33 validation](docs/steam-model33-validation.md) documents the scenarios and the method.
+1. After each Steam patch, refresh the catalog and run `npm run native-suite -- --out <folder>`. Investigate every scenario marked `review`. The [model 36 validation](docs/steam-model36-validation.md) documents the scenarios and the method.
 2. Cross-check any resulting mechanic change with another loadout and alternate universe before using it as a general calibration.
 3. After each Steam patch, keep old observations tagged with their build, review the catalog and mechanics diff on refresh, and run a fresh comparison on the new build. Track legacy web reference checks separately in the [accuracy backlog](docs/combat-engine-accuracy-backlog.md).
 
