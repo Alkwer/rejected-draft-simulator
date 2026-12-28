@@ -82,6 +82,18 @@ test("reports the opening when a rare helper ranks first with its gold meditatio
   assert.equal(best.opening.meditation, undefined);
 });
 
+test("a refined opening does not keep the board's chained odds", () => {
+  const options = fixture({ helperHp: 19.5 });
+  Object.assign(options.state, { autoChallengeActive: true, autoChallengeUnlocked: true });
+  options.rows[0] = { ...options.rows[0], wins: 1, trials: 100, winRate: 0.01, chained: { winRate: 0.01, avgSeconds: 5, timeoutRate: 0 } };
+  const { variants } = screenRareHelperOpenings(options);
+  assert.ok(variants.length);
+  for (const { row, state } of variants) {
+    assert.notEqual(row.chained?.winRate, 0.01);
+    assert.ok(row.chained || expectedSecondsPerWin(row, state) === expectedSecondsPerWin({ ...row, chained: undefined }, state));
+  }
+});
+
 test("one observed board win still allows a faster meditation opening", () => {
   const options = fixture({ helperHp: 19.5 });
   const row = { ...options.rows[0], wins: 1, trials: 100, winRate: 0.01 };

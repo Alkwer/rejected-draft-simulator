@@ -184,6 +184,9 @@ function startingFarmState(start, saved, loadout, board, sketches) {
   return {
     ...start.state,
     ...lockedTools,
+    // Auto Challenge is the first tool in the shop and costs a few Graphite, so a saved switch works from the start.
+    autoChallengeUnlocked: saved.autoChallengeUnlocked === true,
+    autoChallengeActive: saved.autoChallengeActive === true,
     ...loadout,
     availableSketches: board,
     availableSketchCountsByRarity: boardCountsByRarity(board, sketches),

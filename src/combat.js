@@ -108,12 +108,13 @@ export function createSeededFight({ player, enemy, seed, maxSeconds, assumptions
 
 /**
  * Fights against one sketch as Steam's Auto Challenge runs them. After a win the next fight starts with the
- * health and statuses the player has left, and with Flow State against known targets. After a loss or timeout it starts fresh.
+ * health and statuses the player has left. Flow State applies too, since the win adds the sketch to the
+ * glossary. After a loss or timeout the next fight starts fresh.
  * The first fight of every series is fresh and counts too, so short farms are not understated.
  */
 export function runFightSeries({ player, enemy, seed = "default", trials = 1000, maxSeconds = 300, assumptions = {}, seriesLength = 25 }) {
   const fresh = prepareFight(player, enemy, { ...assumptions, flowStateActive: false });
-  const chained = prepareFight(player, enemy, { ...assumptions, flowStateActive: true });
+  const chained = prepareFight(player, enemy, { ...assumptions, flowStateActive: true, flowStateKnownTargetIds: [enemy.id] });
   const summary = { trials, wins: 0, losses: 0, timeouts: 0, winRate: 0, avgSeconds: 0 };
   let carried = null;
   let seconds = 0;

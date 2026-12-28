@@ -1,4 +1,6 @@
 // @ts-check
+import { chainedFightOdds } from "./fight-chain.js";
+import { remainingSketchVictories } from "./victory-limit.js";
 import { runMonteCarlo } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
@@ -60,7 +62,12 @@ export function screenRareHelperOpenings({
   const refineTrials = Math.min(REFINE_TRIALS, Math.floor((budget - trialsUsed) / finalists.length));
   const variants = finalists.map(pair => ({ ...pair, sample: simulate(pair, refineTrials, "refine") }))
     .filter(({ sample }) => sample.wins > 0).sort(compareOpenings)
-    .map(({ row, state, stats, meditation, sample }) => ({ row: { ...row, ...sample }, state, stats, meditation }));
+    .map(({ row, state: build, stats, meditation, sample }) => {
+      // The board's chained odds describe the saved build, not this one.
+      const chained = chainedFightOdds({ state: build, row: sample, remaining: remainingSketchVictories(build, row.id), player: stats,
+        enemy: enemyFromSketch(sketches[row.id], row.id), maxSeconds, assumptions, seed: `${boardSeed}:${row.id}:rare-opening` });
+      return { row: { ...row, ...sample, chained: chained ?? undefined }, state: build, stats, meditation };
+    });
   const limited = candidates.length > helpers.length || pairs.length < pairsByHelper.reduce((sum, choices) => sum + choices.length, 0)
     || finalists.length < pairs.length || refineTrials < REFINE_TRIALS;
   return { variants, trialsUsed, ...(reportCoverage && { candidates: candidates.length, trialBudget: budget, limited }) };

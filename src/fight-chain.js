@@ -1,8 +1,10 @@
 // @ts-check
 import { runFightSeries } from "./combat.js";
-import { isFullSteamSave, sketchIds } from "./save.js";
+import { isFullSteamSave } from "./save.js";
 
 const MAX_CHAIN_TRIALS = 400;
+/** Only the fight after a win is chained, so for rare wins the effect is smaller than the sampling noise. */
+const MIN_CHAIN_WIN_RATE = 0.1;
 
 /**
  * Steam's Auto Challenge starts the fight after a win with the health and statuses left from it.
@@ -19,9 +21,8 @@ export function chainsFights(state) {
  * @param {{ state: any, row: any, remaining?: number, player: any, enemy: any, maxSeconds?: number, seed?: string, assumptions?: any }} options
  */
 export function chainedFightOdds({ state, row, remaining = Infinity, player, enemy, maxSeconds, seed, assumptions }) {
-  if (!chainsFights(state) || !(remaining > 1) || !(row?.winRate > 0)) return null;
+  if (!chainsFights(state) || !(remaining > 1) || !(row?.winRate >= MIN_CHAIN_WIN_RATE)) return null;
   const trials = Math.min(MAX_CHAIN_TRIALS, Math.max(1, row.trials ?? MAX_CHAIN_TRIALS));
-  const { winRate, avgSeconds, timeouts } = runFightSeries({ player, enemy, seed: `${seed}:chain`, trials, maxSeconds,
-    assumptions: { ...assumptions, flowStateKnownTargetIds: sketchIds(state.glossaryUnlocks) ?? [] } });
+  const { winRate, avgSeconds, timeouts } = runFightSeries({ player, enemy, seed: `${seed}:chain`, trials, maxSeconds, assumptions });
   return { winRate, avgSeconds, timeoutRate: timeouts / trials, trials };
 }
