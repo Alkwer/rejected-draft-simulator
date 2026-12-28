@@ -2,6 +2,14 @@
 
 How to read the local dashboard and use its planners. [Quintessence and redraws](quintessence.md) covers presets, redraw timing and the run journal.
 
+## Views and drawings
+
+The tabs in the header split the dashboard into four views. **Now** holds the next move and the current board. **Plan** holds the target forecast, **Plan a farm** and **The Artist**. **Redraw & Q** holds the Steam redraw watch, automatic redraw, the audit, the run journal, redraw presets and Skill Tree purchases. **Tools** holds **Advanced settings and tools**. Watched matches and a running search or audit stay visible above every view. Loading a save returns to **Now**.
+
+On the board, opponents without a sampled win fold into one row when there are at least eight of them. Select that row to list them. **Win chance** means a fight started at full health. **Auto Challenge** shows the odds when each fight starts with the health and statuses left by the previous win, and appears next to an opponent when the two differ by at least five percentage points. **Other reliable fights** lists up to five more opponents with at least an 80% win chance, with their times and rewards. Narrow screens leave it out.
+
+The simulator reads the sketch drawings from your installed Steam game while it runs. It keeps them in memory and does not copy them into the project. Without an installed game, or for a sketch without a matching file, a blank card with the initial appears instead. Set `REJECTED_DRAFT_STEAM_DIR` when the game is in an unusual place.
+
 ## Next move and board odds
 
 The dashboard shows the opponents as soon as it reads the save. In board farming mode, actionable recommendations arrive with the board odds, before the detailed target forecast. **Why this result?** shows how long the analysis waited for the simulation worker.
@@ -36,7 +44,7 @@ For **Most Q this run** and the **Framed farming and the next Q softcap** compar
 
 ## Redraw watch
 
-To check redraws while playing, open **Steam redraw watch → Edit targets** beside the save controls, add the sketches you want and turn on **Watch active Steam slot**. Every four seconds it checks the latest saved board. Matches appear even with the editor closed. Choose **Plan** beside a sketch to evaluate it. A match confirms the draw, including when a guarantee placed the sketch there. The watch marks targets already beaten this run and shows the redraw number, slot and selected Framed count underneath. If the planner is showing a different board, use **Reload Steam slot** in the watch. Watching is off by default. Your browser remembers the targets and switch.
+To check redraws while playing, open **Redraw & Q → Steam redraw watch → Edit targets**, add the sketches you want and turn on **Watch active Steam slot**. Every four seconds it checks the latest saved board. Matches appear above every view, even with the editor closed. Choose **Plan** beside a sketch to evaluate it. A match confirms the draw, including when a guarantee placed the sketch there. The watch marks targets already beaten this run and shows the redraw number, slot and selected Framed count underneath. If the planner is showing a different board, use **Reload Steam slot** in the watch. Watching is off by default. Your browser remembers the targets and switch.
 
 Loading a new export clears the previous save's assumed victories, route and hidden sketches. Use **Load export** after pasting. Board odds and actionable fight recommendations appear while strategy and comparisons are still being calculated. You can select another target at that point. The dashboard cancels the old calculation and keeps your current save and scenario. When the choice depends on a softcap, the recommendation appears after the planner evaluates it.
 

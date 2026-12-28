@@ -1,5 +1,6 @@
 // The server owns the search. Reloading or opening another tab only reads its state.
 import { validAuditThresholds } from "./audit-threshold.js";
+import { revealView } from "./views.js";
 
 const isActivePhase = phase => phase === "running" || phase === "auditing";
 const matchDetail = (state, nameFor) =>
@@ -130,8 +131,13 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     if (stopping && !active && !busy) {
       stopping = false;
       if (document.activeElement === stop || document.activeElement === document.body) {
-        (state?.task === "audit" ? auditPanel.querySelector("summary")
-          : start.disabled ? panel.querySelector("summary") : start).focus();
+        const next = state?.task === "audit" ? auditPanel.querySelector("summary")
+          : start.disabled ? panel.querySelector("summary") : start;
+        // Stop also works from the other views, where these controls are hidden. The status line stays visible there.
+        if (next.closest("[data-view][hidden]")) {
+          message.tabIndex = -1;
+          message.focus();
+        } else next.focus();
       }
     }
     const labels = ["Scrap", "Rough", "Framed", "Opus", "Masterpiece"];
@@ -234,6 +240,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
   // The watch list calls this when its targets change, which makes an earlier start error obsolete.
   const onTargetsChanged = () => { actionError = ""; render(); };
   onTargetsChanged.applyMinimums = (minimumsText, { minQ = "" } = {}) => {
+    revealView(panel);
     panel.open = true;
     if (customMinimumsInput) customMinimumsInput.value = minimumsText ?? "";
     if (minQInput && minQ) minQInput.value = minQ;

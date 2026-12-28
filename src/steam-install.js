@@ -61,9 +61,13 @@ export function findSteamInstall({ steamDir = process.env.REJECTED_DRAFT_STEAM_D
 
 // Electron ASAR stores a length-prefixed JSON directory followed by file bytes.
 // Read only the selected members, without executing or unpacking the game.
+export function findGameArchive(installDir) {
+  return ["resources/app.asar", "Rejected Draft.app/Contents/Resources/app.asar",
+    "Contents/Resources/app.asar"].map((name) => path.join(installDir, name)).find((file) => fs.existsSync(file)) ?? null;
+}
+
 export function withGameArchive(installDir, callback) {
-  const archive = ["resources/app.asar", "Rejected Draft.app/Contents/Resources/app.asar",
-    "Contents/Resources/app.asar"].map((name) => path.join(installDir, name)).find((file) => fs.existsSync(file));
+  const archive = findGameArchive(installDir);
   if (!archive) throw new Error(`Could not find the Steam game's resources/app.asar in ${installDir}.`);
   return withAsarFile(archive, callback);
 }
@@ -84,13 +88,17 @@ export function withAsarFile(archive, callback) {
     const indexSize = header.readUInt32LE(12);
     if (dataStart < 16 + indexSize || dataStart > length) throw new Error("Invalid Steam archive header.");
     const root = JSON.parse(read(16, indexSize).toString("utf8"));
-    return callback((name, encoding = "utf8") => {
+    const find = (name) => {
       let entry = root;
       for (const part of name.split("/")) entry = entry?.files?.[part];
+      return entry;
+    };
+    return callback((name, encoding = "utf8") => {
+      const entry = find(name);
       if (!entry || entry.offset == null || entry.unpacked) throw new Error(`Missing packed Steam asset: ${name}`);
       const bytes = read(dataStart + Number(entry.offset), entry.size);
       return encoding ? bytes.toString(encoding) : bytes;
-    });
+    }, (directory) => Object.keys(find(directory)?.files ?? {}));
   } finally {
     fs.closeSync(fd);
   }
