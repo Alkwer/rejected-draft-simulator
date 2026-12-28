@@ -48,7 +48,8 @@ import {
   renderStrategyPlanMarkdown,
   renderTargetsMarkdown,
 } from "./cli-markdown.js";
-import { closedGameSummary, timingSummary } from "../web/run-journal-text.js";
+import { brushPlanSummary, closedGameSummary, timingSummary } from "../web/run-journal-text.js";
+import { planBrushes } from "./brush-plan.js";
 import { planClosedGame, planRedrawTiming } from "./redraw-timing.js";
 import { optimizerProgress, optimizerSummary, qLeaderNote, qRatioRange } from "../web/q-leader.js";
 import { generateAutoPreset } from "./preset-generator.js";
@@ -234,9 +235,10 @@ if (args["redraw-timing"]) {
   const projection = projectionStateFromSave(save);
   const timing = planRedrawTiming(projection);
   const closed = args["closed-hours"] ? planClosedGame(projection, { hours: Number(args["closed-hours"]) }) : null;
-  if (wantsJsonOutput(args)) console.log(JSON.stringify({ ...timing, ...(closed && { closed }) }, null, 2));
+  const brushPlan = args["brush-minutes"] ? planBrushes(projection, { minutes: Number(args["brush-minutes"]) }) : null;
+  if (wantsJsonOutput(args)) console.log(JSON.stringify({ ...timing, ...(closed && { closed }), ...(brushPlan && { brushPlan }) }, null, 2));
   else {
-    const [headline, ...details] = [...timingSummary(timing), ...(closed ? closedGameSummary(closed) : [])];
+    const [headline, ...details] = [...timingSummary(timing), ...(closed ? closedGameSummary(closed) : []), ...(brushPlan ? brushPlanSummary(brushPlan) : [])];
     console.log(wantsMarkdownOutput(args) ? ["# Redraw timing", "", headline, "", ...details.map(line => `- ${line}`)].join("\n") : [headline, ...details].join("\n"));
   }
   process.exit(timing.status === "unsupported" ? 2 : 0);
@@ -928,6 +930,7 @@ Options:
   --skill-buy-mode <m>   Post-redraw Q skill purchases: cheapest (default), buy-all-max, buy-all-percent, or none.
   --redraw-timing        Show when this run reaches its best Quintessence per hour.
   --closed-hours <n>     With --redraw-timing, forecast Q after the game has been closed for n hours.
+  --brush-minutes <n>    With --redraw-timing, plan Brush swaps for a redraw n minutes from now.
   --optimize-preset      Search single loadout changes for more Q, starting from the save or one --preset-files entry.
                          Writes the result with --out. --redraw-candidates fixes the starting minimums.
   --optimize-minutes <n> Search time for --optimize-preset. Default: 5.

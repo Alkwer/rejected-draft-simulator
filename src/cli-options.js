@@ -1,4 +1,5 @@
 // @ts-check
+import { isBrushMinutes, MAX_BRUSH_MINUTES } from "./brush-plan.js";
 import { isClosedHours, MAX_CLOSED_HOURS } from "./redraw-timing.js";
 
 export function parseArgs(argv) {
@@ -7,7 +8,7 @@ export function parseArgs(argv) {
     "add-observation observation-report snapshot-id library-dir calibrate import-combat-logs combat-log current-run remaining recommend build-advice include-hidden explain " +
     "strategy strategy-plan strategy-profile profile strategy-mode mode compare-profiles strategy-trials target-win-rate risk-tolerance " +
     "goal-currency goal-q goal-quintessence farm-seconds softcap-seconds max-softcap-wait booster-candidates " +
-    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw plan-all-percent after-redraw plan-q-presets redraw-timing closed-hours optimize-preset optimize-minutes preset-files boards q-horizon-hours workers skill-buy-mode generate-preset preset-goal out farm-keep-threshold find-new-sketches search-new " +
+    "masterpiece-targets include-star-masterpieces redraw-farm plan-redraw plan-all-percent after-redraw plan-q-presets redraw-timing closed-hours brush-minutes optimize-preset optimize-minutes preset-files boards q-horizon-hours workers skill-buy-mode generate-preset preset-goal out farm-keep-threshold find-new-sketches search-new " +
     "redraw-minimums minimums redraw-total redraw-candidates max-redraws guaranteed unscrambled paragon-weight star-weight targets " +
     "compare-routes compare route apply boosted booster-effect reward-decay erase erased swap meditate meditation-stats meditation-zone " +
     "buy-secret-stash buy-upgrades buy-upgrade-ids route-seconds trace-fight trace-seconds trace-rng fight-fixture " +
@@ -45,6 +46,9 @@ export function parseArgs(argv) {
   if ("closed-hours" in parsed && !isClosedHours(Number(parsed["closed-hours"])))
     invalid(`--closed-hours requires a number above 0 and at most ${MAX_CLOSED_HOURS}.`);
   if (parsed["closed-hours"] && !parsed["redraw-timing"]) invalid("--closed-hours requires --redraw-timing.");
+  if ("brush-minutes" in parsed && !isBrushMinutes(Number(parsed["brush-minutes"])))
+    invalid(`--brush-minutes requires a whole number from 1 to ${MAX_BRUSH_MINUTES}.`);
+  if (parsed["brush-minutes"] && !parsed["redraw-timing"]) invalid("--brush-minutes requires --redraw-timing.");
   if ("optimize-minutes" in parsed && !(Number(parsed["optimize-minutes"]) >= 0.5 && Number(parsed["optimize-minutes"]) <= 240))
     invalid("--optimize-minutes requires a number from 0.5 to 240.");
   if ("workers" in parsed && (!Number.isSafeInteger(Number(parsed.workers)) || Number(parsed.workers) < 1 || Number(parsed.workers) > 32))

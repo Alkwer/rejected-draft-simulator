@@ -439,6 +439,7 @@ function applyPhase(simulation, phase) {
     simulation.galleryCounts[victoryRarity] = Math.max(0, (simulation.galleryCounts[victoryRarity] ?? 0) - addedMaxed);
   }
   Object.assign(simulation.galleryCounts, phase.availableSketchCountsByRarity);
+  if (phase.equippedBrushEffects) simulation.equipped = phase.equippedBrushEffects;
   synthesizeAvailableMilestones(simulation);
 }
 
@@ -674,6 +675,38 @@ export function estimateSteamQuintessence(state, {
   } catch (error) {
     if (!(error instanceof InvalidProjection)) throw error;
     return { status: "unsupported", reason: error.message };
+  }
+}
+
+/**
+ * Synthesis without any equipped Brush, sampled at the start of each step. Brushes multiply these rates and
+ * never move a milestone, so one timeline serves every Brush schedule. Amounts are natural logarithms.
+ * `rates[i]` turns Concept i into Concept i - 1, and Graphite Concepts (i = 0) into Q. `unlocked` lists the
+ * Concepts that start with a count of 1 at this step.
+ * @param {Record<string, any>} state
+ * @param {number[]} durations Seconds of each step.
+ * @returns {{ concepts: number[], steps: { seconds: number, rates: number[], unlocked: number[] }[] } | null}
+ */
+export function synthesisTimeline(state, durations) {
+  try {
+    const simulation = getProjectionState(state, "bridge", false);
+    simulation.equipped = {};
+    synthesizeAvailableMilestones(simulation);
+    const ln = (/** @type {Amount} */ amount) => (amount.m > 0 ? Math.log(amount.m) + amount.e * Math.LN10 : -Infinity);
+    const concepts = simulation.concepts.map(ln);
+    let levels = [...simulation.milestones];
+    const steps = durations.map((seconds) => {
+      const rates = synthesisRates(simulation).map(ln);
+      if (simulation.runTime + simulation.elapsed >= simulation.qTimeCap) rates[0] = -Infinity;
+      const unlocked = simulation.milestones.flatMap((level, index) => (level > 0 && levels[index] === 0 ? [index] : []));
+      levels = [...simulation.milestones];
+      advance(simulation, seconds);
+      return { seconds, rates, unlocked };
+    });
+    return { concepts, steps };
+  } catch (error) {
+    if (!(error instanceof InvalidProjection)) throw error;
+    return null;
   }
 }
 

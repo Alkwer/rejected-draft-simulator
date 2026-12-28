@@ -537,6 +537,17 @@
               <div id="closedGame" role="status">Reading the active Steam slot…</div>
             </section>
             <section class="control-section">
+              <h2>Brush swaps before a redraw</h2>
+              <p>Plans which Brushes to wear, and when to switch, for the most Q at the redraw.</p>
+              <form id="brushPlanForm" class="tool-actions">
+                <label class="closed-hours">Minutes until redraw
+                  <input id="brushMinutes" type="number" min="1" max="4320" step="1" value="60" required>
+                </label>
+                <button class="mini-button" type="submit">Plan swaps</button>
+              </form>
+              <div id="brushPlan" role="status"></div>
+            </section>
+            <section class="control-section">
               <h2>Run journal</h2>
               <p id="runJournalStatus" role="status"></p>
               <div id="runLoadouts" class="table-wrap" tabindex="0" role="region" aria-label="Loadouts by Q per hour"></div>

@@ -20,6 +20,19 @@ export function formatQ(value) {
 
 const times = ratio => (ratio == null || ratio >= 1000 ? "over 1000x" : ratio >= 10 ? `${ratio.toFixed(0)}x` : `${ratio.toFixed(2)}x`);
 
+const ROMAN = ["I", "II", "III", "IV", "V", "VI"];
+const brushEffects = effects => Object.entries(effects)
+  .map(([key, value]) => `${key === "qe" ? "Q" : `${key.replace("concept:", "")} Concepts`} ${times(value)}`).join(", ");
+const brushNames = brushes => brushes.map(({ tier, effects }) => `Tier ${ROMAN[tier - 1] ?? tier} Brush (${brushEffects(effects)})`).join(" and ");
+
+/** What the redraw forecast assumes about Brushes. Nothing to say when no other Brush could change Q. */
+function brushNote(brushes) {
+  if (!brushes) return [];
+  const worn = brushEffects(brushes.equippedEffects);
+  return [`Assumes ${worn ? `the equipped Brush effects stay on: ${worn}` : "no Brush that raises Q or Concepts is equipped"}. ${brushes.automatic
+    ? "Your presets switch by themselves, so the real Q will differ." : "Switching a preset, by hand or by timer, changes this forecast."}`];
+}
+
 /** The verdict first, then the numbers behind it. */
 export function timingSummary(timing) {
   if (!timing) return ["Open the game once so its active Steam slot can be read."];
@@ -36,6 +49,7 @@ export function timingSummary(timing) {
     `Now: ${formatQ(current.quintessence)} Q after ${formatDuration(elapsedSeconds)}, ${formatQ(current.perHour)} Q per hour.`,
     ...(timing.status === "now" ? [] : [`Then: ${formatQ(best.quintessence)} Q, ${formatQ(best.perHour)} Q per hour (${times(timing.gain)} the current rate).`]),
     `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins, upgrades or manual Concept milestones in this run.`,
+    ...brushNote(timing.brushes),
   ];
 }
 
@@ -53,3 +67,24 @@ export function closedGameSummary(closed) {
     "Counted from the last save. Assumes no wins, upgrades, manual Concept milestones or Temporal Skips.",
   ];
 }
+
+/** Brush swaps until the redraw: the gain, one line per swap, then what the forecast leaves out. */
+export function brushPlanSummary(plan) {
+  if (!plan) return ["Open the game once so its active Steam slot can be read."];
+  if (plan.status === "unsupported") return ["This forecast is not available for this save."];
+  if (plan.status === "locked") return ["This universe does not allow Brush changes."];
+  if (plan.status === "no_brushes") return ["No Brush in your inventory raises Q or Concepts yet. Claim one after beating an Artist."];
+  const { minutes, current, planned, single, swaps, timers } = plan;
+  const time = formatDuration(minutes * 60);
+  if (swaps.length === 1) return [`Wear one choice for all ${time}: ${formatQ(planned)} Q.`, `${brushNames(swaps[0].brushes)}.`,
+    `With the Brushes equipped now: ${formatQ(current)} Q.`, BRUSH_LIMITS];
+  return [
+    `${swaps.length - 1} ${swaps.length === 2 ? "swap" : "swaps"} in ${time}: ${formatQ(planned)} Q.`,
+    ...swaps.map(({ minute, brushes }) => `${minute === 0 ? "Now" : `After ${minute} min`}: ${brushNames(brushes)}.`),
+    `Without swaps: ${formatQ(single)} Q with the best single choice, ${formatQ(current)} Q with the Brushes equipped now.`,
+    timers ? "Save each choice as a Brush preset and enter its minutes under Equip in X minutes. Start all timers together."
+      : "Switch by hand at these times. Preset timers unlock with Advanced Brush Settings.",
+    BRUSH_LIMITS,
+  ];
+}
+const BRUSH_LIMITS = "Counted from the last save. Assumes no wins, upgrades, manual Concept milestones or Temporal Skips, and ignores currency rewards on Brushes.";
