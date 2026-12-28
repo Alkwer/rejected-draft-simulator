@@ -1,7 +1,7 @@
 // @ts-check
 import fs from "node:fs";
 import path from "node:path";
-import { orderFights, summarizeFights } from "./fight-journal-model.js";
+import { battleSpeedupEnd, orderFights, summarizeFights } from "./fight-journal-model.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { saveChangeCheck } from "./run-journal.js";
 import { findActiveSteamSave, isFullSteamSave, readSaveFile } from "./save.js";
@@ -37,6 +37,8 @@ export function createFightJournal({ root, steamSaveDir, getSketches, judge, mod
   let last = null;
   /** @type {JudgeResult["carried"]} */
   let carried = null;
+  /** When the latest Battle Speedup seen so far was due to run out. */
+  let speedupEnd = 0;
   /** @type {NodeJS.Timeout | null} */
   let timer = null;
   let busy = false;
@@ -85,6 +87,8 @@ export function createFightJournal({ root, steamSaveDir, getSketches, judge, mod
     const previous = nextScope === scope ? before : null;
     const { fights, last: latest } = orderFights(readFightResults(save), previous ? last : null);
     const starts = previous ? carried : null;
+    const earlierEnd = speedupEnd;
+    speedupEnd = battleSpeedupEnd(save) || speedupEnd;
     before = save;
     scope = nextScope;
     last = latest;
@@ -94,7 +98,7 @@ export function createFightJournal({ root, steamSaveDir, getSketches, judge, mod
     const catalog = getSketches();
     const sketches = Object.fromEntries(fights.flatMap(({ targetId }) => (targetId !== null && Object.hasOwn(catalog, targetId) ? [[targetId, catalog[targetId]]] : [])));
     const { signal } = controller;
-    const result = await judge({ before: previous, after: save, sketches, fights, carried: starts }, { signal });
+    const result = await judge({ before: previous, after: save, sketches, fights, carried: starts, speedupEnd: earlierEnd }, { signal });
     if (signal.aborted) return [];
     carried = result.carried;
     const added = result.judged.map(fight => ({ ...fight, model, game, universe }));

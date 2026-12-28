@@ -4,6 +4,7 @@ import { cleanSlateStatuses } from "./combat/statuses.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { cleanSlateRules } from "./fight-chain.js";
 import { freshFarmAssumptions } from "./long-farm-plan.js";
+import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { createRng } from "./rng.js";
 import { normalizeStats, projectionStateFromSave, sketchIds } from "./save.js";
 
@@ -14,12 +15,15 @@ const MAX_SECONDS = 600;
 const FIGHT_BUDGET_MS = 1500;
 /** Above this share of unfinished simulations the forecast says too little about a finished fight. */
 const MAX_TIMEOUT_RATE = 0.05;
+/** The countdown follows game ticks, so it can lag the clock a little between two saves. */
+const SPEEDUP_TOLERANCE_SECONDS = 1;
 const FLOW_STATE_MS = 5000;
 /** Auto Challenge starts the next fight on the frame after a win. */
 const CONTINUES_WITHIN_MS = 1000;
 /** Chance of a false alarm across all opponents compared together. */
 const FALSE_ALARM = 0.01;
 const MIN_FIGHTS = 5;
+const AUTOMATIC_MODES = ["autoChallenge", "autoRetry"];
 
 /** @typedef {{ hp: number, statuses: Record<string, number> } | null} Carried What a win leaves for the next fight. Null starts fresh. */
 /** @typedef {{ encounterId: string, targetId: string | null, outcome: "win" | "loss", startedAt: number, endedAt: number }} FightResult */
@@ -58,30 +62,65 @@ export function orderFights(results, last) {
   return { fights, last };
 }
 
+/** @param {any} save */
+const activeSpeedup = save => combatAssumptionsFromSave(save).battleSpeedup || null;
+
+/** When the Battle Speedup of this save runs out, or 0 without one. @param {any} save */
+export function battleSpeedupEnd(save) {
+  const speedup = activeSpeedup(save);
+  return speedup ? save.meta.savedAt + speedup.remainingSeconds * 1000 : 0;
+}
+
+/**
+ * The Battle Speedup a fight between two saves started with, once per save's build. Null when it was switched on or
+ * off around the fight, because the save does not say when.
+ * @param {any} before @param {any} after @param {number} earlierEnd
+ * @returns {(startedAt: number) => { battleSpeedup?: { multiplier: number, remainingSeconds: number } }[] | null}
+ */
+function battleSpeedupAt(before, after, earlierEnd) {
+  const [end, endAfter] = [battleSpeedupEnd(before), battleSpeedupEnd(after)];
+  const stored = (/** @type {any} */ save) => Number(save.state.battleSpeedupSeconds) || 0;
+  const steady = stored(after) >= stored(before) && (endAfter
+    ? end > 0 && Math.abs(endAfter - end) <= SPEEDUP_TOLERANCE_SECONDS * 1000
+    : end <= after.meta.savedAt + SPEEDUP_TOLERANCE_SECONDS * 1000);
+  return startedAt => {
+    // A fight older than the first save can have seen a speedup start or run out that this pair does not show.
+    if (!steady || startedAt < before.meta.savedAt && (end > 0 || startedAt < earlierEnd)) return null;
+    const remainingSeconds = (end - startedAt) / 1000;
+    if (remainingSeconds <= 0) return [{}, {}];
+    return [before, after].map(save => ({ battleSpeedup: { multiplier: (activeSpeedup(save) ?? activeSpeedup(before))?.multiplier ?? 1, remainingSeconds } }));
+  };
+}
+
 /**
  * Forecast each fight from the state it really started in. The health and statuses after a win are not in the save,
  * so the simulated wins of one fight supply the starting states of the next. Rewards change the build between two
  * saves, so every fight is forecast with the stats of both and the result is the range between them.
- * @param {{ before: any, after: any, sketches: Record<string, any>, fights: OrderedFight[], carried?: Carried[][] | null, trials?: number }} input
+ * @param {{ before: any, after: any, sketches: Record<string, any>, fights: OrderedFight[], carried?: Carried[][] | null, speedupEnd?: number, trials?: number }} input
+ *   speedupEnd: when the last Battle Speedup seen before `before` was due to run out
  * @returns {{ judged: JudgedFight[], carried: Carried[][] | null }}
  */
-export function judgeFights({ before, after, sketches, fights, carried = null, trials = TRIALS }) {
+export function judgeFights({ before, after, sketches, fights, carried = null, speedupEnd = 0, trials = TRIALS }) {
   const setups = [before, after].map(save => {
     const state = projectionStateFromSave(save);
     return { player: normalizeStats(state.playerStats), assumptions: freshFarmAssumptions(state), cleanSlate: cleanSlateRules(state) };
   });
+  // A manual fight starts fresh and without Flow State. Only an automatic mode carries a win over.
+  const automatic = [before, after].every(({ state }) => AUTOMATIC_MODES.some(mode => state[`${mode}Active`] === true && state[`${mode}Unlocked`] === true));
+  const speedupAt = battleSpeedupAt(before, after, speedupEnd);
   const known = new Set(sketchIds(before.state.glossaryUnlocks) ?? []);
   /** @type {JudgedFight[]} */
   const judged = [];
   for (const { encounterId, targetId, outcome, startedAt, endedAt, start, flow } of fights) {
     const sketch = targetId !== null && Object.hasOwn(sketches, targetId) ? sketches[targetId] : null;
     /** @type {Carried[][] | null} */
-    const starts = start === "fresh" ? [[null], [null]] : start === "continued" ? carried : null;
+    const starts = start === "fresh" ? [[null], [null]] : start === "continued" && automatic ? carried : null;
     carried = null;
-    if (sketch && targetId !== null && starts) {
+    const speedup = speedupAt(startedAt);
+    if (sketch && targetId !== null && starts && speedup) {
       const runs = setups.map(({ player, assumptions, cleanSlate }, index) => {
         const fight = createContinuedFight({ player, enemy: enemyFromSketch(sketch, targetId), maxSeconds: MAX_SECONDS,
-          assumptions: { ...assumptions, flowStateActive: flow, flowStateKnownTargetIds: known.has(targetId) ? [targetId] : [] } });
+          assumptions: { ...assumptions, ...speedup[index], flowStateActive: flow && automatic, flowStateKnownTargetIds: known.has(targetId) ? [targetId] : [] } });
         return simulateFrom(fight, starts[index], { seed: `${encounterId}:${startedAt}:${index}`, trials, cleanSlate });
       });
       if (runs.every(run => run.timeouts <= MAX_TIMEOUT_RATE * run.trials)) {

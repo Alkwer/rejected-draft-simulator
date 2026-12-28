@@ -11,7 +11,7 @@ Unlock the **Combat Log**, enable **Victory** and **Defeat** in the game's notif
 - **Fewer wins than forecast** and **More wins than forecast** need at least five fights and a result that luck explains less than 1% of the time, shared across the opponents in the list. The check repeats with every fight, so over a long time a false alarm is more likely than that. Treat one as a reason to look closer.
 - **Too few fights** makes no claim either way.
 
-Fights are skipped when their starting health is unknown. That covers fights before the first defeat the simulator sees, and fights that follow a gap in the notifications or a longer pause after a win. Opponents outside the catalog are skipped too. Fight times are recorded but not compared. The table shows fights of the current simulator model and game version. Older ones stay in `.local/fight-journal/fights.jsonl`, which keeps at least the latest 20,000 fights.
+Fights are skipped when their starting health is unknown or when **Battle Speedup** was switched on or off around them. An unknown start covers fights before the first defeat the simulator sees, fights that follow a gap in the notifications or a longer pause after a win, and fights right after a win without Auto Challenge or Auto Retry on. Opponents outside the catalog are skipped too. Fight times are recorded but not compared. The table shows fights of the current simulator model and game version. Older ones stay in `.local/fight-journal/fights.jsonl`, which keeps at least the latest 20,000 fights.
 
 ## Compare one fight in detail
 

@@ -23,7 +23,8 @@ function notice(number, type, start, end, message = type === "VICTORY" ? "Stick 
 function save(savedAt, notices, extra = {}) {
   return { meta: { profile: "steam", slot: 1, savedAt: T0 + savedAt, gameVersion: "v0.9782" }, version: 88, state: {
     saveProfile: "steam", redrawCount: 3, lastRedrawTime: 1, playerStats: player, fundamentals: {}, glossaryUnlocks: ["stick man"],
-    multiverse: { currentUniverseId: "mv-original" }, combatLogUnlocked: true, notificationHistory: notices, ...extra } };
+    multiverse: { currentUniverseId: "mv-original" }, combatLogUnlocked: true, notificationHistory: notices,
+    autoChallengeActive: true, autoChallengeUnlocked: true, ...extra } };
 }
 const chain = [notice(8, "DEFEAT", 0, 900), notice(9, "VICTORY", 10_000, 15_000), notice(10, "VICTORY", 15_000, 20_000),
   notice(11, "DEFEAT", 20_001, 23_000)];
@@ -63,6 +64,34 @@ test("the forecast follows the health carried from fight to fight, also across t
   assert.deepEqual([...first.judged, ...second.judged].map(({ outcome, high }) => [outcome, high > 0.5]), judged.map(({ outcome, high }) => [outcome, high > 0.5]));
   // Without the earlier health the later fights have no forecast.
   assert.deepEqual(judgeFights({ before, after, sketches, fights: fights.slice(2) }), { judged: [], carried: null });
+});
+
+test("without an automatic mode in both saves a quick fight after a win is not judged", () => {
+  const manual = { autoChallengeActive: false };
+  const { fights } = orderFights(readFightResults(save(30_000, chain)), null);
+  for (const [first, second] of [[manual, manual], [{}, manual], [manual, {}]]) {
+    const { judged } = judgeFights({ before: save(5000, [], first), after: save(30_000, chain, second), sketches, fights });
+    assert.deepEqual(judged.map(({ at }) => at - T0), [15_000]);
+  }
+  const { judged } = judgeFights({ before: save(5000, [], { ...manual, autoRetryActive: true, autoRetryUnlocked: true }),
+    after: save(30_000, chain, { ...manual, autoRetryActive: true, autoRetryUnlocked: true }), sketches, fights });
+  assert.equal(judged.length, 3);
+});
+
+test("a fight keeps its Battle Speedup, and is skipped when the speedup changed around it", () => {
+  // Winning takes five seconds at normal speed. Seppuku ends the fight after three.
+  const build = { playerStats: { ...player, maxHp: 1e6 }, fundamentals: { battleSpeedupRate: 10 },
+    skillLevels: { "fund-seppuku": 1 }, seppukuConfig: { enabled: true, rules: [{ conditions: [{ stat: "timeInBattle", threshold: 3 }] }] } };
+  const at = (time, remaining, stored = 100) => save(time, [], { ...build, activeBattleSpeedupRemainingSeconds: remaining, battleSpeedupSeconds: stored });
+  const fight = { encounterId: "combat-9", targetId: "stick man", outcome: "win", startedAt: T0 + 12_000, endedAt: T0 + 12_500, start: "fresh", flow: false };
+  const judge = (before, after, extra) => judgeFights({ before, after, sketches, fights: [fight], ...extra }).judged;
+  assert.equal(judge(at(10_000, 60), at(20_000, 50))[0].low > 0.99, true);
+  assert.equal(judge(at(10_000, 1), at(20_000, 0)).length, 1);
+  assert.equal(judge(at(10_000, 0), at(20_000, 55)).length, 0);
+  assert.equal(judge(at(10_000, 60), at(20_000, 0)).length, 0);
+  assert.equal(judge(at(10_000, 0, 100), at(20_000, 0, 40)).length, 0);
+  assert.equal(judge(at(13_000, 0), at(20_000, 0), { speedupEnd: T0 + 12_200 }).length, 0);
+  assert.equal(judge(at(13_000, 0), at(20_000, 0), { speedupEnd: T0 + 11_000 }).length, 1);
 });
 
 test("the range covers the builds of both saves", () => {
