@@ -1,3 +1,4 @@
+import { chainedFightOdds } from "./fight-chain.js";
 import { runMonteCarlo } from "./combat.js";
 import { projectAutoSwaps } from "./creative-pivot-plan.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
@@ -414,6 +415,11 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
         }
       }
       if (row.winRate < MIN_FARM_WIN_RATE) continue;
+      const assumptions = freshFarmAssumptions(state);
+      const chained = chainedFightOdds({ state, row, remaining: wins, player: stats, assumptions,
+        enemy: buildSteamEnemy(enemyFromSketch(sketch), assumptions.steam),
+        maxSeconds: extended ? EXTENDED_FARM_MAX_SECONDS : maxSeconds, seed: `${seed}:${id}:${pass}` });
+      if (chained) row = { ...row, chained };
       const payout = meanWinCredits(row);
       let fights = Math.ceil(wins / payout);
       const fullTime = farmSeconds(row, state, fights);

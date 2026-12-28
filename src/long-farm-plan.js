@@ -1,3 +1,4 @@
+import { chainedFightOdds } from "./fight-chain.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy, enemyFromSketch, steamEncounterContext } from "./combat/steam-encounter.js";
 import { createMonteCarloAccumulator, runMonteCarloWinRate } from "./combat.js";
@@ -338,6 +339,10 @@ function runLongFarm({
     else {
       summary.avgSeconds = avgSeconds;
       summary.creditsPerWin = winCreditCounts ? Math.min(...Object.keys(winCreditCounts).map(Number)) : 1;
+      const chained = chainedFightOdds({ state: nodeState, row: summary, remaining: remainingSketchVictories(nodeState, sketch.id),
+        player, enemy: enemyFor(sketch, nodeState), maxSeconds: horizon, seed: `${seed}:long-farm:${sketch.id}`,
+        assumptions: nodeAssumptions });
+      if (chained) summary.chained = chained;
       if (helperKey) helperSamples.set(helperKey, summary);
     }
     return summary;

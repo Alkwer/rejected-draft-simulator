@@ -11,7 +11,7 @@ import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
 import { initBoardTools } from "./board-tools.js";
 import { decisionTone } from "./decision-tone.js";
-import { boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
+import { boardChainNote, boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
 import { initBatchSweep } from "./batch-sweep.js";
 import { initDecisionExport } from "./decision-export.js";
 import { renderPatchDiff } from "./patch-diff.js";
@@ -1138,7 +1138,8 @@ function boardOddsMarkup(item) {
   if (meter == null) return escapeHtml(boardWinChance(item));
   return `<span class="board-odds" aria-hidden="true">${escapeHtml(boardWinChance(item))}</span>`
     + `<span class="board-meter" aria-hidden="true"><span style="width: ${meter.toFixed(1)}%"></span></span>`
-    + `<span class="visually-hidden">${escapeHtml(boardWinLabel(item))}</span>`;
+    + `<span class="visually-hidden">${escapeHtml(boardWinLabel(item))}</span>`
+    + (boardChainNote(item) ? `<small class="board-chain">${escapeHtml(boardChainNote(item))}</small>` : "");
 }
 
 function inspectSketch(id) {
@@ -1174,9 +1175,10 @@ function renderBoardInspector() {
     <h3>${escapeHtml(item.name)}</h3>
     <dl><dt>Win chance</dt><dd>${percent(item.winRate)}</dd>
     <dt>95% interval</dt><dd>${confidenceRange(item.winRateCi95)}</dd>
+    ${item.chained ? `<dt>Win chance with Auto Challenge</dt><dd>${percent(item.chained.winRate)}</dd>` : ""}
     <dt>Median fight time</dt><dd>${seconds(item.medianSeconds, item.medianCensored)}</dd>
     <dt>Timeout</dt><dd>${percent(item.timeoutRate)}</dd></dl>
-    <p>${item.trials} simulated fights with the current build.</p>` : "";
+    <p>${item.trials} simulated fights with the current build.${item.chained ? " Auto Challenge starts the fight after a win with your remaining health and statuses. Farm times use its win chance." : ""}</p>` : "";
 }
 
 function renderResult(analysis) {

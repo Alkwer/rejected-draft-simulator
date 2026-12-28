@@ -116,7 +116,7 @@ async function measure(exe, trial) {
       store.setState({ sketchVictories: { ...store.getState().sketchVictories, [targetId]: 0 } });
       const fixed = { ...store.getState().playerStats };
       for (const [key, stat] of Object.entries(fixed)) {
-        if (typeof stat?.plus === "function" && Object.hasOwn(archivedStats, key)) fixed[key] = new stat.constructor(archivedStats[key]);
+        if (typeof stat?.plus === "function" && ["string", "number"].includes(typeof archivedStats[key])) fixed[key] = new stat.constructor(archivedStats[key]);
       }
       store.setState({ autoBuyUnlocked: false, playerStats: fixed });
       const serialize = value => JSON.parse(JSON.stringify(value));

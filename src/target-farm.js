@@ -1,3 +1,4 @@
+import { chainedFightOdds } from "./fight-chain.js";
 import { runMonteCarlo, runMonteCarloWinRate } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { MAX_RARE_HELPER_RATE, screenRareHelperOpenings } from "./rare-helper-farm.js";
@@ -33,8 +34,11 @@ export function rankTargetFarms({ rows, state, sketches, baseStats, targetId, tr
     const fights = helperFights.get(row.id) ?? new Map();
     helperFights.set(row.id, fights);
     if (!fights.has(key)) {
-      fights.set(key, runMonteCarlo({ player, enemy: enemyFromSketch(sketch, row.id), maxSeconds: helperMaxSeconds, assumptions,
-        seed: `${boardSeed}:${row.id}`, trials: Math.min(MAX_HELPER_TRIALS, row.trials ?? trials) }));
+      const options = { player, enemy: enemyFromSketch(sketch, row.id), maxSeconds: helperMaxSeconds, assumptions,
+        seed: `${boardSeed}:${row.id}` };
+      const fight = runMonteCarlo({ ...options, trials: Math.min(MAX_HELPER_TRIALS, row.trials ?? trials) });
+      const chained = chainedFightOdds({ ...options, state, row: fight });
+      fights.set(key, chained ? { ...fight, chained } : fight);
     }
     return fights.get(key);
   }
