@@ -24,6 +24,8 @@ define("electron", { saves: { readLastSlot: async () => 1, readSave: async () =>
   deleteSave: async () => true, writeLastSlot: async () => true, writeSlotName: async () => true } });
 
 const exported = Object.values(await import(pathToFileURL(job.store)));
+const folder = new URL("./", pathToFileURL(job.store));
+const dataExports = (await Promise.all(fs.readdirSync(folder).filter(name => name.startsWith("data-")).map(name => import(new URL(name, folder))))).flatMap(Object.values);
 const store = exported.find(value => typeof value?.getState === "function" && value.getState().challengeSketch);
 const selectSlot = exported.filter(value => typeof value === "function" && /\.readLastSlot\(/.test(String(value)));
 if (!store?.persist || selectSlot.length !== 1) throw Error("The game's store or slot loader could not be identified.");
@@ -69,7 +71,7 @@ function share(hp, max) {
 }
 
 // The game's Challenge button builds the opening state, including universe and eraser effects.
-function startFight({ targetId, playerStats, universeId, erased, flowStateLevel }) {
+function startFight({ targetId, playerStats, universeId, erased, flowStateLevel, artist }) {
   const stats = { ...base.playerStats };
   for (const [key, value] of Object.entries(playerStats)) {
     if (typeof stats[key]?.plus !== "function") throw Error(`The game has no player stat ${key}.`);
@@ -77,7 +79,10 @@ function startFight({ targetId, playerStats, universeId, erased, flowStateLevel 
   }
   store.setState({ ...base, playerStats: stats, sketchVictories: { ...base.sketchVictories, [targetId]: 0 },
     glossaryUnlocks: new Set([...base.glossaryUnlocks, targetId]), erasedSketchIds: new Set(erased ? [targetId] : []),
-    multiverse: { ...base.multiverse, currentUniverseId: universeId },
+    gameMode: "standard",
+    // An Artist scenario starts as if its tool were bought and the Artist not beaten yet.
+    multiverse: { ...base.multiverse, currentUniverseId: universeId,
+      ...(artist && { currentUniverseArtistUnlocked: true, currentUniverseArtistDefeated: false, homeArtistDifficulty: artist.level }) },
     fundamentals: { ...base.fundamentals, flowStateLevel: flowStateLevel ?? base.fundamentals.flowStateLevel } });
   store.getState().challengeSketch(targetId);
   // A first encounter waits for its animation. Skip it as the game's timer does.
@@ -88,8 +93,20 @@ function startFight({ targetId, playerStats, universeId, erased, flowStateLevel 
   }
   const state = store.getState().combatState;
   if (!state.isFighting || state.enemyId !== targetId) throw Error(`The game did not start a fight with ${targetId}.`);
+  if (artist) checkArtist(artist.stats);
   return { ...state, isInFlowState: flowStateLevel != null, startTime: 0, processedCombatTime: 0, lastPlayerAttackTime: 0,
     lastEnemyAttackTime: 0, lastRegenTick: 0, lastStatusTick: 0 };
+}
+
+// The game builds the Artist when the fight starts. Its stats must match our table, not just give similar fights.
+function checkArtist(expected) {
+  const catalogs = [...exported, ...dataExports].filter(value => value?.["mv-artist"]?.stats);
+  if (!catalogs.length) throw Error("The game's Artist could not be identified.");
+  const stats = catalogs[0]["mv-artist"].stats;
+  for (const key of new Set([...Object.keys(stats), ...Object.keys(expected)])) {
+    const actual = Number(stats[key] ?? 0), wanted = expected[key] ?? 0;
+    if (Math.abs(actual - wanted) > 1e-9 * Math.max(1, Math.abs(wanted))) throw Error(`Artist ${key}: the game has ${actual}, the simulator ${wanted}.`);
+  }
 }
 
 // The combat tick takes the time to advance to, so a whole fight resolves without waiting. It returns early

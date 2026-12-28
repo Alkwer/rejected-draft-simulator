@@ -1,5 +1,6 @@
 {
   "description": "Player stats raised one at a time for the engine parity check. Values reach stacks above 100% where the game allows them.",
+  "artistLevel": 20,
   "maxSeconds": 60,
   "opponents": ["step_hero", "ominous_sphere"],
   "vulnerableOpponent": "hyena_hulk",

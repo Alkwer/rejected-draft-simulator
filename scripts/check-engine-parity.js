@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { scaleArtist } from "../src/artist-plan.js";
+import { STEAM_ARTISTS } from "../src/combat/steam-artists.js";
 import { STEAM_UNIVERSES } from "../src/combat/steam-universes.js";
 import { compareFights, judgeParity, OUTCOMES } from "../src/engine-parity.js";
 import { runtimeSteamCatalog } from "../src/game-data-update.js";
@@ -15,7 +17,7 @@ import { defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile
 import { readGameBundle } from "../src/sketch-data.js";
 import { findSteamInstall, withGameArchive } from "../src/steam-install.js";
 
-const GROUPS = ["suite", "stats", "universes", "sketches"];
+const GROUPS = ["suite", "stats", "universes", "sketches", "artists"];
 const { values } = parseArgs({ options: {
   save: { type: "string" }, "steam-dir": { type: "string" }, data: { type: "string" }, out: { type: "string" },
   groups: { type: "string", default: GROUPS.join(",") }, only: { type: "string" }, fights: { type: "string", default: "1000" },
@@ -89,6 +91,10 @@ function listScenarios() {
       .map(targetId => ({ ...base, universeId, targetId, name: `universes/${universeId}/${targetId}` }))),
     sketches: () => Object.values(sketches).filter(({ rarity }) => ["scrap", "rough", "framed", "opus", "masterpiece"].includes(rarity))
       .map(({ id }) => ({ ...base, targetId: id, name: `sketches/${id}` })),
+    // Earlier wins make the Artist of the original universe stronger, so test one raised level too.
+    artists: () => [...Object.keys(STEAM_ARTISTS).map(universeId => [universeId, 0]), ["mv-original", sweep.artistLevel]]
+      .map(([universeId, level]) => ({ ...base, universeId, targetId: "mv-artist", name: `artists/${universeId}${level ? `-level-${level}` : ""}`,
+        artist: { level, stats: scaleArtist(STEAM_ARTISTS[universeId].stats, level) } })),
   }).filter(([name]) => groups.includes(name)).flatMap(([, build]) => build());
 }
 
