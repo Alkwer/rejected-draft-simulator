@@ -7,7 +7,7 @@ import { createRng } from "../src/rng.js";
 
 const references = JSON.parse(fs.readFileSync(new URL("../fixtures/native-combat-regressions.json", import.meta.url), "utf8"));
 const checked = new Set();
-const archives = { 30: "v0978", 31: "v0978", 33: "v09782" };
+const archives = { 30: "v0978", 31: "v0978", 33: "v09782", 36: "v09782" };
 const lines = Object.entries(archives).flatMap(([model, version]) => {
   const file = new URL(`../docs/evidence/steam-model${model}-${version}.jsonl.gz`, import.meta.url);
   return gunzipSync(fs.readFileSync(file)).toString().trimEnd().split("\n").map(line => ({ model, record: JSON.parse(line) }));
@@ -48,7 +48,9 @@ for (const {model, record} of lines) {
     ? { legacyBalloon: true, legacyMissedSelfBuffs: true, legacyHitRules: true }
     : model === "31"
       ? { legacyMissedSelfBuffs: true, legacyHitRules: true }
-      : { legacyHitRules: true };
+      : model === "33"
+        ? { legacyHitRules: true }
+        : {};
   const assumptions = { ...f.assumptions, steam: { ...f.assumptions.steam, ...legacySteam } };
   if (trial === 1) {
     const reference = references.find(r => r.model === model && r.target === f.target.id && r.build === f.dataMetadata.buildId && r.setupHash === setupHash);
@@ -77,7 +79,7 @@ for (const {model, record} of lines) {
   }
 }
 assert.equal(checked.size, references.length);
-assert.deepEqual([...groups.values()].map(g => g.trials.size).sort((a, b) => a - b), [3, 3, 4, 4, 4, 6, 6, 8, 8, 8, 8, 8, 8, 8]);
+assert.deepEqual([...groups.values()].map(g => g.trials.size).sort((a, b) => a - b), [3, 3, 4, 4, 4, 6, 6, 8, 8, 8, 8, 8, 8, 8, ...Array(8).fill(8)]);
 for (const [key, g] of groups) {
   const n = g.trials.size;
   console.log(key, JSON.stringify({ n, observed: g.observed, expected: g.expected.map(v => +(v / n).toFixed(4)),

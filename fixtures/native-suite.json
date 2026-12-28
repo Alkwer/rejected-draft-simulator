@@ -70,6 +70,7 @@
       "targetId": "ominous_sphere",
       "maxSeconds": 70,
       "repeats": 6,
+      "universeId": "mv-original",
       "playerStats": {}
     },
     {
@@ -77,6 +78,7 @@
       "targetId": "ominous_sphere",
       "maxSeconds": 70,
       "repeats": 4,
+      "universeId": "mv-original",
       "playerStats": {
         "counter": 100
       }
@@ -86,6 +88,7 @@
       "targetId": "draftception",
       "maxSeconds": 75,
       "repeats": 4,
+      "universeId": "mv-original",
       "playerStats": {
         "multiStrikeChance": 200,
         "varnish": 250,
@@ -105,7 +108,56 @@
       "targetId": "step_hero",
       "maxSeconds": 75,
       "repeats": 6,
+      "universeId": "mv-original",
       "playerStats": {}
+    },
+    {
+      "name": "block-grades",
+      "targetId": "stonehenge",
+      "maxSeconds": 75,
+      "repeats": 4,
+      "universeId": "mv-original",
+      "playerStats": {
+        "maxHp": 34890000000000000,
+        "attack": 8843000000000000,
+        "armor": 178500000000000,
+        "armorPen": 829300000000000,
+        "regen": 2238000000000,
+        "blockAmount": 256600000000000,
+        "burnDamage": 1363000000000
+      }
+    },
+    {
+      "name": "frailty-vulnerability",
+      "targetId": "nervous_rock",
+      "maxSeconds": 75,
+      "repeats": 4,
+      "universeId": "mv-original",
+      "playerStats": {
+        "maxHp": 581.6,
+        "attack": 147.4,
+        "armor": 2.976,
+        "armorPen": 13.82,
+        "regen": 0.0373,
+        "blockAmount": 4.276,
+        "burnDamage": 0.02271
+      }
+    },
+    {
+      "name": "block-and-brittle",
+      "targetId": "joan_of_art",
+      "maxSeconds": 75,
+      "repeats": 4,
+      "universeId": "mv-original",
+      "playerStats": {
+        "maxHp": 76570000000,
+        "attack": 19400000000,
+        "armor": 391800000,
+        "armorPen": 1820000000,
+        "regen": 4911000,
+        "blockAmount": 563000000,
+        "burnDamage": 2991000
+      }
     }
   ]
 }
