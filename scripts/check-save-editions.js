@@ -521,6 +521,34 @@ async function checkAllPercent(browser, url) {
   }
 }
 
+async function checkArtist(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await page.goto(url);
+    await openDetails(page, "#artistDetails");
+    const check = page.getByRole("button", { name: "Check the Artist" });
+    await check.click();
+    await page.locator("#artistResult").getByText("Load a full Steam save first.").waitFor();
+    await openDetails(page, "#otherSave");
+    const state = {
+      playerStats: { maxHp: 1e8, attack: 1.4e7, attackSpeed: 1500, accuracy: 60 }, skillLevels: { "fund-time-accel": 5 }, currencies: { Graphite: "1e15" },
+      multiverse: { currentUniverseId: "mv-original", completedUniverseIds: [], homeArtistDifficulty: 0, currentUniverseArtistUnlocked: false },
+    };
+    await page.locator("#saveInput").fill(JSON.stringify({ meta: { profile: "steam" }, state }));
+    await check.press("Enter");
+    await page.locator("#artistResult strong").getByText(/^Not ready: 0 wins in 1000 trials/).waitFor();
+    const text = await page.locator("#artistResult").innerText();
+    assert.match(text, /For a 90% win chance you need about [\d.]+x your attack and max HP/);
+    assert.match(text, /costs 2\.50e15 Graphite\. You have 40% of it/);
+    assert.match(text, /: level 5/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    await page.locator("#saveInput").fill("");
+    assert.equal(await page.locator("#artistResult").textContent(), "");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkPresetSearch(browser, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const ndjson = records => ({ status: 200, contentType: "application/x-ndjson; charset=utf-8", body: records.map(record => JSON.stringify(record) + "\n").join("") });
@@ -2218,6 +2246,7 @@ const scenarios = [
   ["MarieObservation", (browser, server, url, testDir) => checkMarieObservation(browser, testDir)],
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
+  ["Artist", (browser, _server, url) => checkArtist(browser, url)],
   ["AllPercent", (browser, _server, url) => checkAllPercent(browser, url)],
   ["PresetSearch", (browser, _server, url) => checkPresetSearch(browser, url)],
   ["RunJournal", (browser, _server, url, testDir) => checkRunJournal(browser, url, testDir)],

@@ -1313,6 +1313,11 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .export-controls .file-picker { width: fit-content; }
 .export-controls textarea { min-height: 72px; }
 .export-actions, .tool-actions, .tool-links { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#artistResult { max-width: 38rem; font-variant-numeric: tabular-nums; }
+#artistResult p { margin-block: 6px 0; }
+#artistResult:empty { display: none; }
+#artistResult ul { padding-inline-start: 1.2rem; margin-block: 8px; }
+#artistResult li { padding: 3px 0; }
 #allPercentBudget { width: auto; max-width: 100%; }
 #allPercentResult { max-width: 38rem; font-variant-numeric: tabular-nums; }
 #allPercentResult ol, #allPercentResult ul { padding-inline-start: 1.6rem; margin-block: 8px; }

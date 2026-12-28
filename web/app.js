@@ -1,3 +1,4 @@
+import { initArtist } from "./artist.js";
 import { createAnalysisHistory } from "./analysis-history.js";
 import { initWhatIf } from "./what-if.js";
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
@@ -238,6 +239,8 @@ const updateDecisionExport = initDecisionExport({
   onStatus: (text) => showMessage(text, "ok"),
 });
 const clearAllPercent = initAllPercent(savePayloadForTools);
+const clearArtist = initArtist(savePayloadForTools);
+const clearSavePlans = () => { clearAllPercent(); clearArtist(); };
 initRunJournal({ api });
 initAlertSettings({ api });
 initQPresets({
@@ -437,7 +440,7 @@ function resetInvalidRedrawWindow() {
 }
 
 function resetSaveAnalysis() {
-  clearAllPercent();
+  clearSavePlans();
   // The goal controls are hidden until the new save's first recommendation.
   resetInvalidRedrawWindow();
   clearWhatIf();
@@ -679,7 +682,7 @@ async function importBundle() {
 
 async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null } = {}) {
   if (state.isBusy) return;
-  if (loadSlot || replay) clearAllPercent();
+  if (loadSlot || replay) clearSavePlans();
   if (!replay && !planningTarget && !validRedrawWindow()) {
     // Loading a save must not stall on an unfinished goal field: restore its defaults instead.
     if (loadSlot || importing) resetInvalidRedrawWindow();
@@ -796,7 +799,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       if (sourceAccepted) return;
       sourceAccepted = true;
       if (loadSlot || data.slotChanged || data.runChanged || (data.slotName ?? null) !== state.slotName) {
-        clearAllPercent();
+        clearSavePlans();
         // Follow-up plans must not combine this save with the previous save's completed analysis.
         state.lastAnalysis = null;
         checkpoint.update();

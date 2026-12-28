@@ -1,3 +1,4 @@
+import { planArtist } from "./artist-plan.js";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { planAllPercent } from "./all-percent-plan.js";
 import { generateAutoPreset } from "./preset-generator.js";
@@ -54,6 +55,10 @@ const JOBS = {
   "all-percent": ({ skillTree, ...options }) => {
     if (skillTree) options.state[STEAM_SKILL_CATALOG] = skillTree;
     return planAllPercent(options);
+  },
+  artist: ({ skillTree, ...options }) => {
+    if (skillTree) options.state[STEAM_SKILL_CATALOG] = skillTree;
+    return planArtist(options);
   },
   "board-q": payload => evaluateRedrawnBoardQ(payload),
   "board-curve": payload => evaluateRedrawnBoardCurve(payload),

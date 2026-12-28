@@ -404,7 +404,7 @@ export function createWebServer({
           routeStepLimit: limits.routeSteps,
         });
       }
-      if (["/api/all-percent", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/artist", "/api/all-percent", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         let save;
         if (body.saveSource === "steam") {
@@ -421,6 +421,10 @@ export function createWebServer({
         if (bundle.skillTree) state[STEAM_SKILL_CATALOG] = bundle.skillTree;
         const baseStats = normalizeStats(state.playerStats);
         const signal = analysisSignal(res);
+        if (url.pathname === "/api/artist") {
+          const plan = await runSimulationJob("artist", { state, baseStats, skillTree: bundle.skillTree }, { signal });
+          return sendJson(res, { ok: true, plan });
+        }
         if (url.pathname === "/api/all-percent") {
           if (body.afterRedraw !== undefined && typeof body.afterRedraw !== "boolean") {
             throw requestError("afterRedraw must be a boolean.");
