@@ -346,7 +346,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
 }
 
 /** True when the active slot's file changed since the last call that returned true. */
-function saveChangeCheck(steamSaveDir) {
+export function saveChangeCheck(steamSaveDir) {
   let seen = "";
   return () => {
     const file = findActiveSteamSave(steamSaveDir);

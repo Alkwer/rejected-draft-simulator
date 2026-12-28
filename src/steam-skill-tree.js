@@ -756,6 +756,34 @@ function runBuyAllMode({ mode, percentBuyAmount, nodes, byId, requiredAncestor, 
   return { remaining, entries };
 }
 
+/**
+ * Next rank of each listed skill: its price, whether the wallet covers it now or after a redraw, and what still locks it.
+ * Skills missing from the catalog are left out.
+ * @param {any} state @param {string[]} ids @param {Record<string, any> | null} [sketches]
+ */
+export function nextSkillRanks(state, ids, sketches = null) {
+  const nodes = Object.values(steamSkillTree(state) ?? {});
+  const { byId, requiredAncestor } = buildAncestorGraph(nodes, noEffectSkillIds(state, nodes));
+  const costScale = skillCostScale(state);
+  const wallet = safeAmount(state.quintessence);
+  const afterRedraw = redrawCollectedQuintessence(state).totalBudget;
+  const known = new Set(toList(state.glossaryUnlocks));
+  const counts = glossaryCountsForState(state, sketches);
+  const levelOf = id => Math.max(0, Math.floor(toNumber(state.skillLevels?.[id])));
+  return ids.filter(id => byId[id]?.baseCost != null).map(id => {
+    const node = byId[id];
+    const level = levelOf(id);
+    if (level >= skillMaxLevel(node, state)) return { id, maxed: true, cost: null, affordable: null, lock: null };
+    const cost = Amount.from(node.baseCost).times(amountPow(Amount.from(node.costMultiplier), level)).times(costScale);
+    const ancestor = requiredAncestor.get(id);
+    const lock = ancestor && levelOf(ancestor) < 1 ? { skill: byId[ancestor].name }
+      : node.rarityLock && toNumber(counts[node.rarityLock.rarity]) < node.rarityLock.count ? { ...node.rarityLock }
+        : node.sketchLockId && !known.has(node.sketchLockId) ? { sketch: sketches?.[node.sketchLockId]?.name ?? node.sketchLockId } : null;
+    const affordable = wallet.compare(cost) >= 0 ? "now" : afterRedraw.compare(cost) >= 0 ? "redraw" : null;
+    return { id, maxed: false, cost: cost.toString(), affordable, lock };
+  });
+}
+
 // Prepare the fixed purchase rules once. Each ALL % click starts with its own wallet and levels.
 export function prepareSkillPurchases(state, sketches, nodes) {
   const beforeLevels = Object.fromEntries(

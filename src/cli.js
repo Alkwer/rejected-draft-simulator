@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { artistKeeps, artistSummary } from "../web/artist-text.js";
+import { artistGains, artistKeeps, artistSummary } from "../web/artist-text.js";
 import { planArtist } from "./artist-plan.js";
 import { boardChainNote } from "../web/board-odds.js";
 import { DEFAULT_LIBRARY, importObservations, libraryOverview } from "./research-library.js";
@@ -123,11 +123,13 @@ if (args.artist) {
     process.exit(1);
   }
   const state = projectionStateFromSave(save);
-  const plan = planArtist({ state, baseStats: normalizeStats(state.playerStats) });
+  const plan = planArtist({ state, baseStats: normalizeStats(state.playerStats), sketches });
   if (wantsJsonOutput(args)) console.log(JSON.stringify(plan, null, 2));
   else {
     if (wantsMarkdownOutput(args)) console.log("## The Artist\n");
     console.log(artistSummary(plan).join(wantsMarkdownOutput(args) ? "\n\n" : "\n"));
+    const gains = artistGains(plan);
+    if (gains) console.log(["", gains.intro, "", ...gains.rows.map(({ action, needed, time }) => `- ${action}: ${needed} still needed, ${time}`), "", ...gains.notes].join("\n"));
     const keeps = artistKeeps(plan);
     if (keeps.length) console.log(`\nSkill levels you keep after beating the Artist and reincarnating:\n\n${keeps.map(line => `- ${line}`).join("\n")}`);
   }

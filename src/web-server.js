@@ -16,6 +16,7 @@ import { optimizePresetParallel, planRedrawQPresetsParallel } from "./q-presets-
 import { createNotifier } from "./notifications.js";
 import { parseCandidateSettings } from "./redraw-planner.js";
 import { validatePresetLoadout } from "./redraw-q-presets.js";
+import { createFightJournal } from "./fight-journal.js";
 import { createRunJournal, rolledBoard } from "./run-journal.js";
 import { handleRunRequest } from "./run-routes.js";
 import { runSimulationJob } from "./simulation-job-worker.js";
@@ -56,6 +57,7 @@ export function createWebServer({
   libraryDir = DEFAULT_LIBRARY,
   watchSteamFightsOnStart = false,
   journalDir = path.join(PROJECT_ROOT, ".local", "run-journal"),
+  fightJournalDir = path.join(PROJECT_ROOT, ".local", "fight-journal"),
   notificationsPath = path.join(PROJECT_ROOT, ".local", "notifications.json"),
   watchRunsOnStart = false,
   updateDataOnImport = true,
@@ -103,6 +105,12 @@ export function createWebServer({
       logger?.info(`Run journal recorded redraw #${event.run.redraw}.`);
     },
     onError: error => logger?.warn(`Run journal: ${error.message}`),
+  });
+  const fightJournal = createFightJournal({
+    root: fightJournalDir, steamSaveDir,
+    getSketches: () => readGameBundle(dataPath).sketches,
+    judge: (input, { signal }) => runSimulationJob("judge-fights", input, { signal }),
+    onError: error => logger?.warn(`Fight journal: ${error.message}`),
   });
   const autoRedrawController = autoRedraw ?? createAutoRedraw({
     read: () => readRedrawSlot(steamSaveDir),
@@ -228,6 +236,11 @@ export function createWebServer({
         if (!isLocalRequest(req)) throw requestError("Open the simulator on localhost to use the run journal and alerts.", 403);
         return sendJson(res, await handleRunRequest({ journal, notifier, pathname: url.pathname, searchParams: url.searchParams, method: req.method,
           headers: req.headers, readBody: () => readJsonBody(req, 8192) }));
+      }
+      if (url.pathname === "/api/fight-journal" && req.method === "GET") {
+        res.setHeader("cache-control", "no-store");
+        if (!isLocalRequest(req)) throw requestError("Open the simulator on localhost to see recorded fights.", 403);
+        return sendJson(res, { ok: true, ...fightJournal.overview() });
       }
       if (url.pathname === "/api/steam-board" && req.method === "GET") {
         res.setHeader("cache-control", "no-store");
@@ -437,7 +450,7 @@ export function createWebServer({
         const baseStats = normalizeStats(state.playerStats);
         const signal = analysisSignal(res);
         if (url.pathname === "/api/artist") {
-          const plan = await runSimulationJob("artist", { state, baseStats, skillTree: bundle.skillTree }, { signal });
+          const plan = await runSimulationJob("artist", { state, baseStats, sketches: bundle.sketches, skillTree: bundle.skillTree, shopUpgrades: bundle.shopUpgrades ?? null }, { signal });
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/all-percent") {
@@ -814,8 +827,8 @@ export function createWebServer({
     }
   });
   if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(warnSteamArchive); });
-  if (watchRunsOnStart) server.once("listening", () => journal.start());
-  server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); });
+  if (watchRunsOnStart) server.once("listening", () => { journal.start(); fightJournal.start(); });
+  server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); fightJournal.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());
   return server;

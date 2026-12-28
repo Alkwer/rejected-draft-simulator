@@ -18,6 +18,14 @@
 .log-panel details { padding: 6px 0; border-block: 1px solid var(--line); }
 .log-panel summary { padding-block: 6px; cursor: pointer; font-weight: 700; }
 .log-panel :is(input:not([type="checkbox"], [type="radio"], [type="file"]), select) { min-height: 36px; padding-inline: 8px; }
+#fightJournal { margin-bottom: 20px; }
+#fightJournal > p { max-width: 72ch; }
+#fightJournalStatus { color: var(--ink); font-variant-numeric: tabular-nums; }
+#fightJournal table { table-layout: auto; }
+#fightJournal :is(th, td) { overflow-wrap: break-word; }
+#fightJournal tbody th { font-weight: 600; }
+#fightJournal tr.differs td:last-child { color: var(--danger-soft); font-weight: 700; }
+#fightJournalMore { width: fit-content; }
 .log-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .log-panel details .log-pair { margin-top: 12px; }
 .log-panel .icon-button { width: fit-content; }

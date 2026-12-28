@@ -70,6 +70,8 @@ Load a full Steam save, open **The Artist** and select **Check the Artist**. The
 
 If you have not bought the tool that unlocks the fight, the check compares its discounted price with your wallet. The list names the skill levels you keep after the first win in this universe and a reincarnation, and leaves out the ones you already keep. Earlier wins on the home path or in Easy mode make the Artist stronger, and the check includes that.
 
+Below a 90% win chance the check also ranks what the current board can do. For each opponent it takes the stat rewards of the victories left and shows the attack and max HP boost you would still need afterwards, with the time at your current win chances. Gold Meditations with certain stat rewards are ranked the same way. The last row combines all opponents you beat at least half the time. The ranking leaves out upgrades bought from the currency you earn, and does not account for first wins that remove sketches in some universes. Each kept skill shows the price of its next level and what still locks it.
+
 On the command line, use `npm.cmd run simulate -- --save latest --artist`. Add `--json` for the raw numbers.
 
 ## Plan a redraw farm

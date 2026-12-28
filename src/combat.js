@@ -148,6 +148,17 @@ export function createFightSeries({ player, enemy, seed = "default", maxSeconds 
   };
 }
 
+/**
+ * One fight that may continue from the previous one, for replaying a recorded sequence.
+ * `carried` holds the health and statuses left from a win, or null for a fresh start.
+ * @param {{ player: any, enemy: any, maxSeconds?: number, assumptions?: any }} options
+ * @returns {(seed: string, carried?: { hp: number, statuses: Record<string, number> } | null) => any}
+ */
+export function createContinuedFight({ player, enemy, maxSeconds = 300, assumptions = {} }) {
+  const prepared = prepareFight(player, enemy, assumptions);
+  return (seed, carried = null) => simulateFightTrial(prepared, createRng(seed), maxSeconds, null, false, carried);
+}
+
 export function createMonteCarloAccumulator({
   player,
   enemy,

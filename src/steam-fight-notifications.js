@@ -56,6 +56,55 @@ export function fightNotificationsEnabled({ state }) {
   return state.combatLogUnlocked !== false && settings?.VICTORY?.inGame !== false && settings?.DEFEAT?.inGame !== false;
 }
 
+/** Opponents by the first line of each result message. Lines shared by several opponents are left out. */
+const resultLines = (() => {
+  const lines = new Map();
+  const add = (type, line, id, suffix) => {
+    const key = `${type}:${line}`;
+    if (!lines.has(key)) lines.set(key, { id, suffixes: [] });
+    const entry = lines.get(key);
+    if (entry.id !== id) entry.id = null;
+    if (suffix) entry.suffixes.push(suffix);
+  };
+  for (const [id, { victory, defeat }] of resultMessages) {
+    for (const line of victory) add("VICTORY", line, id);
+    for (const { prefix, suffix } of defeat) add("DEFEAT", prefix, id, suffix);
+  }
+  return lines;
+})();
+
+function resultTarget({ type, message }) {
+  const line = typeof message === "string" ? message.split(/\r?\n/, 1)[0].trim() : "";
+  const whole = resultLines.get(`${type}:${line}`);
+  if (whole) return whole.id;
+  if (type !== "DEFEAT") return null;
+  // The cooldown follows the sentence that names the opponent, and a name can hold an exclamation mark too.
+  for (let end = line.length; end > 0; end -= 1) {
+    if (!"!！".includes(line[end - 1])) continue;
+    const entry = resultLines.get(`DEFEAT:${line.slice(0, end)}`);
+    if (entry?.suffixes.some(suffix => suffix.test(line.slice(end)))) return entry.id;
+  }
+  return null;
+}
+
+/**
+ * Every finished fight the save's notifications still hold, oldest first. `targetId` is null for an
+ * opponent the message does not identify, because that fight still sets up the next one.
+ * @returns {import("./fight-journal-model.js").FightResult[]}
+ */
+export function readFightResults(save) {
+  const history = save?.state?.notificationHistory;
+  if (!Array.isArray(history)) return [];
+  return history.flatMap(notice => {
+    const { type, timestamp, action } = notice ?? {};
+    if ((type !== "VICTORY" && type !== "DEFEAT") || !Number.isSafeInteger(timestamp) || action?.kind !== "combat-log"
+      || !Number.isSafeInteger(action.startTime) || action.startTime <= 0 || action.startTime > timestamp
+      || typeof action.encounterId !== "string" || !action.encounterId) return [];
+    return [{ encounterId: action.encounterId, targetId: resultTarget(notice), outcome: type === "VICTORY" ? "win" : "loss",
+      startedAt: action.startTime, endedAt: timestamp }];
+  }).sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt);
+}
+
 export function inspectSteamFightHistory(save, { targetId, since, until = Infinity, checkedThrough = since }) {
   const messages = resultMessages.get(targetId);
   if (!messages) return { status: "unavailable" };
