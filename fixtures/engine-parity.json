@@ -4,7 +4,12 @@
   "maxSeconds": 60,
   "opponents": ["step_hero", "ominous_sphere"],
   "vulnerableOpponent": "hyena_hulk",
-  "chains": { "length": 10, "targetIds": ["step_hero", "scorpion_mech", "pig_face_orc", "sharper", "rose_window", "dark_tater", "stitchborn", "griffin_head"] },
+  "chains": { "length": 10, "targetIds": ["step_hero", "scorpion_mech", "pig_face_orc", "sharper", "rose_window", "dark_tater", "stitchborn", "griffin_head"],
+    "buffs": { "hasteChance": 300, "thornsChance": 300, "inspirationChance": 300, "leapChance": 100 },
+    "cleanSlate": [
+      { "cleanSlateProcChance": 75, "cleanSlateBuffLoss": 10, "cleanSlateDebuffRemoval": 75 },
+      { "cleanSlateProcChance": 50, "cleanSlateBuffLoss": 25, "cleanSlateDebuffRemoval": 50 }
+    ] },
   "playerStats": {
     "minDamage": 40, "maxDamage": 600, "attackSpeed": 700, "regen": 2000000, "dodge": 45, "lifesteal": 25, "critChance": 60, "critDmg": 500,
     "armor": 9000000, "accuracy": 60, "armorPen": 20000000, "execute": 600, "berserk": 500, "parry": 40, "parryDmg": 60, "glancingBlow": 60,

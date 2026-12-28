@@ -19,7 +19,7 @@ The default run takes 75 to 95 seconds with 12 processes and compares 1,000 figh
 | `universes` | Every universe against three opponents |
 | `sketches` | All 237 sketches in the catalog |
 | `artists` | The Artist of each of the 19 universes, and the Artist of the original universe after 20 wins |
-| `chains` | Auto Challenge chains of ten fights against eight opponents, with and without Flow State |
+| `chains` | Auto Challenge chains of ten fights against eight opponents, with and without Flow State, and with Clean Slate |
 
 Outside `suite`, the player's stats are scaled until this simulator wins about half of its fights. A certain win or loss would hide most differences.
 
@@ -35,7 +35,6 @@ Each scenario compares the shares of wins, losses and timeouts, the distribution
 ## Limits
 
 - Seppuku is switched off. The game checks it on every frame, while this check jumps from event to event.
-- Clean Slate is switched off. In the game it can remove some of the player's statuses after a win, and the simulator does not model it.
 - A chain leaves out rewards, so player stats stay the same between its fights.
 - Battle Speedup, Artist fights in Easy mode, rewards and currencies are not covered.
 - A universe scenario changes only the current universe. Collectible effects stay as they are in the save.
@@ -61,3 +60,5 @@ Model 36 adds the missing Purge rule. In the game each purged buff stack has a 1
 The Artist scenarios were added with model 36. All 20 agree at 5,000 fights each, and the stats of all 19 Artists match the game.
 
 The chain scenarios were added next, also with model 36. In a one-time run, chains against all 237 sketches, with and without Flow State, agreed at 300 chains each. Dropping the carried health, the carried statuses or Flow State from the simulator makes the check fail.
+
+Model 37 adds Clean Slate to the chains. After a win it can remove part of the player's buffs and debuffs before the next fight. Without this rule, the simulator differed from the game in 10 of 16 chain scenarios with 75% chance and 75% debuff removal, and in 2 of 16 with the starting values. With it, all chain scenarios agree. Single fights are the same as in model 36.
