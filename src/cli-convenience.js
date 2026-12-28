@@ -97,6 +97,7 @@ export function runCombatSimulation({
   maxSeconds = 300,
   seed = "simulation",
   assumptions = {},
+  includeSamples = false,
 }) {
   const setting = trialsSetting ?? parseTrialsSetting();
   if (setting.mode !== "auto") {
@@ -108,6 +109,7 @@ export function runCombatSimulation({
         maxSeconds,
         seed,
         assumptions,
+        includeSamples,
       }),
       autoTrials: {
         mode: "fixed",
@@ -123,7 +125,7 @@ export function runCombatSimulation({
   let trials = Math.max(1, Math.floor(Number.isFinite(initial) ? initial : 400));
   const maxTrials = Math.max(trials, Math.floor(Number.isFinite(limit) ? limit : 8000));
   let runs = 0;
-  const simulation = createMonteCarloAccumulator({ player, enemy, maxSeconds, seed, assumptions });
+  const simulation = createMonteCarloAccumulator({ player, enemy, maxSeconds, seed, assumptions, includeSamples });
 
   while (true) {
     runs += 1;

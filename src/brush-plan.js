@@ -1,12 +1,13 @@
 // @ts-check
 import { toNumber } from "./save.js";
-import { estimateSteamQuintessence, synthesisTimeline } from "./steam-quintessence.js";
+import { Amount, estimateSteamQuintessence, synthesisTimeline } from "./steam-quintessence.js";
 
 /** Concepts in the order they feed each other; a Brush multiplies Q or the production of one Concept. */
 const Q_EFFECTS = ["qe", ...["Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"]
   .map(name => `concept:${name}`)];
 export const DEFAULT_BRUSH_MINUTES = 60;
 export const MAX_BRUSH_MINUTES = 72 * 60;
+export const MAX_BRUSH_SOFTCAPS = 100;
 const MAX_STEPS = 60;
 /** Brushes kept per effect before pairing, which bounds the search for large inventories. */
 const BRUSHES_PER_EFFECT = 3;
@@ -22,6 +23,9 @@ const NEVER = -1e7;
 
 /** @param {unknown} minutes */
 export const isBrushMinutes = minutes => typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_BRUSH_MINUTES;
+
+/** @param {unknown} count */
+export const isBrushSoftcaps = count => typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= MAX_BRUSH_SOFTCAPS;
 
 /** @param {Record<string, any>} state @param {string} perk */
 const hasPerk = (state, perk) => (state.gameMode === "easy" ? toNumber(state.easyArtistDefeats) > 0
@@ -204,6 +208,21 @@ function mergeSwaps({ plan, value }, total) {
   }
 }
 
+/** @typedef {{ minute: number, effects: Record<string, number> }[]} Schedule */
+
+/** @param {Combo} item */
+const present = item => item.brushes.map(({ id, tier, effects }) => ({ id, tier, effects: qEffects(effects) }));
+
+/** @param {Record<string, any>} state @param {Schedule} schedule @param {number} minutes @param {string} [pendingGoal] */
+function estimateSchedule(state, schedule, minutes, pendingGoal) {
+  const collectibles = { ...state.multiverse.collectibles, equippedEffects: schedule[0].effects };
+  return estimateSteamQuintessence({ ...state, multiverse: { ...state.multiverse, collectibles } }, {
+    horizonSeconds: minutes * 60, milestonePolicy: "bridge", pendingGoal,
+    phases: schedule.slice(1).map((segment, index) => ({
+      seconds: (segment.minute - schedule[index].minute) * 60, equippedBrushEffects: segment.effects })),
+  });
+}
+
 /**
  * Which Brushes to wear until a redraw `minutes` from now for the most pending Q. Swaps fall on whole
  * minutes, as the game's preset timer takes them. The Q figures come from the same forecast as the redraw
@@ -225,21 +244,68 @@ export function planBrushes(state, { minutes = DEFAULT_BRUSH_MINUTES } = {}) {
 
   const segments = plan.flatMap((choice, index) => (index === 0 || choice !== plan[index - 1]
     ? [{ minute: index * stepMinutes, combo: combos[choice] }] : []));
-  /** @param {{ minute: number, effects: Record<string, number> }[]} schedule */
-  const forecast = schedule => {
-    const collectibles = { ...state.multiverse.collectibles, equippedEffects: schedule[0].effects };
-    const result = estimateSteamQuintessence({ ...state, multiverse: { ...state.multiverse, collectibles } }, {
-      horizonSeconds: minutes * 60, milestonePolicy: "bridge",
-      phases: schedule.slice(1).map((segment, index) => ({
-        seconds: (segment.minute - schedule[index].minute) * 60, equippedBrushEffects: segment.effects })),
-    });
-    return String(result.projectedPendingQuintessence);
-  };
+  /** @param {Schedule} schedule */
+  const forecast = schedule => String(estimateSchedule(state, schedule, minutes).projectedPendingQuintessence);
   const current = forecast([{ minute: 0, effects: state.multiverse.collectibles.equippedEffects ?? {} }]);
   const single = forecast([{ minute: 0, effects: combos[bestSingle].effects }]);
   const planned = segments.length === 1 ? single : forecast(segments.map(({ minute, combo: item }) => ({ minute, effects: item.effects })));
-  /** @param {Combo} item */
-  const present = item => item.brushes.map(({ id, tier, effects }) => ({ id, tier, effects: qEffects(effects) }));
   return { ...base, status: "ok", current, planned, single, singleBrushes: present(combos[bestSingle]),
     swaps: segments.map(({ minute, combo: item }) => ({ minute, brushes: present(item) })) };
+}
+
+/**
+ * Which Brushes to wear to pass `softcaps` more softcaps as soon as possible. The most Q a schedule can hold never
+ * falls as the wait grows, so the shortest wait whose best schedule holds enough Q is also the fastest way there.
+ * @param {Record<string, any>} state
+ * @param {{ softcaps?: number }} [options]
+ */
+export function planBrushesToSoftcap(state, { softcaps = 1 } = {}) {
+  const base = { softcaps, timers: hasPerk(state, "advanced-brush-settings") };
+  const first = planBrushes(state, { minutes: 1 });
+  if (first.status !== "ok") return { ...base, status: first.status };
+  /** @type {Schedule} */
+  const worn = [{ minute: 0, effects: state.multiverse.collectibles.equippedEffects ?? {} }];
+  const { currentTier, threshold } = estimateSchedule(state, worn, 1);
+  const tier = currentTier + softcaps;
+  const goal = Amount.from(threshold).times(Amount.powerOfTwo(softcaps - 1));
+  const plan = { ...base, currentTier, tier, goal: goal.toString() };
+  /** @param {Schedule} schedule @param {number} [minutes] @returns {number | null} */
+  const arrival = (schedule, minutes = MAX_BRUSH_MINUTES) => estimateSchedule(state, schedule, minutes, plan.goal).secondsToPendingGoal;
+  /** @type {{ swaps: { minute: number, brushes: ReturnType<typeof present> }[], seconds: number }} */
+  let swapped = { swaps: [], seconds: Infinity };
+  const reaches = (/** @type {number} */ minutes) => {
+    const best = planBrushes(state, { minutes });
+    if (!("planned" in best) || Amount.from(best.planned).compare(goal) < 0) return false;
+    const seconds = arrival(best.swaps.map(({ minute, brushes }) => ({ minute, effects: combinedBrushEffects(brushes) })), Math.ceil(minutes)) ?? Infinity;
+    if (seconds < swapped.seconds) swapped = { swaps: best.swaps, seconds };
+    return true;
+  };
+  let single = { brushes: first.status === "ok" && "singleBrushes" in first ? first.singleBrushes : [], seconds: Infinity };
+  for (const item of candidateCombos(state)) {
+    // A choice only matters when it beats the best one so far, so look no further than that.
+    const limit = Math.min(MAX_BRUSH_MINUTES, Math.ceil(single.seconds / 60));
+    const seconds = arrival([{ minute: 0, effects: item.effects }], limit) ?? Infinity;
+    if (seconds < single.seconds) single = { brushes: present(item), seconds };
+  }
+  // The best lasting choice bounds the wait, so the search starts from it.
+  let high = Math.min(MAX_BRUSH_MINUTES, Math.max(1, Math.ceil(single.seconds / 60)));
+  if (!Number.isFinite(single.seconds) && !reaches(high)) return { ...plan, status: "out_of_reach", currentSeconds: arrival(worn) };
+  let low = 0;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (reaches(middle)) high = middle;
+    else low = middle;
+  }
+  // The most Q at the end of a minute is not always the first to reach the goal within it, so narrow the wait to a second.
+  // Swaps stay on whole minutes.
+  while (high - low > 1 / 60) {
+    const middle = (low + high) / 2;
+    if (reaches(middle)) high = middle;
+    else low = middle;
+  }
+  // Tiny gains are merged away, so one lasting choice can still arrive first.
+  const useSingle = swapped.swaps.length < 2 || single.seconds <= swapped.seconds;
+  return { ...plan, status: "ok", seconds: useSingle ? single.seconds : swapped.seconds,
+    swaps: useSingle ? [{ minute: 0, brushes: single.brushes }] : swapped.swaps,
+    singleSeconds: Number.isFinite(single.seconds) ? single.seconds : null, singleBrushes: single.brushes, currentSeconds: arrival(worn) };
 }

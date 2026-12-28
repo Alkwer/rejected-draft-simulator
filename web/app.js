@@ -10,6 +10,7 @@ import { initRedrawWatch } from "./redraw-watch.js";
 import { initFarmCheckpoint } from "./farm-checkpoint.js";
 import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
+import { initSlotFollow } from "./slot-follow.js";
 import { initStatCurve } from "./stat-curve.js";
 import { fightHealthChart, fightTimeChart } from "./fight-charts.js";
 import { initBoardTools } from "./board-tools.js";
@@ -202,12 +203,16 @@ const state = {
   lastAnalysis: null,
   isBusy: false,
   slotName: null,
+  savedAt: null,
   runKey: null,
   seed: null,
   platform: null,
   targetRequest: 0,
   modelVersion: null,
 };
+
+// Plans the player asked for. A followed save must not cut them short.
+let runningPlans = 0;
 
 const emptyResultFields = [
   els.stripQ, els.stripQDelta, els.stripTarget, els.stripWin, els.stripWinDetail, els.stripTimeout,
@@ -243,6 +248,15 @@ const longFarm = initLongFarm({ api, requestSettings: boardPlanSettings });
 const clearWhatIf = initWhatIf({ api, requestSettings: boardPlanSettings, storage });
 const meditation = initMeditation({ api, requestSettings: boardPlanSettings });
 const statCurve = initStatCurve({ api, requestSettings: boardPlanSettings });
+const slotFollow = initSlotFollow({ storage, api, loaded: () => ({ slotName: state.slotName, savedAt: state.savedAt }),
+  refresh: () => analyze({ following: true }),
+  situation: () => ({
+    busy: state.isBusy || state.pendingAnalysis || !state.lastAnalysis,
+    planning: runningPlans > 0 || longFarm.isChecking(),
+    scenario: state.assumed.size > 0 || state.routeIds.length > 0,
+    otherView: document.querySelector('[data-view="now"]').hidden,
+    editing: document.activeElement?.matches("input:not([type=checkbox]), select, textarea") ?? false,
+  }) });
 const boardTools = initBoardTools({ api, requestSettings: boardPlanSettings });
 const savePayloadForTools = () => {
   if (state.slotName) return { saveSource: "steam" };
@@ -341,7 +355,7 @@ function bindEvents() {
   });
   els.saveInput.addEventListener("input", () => {
     resetSaveAnalysis();
-    state.slotName = null;
+    leaveSteamSlot();
     els.saveFile.value = "";
     els.saveFileLabel.textContent = "Choose save file";
     els.saveInput.placeholder = "Paste your export here";
@@ -379,7 +393,8 @@ function bindEvents() {
   els.pendingQGoal.addEventListener("input", scheduleAnalyze);
   els.maxSecondsInput.addEventListener("input", scheduleAnalyze);
   els.observedOutcomeSelect.addEventListener("change", () => renderObservation(state.lastAnalysis?.diagnostics));
-  els.traceSecondsInput.addEventListener("input", () => renderFightTrace(state.lastAnalysis?.fightTrace));
+  els.traceSecondsInput.addEventListener("input", drawFightTrace);
+  document.querySelector("#traceFight").addEventListener("change", drawFightTrace);
   els.densityModeSelect.addEventListener("change", () => {
     applyDensityMode(els.densityModeSelect.value);
     renderUiDiagnostics();
@@ -420,7 +435,7 @@ function bindEvents() {
   });
   els.clearButton.addEventListener("click", () => {
     resetSaveAnalysis();
-    state.slotName = null;
+    leaveSteamSlot();
     els.saveInput.placeholder = "Paste your export here";
     els.saveInput.value = "";
     els.saveFile.value = "";
@@ -441,7 +456,7 @@ function bindEvents() {
     }
     if (file !== els.saveFile.files[0]) return;
     resetSaveAnalysis();
-    state.slotName = null;
+    leaveSteamSlot();
     els.saveInput.placeholder = "Paste your export here";
     els.saveFileLabel.textContent = file.name;
     els.saveInput.value = text;
@@ -463,6 +478,12 @@ function resetInvalidRedrawWindow() {
     els.redrawMinutes.value = els.redrawMinutes.defaultValue;
     validRedrawWindow();
   }
+}
+
+function leaveSteamSlot() {
+  state.slotName = null;
+  state.savedAt = null;
+  slotFollow.update();
 }
 
 function resetSaveAnalysis() {
@@ -507,7 +528,7 @@ function resetSaveAnalysis() {
   renderHistory();
   renderDiagnostics(null);
   renderAssumptionComparisons([]);
-  renderFightTrace(null);
+  renderFightTraces(null);
   renderStrategyPlan(null);
   renderRollWishlist(null);
   renderRedrawFarmPlans(null);
@@ -718,7 +739,7 @@ async function importBundle() {
   if (reanalyze && !state.isBusy) analyzeIfReady();
 }
 
-async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null } = {}) {
+async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null, following = false } = {}) {
   if (state.isBusy) return;
   if (loadSlot || replay) clearSavePlans();
   if (!replay && !planningTarget && !validRedrawWindow()) {
@@ -773,9 +794,11 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     const heading = els.nextActionPanel.hidden ? document.querySelector("#boardTitle") : els.nextActionBody;
     heading.focus();
   }
+  // A followed save replaces the numbers once they are complete, so nothing flickers or announces its progress.
+  const previousFocus = following ? document.activeElement : null;
   setBusy(true);
   if (loadSlot) els.startSteamButton.textContent = "Loading Steam slot…";
-  showMessage("Reading the save and checking the current board…", "ok");
+  if (!following) showMessage("Reading the save and checking the current board…", "ok");
   try {
     const exportText = els.saveInput.value;
     let expectedInput = exportText;
@@ -860,6 +883,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       if (data.slotName) {
         state.slotName = data.slotName;
         state.runKey = data.runKey;
+        state.savedAt = data.savedAt ?? null;
         els.saveInput.placeholder = `Using Steam ${data.slotName}. Paste an export to switch saves.`;
       }
       if (replay) restoreAnalysisSettings(settings);
@@ -874,7 +898,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       !state.pendingAnalysis && els.saveInput.value === expectedInput;
     const sourceLabel = name => fromSlot ? `Steam · ${name}` : (els.saveFile.files[0]?.name || "Pasted export");
     const data = await readAnalysisResponse(response, (primary, source) => {
-      if (!isCurrent()) return;
+      if (following || !isCurrent()) return;
       // Older servers identify the active slot only in the completed response.
       if (fromSlot && !source.slotName) return;
       acceptSource(source);
@@ -897,7 +921,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       finishImportView();
       showMessage(["Calculating strategy and comparisons.", ...primary.warnings.map((item) => item.message)].join(" "), "ok");
     }, progress => {
-      if (!isCurrent()) return;
+      if (following || !isCurrent()) return;
       rememberRowFocus();
       document.body.classList.add("board-preview");
       renderBoard(progress.board ?? progress.roster, progress.boardDecision?.recommendation, true);
@@ -921,7 +945,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     els.saveSourceLabel.textContent = data.slotName ? `Steam · ${data.slotName}` : (els.saveFile.files[0]?.name || "Pasted export");
     rememberRowFocus();
     document.body.classList.remove("primary-result-only", "board-preview");
-    hideMessage();
+    if (!following) hideMessage();
     state.lastAnalysis = data.analysis;
     document.body.classList.add("has-analysis");
     renderAnalysis(data.analysis, data.queueWaitMs);
@@ -937,7 +961,12 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     }
     if (data.slotChanged) messages.unshift(`Switched to Steam ${data.slotName}. Cleared the previous slot's assumed victories, route and hidden sketches.`);
     if (data.runChanged) messages.unshift(`New run in Steam ${data.slotName}. Cleared the previous run's assumed victories, route and hidden sketches.`);
-    if (messages.length) showMessage(messages.join(" "), data.analysis.warnings.length ? "warning" : "ok");
+    const message = messages.join(" ");
+    // Repeating an unchanged warning after every save would announce it each time.
+    if (!message) hideMessage();
+    else if (!following || els.messageBar.textContent !== message) showMessage(message, data.analysis.warnings.length ? "warning" : "ok");
+    // Following a slot would push every other entry out of the history.
+    if (following) return true;
     if (!replay) {
       const historySettings = { ...settings };
       delete historySettings.autoTarget;
@@ -952,7 +981,8 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
         els.forecastConfidenceLabel.textContent = "Model confidence unavailable";
         els.forecastConfidenceReason.textContent = "Run the simulation again to complete the model checks.";
       }
-      showMessage(error.message);
+      // A followed slot reports the problem beside its switch and keeps the last complete numbers.
+      if (!following) showMessage(error.message);
     }
   } finally {
     if (state.analysisController === controller) {
@@ -965,8 +995,17 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       state.analysisController = null;
       els.startSteamButton.textContent = state.slotName ? "Reload Steam slot" : "Use active Steam slot";
       setBusy(false);
+      slotFollow.update();
+      if (previousFocus && document.activeElement === document.body) restoreFocus(previousFocus);
     }
   }
+}
+
+/** Returns focus after an update, to the same opponent when its row was drawn again. */
+function restoreFocus(element) {
+  const id = element.dataset?.opponent;
+  const next = element.isConnected ? element : id && els.boardRows.querySelector(`button[data-opponent="${CSS.escape(id)}"]`);
+  if (next) next.focus({ preventScroll: true });
 }
 
 function renderAnalysis(analysis, queueWaitMs) {
@@ -981,7 +1020,7 @@ function renderAnalysis(analysis, queueWaitMs) {
   renderResult(analysis);
   renderDiagnostics(analysis.diagnostics, queueWaitMs);
   renderAssumptionComparisons(analysis.assumptionComparisons);
-  renderFightTrace(analysis.fightTrace);
+  renderFightTraces(analysis);
   renderNextAction(analysis);
   renderReliableFights(analysis);
   renderStrategyPlan(analysis.strategicPlan);
@@ -1389,6 +1428,25 @@ function renderAssumptionComparisons(items = []) {
     `;
     els.assumptionComparisonTable.append(row);
   }
+}
+
+const TRACE_LABELS = { win: "Typical win", loss: "Typical loss", timeout: "Typical unfinished fight", closest: "Closest to a win" };
+
+/** Offers the fights replayed from the forecast's sample. The most common outcome comes first. */
+function renderFightTraces(analysis) {
+  const select = document.querySelector("#traceFight");
+  const chosen = select.value;
+  const traces = analysis?.fightTraces ?? [];
+  select.replaceChildren(...traces.map(({ kind }) => new Option(TRACE_LABELS[kind] ?? kind, kind)));
+  if (traces.some(({ kind }) => kind === chosen)) select.value = chosen;
+  document.querySelector("#traceFightField").hidden = traces.length < 2;
+  drawFightTrace();
+}
+
+function drawFightTrace() {
+  const kind = document.querySelector("#traceFight").value;
+  const analysis = state.lastAnalysis;
+  renderFightTrace(analysis?.fightTraces?.find((trace) => trace.kind === kind) ?? analysis?.fightTrace ?? null);
 }
 
 function renderFightTrace(trace) {
@@ -2141,6 +2199,16 @@ function renderUiDiagnostics() {
 }
 
 async function api(url, options = {}) {
+  if (options.method !== "POST") return request(url, options);
+  runningPlans += 1;
+  try {
+    return await request(url, options);
+  } finally {
+    runningPlans -= 1;
+  }
+}
+
+async function request(url, options) {
   const response = await fetch(url, {
     headers: { "content-type": "application/json" },
     ...options,

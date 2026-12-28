@@ -248,6 +248,7 @@ export function createWebServer({
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to watch the active slot." }, 403);
         const file = findActiveSteamSave(steamSaveDir);
         if (!file) return sendJson(res, { ok: false, error: "No active Steam save found." }, 404);
+        const savedAt = fs.statSync(file).mtimeMs;
         const save = readSaveFile(file);
         const board = sketchIds(save.state.availableSketches);
         if (!isSteamSave(save) || board === null) {
@@ -255,7 +256,7 @@ export function createWebServer({
         }
         const framed = sketchIds(save.state.guaranteedSketchSelections?.framed);
         return sendJson(res, {
-          ok: true, slotName: path.basename(file), redrawCount: save.state.redrawCount ?? null, runKey: steamRunKey(save.state), board,
+          ok: true, slotName: path.basename(file), savedAt, redrawCount: save.state.redrawCount ?? null, runKey: steamRunKey(save.state), board,
           beatenThisRun: board.filter(id => toNumber(save.state.sketchRunVictories?.[id]) > 0),
           framed: framed && { selected: framed.length, present: framed.filter(id => board.includes(id)).length },
         });
@@ -614,7 +615,7 @@ export function createWebServer({
         return sendJson(res, payload);
       }
 
-      if (["/api/analyze", "/api/what-if", "/api/long-farm", "/api/meditation", "/api/stat-curve", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/analyze", "/api/what-if", "/api/long-farm", "/api/meditation", "/api/stat-curve", "/api/stat-ranking", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.jsonBytes);
         const { maxSeconds = 300 } = body;
         validateFightSettings(body, { minSeconds: 5, step: 5 });
@@ -623,10 +624,13 @@ export function createWebServer({
         if (url.pathname === "/api/analyze") validateAnalysisSettings(body, limits);
         let save;
         let slotName;
+        let savedAt;
         if (body.saveSource === "steam") {
           if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to read a Steam slot." }, 403);
           const file = findActiveSteamSave(steamSaveDir);
           if (!file) return sendJson(res, { ok: false, error: "No Steam save slot found. Choose a save file or paste an export." }, 404);
+          // Read the time first: a save written in between then looks newer and is picked up by the next check.
+          savedAt = fs.statSync(file).mtimeMs;
           save = readSaveFile(file);
           slotName = path.basename(file);
         }
@@ -638,7 +642,7 @@ export function createWebServer({
         const runKey = slotName && steamRunKey(save.state);
         const runChanged = Boolean(slotName && !slotChanged && body.scenarioRunKey && body.scenarioRunKey !== runKey);
         const resetScenario = slotChanged || runChanged;
-        const source = { slotName, runKey, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) };
+        const source = { slotName, runKey, savedAt, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) };
         const signal = analysisSignal(res);
         const catalogPath = isSteamSave(save) ? dataPath : legacyDataPath;
         const catalogIdentity = { expectedCatalogRevision: body.expectedCatalogRevision, expectedCatalogHash: body.expectedCatalogHash };
@@ -675,6 +679,13 @@ export function createWebServer({
           }, signal);
           logAnalysisDone();
           return sendJson(res, { ok: true, curve });
+        }
+        if (url.pathname === "/api/stat-ranking") {
+          const ranking = await analysisRunner.runStatRanking(catalogPath, {
+            ...catalogIdentity, save, targetId: body.targetId, seed: body.seed ?? "stat-ranking", maxSeconds,
+          }, signal);
+          logAnalysisDone();
+          return sendJson(res, { ok: true, ranking });
         }
         if (url.pathname === "/api/first-win") {
           if (!Number.isInteger(body.sessionSeconds) || body.sessionSeconds < 60 || body.sessionSeconds > 86400) {

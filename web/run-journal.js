@@ -1,5 +1,5 @@
 // The server records runs from the active Steam slot. This panel shows them and the redraw timing.
-import { brushPlanSummary, closedGameSummary, formatDuration, formatQ, timingSummary } from "./run-journal-text.js";
+import { brushPlanSummary, closedGameSummary, formatDuration, formatQ, softcapPlanSummary, timingSummary } from "./run-journal-text.js";
 
 const REFRESH_MS = 60_000;
 const fromLog10 = value => (Number.isFinite(value) ? formatQ(`${10 ** (value - Math.floor(value))}e${Math.floor(value)}`) : "—");
@@ -43,6 +43,8 @@ export function initRunJournal({ api }) {
   const closedResult = panel.querySelector("#closedGame");
   const brushForm = panel.querySelector("#brushPlanForm");
   const brushMinutes = panel.querySelector("#brushMinutes");
+  const brushGoal = panel.querySelector("#brushGoal");
+  const brushSoftcaps = panel.querySelector("#brushSoftcaps");
   const brushResult = panel.querySelector("#brushPlan");
   const status = panel.querySelector("#runJournalStatus");
   const loadouts = panel.querySelector("#runLoadouts");
@@ -134,6 +136,15 @@ export function initRunJournal({ api }) {
       showClosed((await api(journalUrl())).closed);
     } catch (error) { status.textContent = error.message; }
   });
+  // A disabled field is left out of the form's validation. The browser can restore the goal without a change event.
+  const syncBrushGoal = () => {
+    const softcap = brushGoal.value === "softcap";
+    panel.querySelector("#brushSoftcapsField").hidden = brushSoftcaps.disabled = !softcap;
+    panel.querySelector("#brushMinutesField").hidden = brushMinutes.disabled = softcap;
+  };
+  syncBrushGoal();
+  window.addEventListener("pageshow", syncBrushGoal);
+  brushGoal.addEventListener("change", () => { syncBrushGoal(); brushResult.replaceChildren(); });
   // Planning can take a moment with many Brushes, so it runs only when asked.
   brushForm.addEventListener("submit", async event => {
     event.preventDefault();
@@ -141,8 +152,11 @@ export function initRunJournal({ api }) {
     button.disabled = true;
     brushResult.textContent = "Planning swaps…";
     try {
-      const { brushPlan } = await api(`${journalUrl()}&brushMinutes=${encodeURIComponent(brushMinutes.value)}`);
-      const [headline, ...details] = brushPlanSummary(brushPlan);
+      const goal = brushGoal.value;
+      const query = goal === "softcap" ? `brushSoftcaps=${encodeURIComponent(brushSoftcaps.value)}` : `brushMinutes=${encodeURIComponent(brushMinutes.value)}`;
+      const { brushPlan, softcapPlan } = await api(`${journalUrl()}&${query}`);
+      if (goal !== brushGoal.value) { button.disabled = false; return; }
+      const [headline, ...details] = goal === "softcap" ? softcapPlanSummary(softcapPlan) : brushPlanSummary(brushPlan);
       brushResult.replaceChildren(...verdict(headline, details));
     } catch (error) { brushResult.textContent = error.message; }
     button.disabled = false;

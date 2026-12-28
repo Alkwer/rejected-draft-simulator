@@ -246,7 +246,7 @@ export function createWebAnalysis({
   const boardGoal = nextMoveGoal === "board" || nextMoveGoal === "pending_q";
   const configuredLimit = normalizeMaxSeconds(maxSeconds);
   const forecastOptions = { target, player: finalStats, trialsSetting, maxSeconds: configuredLimit,
-    seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions };
+    seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions, includeSamples: interactiveDiagnostics };
   const boardTrialsSetting = nextMoveGoal === "board" && refineBoard && trialsSetting.mode === "fixed"
     ? trialsSetting : auxiliaryTrialsSetting;
   const earlyForecast = boardGoal ? null : simulateTargetWithAdaptiveLimit(forecastOptions);
@@ -331,17 +331,20 @@ export function createWebAnalysis({
     assumptionComparisons,
   });
   appendTimeLimitDiagnostics(diagnostics, result);
-  // The dashboard filters this single seeded trace locally as the display window changes.
-  const fightTrace = createFightTrace({
+  // The dashboard filters each seeded trace locally as the display window changes.
+  const traceFight = (traceSeed) => createFightTrace({
     player: finalStats,
     enemy: enemyFromSketch(target),
     maxSeconds: targetMaxSeconds,
     traceSeconds: Math.min(interactiveDiagnostics ? 120 : Math.max(5, toNumber(traceSeconds, 60)), Math.max(5, targetMaxSeconds)),
     maxEvents: interactiveDiagnostics ? 24 : undefined,
     includeHp: interactiveDiagnostics,
-    seed: `${seed}:${resolvedTargetId}:trace`,
+    seed: traceSeed,
     assumptions: combatAssumptions,
   });
+  // Replay fights from the forecast's own sample, so what they show is typical for these odds.
+  const fightTraces = result.sampleTrials?.map(({ kind, trial }) => ({ kind, trial, ...traceFight(`${seed}:${resolvedTargetId}:${trial}`) }));
+  const fightTrace = fightTraces?.[0] ?? traceFight(`${seed}:${resolvedTargetId}:trace`);
   if (interactiveDiagnostics) {
     diagnostics.observations = Object.fromEntries(["", "win", "loss", "timeout"].map((outcome) => [
       outcome, compareObservedOutcome({ observedOutcome: outcome, simulation: result, diagnostics }),
@@ -513,6 +516,7 @@ export function createWebAnalysis({
     diagnostics,
     assumptionComparisons,
     fightTrace,
+    ...(fightTraces && { fightTraces }),
     activeSketches,
     recommendation,
     nextMoveGoal,
@@ -1248,7 +1252,7 @@ function expandAssumedVictories(plan) {
   return ids;
 }
 
-function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSeconds, seed, assumptions = {} }, configuredSample) {
+function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSeconds, seed, assumptions = {}, includeSamples = false }, configuredSample) {
   const configuredMaxSeconds = normalizeMaxSeconds(maxSeconds);
   const baseline = configuredSample ?? simulateTarget({
     target,
@@ -1257,6 +1261,7 @@ function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSec
     maxSeconds: configuredMaxSeconds,
     seed,
     assumptions,
+    includeSamples,
   });
   let probe = baseline;
   let checkedMaxSeconds = configuredMaxSeconds;
@@ -1264,7 +1269,7 @@ function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSec
   while (shouldProbeLongFight(probe, checkedMaxSeconds, configuredMaxSeconds)) {
     checkedMaxSeconds = nextLongFightWindow(checkedMaxSeconds);
     probe = simulateTarget({
-      target, player, trialsSetting, maxSeconds: checkedMaxSeconds, seed, assumptions,
+      target, player, trialsSetting, maxSeconds: checkedMaxSeconds, seed, assumptions, includeSamples,
     });
     if (isBetterLongFightResult({ baseline, probe })
         && (!bestExtended || toNumber(probe.winRate) > toNumber(bestExtended.probe.winRate)
@@ -1296,7 +1301,7 @@ function simulateTargetWithAdaptiveLimit({ target, player, trialsSetting, maxSec
   };
 }
 
-function simulateTarget({ target, player, trialsSetting, maxSeconds, seed, assumptions = {} }) {
+function simulateTarget({ target, player, trialsSetting, maxSeconds, seed, assumptions = {}, includeSamples = false }) {
   return runCombatSimulation({
     player,
     enemy: enemyFromSketch(target),
@@ -1304,6 +1309,7 @@ function simulateTarget({ target, player, trialsSetting, maxSeconds, seed, assum
     maxSeconds,
     seed,
     assumptions,
+    includeSamples,
   });
 }
 

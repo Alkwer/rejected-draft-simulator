@@ -167,6 +167,7 @@ export function createMonteCarloAccumulator({
   maxSeconds = 300,
   assumptions = {},
   includeDurations = false,
+  includeSamples = false,
 }) {
   const summary = {
     trials: 0,
@@ -183,6 +184,7 @@ export function createMonteCarloAccumulator({
   let totalSeconds = 0;
   const outcomeSeconds = { player: [], enemy: [], timeout: [] };
   const enemyHpShares = [];
+  const samples = [];
   const { battleSpeedup } = normalizeCombatAssumptions(assumptions);
   const victoryCreditRules = assumptions.steam && assumptions.victoryCredits;
   let winCreditCounts;
@@ -218,6 +220,7 @@ export function createMonteCarloAccumulator({
         summary.defeatCauses[cause] = (summary.defeatCauses[cause] ?? 0) + 1;
       }
       if (result.winner !== "player") enemyHpShares.push(result.enemyHpShare);
+      if (includeSamples) samples.push({ trial: summary.trials - 1, winner: result.winner, seconds: result.seconds, enemyHpShare: result.enemyHpShare });
       totalSeconds += result.seconds;
       outcomeSeconds[result.winner].push(result.seconds);
       durations.push({ seconds: result.seconds, censored: result.winner === "timeout" });
@@ -260,10 +263,28 @@ export function createMonteCarloAccumulator({
       p90Seconds: p90?.seconds ?? 0,
       p90Censored: p90?.censored ?? false,
       ...(includeDurations && { durations }),
+      ...(includeSamples && { sampleTrials: representativeTrials(samples) }),
     };
   }
 
   return { advanceTo, finish };
+}
+
+// Trials worth replaying: the fight of median length for each outcome, and the lost or unfinished one that came closest
+// to a win. The most common outcome comes first.
+function representativeTrials(samples) {
+  const groups = { win: "player", loss: "enemy", timeout: "timeout" };
+  const picks = Object.entries(groups).flatMap(([kind, winner]) => {
+    const fights = samples.filter((sample) => sample.winner === winner);
+    // Unfinished fights all last to the limit, so their opponent's health tells them apart.
+    const order = kind === "timeout" ? "enemyHpShare" : "seconds";
+    fights.sort((a, b) => a[order] - b[order] || a.trial - b.trial);
+    return fights.length ? [{ kind, trial: fights[Math.floor((fights.length - 1) / 2)].trial, count: fights.length }] : [];
+  }).sort((a, b) => b.count - a.count);
+  const missed = samples.filter(({ winner }) => winner !== "player");
+  const closest = missed.reduce((best, sample) => (!best || sample.enemyHpShare < best.enemyHpShare ? sample : best), null);
+  if (closest && !picks.some(({ trial }) => trial === closest.trial)) picks.push({ kind: "closest", trial: closest.trial });
+  return picks.map(({ kind, trial }) => ({ kind, trial }));
 }
 
 // Evenly spaced fight times, enough to redraw their distribution without keeping every fight.

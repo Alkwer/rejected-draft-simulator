@@ -68,23 +68,43 @@ export function closedGameSummary(closed) {
   ];
 }
 
+const brushStatus = {
+  unsupported: "This forecast is not available for this save.",
+  locked: "This universe does not allow Brush changes.",
+  no_brushes: "No Brush in your inventory raises Q or Concepts yet. Claim one after beating an Artist.",
+};
+const swapLines = swaps => swaps.map(({ minute, brushes }) => `${minute === 0 ? "Now" : `After ${minute} min`}: ${brushNames(brushes)}.`);
+const swapHelp = timers => (timers ? "Save each choice as a Brush preset and enter its minutes under Equip in X minutes. Start all timers together."
+  : "Switch by hand at these times. Preset timers unlock with Advanced Brush Settings.");
+
 /** Brush swaps until the redraw: the gain, one line per swap, then what the forecast leaves out. */
 export function brushPlanSummary(plan) {
   if (!plan) return ["Open the game once so its active Steam slot can be read."];
-  if (plan.status === "unsupported") return ["This forecast is not available for this save."];
-  if (plan.status === "locked") return ["This universe does not allow Brush changes."];
-  if (plan.status === "no_brushes") return ["No Brush in your inventory raises Q or Concepts yet. Claim one after beating an Artist."];
+  if (brushStatus[plan.status]) return [brushStatus[plan.status]];
   const { minutes, current, planned, single, swaps, timers } = plan;
   const time = formatDuration(minutes * 60);
   if (swaps.length === 1) return [`Wear one choice for all ${time}: ${formatQ(planned)} Q.`, `${brushNames(swaps[0].brushes)}.`,
     `With the Brushes equipped now: ${formatQ(current)} Q.`, BRUSH_LIMITS];
   return [
     `${swaps.length - 1} ${swaps.length === 2 ? "swap" : "swaps"} in ${time}: ${formatQ(planned)} Q.`,
-    ...swaps.map(({ minute, brushes }) => `${minute === 0 ? "Now" : `After ${minute} min`}: ${brushNames(brushes)}.`),
+    ...swapLines(swaps),
     `Without swaps: ${formatQ(single)} Q with the best single choice, ${formatQ(current)} Q with the Brushes equipped now.`,
-    timers ? "Save each choice as a Brush preset and enter its minutes under Equip in X minutes. Start all timers together."
-      : "Switch by hand at these times. Preset timers unlock with Advanced Brush Settings.",
+    swapHelp(timers),
     BRUSH_LIMITS,
   ];
+}
+
+/** The fastest way through the next softcaps, with the wait each simpler choice would take. */
+export function softcapPlanSummary(plan) {
+  if (!plan) return ["Open the game once so its active Steam slot can be read."];
+  if (brushStatus[plan.status]) return [brushStatus[plan.status]];
+  const { tier, currentTier, goal, seconds, swaps, singleSeconds, currentSeconds, timers } = plan;
+  const target = `Softcap ${tier} (${formatQ(goal)} Q, now at softcap ${currentTier})`;
+  if (plan.status === "out_of_reach") return [`${target} is more than 3 days away with any of your Brushes.`, BRUSH_LIMITS];
+  const wait = value => (value == null ? "more than 3 days" : value < 60 ? "under a minute" : formatDuration(value));
+  const current = `With the Brushes equipped now: ${wait(currentSeconds)}.`;
+  if (swaps.length === 1) return [`${target} in ${wait(seconds)} without a swap.`, `Wear ${brushNames(swaps[0].brushes)}.`, current, BRUSH_LIMITS];
+  return [`${target} in ${wait(seconds)} with ${swaps.length - 1} ${swaps.length === 2 ? "swap" : "swaps"}.`, ...swapLines(swaps),
+    `Without swaps: ${wait(singleSeconds)} with the best single choice.`, current, swapHelp(timers), BRUSH_LIMITS];
 }
 const BRUSH_LIMITS = "Counted from the last save. Assumes no wins, upgrades, manual Concept milestones or Temporal Skips, and ignores currency rewards on Brushes.";

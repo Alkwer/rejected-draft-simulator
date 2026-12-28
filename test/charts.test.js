@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createFightTrace } from "../src/fight-trace.js";
-import { pairedRateChange } from "../src/paired-comparison.js";
-import { planStatCurve } from "../src/stat-curve.js";
+import { createWebAnalysis } from "../src/web-core.js";
+import { pairedMeanChange, pairedRateChange } from "../src/paired-comparison.js";
+import { planStatCurve, rankStats } from "../src/stat-curve.js";
 import { axisTicks, endedBy, valueAt } from "../web/charts.js";
-import { curveSummary } from "../web/stat-curve.js";
+import { followPause } from "../web/slot-follow.js";
+import { curveSummary, rankingSummary } from "../web/stat-curve.js";
 import { formatSensitivity } from "../web/what-if.js";
 
 const sketches = { wall: { id: "wall", name: "Wall", rarity: "opus", stats: { maxHp: 200, attack: 10, attackSpeed: 1000 } } };
@@ -69,4 +71,66 @@ test("chart helpers keep axes round and end at the outcome share", () => {
   assert.ok(Math.abs(valueAt(won, 2) - 0.4) < 1e-9);
   assert.equal(valueAt(won, 10), 0.6);
   assert.deepEqual(endedBy([], 0, 5), [[0, 0], [5, 0]]);
+});
+
+test("the paired mean change keeps the seeds matched", () => {
+  assert.deepEqual(pairedMeanChange([1, 2, 3], [0.5, 1.5, 2.5]), { change: -0.5, lower: -0.5, upper: -0.5 });
+  const wide = pairedMeanChange([0, 0, 0, 0], [1, -1, 1, -1], 3);
+  assert.equal(wide.change, 0);
+  assert.ok(wide.lower < pairedMeanChange([0, 0, 0, 0], [1, -1, 1, -1]).lower);
+  assert.equal(pairedMeanChange([1], [2]).upper, Infinity);
+});
+
+test("the stat ranking puts the stats that win fights first and repeats itself", () => {
+  const armed = { ...save, state: { ...save.state, playerStats: { ...save.state.playerStats, attack: 19, regen: 0.001 } } };
+  const ranking = rankStats({ save: armed, sketches, targetId: "wall", maxSeconds: 60 });
+  assert.equal(ranking.status, "ok");
+  assert.equal(ranking.measure, "win");
+  assert.ok(ranking.winRate > 0 && ranking.winRate < 1);
+  assert.ok(ranking.rows.every(({ stat }) => ["attack", "maxHp", "regen"].includes(stat)), "stats at 0 are left out");
+  assert.ok(ranking.rows.find(({ stat }) => stat === "attack").clear);
+  const useless = ranking.rows.find(({ stat }) => stat === "regen");
+  assert.equal(useless.clear, false);
+  assert.equal(ranking.rows.at(-1), useless);
+  assert.match(rankingSummary(ranking), /The win chance rises most with /);
+  assert.deepEqual(ranking, rankStats({ save: armed, sketches, targetId: "wall", maxSeconds: 60 }));
+  assert.equal(rankStats({ save: armed, sketches, targetId: "wall", maxSeconds: 60, budgetMs: 0 }).trials, 40);
+});
+
+test("without a sampled win the ranking compares the health the opponent keeps", () => {
+  const ranking = rankStats({ save, sketches, targetId: "wall", maxSeconds: 60 });
+  assert.equal(ranking.winRate, 0);
+  assert.equal(ranking.measure, "enemyHp");
+  const attack = ranking.rows.find(({ stat }) => stat === "attack");
+  assert.ok(attack.clear && attack.enemyHp.change < 0);
+  assert.match(rankingSummary(ranking), /^No sampled win yet\. .*The opponent loses the most extra health with /);
+  const strong = { ...save, state: { ...save.state, playerStats: { ...save.state.playerStats, attack: 1e6 } } };
+  assert.match(rankingSummary(rankStats({ save: strong, sketches, targetId: "wall", maxSeconds: 60 })), /^You won all \d+ sampled fights/);
+  assert.match(rankStats({ save: { state: save.state }, sketches, targetId: "wall" }).reason, /full Steam save/);
+  assert.throws(() => rankStats({ save, sketches, targetId: "missing" }), { status: 400 });
+});
+
+test("the dashboard replays typical fights from the forecast's own sample", () => {
+  const armed = { ...save, state: { ...save.state, playerStats: { ...save.state.playerStats, attack: 19 } } };
+  const options = { save: armed, sketches, dataMetadata: {}, targetId: "wall", trials: "200", maxSeconds: 60, seed: "traces" };
+  const { result, fightTraces, fightTrace } = createWebAnalysis({ ...options, interactiveDiagnostics: true });
+  assert.ok(result.wins > 0 && result.losses > 0);
+  assert.deepEqual(new Set(fightTraces.map(({ kind }) => kind)), new Set(["win", "loss", "closest"]));
+  assert.equal(fightTraces[0].kind, result.wins >= result.losses ? "win" : "loss");
+  assert.deepEqual(fightTrace, fightTraces[0]);
+  const byKind = Object.fromEntries(fightTraces.map((trace) => [trace.kind, trace]));
+  assert.equal(byKind.win.result.winner, "player");
+  assert.equal(byKind.loss.result.winner, "enemy");
+  // The same seed gives the same fight, so the closest loss ends at exactly the closest health in the sample.
+  assert.ok(Math.abs(byKind.closest.result.enemyHp / 200 - result.enemyHpLeft.closest) < 1e-9);
+  assert.equal(createWebAnalysis(options).fightTraces, undefined);
+});
+
+test("a followed slot waits for the player and says why", () => {
+  const free = { busy: false, planning: false, scenario: false, otherView: false, editing: false };
+  assert.equal(followPause(free), null);
+  assert.match(followPause({ ...free, scenario: true, busy: true }), /assumed victories/);
+  assert.match(followPause({ ...free, otherView: true }), /another view/);
+  assert.match(followPause({ ...free, planning: true }), /current calculation/);
+  assert.match(followPause({ ...free, editing: true }), /leave the field/);
 });

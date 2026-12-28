@@ -20,10 +20,16 @@ npm.cmd run simulate -- --save latest --redraw-timing --closed-hours 48
 
 The timing keeps the Brushes equipped in the save for the whole forecast. When another Brush in your inventory could change Q, the panel says so. Preset timers exist only in the running game, so the simulator cannot see them.
 
-**Brush swaps before a redraw** plans which Brushes to wear until a redraw you choose, and when to switch. It covers two Brushes at once when you have unlocked Ambidextrous. With Advanced Brush Settings, save each choice as a preset and enter its minutes under **Equip in X minutes**. For a redraw more than an hour away, swap times are rounded to 1/60 of the wait. Swaps worth under 1% together are left out. The plan ignores Temporal Skips and the currency rewards on Brushes.
+**Brush swaps** plans which Brushes to wear, and when to switch. **Most Q at a redraw** plans until a redraw you choose. It covers two Brushes at once when you have unlocked Ambidextrous. With Advanced Brush Settings, save each choice as a preset and enter its minutes under **Equip in X minutes**. For a redraw more than an hour away, swap times are rounded to 1/60 of the wait. Swaps worth under 1% together are left out. The plan ignores Temporal Skips and the currency rewards on Brushes.
 
 ```powershell
 npm.cmd run simulate -- --save latest --redraw-timing --brush-minutes 90
+```
+
+**Next softcaps soonest** plans the fastest way past the number of softcaps you enter. It compares the wait with the best single choice and with the Brushes equipped now, and looks up to three days ahead.
+
+```powershell
+npm.cmd run simulate -- --save latest --redraw-timing --brush-softcaps 3
 ```
 
 ## Run journal

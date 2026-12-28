@@ -254,6 +254,7 @@ export function initLongFarm({ api, requestSettings }) {
     }
   });
   return { setAnalysis, checkpointForecast: () => checkpointForecast,
+    isChecking: () => !form.hidden && submit.disabled,
     checkWatchedTarget() {
       if (!shortcut.hidden && !submit.disabled && form.checkValidity()) form.requestSubmit();
     },

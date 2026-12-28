@@ -1405,6 +1405,8 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 :is(#redrawTiming, #brushPlan) ul { max-width: 68ch; padding-inline-start: 1.2rem; margin-block: 8px 0; font-variant-numeric: tabular-nums; }
 :is(#redrawTiming, #brushPlan) li { padding: 3px 0; }
 #brushPlanForm { align-items: end; }
+#brushPlanForm [hidden] { display: none; }
+#brushGoal { width: auto; max-width: 100%; }
 #brushPlanForm .closed-hours { margin-bottom: 0; }
 #brushPlan:not(:empty) { margin-top: 12px; }
 :is(#runLoadouts, #runHistory):empty { display: none; }
@@ -1536,7 +1538,13 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, .ru
 .stat-curve-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; margin-top: 8px; }
 .stat-curve-controls label { display: grid; gap: 4px; }
 #statCurveStatus { margin: 8px 0; }
-#statCurveStatus:empty { display: none; }
-#statCurveResult small { color: var(--muted-dark); }
-#statCurveResult .table-wrap { padding-inline: 0; }
-#statCurveResult details { margin-top: 12px; }
+:is(#statCurveStatus, #statRankingStatus, #slotFollowStatus):empty { display: none; }
+#statCurveResult small, #statRankingResult small { color: var(--muted-dark); }
+:is(#statCurveResult, #statRankingResult) .table-wrap { padding-inline: 0; }
+:is(#statCurveResult, #statRankingResult) details { margin-top: 12px; }
+.stat-ranking { margin-top: 20px; }
+.stat-ranking > p { max-width: 68ch; margin: 0 0 8px; }
+#statRankingStatus { margin: 8px 0; }
+.stat-ranking-summary { max-width: 68ch; margin: 12px 0 8px; font-weight: 500; }
+.slot-follow:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.slot-follow small { color: var(--muted-dark); font-size: 13px; }

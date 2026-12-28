@@ -30,6 +30,10 @@
         <section class="start-import" aria-labelledby="importTitle">
           <h2 id="importTitle">Start with your save</h2>
           <button id="startSteamButton" class="icon-button primary" type="button">Use active Steam slot</button>
+          <div id="slotFollow" class="slot-follow" hidden>
+            <label class="watch-toggle"><input id="slotFollowEnabled" type="checkbox" aria-describedby="slotFollowStatus"> Update after each Steam save</label>
+            <small id="slotFollowStatus"></small>
+          </div>
           <details id="otherSave">
             <summary>Other save</summary>
             <div class="export-controls">
@@ -175,6 +179,12 @@
                 </div>
                 <p id="statCurveStatus" role="status"></p>
                 <div id="statCurveResult"></div>
+                <div class="stat-ranking">
+                  <p>Which stat helps most right now? This gives each stat 10% more, one at a time.</p>
+                  <button id="rankStats" type="button" class="mini-button">Compare all stats</button>
+                  <p id="statRankingStatus" role="status"></p>
+                  <div id="statRankingResult"></div>
+                </div>
               </section>
               <details id="forecastConfidence">
                 <summary id="forecastConfidenceLabel">Model confidence</summary>
@@ -567,10 +577,19 @@
                 <div id="closedGame" role="status">Reading the active Steam slot…</div>
               </section>
               <section class="control-section">
-                <h2>Brush swaps before a redraw</h2>
-                <p>Plans which Brushes to wear, and when to switch, for the most Q at the redraw.</p>
+                <h2>Brush swaps</h2>
+                <p>Plans which Brushes to wear, and when to switch.</p>
                 <form id="brushPlanForm" class="tool-actions">
-                  <label class="closed-hours">Minutes until redraw
+                  <label class="closed-hours">Goal
+                    <select id="brushGoal">
+                      <option value="redraw">Most Q at a redraw</option>
+                      <option value="softcap">Next softcaps soonest</option>
+                    </select>
+                  </label>
+                  <label class="closed-hours" id="brushSoftcapsField" hidden>Softcaps to pass
+                    <input id="brushSoftcaps" type="number" min="1" max="100" step="1" value="1" required disabled>
+                  </label>
+                  <label class="closed-hours" id="brushMinutesField">Minutes until redraw
                     <input id="brushMinutes" type="number" min="1" max="4320" step="1" value="60" required>
                   </label>
                   <button class="mini-button" type="submit">Plan swaps</button>
@@ -837,6 +856,9 @@
                       <h2>Fight trace</h2>
                       <span class="counter">one sample</span>
                     </div>
+                    <label id="traceFightField" class="diagnostic-control trace-window" hidden>Fight
+                      <select id="traceFight"></select>
+                    </label>
                     <label class="diagnostic-control trace-window">Trace (s)
                       <input id="traceSecondsInput" type="number" min="5" max="120" step="5" value="60">
                     </label>
