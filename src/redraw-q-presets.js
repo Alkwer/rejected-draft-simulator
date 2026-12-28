@@ -336,7 +336,8 @@ function tryGuaranteedMeditation({ state, stats, sketches, order, cappedSlowIds,
  * take the pivots the game pre-selected for it. Otherwise each swap draws at random.
  */
 export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, priorities = null, trials = 24, maxSeconds = 300,
-  waitSeconds = 3600, seed = "fresh-board", includePivot = true, includeMeditation = true, audit = null, drawn = null }) {
+  waitSeconds = 3600, seed = "fresh-board", includePivot = true, includeMeditation = true, audit = null, drawn = null,
+  deadlineSeconds = Infinity }) {
   let state = startingFarmState(start, saved, loadout, board, sketches);
   let stats = start.stats;
   let activeBoard = board;
@@ -433,6 +434,11 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
         const perWin = Math.max(1, farmSeconds(row, state, 1));
         fights = Math.max(1, Math.min(fights, Math.floor(budget / perWin)));
       }
+      // Only the wins that fit before the run ends count.
+      if (seconds + farmSeconds(row, state, fights) > deadlineSeconds) {
+        fights = Math.min(fights, Math.floor((deadlineSeconds - seconds) / farmSeconds(row, state, 1)));
+        if (!(fights > 0)) continue;
+      }
       let won;
       try {
         won = projectVictories({ state, baseStats: stats, sketches, ids: Array(fights).fill(id), requireAvailability: false,
@@ -489,12 +495,13 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
         continue;
       }
     }
-    if (!waited && waitSeconds > 0) {
-      const bought = shop(state, stats, waitSeconds);
+    const wait = Math.min(waitSeconds, deadlineSeconds - seconds);
+    if (!waited && wait > 0) {
+      const bought = shop(state, stats, wait);
       state = bought.state;
       stats = bought.stats;
-      seconds += waitSeconds;
-      phases.push({ seconds: waitSeconds });
+      seconds += wait;
+      phases.push({ seconds: wait });
       unlockTools();
       waited = true;
       continue;

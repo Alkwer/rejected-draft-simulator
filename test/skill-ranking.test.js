@@ -3,6 +3,8 @@ import { once } from "node:events";
 import test from "node:test";
 import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
 import { rankSkillsParallel } from "../src/q-presets-worker.js";
+import { nextRedrawStart } from "../src/redraw-farm-plan.js";
+import { farmFreshBoard } from "../src/redraw-q-presets.js";
 import { evaluateSkillRank, rankSkillRows } from "../src/skill-ranking.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { buyableSkillRanks, projectPostRedrawSkillPurchases, withSkillRank } from "../src/steam-skill-tree.js";
@@ -76,6 +78,31 @@ test("the ranking puts cheap Q first and does not depend on the thread count", a
   assert.match(text.tables[0].rows[0].price, /, 0\.20% of your Q$/);
   assert.match(text.tables[0].rows[2].price, /1996× your Q|2000× your Q/);
   assert.match(text.notes.join(" "), /2 other skills show no clear gain/);
+});
+
+test("a run ends at the chosen length, and its Artist check uses the stats reached by then", () => {
+  const { state, sketches } = fixture();
+  const start = nextRedrawStart(state, state.playerStats);
+  const farm = deadlineSeconds => farmFreshBoard({ sketches, start, saved: state, board: ["r1", "r2", "f1"], maxSeconds: 60, deadlineSeconds });
+  const whole = farm(Infinity);
+  assert.deepEqual(farm(whole.seconds), whole);
+  for (const share of [0.001, 0.5]) {
+    const cut = farm(whole.seconds * share);
+    assert.ok(cut.seconds <= whole.seconds * share + 1e-9);
+    assert.ok(cut.maxed.length <= whole.maxed.length);
+  }
+  assert.deepEqual(farm(0).maxed, []);
+});
+
+test("a skill or save whose redraws never meet the minimums is not ranked", () => {
+  const { state, sketches } = fixture();
+  const impossible = { ...state, fundamentals: { ...state.fundamentals, targetedRedraw: 1 }, targetedRedrawMins: { framed: 1 }, multiverse: { ...state.multiverse, currentUniverseArtistDefeated: true } };
+  const roughOnly = Object.fromEntries(Object.entries(sketches).filter(([, { rarity }]) => rarity === "rough"));
+  assert.equal(evaluateSkillRank({ state: impossible, sketches: roughOnly, skill: null, boards: 1, qHorizonSeconds: 3600, seed: "x" }).incomplete, true);
+  const plan = { status: "ok", budgetQ: "100", boards: 2, qHorizonSeconds: 3600, skills: [{ id: "a", name: "a", level: 0, cost: "1", affordable: "now" }] };
+  const missed = { incomplete: true, q: [], gaps: [] };
+  assert.match(rankSkillRows(plan, [missed, missed]).message, /Targeted Redraw minimums/);
+  assert.deepEqual(rankSkillRows(plan, [{ q: [1, 1], gaps: [] }, missed]).forQ, []);
 });
 
 test("noise is not a gain, and a missing forecast hides its table", () => {

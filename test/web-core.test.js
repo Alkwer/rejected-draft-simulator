@@ -167,7 +167,11 @@ test("the board lists and recommends only opponents the lookahead reveals", () =
   const target = analyze(state, "later", { nextMoveGoal: "target" });
   assert.equal(target.targetBoardStatus, "unrevealed");
   assert.notEqual(target.recommendation.targetId, "later");
-  assert.doesNotMatch(target.nextAction.title, /Redraw/);
+  assert.deepEqual([target.recommendation.targetId, target.recommendation.reason], ["next", "reveals_target"]);
+  assert.equal(target.nextAction.title, "Fight next");
+  assert.match(target.nextAction.detail, /reveals more of the board/);
+  assert.equal(target.strategicPlan.stopFarming.reason, "target_not_revealed");
+  assert.equal(target.strategicPlan.stopFarming.decision, "farm_more");
 
   // A win moves the window on.
   const after = { ...state, sketchVictories: { beaten: 1, next: 1 } };

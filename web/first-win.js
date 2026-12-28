@@ -1,4 +1,3 @@
-import { isOnBoard } from "./board-status.js";
 const names = { direct: "Fight now", shop: "Buy upgrades, then fight", farm: "Farm one win, then fight" };
 const unavailable = { no_purchases: "No affordable upgrades", no_helper: "No helper on this board",
   helper_unavailable: "Helper unavailable on this board", reward_range: "Projection exceeds the supported range",
@@ -94,9 +93,10 @@ export function initFirstWin({ api, requestSettings }) {
   return next => {
     clear();
     document.querySelector("#firstWinTarget").textContent = next?.target?.name ?? "";
-    form.hidden = !Array.isArray(next?.longFarmBoosters) || !isOnBoard(next.targetBoardStatus);
+    form.hidden = !Array.isArray(next?.longFarmBoosters) || next.targetBoardStatus !== "available";
     if (form.hidden) {
-      status.textContent = "Load a Steam save and choose a target on its board.";
+      status.textContent = next?.targetBoardStatus === "unrevealed" ? "The game has not revealed this target yet."
+        : "Load a Steam save and choose a target on its board.";
       return;
     }
     const helpers = next.activeSketches.filter(row => row.id !== next.target.id && !row.hidden && row.remainingToMax > 0);

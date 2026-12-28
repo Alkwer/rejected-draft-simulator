@@ -17,7 +17,7 @@ const SAVE_UP_SKILLS = 10;
 /** Below this share of the budget the price no longer matters for the order. */
 const CHEAP_SHARE = 0.01;
 /** Redraws tried for a board that meets the save's Targeted Redraw minimums. */
-const MAX_DRAWS = 1000;
+const MAX_DRAWS = 20_000;
 const ARTIST_TRIALS = 32;
 const ARTIST_SECONDS = 600;
 const ARTIST_STEPS = 13;
@@ -74,9 +74,12 @@ export function evaluateSkillRank({ state: saved, sketches, skill, boards, qHori
     // A generator per board keeps the later boards the same when a skill changes how many draws one takes.
     const rng = createRng(`${seed}:board:${index}`);
     let board = sampler.sample(rng);
-    for (let draw = 1; draw < MAX_DRAWS && sampler.hasMinimums && !sampler.meetsMinimums(board); draw++) board = sampler.sample(rng);
+    const misses = () => sampler.hasMinimums && !sampler.meetsMinimums(board);
+    for (let draw = 1; draw < MAX_DRAWS && misses(); draw++) board = sampler.sample(rng);
+    // The game would keep redrawing, so a board below the minimums says nothing about the run.
+    if (misses()) return { skill, incomplete: true, q: [], gaps: [] };
     const farm = farmFreshBoard({ sketches, start, saved: state, loadout: presetLoadout(state), board, priorities,
-      trials, maxSeconds, waitSeconds, seed: `${seed}:${index}` });
+      trials, maxSeconds, waitSeconds, deadlineSeconds: qHorizonSeconds, seed: `${seed}:${index}` });
     q.push(estimateFarmQuintessence(state, farm, { sketches, horizonSeconds: qHorizonSeconds })?.log10Q ?? null);
     if (artist) gaps.push(artistGap(farm.stats, artist, assumptions, `${seed}:artist:${index}`));
   }
@@ -87,6 +90,10 @@ const average = values => values.reduce((sum, value) => sum + value, 0) / values
 
 /** Compare every skill with the unchanged save, board by board. */
 export function rankSkillRows({ skills, ...plan }, [base, ...results]) {
+  if (base.incomplete) {
+    return { ...plan, status: "unavailable", rows: [],
+      message: "The sampled redraws almost never met your Targeted Redraw minimums. Lower them in the game, let it save, then rank again." };
+  }
   const hasQ = base.q.every(value => value != null);
   const hasArtist = base.gaps.length > 0 && base.gaps.every(value => value != null);
   const budget = log10(readAmount(plan.budgetQ));
@@ -98,9 +105,10 @@ export function rankSkillRows({ skills, ...plan }, [base, ...results]) {
   };
   const rows = skills.map((skill, index) => {
     const costShare = 10 ** (log10(readAmount(skill.cost)) - budget);
-    const q = hasQ ? change(results[index].q, base.q) : null;
+    const { incomplete } = results[index];
+    const q = hasQ && !incomplete ? change(results[index].q, base.q) : null;
     // A smaller gap is better, so turn it around.
-    const artist = hasArtist ? change(base.gaps, results[index].gaps) : null;
+    const artist = hasArtist && !incomplete ? change(base.gaps, results[index].gaps) : null;
     return { ...skill, costShare, q, artist };
   });
   // Gain for the part of the budget it takes, so an expensive skill has to earn its price.

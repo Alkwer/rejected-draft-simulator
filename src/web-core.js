@@ -1157,7 +1157,8 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
   const farm = recommendation.farm && describeTargetFarm(recommendation);
   if (recommendation.action === "no_target_farm" || recommendation.action === "buy_upgrades") {
     return { type: recommendation.action, title: recommendation.action === "buy_upgrades"
-      ? `Buy upgrades for ${recommendation.farm.targetName}` : "No gain found in short farms", ...farm };
+      ? `Buy upgrades for ${recommendation.farm.targetName}` : "No gain found in short farms",
+      detail: describeDecisionReason(recommendation.reason), ...farm };
   }
   if (row && recommendation.action === "increase_trials") return {
     type: "uncertain", targetId: row.id, trials: row.trials, title: `Run more trials for ${row.name}`,
@@ -1165,7 +1166,8 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
   };
   if (row) {
     const target = recommendation.action === "fight_target";
-    const singleFight = target || recommendation.batch?.reason === "board_progress";
+    const reveals = recommendation.reason === "reveals_target";
+    const singleFight = target || reveals || recommendation.batch?.reason === "board_progress";
     const rematch = singleFight && row.runVictories > 0;
     const optionalRematch = rematch && recommendation.batch?.reason === "board_progress";
     const meditation = recommendation.action === "finish_first" && recommendation.farm?.best?.opening?.meditation;
@@ -1177,7 +1179,7 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
       detail: showFarm ? farm.detail + (target ? ` Fight time (p90) is ${secondsLabel(row.p90Seconds, row.p90Censored)}.` : "")
         : `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
         + (optionalRematch ? " Further farming has no projected net gain." : "")
-        + (recommendation.reason === "best_board_reward_rate" ? " " + describeDecisionReason(recommendation.reason) : ""),
+        + (reveals || recommendation.reason === "best_board_reward_rate" ? " " + describeDecisionReason(recommendation.reason) : ""),
       ...(showFarm && { notes: farm.notes }),
     };
   }
