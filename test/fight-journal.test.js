@@ -5,11 +5,11 @@ import path from "node:path";
 import test from "node:test";
 
 import { createFightJournal } from "../src/fight-journal.js";
-import { chanceAtMost, judgeFights, orderFights, summarizeFights } from "../src/fight-journal-model.js";
+import { chanceAtMost, judgeFights, orderFights, summarizeCalibration, summarizeFights } from "../src/fight-journal-model.js";
 import { runSimulationJob } from "../src/simulation-job-worker.js";
 import { readFightResults } from "../src/steam-fight-notifications.js";
 import { createWebServer } from "../src/web-server.js";
-import { fightJournalStatus, fightVerdict, forecastWins } from "../web/fight-journal-text.js";
+import { calibrationSummary, fightJournalStatus, fightVerdict, forecastWins } from "../web/fight-journal-text.js";
 
 const T0 = 1_798_000_000_000;
 const player = { maxHp: 100, attack: 10, attackSpeed: 1000, accuracy: 100 };
@@ -108,6 +108,27 @@ test("the tail probability matches the binomial distribution", () => {
   assert.deepEqual([chanceAtMost([0.5], -1), chanceAtMost([0.5], 1)], [0, 1]);
 });
 
+test("a full journal keeps its tail probability exact without slowing down", () => {
+  // The plain calculation over every win count, as a reference.
+  const reference = (chances, count) => {
+    const totals = [1, ...Array(count).fill(0)];
+    for (const chance of chances) {
+      for (let wins = count; wins > 0; wins -= 1) totals[wins] = totals[wins] * (1 - chance) + totals[wins - 1] * chance;
+      totals[0] *= 1 - chance;
+    }
+    return totals.reduce((sum, value) => sum + value, 0);
+  };
+  const mixed = Array.from({ length: 2000 }, (_, index) => (index * 37 % 101) / 100);
+  for (const count of [0, 850, 920, 990, 1100, 1999]) assert.ok(Math.abs(chanceAtMost(mixed, count) - reference(mixed, count)) < 1e-12, `count ${count}`);
+  assert.ok(Math.abs(chanceAtMost([0, 1, 1, 0.5], 2) - 0.5) < 1e-12);
+  assert.equal(chanceAtMost([1, 1, 1], 2), 0);
+  const started = performance.now();
+  const half = chanceAtMost(Array(24_000).fill(0.51), 12_000);
+  assert.ok(half > 0.0005 && half < 0.0015);
+  // The quadratic version needed seconds here.
+  assert.ok(performance.now() - started < 1000);
+});
+
 test("only a gap that luck cannot explain is marked", () => {
   const fights = (targetId, count, wins, low, high = low) => Array.from({ length: count }, (_, index) => ({ at: index, targetId, outcome: index < wins ? "win" : "loss", seconds: 1, low, high }));
   const { rows, total } = summarizeFights([...fights("even", 40, 22, 0.5), ...fights("worse", 40, 5, 0.5), ...fights("better", 40, 38, 0.4),
@@ -118,6 +139,18 @@ test("only a gap that luck cannot explain is marked", () => {
   assert.equal(fightVerdict(rows.find(row => row.targetId === "better")), "More wins than forecast");
   assert.equal(fightVerdict(rows.find(row => row.targetId === "few")), "Too few fights");
   assert.equal(forecastWins(rows.find(row => row.targetId === "wide")), "4.0–36.0");
+});
+
+test("calibration groups every opponent by forecast and finds a shared error", () => {
+  const fights = (count, wins, low, high = low) => Array.from({ length: count }, (_, index) => ({ at: index, targetId: `t${index}`, outcome: index < wins ? "win" : "loss", seconds: 1, low, high }));
+  const bands = summarizeCalibration([...fights(100, 40, 0.65), ...fights(50, 22, 0.4, 0.48), ...fights(20, 20, 1), ...fights(2, 0, 0)]);
+  assert.deepEqual(bands.map(({ from, fights: count, wins, differs }) => [from, count, wins, differs]),
+    [[0, 2, 0, false], [0.4, 50, 22, false], [0.6, 100, 40, true], [0.9, 20, 20, false]]);
+  assert.ok(bands[2].lower < 0.4 && bands[2].upper > 0.4);
+  assert.match(calibrationSummary(bands), /60–70%: fewer wins than forecast/);
+  assert.match(calibrationSummary(bands.filter(band => !band.differs)), /agrees/);
+  assert.match(calibrationSummary(bands.slice(0, 1)), /at least 5 fights/);
+  assert.deepEqual(summarizeCalibration([]), []);
 });
 
 test("the journal records each fight once and survives a restart, a redraw and a cut line", async t => {

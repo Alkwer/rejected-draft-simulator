@@ -234,7 +234,7 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
     const loadoutDetails = panel.locator("li > details").filter({ hasText: "After Stapler" });
     await loadoutDetails.locator("summary").press("Enter");
     await loadoutDetails.getByText(/1 victory credit · .*target win chance/).waitFor();
-    await loadoutDetails.getByText("Win chance change with one stat increased by 10%", { exact: true }).waitFor();
+    await loadoutDetails.getByText("Win chance change with one stat increased by 10%, with its 95% range", { exact: true }).waitFor();
     await loadoutDetails.getByText("Rarity minimums · scrap=1", { exact: true }).waitFor();
     const download = page.waitForEvent("download");
     await panel.getByRole("button", { name: "Download CSV" }).click();
@@ -1025,6 +1025,66 @@ async function checkRedrawFarmPlans(browser, dir) {
   }
 }
 
+async function checkCharts(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await page.goto(url);
+    const save = { version: 88, meta: { profile: "steam", gameVersion: "v0.9782" }, state: { sketchVictories: {}, shopLevels: {}, fundamentals: { maxVictories: 200 },
+      availableSketches: ["stygian_dweller", "poison_dart_frog", "dumb_door", "stick man", "smudge", "clockwork_heart", "stick_knight", "danger_noodle", "deep_diver", "mobius_strip"],
+      playerStats: { maxHp: 180000, attack: 5200, attackSpeed: 900, minDamage: 70, maxDamage: 130, critChance: 25, critDmg: 180, armor: 400, armorPen: 600,
+        accuracy: 20, regen: 900, lifesteal: 5, burnDamage: 40, dodge: 8, parry: 5, multiStrikeChance: 15 } } };
+    const imported = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#saveFile").setInputFiles({ name: "charts.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(save)) });
+    await completedAnalysis(imported);
+    const shots = process.env.AUDIT_SCREENSHOTS;
+    if (shots) {
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.screenshot({ path: path.join(shots, "charts-now.png") });
+    }
+    await openDetails(page, "#farmPlanner");
+    const changed = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#targetSelect").selectOption("stygian_dweller");
+    await completedAnalysis(changed);
+    await openDetails(page, "#forecastDetails");
+    const panel = page.locator("#statCurvePanel");
+    assert.equal(await panel.locator("#statCurveStat option[value='attackSpeed']").count(), 0);
+    await page.route("**/api/stat-curve", route => route.fulfill({ status: 503, json: { ok: false, error: "Please retry." } }), { times: 1 });
+    const draw = panel.getByRole("button", { name: "Draw curve" });
+    await draw.press("Enter");
+    await panel.getByText("Please retry.").waitFor();
+    await draw.press("Enter");
+    await panel.getByRole("img", { name: /^Attack now: / }).waitFor();
+    await panel.getByText("Show values", { exact: true }).press("Enter");
+    assert.equal(await panel.locator("tbody tr").count(), 13);
+    await panel.getByText("Show values", { exact: true }).press("Enter");
+    await panel.locator(".chart-plot").hover();
+    await panel.locator(".chart-readout").getByText(/95% range/).waitFor();
+    await page.mouse.move(0, 0);
+    if (shots) await panel.screenshot({ path: path.join(shots, "charts-curve.png") });
+    await openDetails(page, ".forecast-details");
+    const times = page.locator("#fightTimeChart");
+    assert.match(await times.getByRole("img").getAttribute("aria-label"), /^Of \d+ fights, /);
+    await times.locator(".chart-plot").hover();
+    await times.getByText(/^By .* won, .* lost\.$/).waitFor();
+    for (const width of [320, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (shots) await page.locator("#forecastDetails").screenshot({ path: path.join(shots, `charts-forecast-${width}.png`) });
+    }
+    await openDetails(page, "#advancedTools");
+    const health = page.locator("#fightHealthChart");
+    const holder = await health.evaluate(node => { const details = node.closest("details"); details.open = true; return details.id; });
+    assert.ok(holder);
+    await health.getByRole("img").waitFor();
+    assert.match(await health.getByRole("img").getAttribute("aria-label"), /Health at the end: you .*, opponent /);
+    if (shots) await health.locator("xpath=..").screenshot({ path: path.join(shots, "charts-health.png") });
+    await panel.locator("#statCurveStat").evaluate(node => { node.value = "maxHp"; node.dispatchEvent(new Event("change")); });
+    assert.equal(await panel.locator("#statCurveResult").innerText(), "");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkMeditation(browser, url) {
   const page = await browser.newPage();
   try {
@@ -1313,6 +1373,11 @@ async function checkFightJournal(browser, url, testDir) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
       await more.press("Enter");
       assert.equal(await rows.count(), 10);
+      const calibration = page.locator("#calibration");
+      assert.match(await calibration.getByRole("img").getAttribute("aria-label"), /90–100%: fewer wins than forecast/);
+      await calibration.getByText("Show values", { exact: true }).press("Enter");
+      assert.equal(await calibration.locator("tbody tr").count(), 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
   } finally {
     await page.close();
@@ -2413,6 +2478,7 @@ const scenarios = [
   ["RedrawFarmPlans", (browser, server, url, testDir) => checkRedrawFarmPlans(browser, testDir)],
   ["LongFarm", (browser, server, url, testDir) => checkLongFarm(browser, testDir)],
   ["MarieObservation", (browser, server, url, testDir) => checkMarieObservation(browser, testDir)],
+  ["Charts", (browser, _server, url) => checkCharts(browser, url)],
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
   ["Artist", (browser, _server, url) => checkArtist(browser, url)],

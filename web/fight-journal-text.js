@@ -16,6 +16,19 @@ export function fightVerdict({ fights, wins, expectedLow, differs }) {
   return fights < MIN_FIGHTS ? "Too few fights" : "Within luck";
 }
 
+/** @typedef {{ from: number, to: number, fights: number, wins: number, expectedLow: number, expectedHigh: number, lower: number, upper: number, differs: boolean }} Band */
+
+/** @param {Band} band */
+export const bandName = ({ from, to }) => `${Math.round(from * 100)}–${Math.round(to * 100)}%`;
+
+/** Whether the forecasts are right as a group. @param {Band[]} bands */
+export function calibrationSummary(bands) {
+  const judged = bands.filter(({ fights }) => fights >= MIN_FIGHTS);
+  if (!judged.length) return `The chart needs at least ${MIN_FIGHTS} fights with a similar forecast.`;
+  const off = judged.filter(({ differs }) => differs).map(band => `${bandName(band)}: ${fightVerdict(band).toLowerCase()}`);
+  return off.length ? `Luck does not explain these forecasts. ${off.join("; ")}.` : "Every forecast range agrees with the results within luck.";
+}
+
 /** What was recorded, then anything that stops the recording. @param {any} journal @returns {string[]} */
 export function fightJournalStatus({ total, rows, watching, notifications, other, model, game }) {
   const lines = [];

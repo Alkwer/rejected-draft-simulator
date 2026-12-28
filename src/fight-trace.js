@@ -10,6 +10,7 @@ export function createFightTrace({
   seed = "trace",
   assumptions = {},
   includeRng = false,
+  includeHp = false,
 } = {}) {
   const result = simulateFight({
     rng: createRng(seed),
@@ -17,7 +18,7 @@ export function createFightTrace({
     enemy,
     maxSeconds,
     assumptions,
-    trace: { seconds: traceSeconds, includeRng, maxEvents },
+    trace: { seconds: traceSeconds, includeRng, maxEvents, includeHp },
   });
   return {
     seed,
@@ -38,7 +39,16 @@ export function createFightTrace({
       damageBreakdown: result.damageBreakdown,
     },
     events: result.trace ?? [],
+    ...(result.hpTrace && { hp: hpShares(result, traceSeconds) }),
   };
+}
+
+/** Health as a share of the starting value, ending with the outcome when it falls inside the window. */
+function hpShares({ hpTrace, seconds, playerHp, enemyHp }, traceSeconds) {
+  const [, playerStart, enemyStart] = hpTrace[0];
+  const share = (hp, start) => (start > 0 ? Math.max(0, Math.min(1, Math.round(hp / start * 1e4) / 1e4)) : 0);
+  const rows = seconds <= traceSeconds ? [...hpTrace, [Math.round(seconds * 1000) / 1000, playerHp, enemyHp]] : hpTrace;
+  return rows.map(([time, player, enemy]) => [time, share(player, playerStart), share(enemy, enemyStart)]);
 }
 
 export function exportTraceMarkdown(trace) {

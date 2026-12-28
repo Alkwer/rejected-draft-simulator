@@ -167,6 +167,15 @@
                 <p id="meditationStatus" role="status"></p>
                 <div id="meditationResult"></div>
               </section>
+              <section id="statCurvePanel" aria-labelledby="statCurveTitle" hidden>
+                <h3 id="statCurveTitle">Win chance by stat</h3>
+                <div class="stat-curve-controls">
+                  <label>Stat <select id="statCurveStat"></select></label>
+                  <button id="drawStatCurve" type="button" class="mini-button">Draw curve</button>
+                </div>
+                <p id="statCurveStatus" role="status"></p>
+                <div id="statCurveResult"></div>
+              </section>
               <details id="forecastConfidence">
                 <summary id="forecastConfidenceLabel">Model confidence</summary>
                 <p id="forecastConfidenceReason"></p>
@@ -174,6 +183,7 @@
               <details class="forecast-details">
                 <summary>Fight details</summary>
                 <dl><dt>Timeout</dt><dd id="timeoutRate">--</dd><dt>Duration</dt><dd id="fightTime">p90 --</dd></dl>
+                <div id="fightTimeChart"></div>
                 <h3>Failures</h3><div id="failureBreakdown" class="breakdown-list empty-state">No data</div>
                 <h3>Thresholds</h3><div id="thresholds" class="threshold-list empty-state">No data</div>
               </details>
@@ -830,6 +840,7 @@
                     <label class="diagnostic-control trace-window">Trace (s)
                       <input id="traceSecondsInput" type="number" min="5" max="120" step="5" value="60">
                     </label>
+                    <div id="fightHealthChart" class="trace-chart"></div>
                     <div id="fightTraceList" class="breakdown-list empty-state">No trace</div>
                   </section>
 

@@ -126,8 +126,15 @@ function readPresets(storage) {
 const percent = value => value == null ? "—" : `${(value * 100).toFixed(1)}%`;
 const displayStat = {
   attack: "Attack", maxHp: "HP", armorPen: "Armor penetration", burnDamage: "Burn damage",
-  bleedDamage: "Bleed damage", poisonDamage: "Poison damage",
+  bleedChance: "Bleed chance", poisonChance: "Poison chance",
 };
+const points = value => `${value > 0 ? "+" : ""}${(value * 100).toFixed(1)}`;
+
+/** The change, its range and a warning when the sample cannot tell the change from luck. */
+export function formatSensitivity({ stat, gain, lower, upper }) {
+  const unclear = lower <= 0 && upper >= 0 ? " · no clear change at this sample" : "";
+  return `${displayStat[stat]} · ${points(gain)} pp (${points(lower)} to ${points(upper)})${unclear}`;
+}
 
 function renderComparison(result, comparison, useLoadout) {
   const { rows, budget, targetName, attemptGoal, search } = comparison;
@@ -192,11 +199,10 @@ function renderComparison(result, comparison, useLoadout) {
         details.append(element("p", `Meditation · ${fight.meditation.sketchId} · ${fight.meditation.stats.join(", ")} · ${fight.meditation.cooldownSeconds} s cooldown`));
       }
       if (fight.sensitivity.length) {
-        details.append(element("p", "Win chance change with one stat increased by 10%"));
+        details.append(element("p", "Win chance change with one stat increased by 10%, with its 95% range"));
         const statsList = element("ul");
         for (const stat of fight.sensitivity) {
-          const change = (stat.gain * 100).toFixed(1);
-          statsList.append(element("li", `${displayStat[stat.stat]} · ${stat.gain > 0 ? "+" : ""}${change} pp`));
+          statsList.append(element("li", formatSensitivity(stat)));
         }
         details.append(statsList);
       }

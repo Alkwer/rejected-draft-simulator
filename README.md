@@ -11,6 +11,12 @@ The dashboard reads your active Steam slot and never writes to it. It shows:
 - which preset, redraw settings and redraw time earn the most Quintessence
 - how recorded fights and runs compare with their forecasts
 
+![Current board with win chances and the recommended next move](docs/images/now.png)
+
+![Win chance against one opponent as attack grows](docs/images/win-chance-by-stat.png)
+
+The screenshots use a made-up save. With the game installed, the dashboard shows its sketch drawings instead of letters.
+
 ## Requirements
 
 - Node.js 22 or newer for the simulator. For development and linting, use Node.js 22.13+, 24+ or 26+. Node.js 20 reached end of life in April 2026 and is no longer tested.

@@ -1,6 +1,27 @@
 // @ts-check
 
 /**
+ * Change in a success rate between two runs of the same seeded trials, with a 95% interval. Half a trial is added to
+ * each of the four outcome pairs (Agresti-Min), so a small sample without a single difference still reports some doubt.
+ * @param {ReadonlyArray<boolean>} before
+ * @param {ReadonlyArray<boolean>} after
+ */
+export function pairedRateChange(before, after) {
+  const trials = Math.min(before.length, after.length);
+  if (!trials) return { change: 0, lower: -1, upper: 1 };
+  let gained = 0;
+  let lost = 0;
+  for (let i = 0; i < trials; i++) {
+    if (after[i] && !before[i]) gained++;
+    else if (before[i] && !after[i]) lost++;
+  }
+  const net = gained - lost;
+  const center = net / (trials + 2);
+  const margin = 1.96 * Math.sqrt(gained + lost + 1 - net ** 2 / (trials + 2)) / (trials + 2);
+  return { change: net / trials, lower: Math.max(-1, center - margin), upper: Math.min(1, center + margin) };
+}
+
+/**
  * Two-sided Student t probability that |T| is below t for a whole number of degrees of freedom.
  * @param {number} t
  * @param {number} df
