@@ -38,3 +38,18 @@ export function timingSummary(timing) {
     `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins, upgrades or manual Concept milestones in this run.`,
   ];
 }
+
+/** Q after a closed stretch, then what the game would have bought while running. */
+export function closedGameSummary(closed) {
+  if (!closed) return ["Open the game once so its active Steam slot can be read."];
+  if (closed.status === "unsupported") return ["This forecast is not available for this save."];
+  if (closed.status === "no_q") return ["A closed game gains no Q from this save."];
+  const { seconds, quintessence, runningQuintessence, gain, missed } = closed;
+  const levels = missed.map(({ currency, level, seconds: at }) => `${currency} ${level} (${at < 60 ? "now" : `in ${formatDuration(at)}`})`);
+  return [
+    `Closed for ${formatDuration(seconds)}: ${formatQ(quintessence)} Q.`,
+    ...(levels.length ? [`Left running: ${formatQ(runningQuintessence)} Q (${times(gain)}). It would buy ${levels.join(", ")}. A closed game buys no Concept milestones.`]
+      : ["Leaving the game running adds nothing: no automatic Concept milestone falls in this time."]),
+    "Counted from the last save. Assumes no wins, upgrades, manual Concept milestones or Temporal Skips.",
+  ];
+}

@@ -530,6 +530,13 @@
               <div id="redrawTiming" role="status">Reading the active Steam slot…</div>
             </section>
             <section class="control-section">
+              <h2>Q if you close the game</h2>
+              <label class="closed-hours">Hours closed
+                <input id="closedHours" type="number" min="0.5" max="1440" step="any" value="8" required>
+              </label>
+              <div id="closedGame" role="status">Reading the active Steam slot…</div>
+            </section>
+            <section class="control-section">
               <h2>Run journal</h2>
               <p id="runJournalStatus" role="status"></p>
               <div id="runLoadouts" class="table-wrap" tabindex="0" role="region" aria-label="Loadouts by Q per hour"></div>

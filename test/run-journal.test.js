@@ -7,12 +7,12 @@ import path from "node:path";
 import test from "node:test";
 import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
 import { alertFor, createNotifier, validateWebhook, webhookRequest } from "../src/notifications.js";
-import { planRedrawTiming } from "../src/redraw-timing.js";
+import { planClosedGame, planRedrawTiming } from "../src/redraw-timing.js";
 import { createRunJournal, forecastAt, rolledBoard, summarizeRuns } from "../src/run-journal.js";
 import { evaluateRedrawnBoardCurve, evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
 import { createWebServer } from "../src/web-server.js";
-import { formatDuration, formatQ, timingSummary } from "../web/run-journal-text.js";
+import { closedGameSummary, formatDuration, formatQ, timingSummary } from "../web/run-journal-text.js";
 
 const HOUR = 3600;
 const T0 = Date.UTC(2026, 0, 1);
@@ -94,6 +94,24 @@ test("timing never counts milestones the player would have to buy", () => {
   assert.notEqual(passive.projectedPendingQuintessence, bought.projectedPendingQuintessence);
   const last = planRedrawTiming(state).points.at(-1);
   assert.equal(Number(last.quintessence).toPrecision(6), Number(passive.projectedPendingQuintessence).toPrecision(6));
+});
+
+test("a closed game keeps its milestones while a running one buys the automatic ones", () => {
+  // The best run already had these levels, so the bridge buys them again while the game runs.
+  const { state } = saveAt({ redraw: 5, start: 0, saved: 60, pending: "1e6", conceptualBridgeUnlocked: true,
+    maxReachedConceptMilestones: { Graphite: 3, Wax: 3, Charcoal: 3 } });
+  const closed = planClosedGame(state, { hours: 72 });
+  const forecast = milestonePolicy => estimateSteamQuintessence(state, { horizonSeconds: 72 * HOUR, milestonePolicy });
+  assert.equal(closed.status, "ok");
+  assert.equal(Number(closed.quintessence).toPrecision(6), Number(forecast("fixed").projectedPendingQuintessence).toPrecision(6));
+  assert.equal(Number(closed.runningQuintessence).toPrecision(6), Number(forecast("bridge").projectedPendingQuintessence).toPrecision(6));
+  assert.deepEqual(forecast("fixed").projectedConceptMilestones, estimateSteamQuintessence(state, { horizonSeconds: 0, milestonePolicy: "fixed" }).projectedConceptMilestones);
+  assert.ok(closed.missed.length > 0);
+  assert.ok(closed.gain > 1);
+  // Without the bridge Steam buys nothing by itself, so closing the game costs nothing.
+  const manual = planClosedGame({ ...state, conceptualBridgeUnlocked: false }, { hours: 72 });
+  assert.deepEqual([manual.missed, manual.gain], [[], 1]);
+  assert.equal(planClosedGame({}).status, "unsupported");
 });
 
 test("another slot, universe or an older save never finishes a run", t => {
@@ -294,6 +312,9 @@ test("the CLI prints the redraw timing of a full Steam save", t => {
   const save = saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e300" });
   assert.match(run("save.json", save).stdout, /^Redraw now\./);
   assert.equal(JSON.parse(run("save.json", save, "--json").stdout).status, "now");
+  assert.equal(JSON.parse(run("save.json", save, "--closed-hours", "48", "--json").stdout).closed.seconds, 48 * HOUR);
+  assert.match(run("save.json", save, "--closed-hours", "48").stdout, /Closed for 2\.0 days: /);
+  assert.match(run("save.json", save, "--closed-hours", "0").stderr, /above 0/);
   const partial = run("partial.json", { state: { playerStats: { maxHp: 1, attack: 1, attackSpeed: 500 } } });
   assert.equal(partial.status, 1);
   assert.match(partial.stderr, /full Steam save/);
@@ -307,6 +328,10 @@ test("timing and amounts read clearly", () => {
   assert.match(timingSummary(plan)[0], /^Redraw in about 2 h\.$/);
   assert.match(timingSummary({ ...plan, status: "now" })[0], /^Redraw now/);
   assert.equal(timingSummary({ status: "no_q" }).length, 1);
+  const closed = { status: "ok", seconds: 142 * HOUR, quintessence: "7.7e161", runningQuintessence: "1.2e163", gain: 15.6, missed: [{ currency: "Spray", level: 4, seconds: 9000 }] };
+  assert.deepEqual(closedGameSummary(closed).slice(0, 2), ["Closed for 5.9 days: 7.70e161 Q.",
+    "Left running: 1.20e163 Q (16x). It would buy Spray 4 (in 2 h 30 min). A closed game buys no Concept milestones."]);
+  assert.match(closedGameSummary({ ...closed, missed: [], gain: 1 })[1], /adds nothing/);
 });
 
 test("webhooks need https outside the local network and a matching address", () => {
@@ -377,6 +402,10 @@ test("journal and alert routes are local, guarded and hide the webhook address",
   assert.equal(journal.watching, true);
   assert.equal(journal.current.redraw, 10);
   assert.ok(journal.timing.status);
+  assert.equal(journal.closed.seconds, 8 * HOUR);
+  assert.equal((await (await fetch(`${base}/api/run-journal?closedHours=48`)).json()).closed.seconds, 48 * HOUR);
+  for (const hours of ["", "0", "-1", "soon", "1441"])
+    assert.equal((await fetch(`${base}/api/run-journal?closedHours=${hours}`)).status, 400, hours);
   assert.equal((await post("/api/run-journal", { action: "label", loadout: "missing", label: "x" })).status, 400);
   const labeled = await (await post("/api/run-journal", { action: "label", loadout: journal.current.loadout, label: "Mine" })).json();
   assert.equal(labeled.current.label, "Mine");

@@ -224,7 +224,7 @@ export function createWebServer({
       if (url.pathname === "/api/run-journal" || url.pathname === "/api/notifications") {
         res.setHeader("cache-control", "no-store");
         if (!isLocalRequest(req)) throw requestError("Open the simulator on localhost to use the run journal and alerts.", 403);
-        return sendJson(res, await handleRunRequest({ journal, notifier, pathname: url.pathname, method: req.method,
+        return sendJson(res, await handleRunRequest({ journal, notifier, pathname: url.pathname, searchParams: url.searchParams, method: req.method,
           headers: req.headers, readBody: () => readJsonBody(req, 8192) }));
       }
       if (url.pathname === "/api/steam-board" && req.method === "GET") {

@@ -596,6 +596,10 @@ async function checkRunJournal(browser, url, dir) {
     await openDetails(page, "#runJournalDetails");
     await page.getByText("Redraw now. Waiting no longer raises Q per hour.").waitFor();
     await page.getByText("3 runs recorded. Finding a board takes 8 min (median).").waitFor();
+    await page.locator("#closedGame").getByText(/^Closed for 8 h: /).waitFor();
+    await page.getByLabel("Hours closed").fill("48");
+    await page.getByLabel("Hours closed").press("Tab");
+    await page.locator("#closedGame").getByText(/^Closed for 2\.0 days: /).waitFor();
     const loadouts = page.locator("#runLoadouts tbody tr");
     assert.equal(await loadouts.count(), 2);
     // The longer run earns more Q per hour, so its loadout leads.

@@ -1319,7 +1319,10 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 #allPercentResult ol li { border-bottom: 1px solid var(--line); }
 #allPercentResult strong { display: inline-block; min-width: 5rem; }
 #allPercentResult span { color: var(--muted-dark); }
-#redrawTiming strong { font-size: 17px; }
+:is(#redrawTiming, #closedGame) strong { font-size: 17px; }
+.closed-hours { max-width: 12rem; margin-bottom: 12px; }
+#closedGame { max-width: 68ch; font-variant-numeric: tabular-nums; }
+#closedGame p { margin: 6px 0 0; }
 #redrawTiming ul { max-width: 68ch; padding-inline-start: 1.2rem; margin-block: 8px 0; font-variant-numeric: tabular-nums; }
 #redrawTiming li { padding: 3px 0; }
 :is(#runLoadouts, #runHistory):empty { display: none; }
