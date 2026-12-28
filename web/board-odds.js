@@ -32,3 +32,46 @@ export function boardWinMeter(item = {}) {
 export function boardChainNote({ winRate, chained } = {}) {
   return chained && Math.abs(winRate - chained.winRate) >= 0.05 ? `Auto Challenge ${percent(chained.winRate)}` : "";
 }
+
+// Rounds up, so a near miss never reads as an enemy without health.
+function healthShare(value) {
+  if (value > 0 && value <= 0.001) return "<0.1%";
+  const digits = value < 0.1 ? 1 : 0;
+  return `${(Math.ceil(value * 100 * 10 ** digits - 1e-9) / 10 ** digits).toFixed(digits)}%`;
+}
+
+export function boardTime(seconds) {
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
+  if (seconds < 3570) return `${Math.round(seconds / 60)} min`;
+  if (seconds < 171_000) return `${(seconds / 3600).toFixed(1)} h`;
+  const days = seconds / 86_400;
+  return days > 365 ? "over a year" : `${days.toFixed(days < 10 ? 1 : 0)} days`;
+}
+
+// The one extra number worth a glance: how close losses come, or how long a likely win takes.
+export function boardAttemptNote({ winRate, enemyHpLeft, timeToWin } = {}) {
+  if (winRate === 0) return enemyHpLeft ? `Enemy left at ${healthShare(enemyHpLeft.median)} HP` : "";
+  return winRate < 0.9 && timeToWin ? `50% within ${boardTime(timeToWin.p50)}` : "";
+}
+
+const FEW_WINS = 12;
+
+export function boardAttemptDetails({ timeToWin, enemyHpLeft, wins, trials, timeoutRate } = {}) {
+  const rows = [];
+  const notes = [];
+  // An opponent beaten on every attempt needs only the fight times above.
+  if (timeToWin && timeToWin.p99 > timeToWin.p50) {
+    for (const [chance, seconds] of [["50%", timeToWin.p50], ["90%", timeToWin.p90], ["99%", timeToWin.p99]]) {
+      const time = boardTime(seconds);
+      rows.push([`${chance} to win within`, timeToWin.lowerBound && time !== "over a year" ? `≥ ${time}` : time]);
+    }
+    notes.push("Win times cover repeated attempts, with the wait after each loss.");
+    if (timeToWin.lowerBound) notes.push("With no sampled win, they are the shortest times the sample allows.");
+    else if (wins < FEW_WINS && wins < trials) notes.push(`With ${wins} sampled ${wins === 1 ? "win" : "wins"}, they are rough.`);
+  }
+  if (enemyHpLeft) {
+    rows.push(["Enemy HP left after a typical loss", healthShare(enemyHpLeft.median)], ["Enemy HP left in the closest loss", healthShare(enemyHpLeft.closest)]);
+    if (timeoutRate > 0) notes.push("Fights that reach the time limit count as losses.");
+  }
+  return { rows, note: notes.join(" ") };
+}

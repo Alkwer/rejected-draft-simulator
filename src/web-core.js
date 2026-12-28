@@ -3,6 +3,7 @@ import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { createHash } from "node:crypto";
 import { createRunRecommendation, parseTrialsSetting, resolveTargetId, runCombatSimulation } from "./cli-convenience.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
+import { timeToWin } from "./farm-timing.js";
 import { compareObservedOutcome, createDiagnosticReport, createModelAssumptionComparisons } from "./diagnostics.js";
 import { createFightTrace } from "./fight-trace.js";
 import { createCombatReport } from "./report.js";
@@ -710,6 +711,10 @@ function createActiveSketchRows({
       winRateCi95: result.winRateCi95,
       avgSeconds: result.avgSeconds,
       ...(chained && { chained }),
+      ...(result.battleSpeedup && { battleSpeedup: result.battleSpeedup }),
+      wins: result.wins,
+      timeToWin: timeToWin(result, state),
+      ...(result.enemyHpLeft && { enemyHpLeft: result.enemyHpLeft }),
       ...(result.winCreditCounts && { winCreditCounts: result.winCreditCounts }),
       ...(extendedMaxSeconds != null && { extendedMaxSeconds }),
       ci95HalfWidth: round(result.winRateCi95?.halfWidth ?? 0),

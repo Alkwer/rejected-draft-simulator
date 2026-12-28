@@ -61,4 +61,6 @@ The Artist scenarios were added with model 36. All 20 agree at 5,000 fights each
 
 The chain scenarios were added next, also with model 36. In a one-time run, chains against all 237 sketches, with and without Flow State, agreed at 300 chains each. Dropping the carried health, the carried statuses or Flow State from the simulator makes the check fail.
 
+Model 38 changes farm times only: the wait after a lost fight is halved during Battle Speedup, and the speedup ends when its saved time runs out. Fights are the same as in model 37.
+
 Model 37 adds Clean Slate to the chains. After a win it can remove part of the player's buffs and debuffs before the next fight. Without this rule, the simulator differed from the game in 10 of 16 chain scenarios with 75% chance and 75% debuff removal, and in 2 of 16 with the starting values. With it, all chain scenarios agree. Single fights are the same as in model 36.

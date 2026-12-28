@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { addFarmGeneratorIncome, farmSeconds } from "../src/farm-timing.js";
+import { createSeededFight, runMonteCarlo } from "../src/combat.js";
+import { addFarmGeneratorIncome, expectedSecondsPerWin, farmSeconds, timeToWin } from "../src/farm-timing.js";
 
 test("farmSeconds prices wins at the sampled odds and ignores unknown fight lengths", () => {
   // Each win needs 2 fights of 3 s; the lost fight adds the 10 s death recovery.
@@ -22,4 +23,64 @@ test("addFarmGeneratorIncome prices income-based generators at the rates before 
   assert.deepEqual(state.totalBattleEarnedCurrencies, after.totalBattleEarnedCurrencies);
   assert.equal(kept, stats);
   assert.equal(addFarmGeneratorIncome({ state: after, stats, seconds: 0 }).state, after);
+});
+
+test("Battle Speedup halves the wait after a loss until it runs out", () => {
+  const row = { winRate: 0.5, avgSeconds: 5, timeoutRate: 0 };
+  const boosted = remainingSeconds => ({ ...row, battleSpeedup: { multiplier: 2, remainingSeconds } });
+  assert.equal(expectedSecondsPerWin(row, {}), 20);
+  assert.ok(Math.abs(expectedSecondsPerWin(boosted(1e6), {}) - 15) < 1e-9);
+  // Afterwards the same fights take twice as long: (10 + 5) / 0.5.
+  assert.equal(expectedSecondsPerWin(boosted(60), {}, 60), 30);
+  const partly = expectedSecondsPerWin(boosted(15), {});
+  assert.ok(partly > 15 && partly < 30);
+  assert.ok(Math.abs(farmSeconds(boosted(1e6), {}, 4) - 60) < 1e-9);
+  // One speedup covers the whole farm, not each win again.
+  assert.ok(farmSeconds(boosted(15), {}, 10) > 9 * 25);
+});
+
+test("the time to a win matches repeated attempts, also when the speedup ends on the way", () => {
+  const player = { maxHp: 100, attack: 10, attackSpeed: 1000, accuracy: 100 };
+  const enemy = { id: "wall", maxHp: 60, attack: 22, attackSpeed: 1000, accuracy: 100, critChance: 20, critDamage: 200, dodge: 10 };
+  const steam = { universeId: "mv-original", erasedSketchIds: [], eraserDivisor: 2 };
+  for (const remainingSeconds of [0, 40, 1e6]) {
+    const assumptionsAt = left => ({ steam, ...(left > 0 && { battleSpeedup: { multiplier: 2, remainingSeconds: left } }) });
+    const options = { player, enemy, maxSeconds: 60, seed: "time" };
+    const row = runMonteCarlo({ ...options, trials: 6000, assumptions: assumptionsAt(remainingSeconds) });
+    assert.ok(row.winRate > 0.02 && row.winRate < 0.5, String(row.winRate));
+    const estimate = timeToWin(row, {});
+    const fights = new Map();
+    let trial = 0;
+    const times = Array.from({ length: 1200 }, () => {
+      for (let elapsed = 0; ;) {
+        const left = Math.max(0, Math.ceil(remainingSeconds - elapsed));
+        if (!fights.has(left)) fights.set(left, createSeededFight({ ...options, seed: `check${left}`, assumptions: assumptionsAt(left) }));
+        const fight = fights.get(left)(trial++);
+        elapsed += fight.seconds;
+        if (fight.winner === "player") return elapsed;
+        elapsed += elapsed < remainingSeconds ? 5 : 10;
+      }
+    });
+    for (const [key, share] of [["p50", 0.5], ["p90", 0.9]]) {
+      const won = times.filter(time => time <= estimate[key]).length / times.length;
+      assert.ok(Math.abs(won - share) < 0.06, `${remainingSeconds} ${key}: ${won} won within ${estimate[key]} s`);
+    }
+  }
+});
+
+test("without a sampled win the times are lower bounds from the interval", () => {
+  const none = timeToWin({ winRate: 0, winRateCi95: { upper: 0.037 }, timeoutRate: 0, avgLossSeconds: 5 }, {});
+  assert.equal(none.lowerBound, true);
+  assert.equal(none.p50, 18 * 15);
+  assert.equal(timeToWin({ winRate: 0 }, {}), null);
+  const sure = timeToWin({ winRate: 1, avgWinSeconds: 4 }, {});
+  assert.deepEqual(sure, { p50: 4, p90: 4, p99: 4, lowerBound: false });
+});
+
+test("unwon fights report the share of enemy health left", () => {
+  const result = runMonteCarlo({ trials: 50, seed: "left", player: { maxHp: 25, attack: 10, attackSpeed: 1000, accuracy: 100 },
+    enemy: { id: "wall", maxHp: 100, attack: 10, attackSpeed: 1000, accuracy: 100 } });
+  assert.equal(result.winRate, 0);
+  assert.ok(result.enemyHpLeft.closest > 0.6 && result.enemyHpLeft.median < 0.9, JSON.stringify(result.enemyHpLeft));
+  assert.equal(runMonteCarlo({ trials: 5, player: { maxHp: 100, attack: 100 }, enemy: { maxHp: 1, attack: 1 } }).enemyHpLeft, undefined);
 });

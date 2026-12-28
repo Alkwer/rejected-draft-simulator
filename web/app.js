@@ -12,7 +12,7 @@ import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
 import { initBoardTools } from "./board-tools.js";
 import { decisionTone } from "./decision-tone.js";
-import { boardChainNote, boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
+import { boardAttemptDetails, boardAttemptNote, boardChainNote, boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
 import { initBatchSweep } from "./batch-sweep.js";
 import { initDecisionExport } from "./decision-export.js";
 import { renderPatchDiff } from "./patch-diff.js";
@@ -1163,7 +1163,8 @@ function renderBoard(items, recommendation, preview = false) {
   els.boardInspector.closest("tr")?.remove();
   // Boards late in a run are mostly opponents without a single sampled win. Fold them so the usable fights fit on screen.
   const isZero = (item) => boardWinMeter(item) === 0 && item.id !== preferred;
-  const zeroItems = items.filter(isZero);
+  // Among opponents without a sampled win, the ones closest to losing come first.
+  const zeroItems = items.filter(isZero).sort((a, b) => (a.enemyHpLeft?.median ?? 1) - (b.enemyHpLeft?.median ?? 1));
   const folds = zeroItems.length >= ZERO_FOLD_SIZE && zeroItems.length < items.length;
   const rowMarkup = (item) => `
     <tr data-row="${escapeHtml(item.id)}"${folds && isZero(item) ? " data-zero" : ""}${item.id === preferred ? " data-pick" : ""}><th scope="row">${preview ? `<span class="board-name">${escapeHtml(item.name)}</span>` : `<button type="button" data-opponent="${escapeHtml(item.id)}"
@@ -1173,7 +1174,7 @@ function renderBoard(items, recommendation, preview = false) {
   const zeroToggle = `<tr class="board-zero"><td colspan="2"><button type="button" id="boardZeroToggle"><span class="board-chevron" aria-hidden="true"></span>${zeroItems.length} opponents with no sampled win</button></td></tr>`;
   els.boardRows.innerHTML = folds
     ? items.filter((item) => !isZero(item)).map(rowMarkup).join("") + zeroToggle + zeroItems.map(rowMarkup).join("")
-    : items.map(rowMarkup).join("");
+    : [...items.filter((item) => !isZero(item)), ...zeroItems].map(rowMarkup).join("");
   const byId = new Map(items.map((item) => [item.id, item]));
   for (const row of els.boardRows.querySelectorAll("[data-row]")) {
     const name = row.querySelector(".board-name");
@@ -1198,7 +1199,7 @@ function boardOddsMarkup(item) {
   return `<span class="board-odds" aria-hidden="true">${escapeHtml(boardWinChance(item))}</span>`
     + `<span class="board-meter" aria-hidden="true"><span style="width: ${meter.toFixed(1)}%"></span></span>`
     + `<span class="visually-hidden">${escapeHtml(boardWinLabel(item))}</span>`
-    + (boardChainNote(item) ? `<small class="board-chain">${escapeHtml(boardChainNote(item))}</small>` : "");
+    + [boardAttemptNote(item), boardChainNote(item)].filter(Boolean).map((note) => `<small class="board-note">${escapeHtml(note)}</small>`).join("");
 }
 
 function inspectSketch(id) {
@@ -1234,6 +1235,7 @@ function renderBoardInspector() {
     selected.closest("tr").after(row);
   } else els.boardTable.after(els.boardInspector);
   els.boardInspector.hidden = !item;
+  const attempts = item && boardAttemptDetails(item);
   els.boardInspector.innerHTML = item ? `
     <h3>${escapeHtml(item.name)}</h3>
     <dl><dt>Win chance</dt><dd>${percent(item.winRate)}</dd>
@@ -1242,8 +1244,9 @@ function renderBoardInspector() {
     <dt>Median fight time</dt><dd>${seconds(item.medianSeconds, item.medianCensored)}</dd>
     <dt>p90 time</dt><dd>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</dd>
     <dt>Timeout</dt><dd>${percent(item.timeoutRate)}</dd>
+    ${attempts.rows.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`).join("")}
     ${rewardText(item.id) ? `<dt>Reward per victory</dt><dd>${escapeHtml(rewardText(item.id))}</dd>` : ""}</dl>
-    <p>${item.trials} simulated fights with the current build.${item.chained ? " Auto Challenge starts the fight after a win with your remaining health and statuses. Farm times use its win chance." : ""}</p>` : "";
+    <p>${item.trials} simulated fights with the current build.${item.chained ? " Auto Challenge starts the fight after a win with your remaining health and statuses. Farm times use its win chance." : ""}${attempts.note ? ` ${escapeHtml(attempts.note)}` : ""}</p>` : "";
 }
 
 function renderResult(analysis) {
