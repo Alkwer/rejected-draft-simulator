@@ -20,6 +20,7 @@ import { analyzeBuildAdvice } from "./build-advisor.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
 import { analyzeActiveSketches, analyzeSave, analyzeStats, validateDataCompatibility } from "./save-analysis.js";
+import { unrevealedSketchIds } from "./tool-rules.js";
 import { decodeSaveText, isFullSteamSave, isSteamSave, projectionStateFromSave, toNumber } from "./save.js";
 import { enemyFromSketch, sketchForEncounter } from "./combat/steam-encounter.js";
 import { createStrategyPlan, resolveTargetWinRate } from "./strategy-planner.js";
@@ -242,7 +243,7 @@ export function createWebAnalysis({
   const auxiliaryTrialsSetting = parseTrialsSetting(auxiliaryTrials);
   const currentTarget = analysis.run.active.target;
   const targetBoardStatus = describeBoardStatus(currentTarget, state.availableSketches);
-  const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.defeatedThisRun;
+  const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.unrevealed && !currentTarget.defeatedThisRun;
   const boardGoal = nextMoveGoal === "board" || nextMoveGoal === "pending_q";
   const configuredLimit = normalizeMaxSeconds(maxSeconds);
   const forecastOptions = { target, player: finalStats, trialsSetting, maxSeconds: configuredLimit,
@@ -652,7 +653,7 @@ function availableBoardItems(active, sketches) {
   ].filter(Boolean);
   const seen = new Set();
   return remaining.filter(item => {
-    if (seen.has(item.id) || item.hidden || item.defeatedThisRun || !sketches[item.id]?.stats) return false;
+    if (seen.has(item.id) || item.hidden || item.unrevealed || item.defeatedThisRun || !sketches[item.id]?.stats) return false;
     seen.add(item.id);
     return true;
   });
@@ -743,7 +744,8 @@ function defaultBoardTargetId(save, sketches, hidden = new Set()) {
   const state = save?.state;
   const board = normalizeIds(state?.availableSketches).filter((id) => Object.hasOwn(sketches, id));
   if (!board.length) return null;
-  const visible = board.filter((id) => !hidden.has(id));
+  const unrevealed = unrevealedSketchIds(state, sketches);
+  const visible = board.filter((id) => !hidden.has(id) && !unrevealed.has(id));
   const pool = visible.length ? visible : board;
   const unfinished = pool.filter((id) => remainingSketchVictories(state, id) > 0);
   const candidates = unfinished.length ? unfinished : pool;
@@ -1140,6 +1142,7 @@ function describeBoardStatus(target, board) {
   if (!target) return "absent";
   if (target.defeatedThisRun) return "completed";
   if (target.hidden) return "hidden";
+  if (target.unrevealed) return "unrevealed";
   return "available";
 }
 
@@ -1189,6 +1192,10 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
   if (boardStatus === "hidden") {
     return { type: "unavailable", title: `${name} is hidden`,
       detail: "This opponent is on the analyzed board and hidden from available fights." };
+  }
+  if (boardStatus === "unrevealed") {
+    return { type: "unavailable", title: `${name} is not revealed yet`,
+      detail: "It was drawn for this board, but the game shows it only after you beat opponents closer to it in the list." };
   }
   if (boardStatus === "absent") {
     return { type: "redraw", title: `Redraw for ${name}`, detail: `${name} is outside the analyzed board.` };

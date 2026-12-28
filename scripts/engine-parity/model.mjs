@@ -7,6 +7,7 @@ import { cleanSlateRules } from "../../src/fight-chain.js";
 import { readGameBundle } from "../../src/sketch-data.js";
 import { steamFightSetup } from "../../src/steam-fight-forecast.js";
 import { InvalidProjection, projectSynthesis } from "../../src/steam-quintessence.js";
+import { trustSteamVersion } from "../../src/steam-versions.js";
 
 const SCALED_STATS = ["maxHp", "attack", "armor", "armorPen", "regen", "blockAmount", "burnDamage"];
 const CODES = { player: 0, enemy: 1, timeout: 2 };
@@ -31,6 +32,8 @@ process.stdout.write(JSON.stringify(job.production ? job.scenarios.map(produce) 
 
 // Start from the state the game itself started from.
 function produce({ start, skips, seconds = 0, policy }) {
+  // This check decides whether forecasts may use a new game version, so the version itself must not stop it.
+  trustSteamVersion(start.lastOpenedGameVersion);
   try { return projectSynthesis(start, { seconds, timeSkips: skips > 0, milestonePolicy: policy }); }
   catch (error) {
     if (!(error instanceof InvalidProjection)) throw error;

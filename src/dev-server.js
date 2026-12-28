@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
-import { createWebServer } from "./web-server.js";
+import { createWebServer, defaultReleaseCheck } from "./web-server.js";
 import {
   createConsoleLogger,
   formatDevServerUrl,
@@ -21,6 +21,7 @@ const startPort = Number(process.env.PORT ?? 5173);
 const options = parseDevServerArgs(process.argv.slice(2));
 const logger = createConsoleLogger({ verbose: options.verbose });
 const dataPath = runtimeSteamCatalog();
+const releaseCheck = defaultReleaseCheck();
 const { priority, error: priorityError } = lowerProcessPriority();
 
 listen(startPort);
@@ -62,7 +63,7 @@ function logStartupContext() {
 }
 
 function listen(port) {
-  const server = createWebServer({ dataPath, watchSteamFightsOnStart: true, watchRunsOnStart: true, logger });
+  const server = createWebServer({ dataPath, watchSteamFightsOnStart: true, watchRunsOnStart: true, releaseCheck, logger });
   server.once("error", (error) => {
     // Windows reserves whole port blocks (EACCES); past the nearby ports, let the OS pick a free one.
     if ((error.code === "EADDRINUSE" || error.code === "EACCES") && port !== 0) {

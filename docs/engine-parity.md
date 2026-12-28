@@ -36,6 +36,8 @@ The `production` group takes a few seconds and has no luck in it, so each scenar
 
 Both compare pending Q, every Concept and every earned currency. Milestone levels must match exactly. The scenarios cover all milestone levels, Concept boosts, Brushes, victory boosts, generators, softcap tiers, universes, the Q time limit, easy mode and Conceptual Bridge. They replace everything in the save that affects production. Only `production/save` uses your slot as it is.
 
+Q forecasts stay off for a game version the simulator has not been checked against. `--groups production --record` turns them on for the installed version when every scenario agrees, by writing `.local/verified-game.json`. The record counts only for the analysis model that made it. The dashboard runs the same command from **Check against the game**.
+
 ## How it runs the game's code
 
 - The script copies the store module and its imports from `app.asar` to a temporary folder, checks them against the game's build manifest and removes them afterwards. They are the developer's property, so never commit them.

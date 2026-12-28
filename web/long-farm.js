@@ -1,3 +1,4 @@
+import { isOnBoard } from "./board-status.js";
 import { revealView } from "./views.js";
 import { initFirstWin } from "./first-win.js";
 import { initFarmProgress } from "./farm-progress.js";
@@ -161,7 +162,7 @@ export function initLongFarm({ api, requestSettings }) {
       status.textContent = "Load a Steam save and choose a target on its board.";
       return;
     }
-    if (next.targetBoardStatus !== "available") {
+    if (!isOnBoard(next.targetBoardStatus)) {
       const boardMessages = { hidden: reasons.target_hidden, completed: reasons.target_maxed, absent: reasons.target_off_board };
       status.textContent = boardMessages[next.targetBoardStatus] ?? reasons.board_missing;
       return;

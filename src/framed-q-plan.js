@@ -8,7 +8,7 @@ import { projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { averageSteamQuintessence, comparePendingQuintessence, estimateSteamQuintessence } from "./steam-quintessence.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
-import { getSketchFightEligibility, visibleFarmSketchIds } from "./tool-rules.js";
+import { getSketchFightEligibility, unrevealedSketchIds, visibleFarmSketchIds } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 // Re-sample after a few fights so earlier stat rewards can unlock harder targets.
@@ -599,7 +599,8 @@ export function compareBoardQ({ state, sketches = {}, baseStats = state?.playerS
   result.baselineSecondsToSoftcap = baseline.secondsToSoftcap;
   result.baselineNotes = forecastNotes(baseline);
   if (state.availableSketches == null && !rows.length) return { ...result, reason: "missing_board" };
-  const candidates = boardCandidates(state, sketches, rows);
+  const unrevealed = unrevealedSketchIds(state, sketches);
+  const candidates = boardCandidates(state, sketches, rows).filter(({ id }) => !unrevealed.has(id));
   if (candidates.length && (!baseStats || !Number.isFinite(toNumber(baseStats.maxHp, NaN)))) {
     return { ...result, reason: "missing_player_stats" };
   }

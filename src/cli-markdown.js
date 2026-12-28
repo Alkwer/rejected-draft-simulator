@@ -76,6 +76,7 @@ export function renderSaveInspectionMarkdown(analysis) {
     `- **Target:** ${inspectedSketch(active.target)}`,
     `- **Defeated this run:** ${active.defeated?.length ?? 0}`,
     `- **Hidden:** ${active.hidden?.length ?? 0}`,
+    ...(active.unrevealed?.length ? [`- **Not revealed yet:** ${active.unrevealed.length}`] : []),
     `- **Remaining unbeaten:** ${remaining.length}`,
   ];
   if (remaining.length) {

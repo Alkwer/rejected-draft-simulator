@@ -19,7 +19,7 @@ import { DEFAULT_REWARD_WEIGHTS, parseStrategyCurrencyGoals, resolveStrategyMode
 export { parseStrategyCurrencyGoals, resolveTargetWinRate, STRATEGY_MODES, STRATEGY_PROFILES } from "./strategy-inputs.js";
 import { applySteamVictoryAvailability } from "./steam-route-availability.js";
 import { applySteamVictoryStatChanges, createSteamStatProjection } from "./steam-stat-projection.js";
-import { boosterRestriction, getSketchFightEligibility, sketchToolUnlockState } from "./tool-rules.js";
+import { boosterRestriction, getSketchFightEligibility, sketchToolUnlockState, unrevealedSketchIds } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 import { sampleVictoryPayout, victoryPayouts } from "./victory-payout.js";
 
@@ -1730,7 +1730,9 @@ function bestStatRewards(rewards = [], targetStatWeights = {}) {
 }
 
 function normalizeCurrentRows({ currentRun, state, sketches }) {
+  const unrevealed = currentRun?.targets ? new Set() : unrevealedSketchIds(state, sketches);
   const rows = currentRun?.targets ?? normalizeList(state.availableSketches)
+    .filter((id) => !unrevealed.has(id))
     .map((id) => sketches[id])
     .filter(Boolean)
     .map(({ id, name, rarity }) => ({ id, name, rarity }));

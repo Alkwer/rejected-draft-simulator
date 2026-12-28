@@ -6,6 +6,7 @@ import path from "node:path";
 import { createMonteCarloAccumulator, runMonteCarlo } from "./combat.js";
 import { confidenceInterval95 } from "./combat/math.js";
 import { chooseBoardFight } from "./board-farm.js";
+import { unrevealedSketchIds } from "./tool-rules.js";
 import { findActiveSteamSave, toNumber } from "./save.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
@@ -164,7 +165,9 @@ export function createCurrentRunReport({
     missing: [],
     hidden: [],
     completed: [],
+    unrevealed: [],
   };
+  const unrevealed = unrevealedSketchIds(state, sketches);
 
   const targets = [];
   for (const id of available) {
@@ -182,6 +185,10 @@ export function createCurrentRunReport({
     }
     if (isHidden && !includeHidden) {
       skipped.hidden.push(id);
+      continue;
+    }
+    if (unrevealed.has(id)) {
+      skipped.unrevealed.push(id);
       continue;
     }
 
@@ -231,6 +238,7 @@ export function createCurrentRunReport({
       simulated: targets.length,
       hiddenSkipped: skipped.hidden.length,
       completedSkipped: skipped.completed.length,
+      unrevealedSkipped: skipped.unrevealed.length,
       missingSkipped: skipped.missing.length,
     },
   };

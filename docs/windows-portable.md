@@ -6,7 +6,7 @@ Extract the entire ZIP into a writable folder. Choose one launcher. **Start Simu
 
 Choose **Use active Steam slot** on the dashboard or import a save export. Select an opponent and inspect its forecast, assumptions and game build. In **Next move**, choose the current board, a target, or Quintessence. **Advanced settings and tools** includes loadout comparisons, saved observations and the research library.
 
-The simulator keeps your observations and refreshed catalog in the extracted folder's `.local` directory. Keep that folder when upgrading. Steam slots are read-only.
+The simulator keeps your observations and refreshed catalog in the extracted folder's `.local` directory. Keep that folder when upgrading. Steam slots are read-only. The dashboard asks GitHub at most once a day for a newer release. Set `SIMULATOR_UPDATE_CHECK=off` to turn that off.
 
 ## Command line
 
@@ -19,7 +19,7 @@ Run these commands in the extracted folder.
 .\runtime\node.exe src/update-data.js
 ```
 
-The check compares the local catalog with the installed game. The last command refreshes the local copy. Additional CLI options are listed by `.\runtime\node.exe src/cli.js --help`.
+The check compares the local catalog with the installed game. The last command refreshes the local copy. After a patch to a new game version, refresh the data and select **Check against the game** on the dashboard to turn Quintessence forecasts back on. Additional CLI options are listed by `.\runtime\node.exe src/cli.js --help`.
 
 ## Automatic redraw
 

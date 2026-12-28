@@ -60,6 +60,15 @@
             <span id="gameBuildMessage"></span>
             <button type="button" class="watch-action" id="gameBuildRefresh">Refresh Steam data</button>
           </div>
+          <div id="gameCheckNotice" role="status" hidden>
+            <span id="gameCheckMessage"></span>
+            <button type="button" class="watch-action" id="gameCheckRun">Check against the game</button>
+          </div>
+          <div id="appUpdateNotice" role="status" hidden>
+            <span id="appUpdateMessage"></span>
+            <a class="watch-action" id="appUpdateLink" target="_blank" rel="noopener">See the release</a>
+            <button type="button" class="watch-action watch-remove" id="appUpdateHide">Hide</button>
+          </div>
           <div id="watchStatus" hidden>
             <p id="watchMessage" role="status"></p>
             <ul id="watchMatches" class="watch-list" aria-label="Watched sketches on this board"></ul>
@@ -669,6 +678,22 @@
                 </div>
                 <p id="generatePresetStatus" role="status"></p>
                 <div id="generatePresetOutput"></div>
+              </section>
+            </div>
+          </details>
+          <details id="skillRankingDetails" class="disclosure">
+            <summary>Skill Tree · best next levels</summary>
+            <div class="tool-content">
+              <section class="control-section">
+                <p>Simulate your next run with one more level of each skill you can buy, and see which add the most Quintessence or bring the Artist closest.</p>
+                <form id="skillRankingForm" class="tool-actions">
+                  <label for="skillRankingHours">Run length (hours)</label>
+                  <input id="skillRankingHours" type="number" min="0.1" max="168" step="any" value="24" required>
+                  <button id="rankSkills" class="mini-button" type="submit">Rank skills</button>
+                  <button id="cancelRankSkills" class="mini-button" type="button" hidden>Cancel</button>
+                </form>
+                <p id="skillRankingStatus" role="status"></p>
+                <div id="skillRanking"></div>
               </section>
             </div>
           </details>
