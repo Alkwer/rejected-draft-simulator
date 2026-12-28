@@ -39,7 +39,8 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
   function renderResult(batch) {
     resultsEl.replaceChildren();
     const summary = document.createElement("p");
-    summary.textContent = `Completed ${batch.coverage.completedSamples}/${batch.coverage.plannedSamples} samples across ${batch.coverage.combinations} combination(s) in ${batch.coverage.elapsedSeconds.toFixed(1)}s (${batch.coverage.workersUsed} worker(s)).`;
+    summary.textContent = `Completed ${batch.coverage.completedSamples}/${batch.coverage.plannedSamples - (batch.coverage.skippedSamples ?? 0)} samples across ${batch.coverage.combinations} combination(s) in ${batch.coverage.elapsedSeconds.toFixed(1)}s (${batch.coverage.workersUsed} worker(s)).`
+      + (batch.coverage.droppedLoadouts ? ` ${batch.coverage.droppedLoadouts} loadout(s) clearly behind the leader or invalid skipped the later replicates.` : "");
     const table = document.createElement("table");
     const head = table.createTHead().insertRow();
     for (const label of ["Rank", "Loadout", "Mean win rate", "Rank range", "Samples"]) {
@@ -52,7 +53,7 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
       const tr = body.insertRow();
       const cells = [
         String(index + 1),
-        entry.loadout?.name ?? `Loadout ${entry.id}`,
+        (entry.loadout?.name ?? `Loadout ${entry.id}`) + (entry.droppedAfter ? " · dropped early" : ""),
         entry.meanWinRate != null ? `${(entry.meanWinRate * 100).toFixed(1)}%` : "unranked",
         entry.rankRange ? `${entry.rankRange[0]}–${entry.rankRange[1]}` : "—",
         `${entry.rankedSamples}/${entry.completedSamples}`,

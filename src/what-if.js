@@ -1,7 +1,8 @@
 import { validRedrawMinimums } from "../web/redraw-minimums.js";
-import { runMonteCarlo } from "./combat.js";
+import { createWinTrial } from "./combat.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { guaranteedGoldMeditations, planMeditation } from "./meditation-plan.js";
+import { pairedRateChange } from "./paired-comparison.js";
 import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { getGlossaryUnlocks, isRedrawRarityEnabled, PARAGON_IDS } from "./redraw-chances.js";
 import { analyzeTargetedRedrawLimits, parseMinimums } from "./redraw-planner.js";
@@ -280,7 +281,32 @@ function attemptsAcrossPayouts(branches, goal) {
   return high;
 }
 
-function currentBoardFight({ loadout, save, state, sketches, targetId, trials, maxSeconds, seed, attemptGoal }) {
+/**
+ * Win chance change from 10% more of one stat. Both builds fight with the same seeds, so most luck cancels out.
+ * Payout branches share those seeds too, so their margins add up instead of averaging out.
+ */
+function statSensitivity(builds, { trials, ...context }, enemy) {
+  const outcomes = player => {
+    const wins = createWinTrial({ ...context, player, enemy });
+    return Array.from({ length: trials }, (_, trial) => wins(trial));
+  };
+  const stats = SENSITIVITY_STATS.filter(stat => builds.some(build => build.stats[stat] > 0));
+  if (!stats.length) return [];
+  const saved = builds.map(build => outcomes(build.stats));
+  return stats.map(stat => {
+    const total = { gain: 0, lower: 0, upper: 0 };
+    for (const [index, { probability, stats: player }] of builds.entries()) {
+      if (!(player[stat] > 0)) continue;
+      const { change, lower, upper } = pairedRateChange(saved[index], outcomes({ ...player, [stat]: player[stat] * 1.1 }));
+      total.gain += probability * change;
+      total.lower += probability * lower;
+      total.upper += probability * upper;
+    }
+    return { stat, ...total };
+  });
+}
+
+function currentBoardFight({ loadout, save, state, sketches, targetId, trials, maxSeconds, seed, attemptGoal, sensitivity: withSensitivity }) {
   const board = sketchIds(state.availableSketches);
   if (!board) return { status: "unavailable", reason: "The save has no active board." };
   for (const id of new Set([targetId, ...loadout.routeIds, ...loadout.boostedIds, ...loadout.erasedIds,
@@ -321,15 +347,7 @@ function currentBoardFight({ loadout, save, state, sketches, targetId, trials, m
     if (payoutForecast) {
       const { branches, complete, winRate } = payoutForecast;
       const available = branches.filter(branch => branch.available);
-      const sensitivity = complete ? SENSITIVITY_STATS.flatMap(stat => {
-        if (!available.some(branch => branch.stats[stat] > 0)) return [];
-        const boosted = available.reduce((sum, { probability, stats, winRate }) => {
-          if (!(stats[stat] > 0)) return sum + probability * winRate;
-          const sample = runMonteCarlo({ ...context, player: { ...stats, [stat]: stats[stat] * 1.1 }, enemy: route.target.stats });
-          return sum + probability * sample.winRate;
-        }, 0);
-        return [{ stat, winRate: boosted, gain: boosted - winRate }];
-      }) : [];
+      const sensitivity = complete && withSensitivity ? statSensitivity(available, context, route.target.stats) : [];
       return { status: complete ? "ok" : "partial", winRate, steps, sensitivity,
         attempts: complete ? attemptsAcrossPayouts(available, attemptGoal) : null,
         payoutForecast: { ...payoutForecast, branches: branches.map(({ stats, ...branch }) => branch) },
@@ -341,12 +359,7 @@ function currentBoardFight({ loadout, save, state, sketches, targetId, trials, m
         route.target.availabilityUncertain ? "An observed payout can make the target unavailable." : "The route makes the target unavailable.", steps };
     const fight = fightSummary(route.target.simulation, attemptGoal);
     const player = route.projectedStats;
-    const sensitivity = [];
-    for (const stat of SENSITIVITY_STATS) {
-      if (!(player[stat] > 0)) continue;
-      const sample = runMonteCarlo({ ...context, player: { ...player, [stat]: player[stat] * 1.1 }, enemy: route.target.stats });
-      sensitivity.push({ stat, winRate: sample.winRate, gain: sample.winRate - fight.winRate });
-    }
+    const sensitivity = withSensitivity ? statSensitivity([{ probability: 1, stats: player }], context, route.target.stats) : [];
     return { status: "ok", ...fight, steps, sensitivity, stats: player, currencies: route.currencies,
       ...(prepared.meditation && { meditation: prepared.meditation }) };
   } catch (error) {
@@ -366,7 +379,8 @@ function comparisonCsv(rows) {
   const columns = ["Loadout", "Route fights", "Boosters", "Erasers", "Guarantees", "Meditation", "Minimums",
     "Fight win rate", "95% lower", "95% upper", "Fight attempts sampled", "Attempts for goal", "Target redraw chance",
     "Full redraw chance", "Accepted draws", "Redraw trials", "Current board status", "Redraw status",
-    "Payout win rate lower estimate", "Payout win rate upper estimate", "Unexamined payout probability", ...SENSITIVITY_STATS.map(stat => `+10% ${stat} gain`)];
+    "Payout win rate lower estimate", "Payout win rate upper estimate", "Unexamined payout probability", ...SENSITIVITY_STATS.map(stat => `+10% ${stat} gain`),
+    ...SENSITIVITY_STATS.flatMap(stat => [`+10% ${stat} gain lower`, `+10% ${stat} gain upper`])];
   const data = rows.map(({ loadout, fight, redraw }) => [
     loadout.name, loadout.routeIds.join(", "), loadout.boostedIds.join(", "), loadout.erasedIds.join(", "),
     loadout.guaranteedIds.join(", "), loadout.meditation && `${loadout.meditation.sketchId} ${loadout.meditation.zone} ${loadout.meditation.stats.join(", ")}`,
@@ -375,6 +389,10 @@ function comparisonCsv(rows) {
     redraw.loadoutChance, redraw.acceptedDraws, redraw.draws, fight.reason ?? fight.status, redraw.reason ?? redraw.status,
     fight.payoutForecast?.winRateLower, fight.payoutForecast?.winRateUpper, fight.payoutForecast?.unexaminedProbability,
     ...SENSITIVITY_STATS.map(stat => fight.sensitivity?.find(item => item.stat === stat)?.gain),
+    ...SENSITIVITY_STATS.flatMap(stat => {
+      const row = fight.sensitivity?.find(item => item.stat === stat);
+      return [row?.lower, row?.upper];
+    }),
   ]);
   return [columns, ...data].map(line => line.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
@@ -382,6 +400,8 @@ function comparisonCsv(rows) {
 export function compareWhatIf({
   save, sketches = {}, shopUpgrades, targetId, trials = 100, redrawTrials = 500, maxSeconds = 300,
   seed = "compare-loadouts", loadouts = [], boosterCandidates = [], toolSearch, hiddenSketchIds, attemptGoal = 0.9,
+  // Batch runs read only the rates of the last loadout. The trial budget stays the same, so the rates do too.
+  ratesOnly = false,
 } = {}) {
   if (!isFullSteamSave(save)) return { status: "unavailable", reason: "Load a full Steam save to compare loadouts." };
   if (!Object.hasOwn(sketches, targetId) || !sketches[targetId]?.stats) badRequest("Choose a known target.");
@@ -417,9 +437,9 @@ export function compareWhatIf({
   const meditationUnits = applied.filter(loadout => loadout.meditation).length * 2;
   const fightTrials = Math.min(trials, Math.floor((MAX_COMBAT_TRIALS - meditationUnits) / combatUnits));
   const draws = Math.min(redrawTrials, Math.floor(MAX_DRAWS / applied.length));
-  const results = applied.map(loadout => ({
+  const results = (ratesOnly ? applied.slice(-1) : applied).map(loadout => ({
     loadout,
-    fight: currentBoardFight({ loadout, save, state, sketches, targetId, trials: fightTrials, maxSeconds, seed, attemptGoal }),
+    fight: currentBoardFight({ loadout, save, state, sketches, targetId, trials: fightTrials, maxSeconds, seed, attemptGoal, sensitivity: !ratesOnly }),
     redraw: redrawOdds({ loadout, state, sketches, targetId, draws, seed: seed + ":redraw" }),
   }));
   const rows = results.slice(0, explicit.length);

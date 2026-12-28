@@ -7,6 +7,7 @@ import { createCompanionFightFixture } from "./companion-fight-fixture.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { findReplayCatalog } from "./catalog-history.js";
 import { createFarmForecastPool } from "./farm-forecast-worker.js";
+import { planStatCurve } from "./stat-curve.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
 import { createCompanionAnalysis, createWebAnalysis, createWebFarmProgress, createWebFirstWinPlan, createWebLongFarmPlan, createWebMeditationPlan, verifyReplaySave } from "./web-core.js";
 
@@ -24,7 +25,7 @@ if (workerData === workerName && parentPort) {
         pool.close();
       }
     },
-    longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, farmProgress: createWebFarmProgress,
+    longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, statCurve: planStatCurve, farmProgress: createWebFarmProgress,
   };
   // A worker's model is fixed. The catalog cache returns a new immutable object
   // after a file changes. Cache only deterministic loadout comparisons.
@@ -194,6 +195,9 @@ export function createAnalysisRunner({ maxQueued = 2, onWorkerError } = {}) {
     },
     runMeditation(dataPath, options, signal) {
       return runRequest({ dataPath, options, mode: "meditation" }, undefined, signal);
+    },
+    runStatCurve(dataPath, options, signal) {
+      return runRequest({ dataPath, options, mode: "statCurve" }, undefined, signal);
     },
     close() {
       closed = true;

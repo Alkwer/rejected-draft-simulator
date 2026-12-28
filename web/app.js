@@ -10,6 +10,8 @@ import { initRedrawWatch } from "./redraw-watch.js";
 import { initFarmCheckpoint } from "./farm-checkpoint.js";
 import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
+import { initStatCurve } from "./stat-curve.js";
+import { fightHealthChart, fightTimeChart } from "./fight-charts.js";
 import { initBoardTools } from "./board-tools.js";
 import { decisionTone } from "./decision-tone.js";
 import { boardAttemptDetails, boardAttemptNote, boardChainNote, boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
@@ -240,6 +242,7 @@ const checkpoint = initFarmCheckpoint({ api, getPinSettings: () => {
 const longFarm = initLongFarm({ api, requestSettings: boardPlanSettings });
 const clearWhatIf = initWhatIf({ api, requestSettings: boardPlanSettings, storage });
 const meditation = initMeditation({ api, requestSettings: boardPlanSettings });
+const statCurve = initStatCurve({ api, requestSettings: boardPlanSettings });
 const boardTools = initBoardTools({ api, requestSettings: boardPlanSettings });
 const savePayloadForTools = () => {
   if (state.slotName) return { saveSource: "steam" };
@@ -469,6 +472,7 @@ function resetSaveAnalysis() {
   clearWhatIf();
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
+  statCurve.setTarget(null);
   boardTools.clear();
   state.runKey = null;
   state.refineBoard = false;
@@ -546,6 +550,7 @@ function scheduleAnalyze() {
   clearWhatIf();
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
+  statCurve.setTarget(null);
   boardTools.clear();
   if (state.isBusy) {
     if (!analysisTargetId()) return;
@@ -740,6 +745,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
   clearWhatIf();
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
+  statCurve.setTarget(null);
   boardTools.clear();
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
@@ -966,6 +972,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
 function renderAnalysis(analysis, queueWaitMs) {
   longFarm.setAnalysis(analysis);
   meditation.setTarget(analysis.target);
+  statCurve.setTarget(analysis.longFarmBoosters ? analysis.target : null, analysis.baseStats);
   boardTools.setAnalysis(analysis);
   renderBundle(analysis.bundle);
   renderResourceStrip(analysis);
@@ -1278,6 +1285,7 @@ function renderResult(analysis) {
   els.plannerTarget.hidden = !confidence;
   if (confidence) els.plannerTargetSummary.textContent = `${analysis.target.name} · ${els.targetAvailability.textContent} · ${percent(result.winRate)} win chance · ${confidence.level} model confidence`;
 
+  document.querySelector("#fightTimeChart").replaceChildren(...[fightTimeChart(result)].filter(Boolean));
   renderBreakdown(analysis.report.breakdowns.failures);
   renderThresholds(analysis.report.thresholds);
 }
@@ -1386,6 +1394,7 @@ function renderAssumptionComparisons(items = []) {
 function renderFightTrace(trace) {
   const windowSeconds = Math.min(120, Math.max(5, els.traceSecondsInput.valueAsNumber || 60));
   const events = trace?.events.filter((event) => event.time <= windowSeconds) ?? [];
+  document.querySelector("#fightHealthChart").replaceChildren(...[fightHealthChart(trace, windowSeconds)].filter(Boolean));
   if (events.length === 0) {
     renderSimpleList(els.fightTraceList, []);
     els.fightTraceList.textContent = "No trace";

@@ -61,6 +61,7 @@ const STEAM_VARNISH_EXEMPT_TAGS = new Set(["parry", "thorns", "recoil", "Curse",
 // multistrike chance) could otherwise stall a worker indefinitely.
 export const MAX_FIGHT_EVENTS = 2_000_000;
 const COMBAT_SIDES = ["player", "enemy"];
+const MAX_HP_SAMPLES = 400;
 const LEGACY_ON_HIT_STATUSES = Object.keys(STATUS_TO_STAT).filter((status) => status !== "Wound" && status !== "Paralysis");
 const ON_HIT_SELF_BUFFS = Object.entries(SELF_BUFF_TO_STAT).filter(([status]) => status !== "Inspiration");
 const PERIODIC_DAMAGE_TICKS = [applyBurnTick, applyPlagueTick, applyPoisonTick, applyBlackFlameTick];
@@ -586,6 +587,7 @@ function finish(winner, reason, combat, extra = {}) {
   if (combat.trace) {
     recordTrace(combat, "finish", { winner, reason, deathCause });
     result.trace = combat.trace.events;
+    if (combat.trace.hp) result.hpTrace = combat.trace.hp;
   }
   return result;
 }
@@ -2196,6 +2198,9 @@ function createTraceRecorder(trace) {
     maxSeconds: Math.max(0, Number(trace.seconds ?? trace.maxSeconds ?? 60) || 60),
     maxEvents: Math.max(1, Math.floor(Number(trace.maxEvents ?? 240) || 240)),
     maxRngEvents: Math.max(1, Math.floor(Number(trace.maxRngEvents ?? 1000) || 1000)),
+    hp: trace.includeHp ? [] : null,
+    hpStride: 1,
+    hpSeen: 0,
   };
 }
 
@@ -2272,7 +2277,17 @@ function recordTraceDelta(combat, event, before, detail = {}) {
   recordTrace(combat, event, { ...detail, damage, healing, hpDelta, statusDelta, rng: rngEvents, mechanics, damageEvents });
 }
 
+/** Health after each event. A long fight keeps every second, fourth, eighth… sample so the line stays small. */
+function recordHp({ trace, time, playerHp, enemyHp }) {
+  if (time > trace.maxSeconds || trace.hpSeen++ % trace.hpStride) return;
+  trace.hp.push([Math.round(time * 1000) / 1000, Math.max(0, playerHp), Math.max(0, enemyHp)]);
+  if (trace.hp.length < MAX_HP_SAMPLES) return;
+  trace.hp = trace.hp.filter((_, index) => index % 2 === 0);
+  trace.hpStride *= 2;
+}
+
 function recordTrace(combat, event, detail = {}) {
+  if (combat.trace?.hp) recordHp(combat);
   if (!combat.trace || combat.time > combat.trace.maxSeconds || combat.trace.events.length >= combat.trace.maxEvents) return;
   combat.trace.events.push({
     index: combat.trace.events.length + 1,

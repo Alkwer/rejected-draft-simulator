@@ -13,11 +13,11 @@ if (!isMainThread && workerData?.tag === WORKER_TAG) {
   parentPort.on("message", ({ candidate, seed, index, replicate }) => {
     let sample;
     try {
-      const result = compareWhatIf({ ...workerData.settings, seed, loadouts: candidate ? [candidate] : [] });
+      const result = compareWhatIf({ ...workerData.settings, seed, loadouts: candidate ? [candidate] : [], ratesOnly: true });
       if (result.status !== "ok") {
         sample = { status: result.status, reason: result.reason };
       } else {
-        const { fight, redraw } = result.rows[candidate ? 1 : 0];
+        const { fight, redraw } = result.rows[0];
         sample = {
           status: fight.status,
           reason: fight.reason,
@@ -72,14 +72,49 @@ export function loadBatchCandidates(config, maxCombinations = MAX_BATCH_COMBINAT
   return candidates.map((candidate, index) => candidate && ({ ...candidate, name: candidate.name ?? `Loadout ${index}` }));
 }
 
-export function rankBatchCandidates(candidates, samples, replicates) {
+// Four standard errors keep the chance of dropping the true leader small even across thousands of combinations.
+const DROP_ERRORS = 4;
+
+/** Pooled win rate of one loadout, or null when a sample gave no single rate. */
+function pooledRate(samples) {
+  if (!samples.length || samples.some(sample => !Number.isFinite(sample.winRate) || !(sample.fightTrials > 0))) return null;
+  const trials = samples.reduce((sum, sample) => sum + sample.fightTrials, 0);
+  const wins = samples.reduce((sum, sample) => sum + sample.winRate * sample.fightTrials, 0);
+  const rate = (wins + 1) / (trials + 2);
+  // Payout forecasts also sample how often each payout happens, so they carry more luck than plain fights.
+  const spread = samples.some(sample => sample.winRateBounds?.unexaminedProbability != null) ? 2 : 1;
+  return { rate, variance: spread * rate * (1 - rate) / trials };
+}
+
+/**
+ * Loadouts that later replicates can skip: invalid ones, and those clearly behind the leader so far.
+ * The saved setup stays as the reference. A loadout without a measured rate stays too, since it may still win.
+ */
+export function droppedCandidates(samples, active) {
+  const byCandidate = new Map(active.map(id => [id, []]));
+  for (const sample of samples) byCandidate.get(sample.candidate)?.push(sample);
+  const pooled = new Map([...byCandidate].map(([id, rows]) => [id, pooledRate(rows)]));
+  let leader = null;
+  for (const entry of pooled.values()) if (entry && entry.rate > (leader?.rate ?? -1)) leader = entry;
+  return active.filter(id => {
+    if (id === 0) return false;
+    const rows = byCandidate.get(id);
+    if (rows.length && rows.every(sample => sample.status === "invalid")) return true;
+    const entry = pooled.get(id);
+    return Boolean(entry && leader && leader.rate - entry.rate > DROP_ERRORS * Math.sqrt(leader.variance + entry.variance));
+  });
+}
+
+/** `droppedAfter` maps a loadout to the last replicate it took part in. */
+export function rankBatchCandidates(candidates, samples, replicates, droppedAfter = new Map()) {
   const byReplicate = Array.from({ length: replicates }, () => []);
   const byCandidate = candidates.map(() => []);
   for (const sample of samples) {
     byReplicate[sample.replicate - 1].push(sample);
     byCandidate[sample.candidate].push(sample);
   }
-  const complete = byReplicate.flatMap((rows, index) => rows.length === candidates.length ? [index + 1] : []);
+  const complete = byReplicate.flatMap((rows, index) => rows.length === candidates.length
+    - [...droppedAfter.values()].filter(last => last <= index).length ? [index + 1] : []);
   const completeSet = new Set(complete);
   const ranks = candidates.map(() => []);
   const uniqueLeaders = [];
@@ -103,6 +138,7 @@ export function rankBatchCandidates(candidates, samples, replicates) {
       && (!complete.length || completeSet.has(sample.replicate))).map(sample => sample.winRate);
     return {
       id: index, loadout: loadout ?? { name: "Saved setup" }, completedSamples: observations.length,
+      droppedAfter: droppedAfter.get(index) ?? null,
       rankedSamples: rates.length, meanWinRate: rates.length ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length : null,
       rankRange: ranks[index].length ? [Math.min(...ranks[index].map(row => row.rank)), Math.max(...ranks[index].map(row => row.rank))] : null,
       ranks: ranks[index],
@@ -116,7 +152,10 @@ export function rankBatchCandidates(candidates, samples, replicates) {
       stableLeaderId: complete.length >= 2 && uniqueLeaders.length === complete.length
         && new Set(uniqueLeaders).size === 1 ? uniqueLeaders[0] : null,
     },
-    rankings: details.sort((a, b) => (b.meanWinRate ?? -1) - (a.meanWinRate ?? -1) || a.id - b.id),
+    // A dropped loadout stopped early, so it ranks below every loadout measured to the end.
+    rankings: details.sort((a, b) => Number(a.meanWinRate == null) - Number(b.meanWinRate == null)
+      || Number(a.droppedAfter != null) - Number(b.droppedAfter != null)
+      || (b.meanWinRate ?? -1) - (a.meanWinRate ?? -1) || a.id - b.id),
   };
 }
 
@@ -146,16 +185,34 @@ export async function runBatchLoadouts({
   const samples = [];
   const total = candidates.length * replicates;
   const started = performance.now();
+  // Every loadout runs the same replicate before the next one starts, so all are compared on the same seeds.
+  const droppedAfter = new Map();
+  const idle = [];
+  let active = candidates.map((_, index) => index);
+  let replicate = 1;
   let next = 0;
+  let planned = total;
   let timer;
   let stop = false;
   let timedOut = false;
+  let remaining = candidates.length;
 
   function dispatch(worker) {
-    if (stop || next >= total) return;
-    const index = next % candidates.length;
-    const replicate = Math.floor(next++ / candidates.length) + 1;
+    if (stop) return;
+    if (next >= active.length) { idle.push(worker); return; }
+    const index = active[next++];
     worker.postMessage({ candidate: candidates[index], index, replicate, seed: `${seed}:replicate:${replicate}` });
+  }
+
+  function finishReplicate() {
+    if (replicate < replicates) {
+      const dropped = new Set(droppedCandidates(samples, active));
+      for (const index of dropped) droppedAfter.set(index, replicate);
+      active = active.filter(index => !dropped.has(index));
+      planned -= dropped.size * (replicates - replicate);
+    }
+    replicate += 1;
+    next = 0;
   }
 
   try {
@@ -179,9 +236,15 @@ export async function runBatchLoadouts({
         worker.on("message", sample => {
           if (stop) return;
           samples.push(sample);
-          onProgress?.({ completed: samples.length, total });
-          if (samples.length === total) resolve();
-          else dispatch(worker);
+          remaining -= 1;
+          idle.push(worker);
+          if (!remaining) {
+            finishReplicate();
+            remaining = active.length;
+          }
+          onProgress?.({ completed: samples.length, total: planned });
+          if (samples.length === planned) resolve();
+          else for (const ready of idle.splice(0)) dispatch(ready);
         });
         dispatch(worker);
       }
@@ -193,7 +256,7 @@ export async function runBatchLoadouts({
   }
 
   const elapsedSeconds = (performance.now() - started) / 1000;
-  const ranking = rankBatchCandidates(candidates, samples, replicates);
+  const ranking = rankBatchCandidates(candidates, samples, replicates, droppedAfter);
   return {
     targetId,
     targetName: bundle.sketches[targetId].name ?? targetId,
@@ -205,6 +268,8 @@ export async function runBatchLoadouts({
       totalCandidatesIncludingSaved: candidates.length,
       plannedSamples: total,
       completedSamples: samples.length,
+      skippedSamples: total - planned,
+      droppedLoadouts: droppedAfter.size,
       elapsedSeconds,
       workersUsed: pool.length,
       timedOut,

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { droppedCandidates, rankBatchCandidates } from "../src/batch-loadouts.js";
 
 function batchFixture(t, { variablePayouts = false } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "rd-batch-loadouts-"));
@@ -50,7 +51,9 @@ test("the batch CLI compares more tool combinations than interactive What-If and
   const parallel = run(["--seconds", "8", "--workers", "2"]);
   const serial = run(["--seconds", "8", "--workers", "1"]);
   assert.equal(parallel.coverage.combinations, 27);
-  assert.equal(parallel.coverage.completedSamples, 84);
+  assert.equal(parallel.coverage.plannedSamples, 84);
+  assert.equal(parallel.coverage.completedSamples + parallel.coverage.skippedSamples, 84);
+  assert.ok(parallel.coverage.droppedLoadouts > 0);
   assert.equal(parallel.coverage.workersUsed, 2);
   assert.equal(parallel.coverage.timedOut, false);
   assert.deepEqual(parallel.rankings, serial.rankings);
@@ -76,4 +79,23 @@ test("the batch CLI retains payout uncertainty for loadouts that cannot be ranke
   const candidate = result.rankings.find(row => row.loadout.name === "Funded push");
   assert.equal(candidate.meanWinRate, null);
   assert.ok(candidate.samples.every(sample => sample.status === "partial" && sample.winRateBounds.unexaminedProbability > 0));
+});
+
+const sample = (candidate, replicate, winRate, extra = {}) => ({ candidate, replicate, winRate, status: "ok", fightTrials: 256, ...extra });
+
+test("later replicates skip only invalid loadouts and those clearly behind the leader", () => {
+  const samples = [sample(0, 1, 0.1), sample(1, 1, 0.6), sample(2, 1, 0.52), sample(3, 1, 0.2),
+    sample(4, 1, null, { status: "partial" }), sample(5, 1, null, { status: "unavailable" }), sample(6, 1, null, { status: "invalid" })];
+  // The saved setup, a close rival and loadouts without a measured rate stay.
+  assert.deepEqual(droppedCandidates(samples, [0, 1, 2, 3, 4, 5, 6]), [3, 6]);
+  // A small sample cannot rule anything out.
+  assert.deepEqual(droppedCandidates([sample(0, 1, 0.5, { fightTrials: 8 }), sample(1, 1, 1, { fightTrials: 8 }), sample(2, 1, 0.5, { fightTrials: 8 })], [0, 1, 2]), []);
+  assert.deepEqual(droppedCandidates([], [0, 1]), []);
+});
+
+test("a dropped loadout keeps its rate, ranks below finished ones and does not block a complete replicate", () => {
+  const samples = [sample(0, 1, 0.1), sample(1, 1, 0.6), sample(2, 1, 0.3), sample(0, 2, 0.1), sample(1, 2, 0.6)];
+  const { rankings, stability } = rankBatchCandidates([null, { name: "A" }, { name: "B" }], samples, 2, new Map([[2, 1]]));
+  assert.deepEqual(stability, { completeReplicates: [1, 2], rankingBasis: "complete_replicates", stableLeaderId: 1 });
+  assert.deepEqual(rankings.map(row => [row.id, row.droppedAfter, row.meanWinRate]), [[1, null, 0.6], [0, null, 0.1], [2, 1, 0.3]]);
 });

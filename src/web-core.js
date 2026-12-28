@@ -338,6 +338,7 @@ export function createWebAnalysis({
     maxSeconds: targetMaxSeconds,
     traceSeconds: Math.min(interactiveDiagnostics ? 120 : Math.max(5, toNumber(traceSeconds, 60)), Math.max(5, targetMaxSeconds)),
     maxEvents: interactiveDiagnostics ? 24 : undefined,
+    includeHp: interactiveDiagnostics,
     seed: `${seed}:${resolvedTargetId}:trace`,
     assumptions: combatAssumptions,
   });

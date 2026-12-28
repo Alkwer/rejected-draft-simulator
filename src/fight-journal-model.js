@@ -1,5 +1,6 @@
 // @ts-check
 import { createContinuedFight } from "./combat.js";
+import { confidenceInterval95 } from "./combat/math.js";
 import { cleanSlateStatuses } from "./combat/statuses.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { cleanSlateRules } from "./fight-chain.js";
@@ -23,6 +24,7 @@ const CONTINUES_WITHIN_MS = 1000;
 /** Chance of a false alarm across all opponents compared together. */
 const FALSE_ALARM = 0.01;
 const MIN_FIGHTS = 5;
+const CALIBRATION_BANDS = 10;
 const AUTOMATIC_MODES = ["autoChallenge", "autoRetry"];
 
 /** @typedef {{ hp: number, statuses: Record<string, number> } | null} Carried What a win leaves for the next fight. Null starts fresh. */
@@ -179,6 +181,36 @@ export function chanceAtMost(chances, count) {
   return Math.min(1, totals.reduce((sum, value) => sum + value, 0));
 }
 
+/** @param {JudgedFight[]} items @param {number} groups How many groups are compared together. */
+function compareWins(items, groups) {
+  const wins = items.filter(({ outcome }) => outcome === "win").length;
+  const losses = items.length - wins;
+  const expectedLow = items.reduce((sum, { low }) => sum + low, 0);
+  const expectedHigh = items.reduce((sum, { high }) => sum + high, 0);
+  const tail = wins < expectedLow ? chanceAtMost(items.map(({ low }) => low), wins)
+    : wins > expectedHigh ? chanceAtMost(items.map(({ high }) => 1 - high), losses) : 1;
+  const threshold = FALSE_ALARM / Math.max(1, groups) / 2;
+  return { fights: items.length, wins, expectedLow, expectedHigh, differs: items.length >= MIN_FIGHTS && tail < threshold };
+}
+
+/**
+ * Compare forecast and recorded win rates across all opponents, grouped by the forecast chance. A small error that
+ * every opponent shares shows up here before any single opponent has enough fights.
+ * @param {JudgedFight[]} fights
+ */
+export function summarizeCalibration(fights) {
+  /** @type {JudgedFight[][]} */
+  const bands = Array.from({ length: CALIBRATION_BANDS }, () => []);
+  for (const fight of fights) bands[Math.min(CALIBRATION_BANDS - 1, Math.floor((fight.low + fight.high) / 2 * CALIBRATION_BANDS))].push(fight);
+  const used = bands.filter(items => items.length).length;
+  return bands.flatMap((items, index) => {
+    if (!items.length) return [];
+    const row = compareWins(items, used);
+    const { lower, upper } = confidenceInterval95(row.wins / row.fights, row.fights);
+    return [{ from: index / CALIBRATION_BANDS, to: (index + 1) / CALIBRATION_BANDS, ...row, lower, upper }];
+  });
+}
+
 /**
  * Compare recorded and forecast wins per opponent. `differs` marks a gap that luck explains less than once in a
  * hundred complete comparisons, measured from the nearer end of the forecast range.
@@ -191,15 +223,8 @@ export function summarizeFights(fights) {
     const group = groups.get(fight.targetId);
     if (group) group.push(fight); else groups.set(fight.targetId, [fight]);
   }
-  const threshold = FALSE_ALARM / Math.max(1, groups.size) / 2;
   const rows = [...groups].map(([targetId, items]) => {
-    const wins = items.filter(({ outcome }) => outcome === "win").length;
-    const losses = items.length - wins;
-    const expectedLow = items.reduce((sum, { low }) => sum + low, 0);
-    const expectedHigh = items.reduce((sum, { high }) => sum + high, 0);
-    const tail = wins < expectedLow ? chanceAtMost(items.map(({ low }) => low), wins)
-      : wins > expectedHigh ? chanceAtMost(items.map(({ high }) => 1 - high), losses) : 1;
-    return { targetId, fights: items.length, wins, expectedLow, expectedHigh, differs: items.length >= MIN_FIGHTS && tail < threshold,
+    return { targetId, ...compareWins(items, groups.size),
       lastAt: items.reduce((latest, { at }) => Math.max(latest, at), 0) };
   }).sort((a, b) => Number(b.differs) - Number(a.differs) || b.fights - a.fights || a.targetId.localeCompare(b.targetId));
   const sum = (/** @type {"fights" | "wins" | "expectedLow" | "expectedHigh"} */ key) => rows.reduce((total, row) => total + row[key], 0);

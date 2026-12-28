@@ -26,6 +26,9 @@
 #fightJournal tbody th { font-weight: 600; }
 #fightJournal tr.differs td:last-child { color: var(--danger-soft); font-weight: 700; }
 #fightJournalMore { width: fit-content; }
+#calibration:not([hidden]) { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+#calibration > p { max-width: 72ch; }
+#calibration .chart-readout { color: var(--ink); }
 .log-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .log-panel details .log-pair { margin-top: 12px; }
 .log-panel .icon-button { width: fit-content; }

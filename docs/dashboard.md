@@ -36,6 +36,12 @@ Farm time uses current fight odds and mean attempt duration, including unsuccess
 
 To choose a meditation for a fight, select the opponent under **Plan a farm → Target**, then open **Target forecast → Compare meditations**. For a full Steam save, the comparison starts from the saved player stats and estimates the win chance for keeping your current buffs or meditating on each eligible sketch. It accounts for random stat draws and assumes gold hits in the minigame. Expand the ranking to see each sketch’s stat pool. Legacy web exports use the build advisor’s target stat priorities.
 
+### Charts in the target forecast
+
+**Target forecast → Win chance by stat** shows how the odds change as one stat grows from half to 32 times its saved value. Choose a stat and select **Draw curve**. The text names the smallest tested multiple that reaches a 50% and a 90% win chance. The shaded area is the 95% range. The curve starts from the saved build, so assumed victories are left out, and it needs a full Steam save. A slow fight can end the simulation early with fewer fights per point. The note under the chart gives the count.
+
+**Fight details** shows which share of the simulated fights was won or lost by each moment. **Advanced settings and tools → Diagnostics → Fight trace** draws the health of both sides in one simulated fight. Point at a chart to read its values.
+
 ## Most Q this run
 
 For a full Steam save, choose **Most Q this run** and enter the minutes until your planned redraw (default 60). **Compare pending Q at redraw** compares synthesis alone, repeating each opponent, and up to 32 two-opponent routes. A route switches after the first win or at the first opponent’s victory limit. The second opponent inherits elapsed time, rewards, stats and board changes. Every route synthesizes for the same duration, claims affordable milestones, uses each unlocked Temporal Skip as soon as it is ready and keeps the current shop upgrades. The table reports mean pending Q, including losses and recovery, and identifies incomplete searches. Enter an optional **Pending Q goal** to see how often each route reaches that amount at redraw. Completed comparisons rank routes by that probability, then by mean pending Q. Incomplete comparisons show available estimates and withhold the goal recommendation. Ties favor synthesis alone, then a single opponent.
@@ -94,7 +100,7 @@ Under **Plan a farm → First win this session**, choose a session length. The d
 
 ## Compare loadouts, sketches and saves
 
-Open **Advanced settings and tools → Compare loadouts** on a full Steam save. Save named presets in this browser or compare up to five sets. Search combinations of Booster, Eraser, Guarantee and Meditation candidates within the displayed branch and trial budgets. Set route fights, erasers, guarantees and meditation rolls. The table shows fight odds conditional on winning the specified route, plus the separate chance of drawing the target or its whole set. Open the sample details for confidence intervals, attempt budgets and stat sensitivity, or download the CSV.
+Open **Advanced settings and tools → Compare loadouts** on a full Steam save. Save named presets in this browser or compare up to five sets. Search combinations of Booster, Eraser, Guarantee and Meditation candidates within the displayed branch and trial budgets. Set route fights, erasers, guarantees and meditation rolls. The table shows fight odds conditional on winning the specified route, plus the separate chance of drawing the target or its whole set. Open the sample details for confidence intervals, attempt budgets and stat sensitivity, or download the CSV. Each stat change comes with its 95% range. **No clear change at this sample** means the range includes zero, so raise **Trials per fight** before you act on it.
 
 **Sketch encyclopedia** searches by name, alias, reward and mechanic. Each sketch has a linkable page in the current or archived catalog. When Steam data changes, the updater saves a local version alongside the catalog. Run `npm run update-data -- --history` for revision IDs and file paths, `npm run update-data -- --diff <revision>` for changes, or pass an archived path to `npm run simulate -- --data <file>` together with the original save and settings. The encyclopedia shows per-sketch differences in archived revisions.
 

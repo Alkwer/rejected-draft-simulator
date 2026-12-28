@@ -25,6 +25,20 @@
           </table>
         </div>
         <button type="button" class="mini-button" id="fightJournalMore" aria-expanded="false" aria-controls="fightJournalTable" hidden></button>
+        <section id="calibration" aria-labelledby="calibrationHeading" hidden>
+          <h3 id="calibrationHeading">Are the win chances right?</h3>
+          <p>Fights from all opponents, grouped by their forecast. When the forecasts are right, 60% chances win about 60% of the time.</p>
+          <div id="calibrationChart"></div>
+          <details>
+            <summary>Show values</summary>
+            <div class="log-table-wrap">
+              <table class="log-table">
+                <thead><tr><th scope="col">Forecast</th><th scope="col">Fights</th><th scope="col">Wins</th><th scope="col">Forecast wins</th><th scope="col">Result</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </details>
+        </section>
       </section>
       <div class="log-columns">
         <section class="panel log-panel">

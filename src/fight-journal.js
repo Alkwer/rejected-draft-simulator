@@ -1,7 +1,7 @@
 // @ts-check
 import fs from "node:fs";
 import path from "node:path";
-import { battleSpeedupEnd, orderFights, summarizeFights } from "./fight-journal-model.js";
+import { battleSpeedupEnd, orderFights, summarizeCalibration, summarizeFights } from "./fight-journal-model.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { saveChangeCheck } from "./run-journal.js";
 import { findActiveSteamSave, isFullSteamSave, readSaveFile } from "./save.js";
@@ -138,7 +138,7 @@ export function createFightJournal({ root, steamSaveDir, getSketches, judge, mod
       const sketches = getSketches();
       const { rows, total } = summarizeFights(current);
       return { watching: timer !== null, notifications: before ? fightNotificationsEnabled(/** @type {any} */ (before)) : null, model, game,
-        since: current.length ? current.reduce((first, { at }) => Math.min(first, at), Infinity) : null, other: all.length - current.length, total,
+        since: current.length ? current.reduce((first, { at }) => Math.min(first, at), Infinity) : null, other: all.length - current.length, total, calibration: summarizeCalibration(current),
         rows: rows.map(row => ({ ...row, name: sketches[row.targetId]?.name ?? row.targetId })) };
     },
   };

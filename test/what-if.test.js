@@ -49,6 +49,16 @@ test("full loadouts distinguish current-board wins from the next draw", () => {
   assert.deepEqual(result, compare({}, options));
 });
 
+test("the batch shortcut returns the same rates as the full comparison", () => {
+  const options = { trials: 64, loadouts: [{ name: "Routed", routeIds: ["first"] }] };
+  const full = compare({ playerStats: { ...state.playerStats, critChance: 30, minDamage: 50 } }, options);
+  const short = compare({ playerStats: { ...state.playerStats, critChance: 30, minDamage: 50 } }, { ...options, ratesOnly: true });
+  assert.equal(short.rows.length, 1);
+  assert.deepEqual(short.budget, full.budget);
+  assert.deepEqual(short.rows[0], { ...full.rows[1], fight: { ...full.rows[1].fight, sensitivity: [] } });
+  for (const { gain, lower, upper } of full.rows[1].fight.sensitivity) assert.ok(lower <= gain && gain <= upper);
+});
+
 test("the booster search tests singles and pairs while enforcing game limits", () => {
   const options = { loadouts: [{ routeIds: ["first", "second"] }], boosterCandidates: ["first", "second", "expensive"] };
   const result = compare({}, options);
