@@ -45,6 +45,15 @@ export function createFightJournal({ root, steamSaveDir, getSketches, judge, mod
   // A changed save stays unread until one read succeeds.
   let unread = false;
   let controller = new AbortController();
+  /** The page asks every few seconds, while the summaries change only with a new fight or game version.
+   * @type {{ key: string, value: ReturnType<typeof summarize> } | null} */
+  let summary = null;
+
+  /** @param {FightRecord[]} current */
+  function summarize(current) {
+    return { ...summarizeFights(current), calibration: summarizeCalibration(current),
+      since: current.length ? current.reduce((first, { at }) => Math.min(first, at), Infinity) : null, count: current.length };
+  }
 
   function load() {
     if (records) return records;
@@ -134,11 +143,12 @@ export function createFightJournal({ root, steamSaveDir, getSketches, judge, mod
     overview() {
       const all = load();
       const game = before?.meta.gameVersion ?? all.at(-1)?.game ?? null;
-      const current = all.filter(entry => entry.model === model && entry.game === game);
+      const key = JSON.stringify([all.length, all.at(-1)?.at, game]);
+      if (summary?.key !== key) summary = { key, value: summarize(all.filter(entry => entry.model === model && entry.game === game)) };
+      const { rows, total, calibration, since, count } = summary.value;
       const sketches = getSketches();
-      const { rows, total } = summarizeFights(current);
       return { watching: timer !== null, notifications: before ? fightNotificationsEnabled(/** @type {any} */ (before)) : null, model, game,
-        since: current.length ? current.reduce((first, { at }) => Math.min(first, at), Infinity) : null, other: all.length - current.length, total, calibration: summarizeCalibration(current),
+        since, other: all.length - count, total, calibration,
         rows: rows.map(row => ({ ...row, name: sketches[row.targetId]?.name ?? row.targetId })) };
     },
   };

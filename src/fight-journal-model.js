@@ -165,8 +165,12 @@ function simulateFrom(fight, starts, { seed, trials, cleanSlate }) {
   return { wins, timeouts, trials: done, left };
 }
 
+/** Win counts less likely than this are left out. Even 25,000 fights lose far less than the test for luck can notice. */
+const NEGLIGIBLE = 1e-18;
+
 /**
  * Chance of at most `count` successes among independent trials with the given chances.
+ * Only win counts that can still matter are carried along, so a full journal takes milliseconds instead of seconds.
  * @param {number[]} chances @param {number} count
  */
 export function chanceAtMost(chances, count) {
@@ -174,9 +178,15 @@ export function chanceAtMost(chances, count) {
   if (count >= chances.length) return 1;
   const totals = new Float64Array(count + 1);
   totals[0] = 1;
+  let first = 0;
+  let last = 0;
   for (const chance of chances) {
-    for (let wins = count; wins > 0; wins -= 1) totals[wins] = totals[wins] * (1 - chance) + totals[wins - 1] * chance;
-    totals[0] *= 1 - chance;
+    last = Math.min(count, last + 1);
+    for (let wins = last; wins > first; wins -= 1) totals[wins] = totals[wins] * (1 - chance) + totals[wins - 1] * chance;
+    totals[first] *= 1 - chance;
+    while (first <= last && totals[first] < NEGLIGIBLE) totals[first++] = 0;
+    if (first > last) return 0;
+    while (totals[last] < NEGLIGIBLE) totals[last--] = 0;
   }
   return Math.min(1, totals.reduce((sum, value) => sum + value, 0));
 }

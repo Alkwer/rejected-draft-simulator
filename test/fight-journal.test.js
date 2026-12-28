@@ -108,6 +108,27 @@ test("the tail probability matches the binomial distribution", () => {
   assert.deepEqual([chanceAtMost([0.5], -1), chanceAtMost([0.5], 1)], [0, 1]);
 });
 
+test("a full journal keeps its tail probability exact without slowing down", () => {
+  // The plain calculation over every win count, as a reference.
+  const reference = (chances, count) => {
+    const totals = [1, ...Array(count).fill(0)];
+    for (const chance of chances) {
+      for (let wins = count; wins > 0; wins -= 1) totals[wins] = totals[wins] * (1 - chance) + totals[wins - 1] * chance;
+      totals[0] *= 1 - chance;
+    }
+    return totals.reduce((sum, value) => sum + value, 0);
+  };
+  const mixed = Array.from({ length: 2000 }, (_, index) => (index * 37 % 101) / 100);
+  for (const count of [0, 850, 920, 990, 1100, 1999]) assert.ok(Math.abs(chanceAtMost(mixed, count) - reference(mixed, count)) < 1e-12, `count ${count}`);
+  assert.ok(Math.abs(chanceAtMost([0, 1, 1, 0.5], 2) - 0.5) < 1e-12);
+  assert.equal(chanceAtMost([1, 1, 1], 2), 0);
+  const started = performance.now();
+  const half = chanceAtMost(Array(24_000).fill(0.51), 12_000);
+  assert.ok(half > 0.0005 && half < 0.0015);
+  // The quadratic version needed seconds here.
+  assert.ok(performance.now() - started < 1000);
+});
+
 test("only a gap that luck cannot explain is marked", () => {
   const fights = (targetId, count, wins, low, high = low) => Array.from({ length: count }, (_, index) => ({ at: index, targetId, outcome: index < wins ? "win" : "loss", seconds: 1, low, high }));
   const { rows, total } = summarizeFights([...fights("even", 40, 22, 0.5), ...fights("worse", 40, 5, 0.5), ...fights("better", 40, 38, 0.4),
