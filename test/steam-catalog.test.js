@@ -6,7 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { writeSteamArchive } from "../fixtures/steam-archive.js";
-import { syncSteamCatalog } from "../src/steam-catalog.js";
+import { installedSteamBuild, syncSteamCatalog } from "../src/steam-catalog.js";
+import { createWebServer } from "../src/web-server.js";
+import { gameBuildMessage } from "../web/game-build.js";
 import { readGameBundle } from "../src/sketch-data.js";
 
 function writeTestArchive(dir, { profile = "steam", stat = 40, checksum, shopEffect = "e=>new D(1).plus(new D(.3).times(e))", skillMaxLevel = 33 } = {}) {
@@ -27,6 +29,42 @@ function writeTestArchive(dir, { profile = "steam", stat = 40, checksum, shopEff
   };
   writeSteamArchive(dir, members);
 }
+
+test("a hotfix that keeps the version number is reported until the catalog is refreshed", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-hotfix-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const install = path.join(dir, "steamapps", "common", "Rejected Draft"), dataPath = path.join(dir, "catalog.json");
+  const steamBuild = id => fs.writeFileSync(path.join(dir, "steamapps", "appmanifest_4574820.acf"), `"installdir" "Rejected Draft" "buildid" "${id}"`);
+  fs.mkdirSync(install, { recursive: true });
+  steamBuild(1234);
+  writeTestArchive(install);
+  const { metadata } = syncSteamCatalog({ steamDir: install, dataPath });
+  assert.deepEqual(installedSteamBuild({ metadata, steamDir: install }),
+    { stale: false, installed: { buildId: "1234", rendererBuildId: "fixture", gameVersion: "v0.99" } });
+  assert.equal(installedSteamBuild({ metadata: { ...metadata, rendererBuildId: "older" }, steamDir: install }).stale, true);
+  assert.equal(installedSteamBuild({ metadata, steamDir: null, roots: [path.join(dir, "elsewhere")] }), null);
+
+  const server = createWebServer({ dataPath, steamDir: install });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/`;
+  const check = async () => (await fetch(`${url}game-build`)).json();
+  assert.equal((await fetch(`${url}game-build`, { headers: { origin: "https://example.com" } })).status, 403);
+  assert.equal(gameBuildMessage(await check()), "");
+  steamBuild(1235);
+  assert.equal(gameBuildMessage(await check()), "Steam installed build 1235. Forecasts still use data from build 1234.");
+  assert.equal((await fetch(`${url}import-bundle`, { method: "POST" })).status, 200);
+  assert.equal((await check()).stale, false);
+  fs.rmSync(path.join(install, "resources"), { recursive: true });
+  assert.match((await check()).unreadable, /app\.asar/);
+});
+
+test("the build notice names versions when they differ and never invents a build", () => {
+  const catalog = { gameVersion: "v0.99", buildId: "1" };
+  assert.match(gameBuildMessage({ stale: true, installed: { gameVersion: "v1.0", buildId: "2" }, catalog }), /installed v1\.0\..*from v0\.99\./);
+  assert.match(gameBuildMessage({ stale: true, installed: { gameVersion: "v0.99", buildId: null }, catalog }), /has changed/);
+  assert.equal(gameBuildMessage({ stale: false, installed: null, catalog }), "");
+});
 
 test("Steam import discovers a secondary library, verifies resources, and replaces the catalog as one file", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-steam-"));

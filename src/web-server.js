@@ -29,6 +29,7 @@ import { TARGET_ALIASES } from "./cli-convenience.js";
 import { targetProfile, catalogCountermeasures } from "./target-profile.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { decodeSaveText, findActiveSteamSave, isFullSteamSave, isSteamSave, normalizeStats, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
+import { installedSteamBuild } from "./steam-catalog.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { VALID_SKILL_BUY_STRATEGIES } from "./steam-skill-tree.js";
@@ -376,6 +377,16 @@ export function createWebServer({
         const statusLabel = update.updated ? "updated" : update.offline ? "offline fallback" : "up-to-date";
         logInfo(`POST /api/import-bundle ${statusLabel} (${bundle.platform ?? "catalog"} ${bundle.gameVersion ?? "unknown"}, ${bundle.totalSketches} sketches) ${formatDurationMs(performance.now() - startedAt)}`);
         return sendJson(res, { ok: true, update, bundle, patchDiff });
+      }
+      if (url.pathname === "/api/game-build" && req.method === "GET") {
+        if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to check the installed game." }, 403);
+        const { dataMetadata } = readGameBundle(dataPath);
+        let found;
+        // Steam may be replacing the files right now. The dashboard asks again later.
+        try { found = installedSteamBuild({ metadata: dataMetadata, steamDir }); }
+        catch (error) { return sendJson(res, { ok: true, unreadable: error.message }); }
+        return sendJson(res, { ok: true, stale: found?.stale ?? false, installed: found?.installed ?? null,
+          catalog: { gameVersion: dataMetadata?.gameVersion ?? null, buildId: dataMetadata?.buildId ?? null } });
       }
       if (url.pathname === "/api/sketch-library" && req.method === "GET") {
         const legacy = url.searchParams.get("edition") === "web";

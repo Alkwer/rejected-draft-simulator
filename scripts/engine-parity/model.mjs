@@ -6,13 +6,14 @@ import { buildSteamEnemy, enemyFromSketch } from "../../src/combat/steam-encount
 import { cleanSlateRules } from "../../src/fight-chain.js";
 import { readGameBundle } from "../../src/sketch-data.js";
 import { steamFightSetup } from "../../src/steam-fight-forecast.js";
+import { InvalidProjection, projectSynthesis } from "../../src/steam-quintessence.js";
 
 const SCALED_STATS = ["maxHp", "attack", "armor", "armorPen", "regen", "blockAmount", "burnDamage"];
 const CODES = { player: 0, enemy: 1, timeout: 2 };
 const job = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const { sketches } = readGameBundle(job.catalog);
 
-process.stdout.write(JSON.stringify(job.scenarios.map(scenario => {
+process.stdout.write(JSON.stringify(job.production ? job.scenarios.map(produce) : job.scenarios.map(scenario => {
   const playerStats = scenario.balance ? balancedStats(scenario) : scenario.playerStats;
   const { player, enemy, assumptions } = setup({ ...scenario, playerStats });
   const { maxSeconds, chainLength } = scenario, cleanSlate = chainRules(scenario);
@@ -27,6 +28,15 @@ process.stdout.write(JSON.stringify(job.scenarios.map(scenario => {
   }
   return { name: scenario.name, playerStats, outcomes, seconds, margins };
 })));
+
+// Start from the state the game itself started from.
+function produce({ start, skips, seconds = 0, policy }) {
+  try { return projectSynthesis(start, { seconds, timeSkips: skips > 0, milestonePolicy: policy }); }
+  catch (error) {
+    if (!(error instanceof InvalidProjection)) throw error;
+    return { unsupported: error.message };
+  }
+}
 
 function chainRules({ cleanSlate }) {
   return cleanSlate ? cleanSlateRules({ cleanSlateActive: true, fundamentals: cleanSlate }) : null;

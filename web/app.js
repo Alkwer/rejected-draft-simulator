@@ -16,6 +16,7 @@ import { boardAttemptDetails, boardAttemptNote, boardChainNote, boardWinChance, 
 import { initBatchSweep } from "./batch-sweep.js";
 import { initDecisionExport } from "./decision-export.js";
 import { renderPatchDiff } from "./patch-diff.js";
+import { initGameBuild } from "./game-build.js";
 import { initAllPercent, initQPresets } from "./q-presets.js";
 import { initAlertSettings, initRunJournal } from "./run-journal.js";
 import { initShortcuts } from "./shortcuts.js";
@@ -252,6 +253,7 @@ const updateDecisionExport = initDecisionExport({
 const clearAllPercent = initAllPercent(savePayloadForTools);
 const clearArtist = initArtist(savePayloadForTools);
 const clearSavePlans = () => { clearAllPercent(); clearArtist(); };
+const checkGameBuild = initGameBuild({ api, refresh: () => { if (!state.isBusy) void importBundle(); } });
 initRunJournal({ api });
 initAlertSettings({ api });
 initQPresets({
@@ -707,6 +709,7 @@ async function importBundle() {
   } finally {
     setBusy(false);
   }
+  void checkGameBuild();
   if (reanalyze && !state.isBusy) analyzeIfReady();
 }
 
@@ -2151,6 +2154,7 @@ function setBusy(isBusy) {
   els.runAnalyzeButton.disabled = isBusy;
   els.startSteamButton.disabled = isBusy;
   els.importBundleButton.disabled = isBusy;
+  document.querySelector("#gameBuildRefresh").disabled = isBusy;
   els.targetSelect.disabled = isBusy;
   els.saveInput.disabled = isBusy;
   els.saveFile.disabled = isBusy;

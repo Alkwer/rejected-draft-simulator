@@ -21,6 +21,11 @@ export { VICTORY_BOOSTS as RARITY_VICTORY_BOOSTS };
 const RARITIES = ["scrap", "rough", "framed", "opus", "masterpiece"];
 const SOFTCAP_FACTORS = { "mv-easy-1": 2, "mv-medium-1": 3, "mv-hard-1": 4, "mv-brutal-3": 5 };
 const KNOWN_UNIVERSE = /^mv-(?:original|(?:easy|medium|hard)-[1-5]|brutal-[1-3])$/;
+// The open game adds up production every 33 ms and charges a whole step at the softcap tier it started in.
+const TICK_SECONDS = 0.033;
+// A new milestone needs up to one step per Concept to reach Q.
+const TICK_BATCH = 12;
+const MAX_TICK_BATCHES = 100;
 const LOG10_2 = Math.log10(2);
 const DECIMAL_AMOUNT = /^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i;
 
@@ -390,6 +395,8 @@ function getProjectionState(state, milestonePolicy, timeSkips) {
     redrawVictories: count(state.redrawVictories),
     maxedSketches: count(state.maxedSketchesThisRedraw),
     galleryCounts: { ...state.availableSketchCountsByRarity },
+    // A closed game solves the whole stretch at once instead of ticking.
+    ticks: milestonePolicy !== "fixed",
     pinnacle: Amount.from(state.quintessencePinnacleMultiplier ?? 1),
     glossaryMultiplier: Amount.from(state.glossaryMultiplier ?? 1),
     fundamentals: { ...state.fundamentals },
@@ -473,12 +480,48 @@ function solveArrival(coefficients, target, duration) {
   return high;
 }
 
+// After a jump in production, such as a new milestone, one step of the open game can pass many tiers at the old
+// penalty. Follow its steps until production settles and return the raw Q they used up.
+function growByTicks(simulation, coefficients, rates, duration) {
+  const { base } = simulation;
+  let counts = simulation.concepts, time = 0, raw = ZERO;
+  for (let batch = 0; batch < MAX_TICK_BATCHES && time < duration; batch++) {
+    // Steps that enter just the next tier barely differ from the exact solution.
+    const ahead = integratedPolynomial(coefficients, Math.min(duration, time + TICK_BATCH * TICK_SECONDS)).minus(raw);
+    if (simulation.pending.plus(ahead.times(softcapPenalty(simulation))).compare(base.times(Amount.powerOfTwo(simulation.tier + 1))) < 0) break;
+    for (let tick = 0; tick < TICK_BATCH && time < duration; tick++) {
+      const step = Math.min(TICK_SECONDS, duration - time), seconds = Amount.from(step);
+      const before = simulation.pending;
+      const gain = counts[0].times(rates[0]).times(seconds).times(softcapPenalty(simulation));
+      const arrival = (/** @type {Amount} */ amount) => simulation.elapsed + time + step * amount.minus(before).div(gain).asNumber();
+      const target = base.times(Amount.powerOfTwo(simulation.tier));
+      simulation.pending = before.plus(gain);
+      if (simulation.pendingGoal && simulation.goalArrival == null && simulation.pending.compare(simulation.pendingGoal) >= 0) {
+        simulation.goalArrival = arrival(simulation.pendingGoal);
+      }
+      if (simulation.pending.compare(target) >= 0) {
+        simulation.hit ??= arrival(target);
+        simulation.tier = tierAt(simulation.pending, base);
+      }
+      const made = counts.map((count, index) => count.times(rates[index]).times(seconds));
+      counts = counts.map((count, index) => (index + 1 < counts.length ? count.plus(made[index + 1]) : count));
+      time += step;
+    }
+    raw = integratedPolynomial(coefficients, time);
+  }
+  return raw;
+}
+
 // An instant interval is a Temporal Skip: its gains arrive when the skip is used.
-function growPending(simulation, coefficients, duration, instant = false) {
+function growPending(simulation, coefficients, rates, duration, instant = false) {
   const qSeconds = Math.min(duration, Math.max(0, simulation.qTimeCap - simulation.runTime - simulation.elapsed));
   const arrival = (raw) => simulation.elapsed + (instant ? 0 : solveArrival(coefficients, raw, qSeconds));
   let rawRemaining = integratedPolynomial(coefficients, qSeconds);
   let rawSpent = ZERO;
+  if (simulation.ticks && !instant) {
+    rawSpent = growByTicks(simulation, coefficients, rates, qSeconds);
+    rawRemaining = rawRemaining.minus(rawSpent);
+  }
   let target = simulation.base.times(Amount.powerOfTwo(simulation.tier));
   while (rawRemaining.m) {
     const penalty = softcapPenalty(simulation);
@@ -504,7 +547,7 @@ function growPending(simulation, coefficients, duration, instant = false) {
 function produce(simulation, generators, interval, instant = false) {
   const rates = synthesisRates(simulation);
   const polynomials = synthesisPolynomials(simulation.concepts, rates);
-  growPending(simulation, polynomials.pending, interval, instant);
+  growPending(simulation, polynomials.pending, rates, interval, instant);
   simulation.concepts = polynomials.concepts.map((coefficients) => integratedPolynomial(coefficients, interval));
   simulation.totalEarned = simulation.totalEarned.map((amount, index) =>
     amount.plus(generators[index].times(Amount.from(interval))));
@@ -678,6 +721,25 @@ export function estimateSteamQuintessence(state, {
     if (!(error instanceof InvalidProjection)) throw error;
     return { status: "unsupported", reason: error.message };
   }
+}
+
+/**
+ * Amounts after synthesizing for `seconds`, using every whole Temporal Skip charge first when `timeSkips` is on.
+ * This is the forecast's own production without its summary, so that it can be compared with the game's.
+ * @param {Record<string, any>} state
+ * `closed` solves the stretch as a closed game does.
+ * @param {{ seconds?: number, timeSkips?: boolean, milestonePolicy?: "affordable" | "bridge" | "fixed", closed?: boolean }} [options]
+ * @returns {{ pending: string, concepts: Record<string, string>, earned: Record<string, string>, milestones: Record<string, number> }}
+ */
+export function projectSynthesis(state, { seconds = 0, timeSkips = false, milestonePolicy = "bridge", closed = false } = {}) {
+  const simulation = getProjectionState(state, milestonePolicy, timeSkips);
+  simulation.ticks = !closed;
+  synthesizeAvailableMilestones(simulation);
+  useTimeSkips(simulation);
+  advance(simulation, scalar(seconds, 0));
+  const named = (/** @type {any[]} */ values) => Object.fromEntries(CURRENCIES.map((currency, index) => [currency, values[index]]));
+  return { pending: simulation.pending.toString(), concepts: named(simulation.concepts.map(String)),
+    earned: named(simulation.totalEarned.map(String)), milestones: named(simulation.milestones) };
 }
 
 /**

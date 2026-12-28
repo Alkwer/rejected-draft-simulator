@@ -1,5 +1,6 @@
 // @ts-check
-// Compare fights from the game's own combat code with fights from this simulator.
+// Compare fights and synthesis from the game's own code with this simulator.
+import { Amount } from "./steam-quintessence.js";
 
 /** A finished or cut-off fight: outcome code, seconds, and player HP share minus enemy HP share at the end.
  * For Auto Challenge chains one entry is a whole chain: its last outcome and margin, its total seconds and its wins.
@@ -109,4 +110,35 @@ export function judgeParity(rows, level = REVIEW_LEVEL) {
     differs[index].push(name);
   }
   return rows.map((row, index) => ({ ...row, differs: differs[index], verdict: differs[index].length ? "review" : "consistent" }));
+}
+
+/** Amounts after the same stretch of synthesis.
+ * @typedef {{ pending: string, concepts: Record<string, string>, earned: Record<string, string>, milestones: Record<string, number> }} Synthesis */
+
+// A Temporal Skip and the forecast solve the same equations. The game finds softcap crossings by bisection, so allow for that.
+export const SKIP_TOLERANCE = 1e-6;
+// While it is open, the game adds up steps of half a second instead of solving the equations.
+export const LIVE_TOLERANCE = 0.01;
+
+/** Gap between two amounts as a share of the larger one. @param {string} a @param {string} b */
+export function relativeGap(a, b) {
+  const left = Amount.from(a), right = Amount.from(b);
+  const [low, high] = left.compare(right) < 0 ? [left, right] : [right, left];
+  return high.m ? high.minus(low).div(high).asNumber() : 0;
+}
+
+/**
+ * Compare the game's synthesis with the forecast's. Milestone levels must match exactly.
+ * @param {Synthesis} game @param {Synthesis | { unsupported: string }} model @param {{ live?: boolean }} [options]
+ */
+export function compareProduction(game, model, { live = false } = {}) {
+  if ("unsupported" in model) return { unsupported: model.unsupported, differs: [], worst: null, verdict: "review" };
+  const flat = (/** @type {Synthesis} */ { pending, concepts, earned, milestones }) => ({ "pending Q": pending,
+    ...Object.fromEntries([["Concepts", concepts], ["earned", earned], ["milestone", milestones]].flatMap(([label, values]) =>
+      Object.entries(values).map(([currency, value]) => [`${currency} ${label}`, String(value)]))) });
+  const ours = /** @type {Record<string, string>} */ (flat(model));
+  const gaps = Object.entries(flat(game)).map(([key, value]) => ({ key, game: value, model: ours[key] ?? "0", gap: relativeGap(value, ours[key] ?? "0") }));
+  const limit = live ? LIVE_TOLERANCE : SKIP_TOLERANCE;
+  const differs = gaps.filter(({ key, gap }) => gap > (key.endsWith("milestone") ? 0 : limit)).map(({ key }) => key);
+  return { differs, worst: gaps.reduce((worst, entry) => (entry.gap > worst.gap ? entry : worst)), verdict: differs.length ? "review" : "consistent" };
 }

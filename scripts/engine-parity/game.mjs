@@ -42,9 +42,12 @@ store.setState({ activeBattleSpeedupRemainingSeconds: 0, challengeCooldownUntil:
   trainingState: { ...loaded.trainingState, isActive: false },
   combatState: { ...loaded.combatState, isFighting: false, isPlayerDefeated: false, lastVictory: null } });
 const base = store.getState();
+// The game's own loop interval. From one second up its tick takes another path, which leaves out Time Acceleration.
+const TICK_MS = 33;
 const ZERO_TIMES = { startTime: 0, processedCombatTime: 0, lastPlayerAttackTime: 0, lastEnemyAttackTime: 0, lastRegenTick: 0, lastStatusTick: 0 };
 
-process.stdout.write(JSON.stringify(job.capture ? captureState() : job.scenarios.map(simulate)), () => process.exit(0));
+const run = job.capture ? captureState : () => job.scenarios.map(job.production ? produce : simulate);
+process.stdout.write(JSON.stringify(run()), () => process.exit(0));
 
 function captureState() {
   const keys = ["playerStats", "fundamentals", "multiverse", "combatState", "trainingState", "skillLevels", "seppukuConfig", "erasedSketchIds",
@@ -69,6 +72,72 @@ function simulate(scenario) {
     margins.push(player - enemy);
   }
   return { name: scenario.name, outcomes, seconds, margins };
+}
+
+// Concept synthesis, through a Temporal Skip or the tick that runs while the game is open.
+function produce({ state: patch, save, settled, skips, seconds = 0, policy }) {
+  store.setState({ ...base, ...(save ? { timeSkipCharges: 1, fundamentals: { ...base.fundamentals, timeSkipsUnlocked: 1 } } : productionState(patch, skips)),
+    autoBuyUnlocked: false, targetedRedrawActive: false }, true);
+  if (settled) settle(settled, skips);
+  const start = synthesisState();
+  // The game buys Bridge milestones in a timer after the tick. Keep its timers and run them when they are due.
+  const timers = [], realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (callback, delay = 0) => { if (!delay) timers.push(callback); return 0; };
+  try {
+    const runTimers = () => {
+      if (policy === "bridge") while (timers.length) timers.shift()();
+      timers.length = 0;
+    };
+    // A skip checks no milestones, so ask for them as the next tick does.
+    const bridge = () => {
+      if (policy !== "bridge") return;
+      for (let before = ""; before !== (before = JSON.stringify(store.getState().conceptMilestones));) {
+        const state = store.getState();
+        state.batchAdvanceMilestones(Object.keys(state.concepts).filter(currency =>
+          (state.conceptMilestones[currency] ?? 0) < (state.maxReachedConceptMilestones[currency] ?? 0)));
+      }
+    };
+    if (skips) bridge();
+    for (let skip = 0; skip < skips; skip++) {
+      const charges = store.getState().timeSkipCharges;
+      store.getState().useTimeSkip();
+      if (!(store.getState().timeSkipCharges < charges)) throw Error("The game did not use a Temporal Skip.");
+      timers.length = 0;
+      bridge();
+    }
+    const opened = store.getState().lastSaveTime;
+    for (let elapsed = 0; elapsed < seconds * 1000;) {
+      elapsed = Math.min(seconds * 1000, elapsed + TICK_MS);
+      store.getState().tick(opened + elapsed);
+      runTimers();
+    }
+    if (store.getState().lastSaveTime !== opened + seconds * 1000) throw Error("The game's tick did not advance its clock.");
+  } finally { globalThis.setTimeout = realTimeout; }
+  const end = synthesisState();
+  return { start, end: { pending: end.pendingQuintessence, concepts: end.concepts, earned: end.totalEarnedCurrencies, milestones: end.conceptMilestones } };
+}
+
+// Let pending Q catch up with production before the comparison, then reach another Graphite milestone if asked.
+function settle({ graphiteLevel }, skips) {
+  store.setState({ timeSkipCharges: 1 });
+  store.getState().useTimeSkip();
+  const { conceptMilestones } = store.getState();
+  store.setState({ timeSkipCharges: skips, ...(graphiteLevel && { conceptMilestones: { ...conceptMilestones, Graphite: graphiteLevel } }) });
+}
+
+function productionState({ universeId, effects, equipped, recycled, fundamentals, ...patch }, skips) {
+  const Decimal = base.pendingQuintessence.constructor;
+  const amounts = Object.fromEntries(["concepts", "totalEarnedCurrencies", "totalBattleEarnedCurrencies"].map(key =>
+    [key, Object.fromEntries(Object.entries(patch[key]).map(([currency, value]) => [currency, new Decimal(value)]))]));
+  for (const key of ["pendingQuintessence", "totalQuintessenceGained", "quintessencePinnacleMultiplier", "glossaryMultiplier"]) amounts[key] = new Decimal(patch[key]);
+  return { ...patch, ...amounts, timeSkipCharges: skips, fundamentals: { ...base.fundamentals, ...fundamentals },
+    multiverse: { ...base.multiverse, currentUniverseId: universeId, resolvedEffects: effects,
+      collectibles: { ...base.multiverse.collectibles, equippedEffects: equipped, recycled } } };
+}
+
+// Everything the save holds that the forecast may read, without the functions of the store.
+function synthesisState() {
+  return JSON.parse(JSON.stringify(store.getState(), (key, value) => value instanceof Set ? [...value] : value));
 }
 
 function share(hp, max) {

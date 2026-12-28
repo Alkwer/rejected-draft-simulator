@@ -1187,6 +1187,7 @@ body[data-density="dense"] td {
 .watch-remove { color: var(--muted-dark); }
 .watch-action:hover:not(:disabled) { color: var(--ink); }
 #watchStale:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 6px; color: var(--muted-dark); }
+#gameBuildNotice:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; color: var(--gold); }
 #redrawWatchSettings > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
 :is(#autoRedrawSettings, #auditSettings, #alertSettings) > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
 .audit-grid { width: min(100%, 28rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
@@ -1328,7 +1329,7 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .view:not(.view-now) { max-width: 60rem; }
 .view[hidden] { display: none; }
 .view > .redraw-watch, .view > .disclosure:first-child { border-top: 0; }
-.live-status:has(> #watchStatus:not([hidden]), > #watchStale:not([hidden]), #autoRedrawStatus:not(:empty), #autoRedrawStop:not([hidden])) { margin-bottom: 20px; padding: 10px 16px; background: var(--surface); border-radius: 8px; overflow-wrap: anywhere; }
+.live-status:has(> #gameBuildNotice:not([hidden]), > #watchStatus:not([hidden]), > #watchStale:not([hidden]), #autoRedrawStatus:not(:empty), #autoRedrawStop:not([hidden])) { margin-bottom: 20px; padding: 10px 16px; background: var(--surface); border-radius: 8px; overflow-wrap: anywhere; }
 .view-now { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
 .now-main { display: grid; gap: 24px; align-content: start; min-width: 0; }
 @media (min-width: 981px) {
