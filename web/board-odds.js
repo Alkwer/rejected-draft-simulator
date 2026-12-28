@@ -60,14 +60,14 @@ export function boardAttemptDetails({ timeToWin, enemyHpLeft, wins, trials, time
   const rows = [];
   const notes = [];
   // An opponent beaten on every attempt needs only the fight times above.
-  if (timeToWin && timeToWin.p99 > timeToWin.p50) {
+  if (timeToWin && wins < trials) {
     for (const [chance, seconds] of [["50%", timeToWin.p50], ["90%", timeToWin.p90], ["99%", timeToWin.p99]]) {
       const time = boardTime(seconds);
       rows.push([`${chance} to win within`, timeToWin.lowerBound && time !== "over a year" ? `≥ ${time}` : time]);
     }
     notes.push("Win times cover repeated attempts, with the wait after each loss.");
     if (timeToWin.lowerBound) notes.push("With no sampled win, they are the shortest times the sample allows.");
-    else if (wins < FEW_WINS && wins < trials) notes.push(`With ${wins} sampled ${wins === 1 ? "win" : "wins"}, they are rough.`);
+    else if (wins < FEW_WINS) notes.push(`With ${wins} sampled ${wins === 1 ? "win" : "wins"}, they are rough.`);
   }
   if (enemyHpLeft) {
     rows.push(["Enemy HP left after a typical loss", healthShare(enemyHpLeft.median)], ["Enemy HP left in the closest loss", healthShare(enemyHpLeft.closest)]);

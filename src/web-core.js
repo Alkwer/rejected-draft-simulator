@@ -712,6 +712,7 @@ function createActiveSketchRows({
       avgSeconds: result.avgSeconds,
       ...(chained && { chained }),
       ...(result.battleSpeedup && { battleSpeedup: result.battleSpeedup }),
+      ...(result.timeoutSeconds && { timeoutSeconds: result.timeoutSeconds }),
       wins: result.wins,
       timeToWin: timeToWin(result, state),
       ...(result.enemyHpLeft && { enemyHpLeft: result.enemyHpLeft }),

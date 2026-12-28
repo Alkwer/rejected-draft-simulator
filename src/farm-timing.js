@@ -1,4 +1,5 @@
 // @ts-check
+import { createRng } from "./rng.js";
 import { projectRouteEconomy } from "./route.js";
 import { toNumber } from "./save.js";
 
@@ -10,18 +11,36 @@ function penalties(state) {
   return { death: toNumber(state?.fundamentals?.deathRecovery, 10), flee: toNumber(state?.fundamentals?.fleePenalty, 5) };
 }
 
+/** @typedef {{ multiplier: number, remainingSeconds: number }} Speedup */
+
 /**
- * Battle Speedup runs out. Without it the same fight takes longer by the speedup's multiplier.
- * @param {number} sampled average seconds of fights that began with the whole saved speedup
- * @param {{ multiplier: number, remainingSeconds: number } | undefined} speedup
+ * The length of a decided fight that starts with `remaining` seconds of Battle Speedup left. The sample began with
+ * the whole saved speedup. A fight takes the speedup's multiplier longer once it runs out.
+ * @param {number} sampled
+ * @param {Speedup | undefined} speedup
+ * @param {number} remaining
  */
-function normalSeconds(sampled, speedup) {
-  return speedup ? sampled + Math.min(sampled, speedup.remainingSeconds) * (speedup.multiplier - 1) : sampled;
+function fightSeconds(sampled, speedup, remaining) {
+  if (!speedup) return sampled;
+  const { multiplier, remainingSeconds } = speedup;
+  const normal = sampled + Math.min(sampled, remainingSeconds) * (multiplier - 1);
+  const left = Math.max(0, remaining);
+  return normal <= left * multiplier ? normal / multiplier : normal - left * (multiplier - 1);
+}
+
+/**
+ * The fight and the wait after it. The game halves the wait while Battle Speedup runs.
+ * @param {number} fight
+ * @param {number} wait
+ * @param {number} remaining
+ */
+function lostAttempt(fight, wait, remaining) {
+  return fight + (fight < remaining ? wait / 2 : wait);
 }
 
 /**
  * Expected play time for the next win. Repeated wins follow the Auto Challenge odds when the row has them:
- * health and statuses carry over there. The game halves the wait after a lost fight while Battle Speedup runs.
+ * health and statuses carry over there.
  * @param {any} row
  * @param {any} state
  * @param {number} [elapsed] seconds already spent of the speedup the row was sampled with
@@ -30,17 +49,29 @@ export function expectedSecondsPerWin(row, state, elapsed = 0) {
   const speedup = row.battleSpeedup;
   if (row.chained?.winRate > 0) row = row.chained;
   if (!(row.winRate > 0)) return Infinity;
-  const fight = Math.max(0.033, row.avgSeconds ?? row.p90Seconds ?? Infinity);
-  const timeout = row.timeoutRate ?? 0;
+  const average = Math.max(0.033, row.avgSeconds ?? row.p90Seconds ?? Infinity);
+  if (!Number.isFinite(average)) return Infinity;
+  const timeouts = row.timeoutRate ?? 0;
+  const decided = 1 - timeouts;
+  const losses = Math.max(0, decided - row.winRate);
+  // A timeout ends at the time limit at any speed. Only the decided fights change length.
+  const timeoutFight = row.timeoutSeconds ?? average;
+  const decidedFight = Math.max(0, average - timeouts * timeoutFight) / decided;
   const { death, flee } = penalties(state);
-  const recovery = Math.max(0, 1 - row.winRate - timeout) * death + timeout * flee;
-  const normal = (normalSeconds(fight, speedup) + recovery) / row.winRate;
-  const remaining = speedup ? speedup.remainingSeconds - elapsed : 0;
-  if (!(remaining > 0) || !Number.isFinite(fight)) return normal;
-  const boostedAttempt = fight + (fight < remaining ? recovery / 2 : recovery);
-  // The chance that the win comes during the attempts that start before the speedup ends.
-  const share = 1 - (1 - row.winRate) ** Math.max(1, remaining / boostedAttempt);
-  return share * boostedAttempt / row.winRate + (1 - share) * normal;
+  const attempt = (/** @type {number} */ remaining) => {
+    const fight = fightSeconds(decidedFight, speedup, remaining);
+    return row.winRate * fight + losses * lostAttempt(fight, death, remaining) + timeouts * lostAttempt(timeoutFight, flee, remaining);
+  };
+  let remaining = speedup ? speedup.remainingSeconds - elapsed : 0;
+  let seconds = 0;
+  let unbeaten = 1;
+  while (remaining > 0 && unbeaten > 1e-12) {
+    const spent = attempt(remaining);
+    seconds += unbeaten * spent;
+    unbeaten *= 1 - row.winRate;
+    remaining -= spent;
+  }
+  return seconds + unbeaten * attempt(0) / row.winRate;
 }
 
 // Expected play time for `wins` victories at a sampled fight's odds. Unknown fight
@@ -61,10 +92,14 @@ export function farmSeconds(row, state, wins, elapsed = 0) {
   return Number.isFinite(seconds) ? seconds : 0;
 }
 
+const RETRY_SERIES = 2000;
+/** Beyond this many failed attempts their average length is accurate enough. */
+const SAMPLED_FAILURES = 64;
+
 /**
  * How long retrying one opponent takes to give a 50, 90 and 99% chance of a win. Every attempt starts at full
- * health, as after a defeat. Without a sampled win the times use the upper end of the win-rate interval, so they
- * are lower bounds.
+ * health, as after a defeat. The times come from series of attempts redrawn from the sampled fights. Without a
+ * sampled win they use the upper end of the win-rate interval and an instant win, so they are lower bounds.
  * @param {any} result one opponent's sampled fights
  * @param {any} state
  * @returns {{ p50: number, p90: number, p99: number, lowerBound: boolean } | null}
@@ -76,22 +111,29 @@ export function timeToWin(result, state) {
   const { death, flee } = penalties(state);
   const speedup = result.battleSpeedup;
   const speedupEnd = speedup?.remainingSeconds ?? 0;
+  const wins = result.winSeconds?.length ? result.winSeconds : [0];
+  const losses = result.lossSeconds?.length ? result.lossSeconds : [0];
   const timeouts = result.timeoutRate ?? 0;
-  const losses = Math.max(0, 1 - result.winRate - timeouts);
-  const failed = losses + timeouts;
-  const lossFight = result.avgLossSeconds ?? 0;
-  const timeoutFight = result.avgTimeoutSeconds ?? 0;
-  const mean = (/** @type {number} */ loss, /** @type {number} */ timeout) => failed > 0 ? (losses * loss + timeouts * timeout) / failed : 0;
-  const boosted = Math.max(0.033, mean(lossFight + (lossFight < speedupEnd ? death / 2 : death), timeoutFight + (timeoutFight < speedupEnd ? flee / 2 : flee)));
-  // A timeout stays at the time limit at any speed.
-  const normal = Math.max(0.033, mean(normalSeconds(lossFight, speedup) + death, timeoutFight + flee));
-  const winFight = result.avgWinSeconds ?? 0;
-  const at = (/** @type {number} */ goal) => {
-    const attempts = chance >= 1 ? 1 : Math.max(1, Math.ceil(Math.log(1 - goal) / Math.log1p(-chance) - 1e-9));
-    const early = Math.min(attempts - 1, speedupEnd / boosted);
-    const elapsed = early * boosted + (attempts - 1 - early) * normal;
-    return elapsed + (elapsed < speedupEnd ? winFight : normalSeconds(winFight, speedup));
-  };
+  const timeoutShare = result.winRate < 1 ? timeouts / (1 - result.winRate) : 0;
+  const rng = createRng("time-to-win");
+  const draw = (/** @type {number[]} */ values) => values[Math.floor(rng() * values.length)];
+  const averageLoss = losses.reduce((/** @type {number} */ sum, /** @type {number} */ value) => sum + fightSeconds(value, speedup, 0), 0) / losses.length;
+  const averageFailure = timeoutShare * ((result.timeoutSeconds ?? 0) + flee) + (1 - timeoutShare) * (averageLoss + death);
+  const times = Array.from({ length: RETRY_SERIES }, (_, index) => {
+    // Evenly spaced chances for the number of failures keep the quantiles steady.
+    const failures = chance >= 1 ? 0 : Math.floor(Math.log((index + 0.5) / RETRY_SERIES) / Math.log1p(-chance));
+    let seconds = 0;
+    let failure = 0;
+    for (; failure < failures && (failure < SAMPLED_FAILURES || seconds < speedupEnd); failure++) {
+      const remaining = speedupEnd - seconds;
+      const timeout = rng() < timeoutShare;
+      const fight = timeout ? result.timeoutSeconds ?? 0 : fightSeconds(draw(losses), speedup, remaining);
+      seconds += Math.max(0.033, lostAttempt(fight, timeout ? flee : death, remaining));
+    }
+    seconds += (failures - failure) * averageFailure;
+    return seconds + fightSeconds(draw(wins), speedup, speedupEnd - seconds);
+  }).sort((a, b) => a - b);
+  const at = (/** @type {number} */ goal) => times[Math.ceil(goal * RETRY_SERIES) - 1];
   return { p50: at(0.5), p90: at(0.9), p99: at(0.99), lowerBound };
 }
 

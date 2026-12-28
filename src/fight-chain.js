@@ -32,5 +32,5 @@ export function chainedFightOdds({ state, row, remaining = Infinity, player, ene
   const trials = Math.min(MAX_CHAIN_TRIALS, Math.max(1, row.trials ?? MAX_CHAIN_TRIALS));
   const { winRate, avgSeconds, timeouts } = runFightSeries({ player, enemy, seed: `${seed}:chain`, trials, maxSeconds, assumptions,
     cleanSlate: cleanSlateRules(state) });
-  return { winRate, avgSeconds, timeoutRate: timeouts / trials, trials };
+  return { winRate, avgSeconds, timeoutRate: timeouts / trials, trials, ...(timeouts && { timeoutSeconds: maxSeconds ?? 300 }) };
 }

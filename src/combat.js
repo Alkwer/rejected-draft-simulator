@@ -180,7 +180,7 @@ export function createMonteCarloAccumulator({
   };
   const durations = [];
   let totalSeconds = 0;
-  const outcomeSeconds = { player: 0, enemy: 0, timeout: 0 };
+  const outcomeSeconds = { player: [], enemy: [], timeout: [] };
   const enemyHpShares = [];
   const { battleSpeedup } = normalizeCombatAssumptions(assumptions);
   const victoryCreditRules = assumptions.steam && assumptions.victoryCredits;
@@ -218,7 +218,7 @@ export function createMonteCarloAccumulator({
       }
       if (result.winner !== "player") enemyHpShares.push(result.enemyHpShare);
       totalSeconds += result.seconds;
-      outcomeSeconds[result.winner] += result.seconds;
+      outcomeSeconds[result.winner].push(result.seconds);
       durations.push({ seconds: result.seconds, censored: result.winner === "timeout" });
     }
     return winRateCi95();
@@ -245,9 +245,9 @@ export function createMonteCarloAccumulator({
       winRateCi95: winRateCi95(),
       avgSeconds: totalSeconds / safeTrials,
       avgCensored: summary.timeouts > 0,
-      avgWinSeconds: summary.wins ? outcomeSeconds.player / summary.wins : null,
-      avgLossSeconds: summary.losses ? outcomeSeconds.enemy / summary.losses : null,
-      avgTimeoutSeconds: summary.timeouts ? outcomeSeconds.timeout / summary.timeouts : null,
+      winSeconds: timeProfile(outcomeSeconds.player),
+      lossSeconds: timeProfile(outcomeSeconds.enemy),
+      ...(summary.timeouts && { timeoutSeconds: maxSeconds }),
       // The share of the enemy's health left in the fights that were not won.
       ...(enemyHpShares.length && { enemyHpLeft: { median: percentile(enemyHpShares, 0.5), closest: enemyHpShares[0] } }),
       // The sampled fight times include this speedup, so farm timing needs to know when it ends.
@@ -263,6 +263,13 @@ export function createMonteCarloAccumulator({
   }
 
   return { advanceTo, finish };
+}
+
+// Evenly spaced fight times, enough to redraw their distribution without keeping every fight.
+function timeProfile(values, size = 32) {
+  const sorted = values.sort((a, b) => a - b);
+  const count = Math.min(size, sorted.length);
+  return Array.from({ length: count }, (_, index) => sorted[Math.floor((index + 0.5) * sorted.length / count)]);
 }
 
 export function simulateFight({ rng = Math.random, player, enemy, maxSeconds = 300, assumptions = {}, trace = null }) {
