@@ -1,5 +1,6 @@
 // Runs the same scenarios on this simulator, after choosing player stats that give uncertain fights.
 import fs from "node:fs";
+import { artistFromState } from "../../src/artist-plan.js";
 import { createSeededFight, runMonteCarloWinRate } from "../../src/combat.js";
 import { buildSteamEnemy, enemyFromSketch } from "../../src/combat/steam-encounter.js";
 import { readGameBundle } from "../../src/sketch-data.js";
@@ -24,12 +25,13 @@ process.stdout.write(JSON.stringify(job.scenarios.map(scenario => {
   return { name: scenario.name, playerStats, outcomes, seconds, margins };
 })));
 
-function setup({ targetId, playerStats, universeId, erased, flowStateLevel }) {
-  const state = { ...job.capture, playerStats: { ...job.capture.playerStats, ...playerStats },
-    multiverse: { ...job.capture.multiverse, currentUniverseId: universeId }, erasedSketchIds: erased ? [targetId] : [] };
+function setup({ targetId, playerStats, universeId, erased, flowStateLevel, artist }) {
+  const state = { ...job.capture, gameMode: "standard", playerStats: { ...job.capture.playerStats, ...playerStats },
+    multiverse: { ...job.capture.multiverse, currentUniverseId: universeId, ...(artist && { homeArtistDifficulty: artist.level }) }, erasedSketchIds: erased ? [targetId] : [] };
   const { player, assumptions } = steamFightSetup({ ...job.envelope, state: { ...job.envelope.state, ...state } }, targetId);
   if (flowStateLevel != null) Object.assign(assumptions, { flowStateActive: true, flowStateLevel, flowStateKnownTargetIds: [targetId] });
-  return { player, assumptions, enemy: buildSteamEnemy(enemyFromSketch(sketches[targetId], targetId), assumptions.steam) };
+  const enemy = artist ? artistFromState(state).enemy : enemyFromSketch(sketches[targetId], targetId);
+  return { player, assumptions, enemy: buildSteamEnemy(enemy, assumptions.steam) };
 }
 
 // Certain results hide differences, so scale the player until the model wins about half of its fights.
