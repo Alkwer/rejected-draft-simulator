@@ -1,3 +1,4 @@
+import { revealView } from "./views.js";
 import { initFirstWin } from "./first-win.js";
 import { initFarmProgress } from "./farm-progress.js";
 import { describeFarmOpening } from "./target-farm-summary.js";
@@ -179,6 +180,7 @@ export function initLongFarm({ api, requestSettings }) {
       if (!submit.disabled) form.requestSubmit();
       return;
     }
+    revealView(document.querySelector("#farmPlanner"));
     document.querySelector("#farmPlanner").open = true;
     document.querySelector("#plannerRoute").open = true;
     document.querySelector("#longFarmTitle").focus();

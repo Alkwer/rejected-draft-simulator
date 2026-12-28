@@ -19,6 +19,7 @@ import { validatePresetLoadout } from "./redraw-q-presets.js";
 import { createRunJournal, rolledBoard } from "./run-journal.js";
 import { handleRunRequest } from "./run-routes.js";
 import { runSimulationJob } from "./simulation-job-worker.js";
+import { createSketchArt } from "./sketch-art.js";
 import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
 import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "./steam-auto-redraw.js";
 import { DEFAULT_DATA_PATH, STEAM_CACHE_PATH, runtimeSteamCatalog, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
@@ -78,6 +79,7 @@ export function createWebServer({
       seed: `auto-redraw:${board.number}`, audit,
     }, { signal });
   };
+  const sketchArt = createSketchArt({ steamDir });
   const notifier = createNotifier({
     file: notificationsPath,
     nameFor: id => readGameBundle(dataPath).sketches[id]?.name ?? id,
@@ -389,6 +391,19 @@ export function createWebServer({
         });
         return sendJson(res, { ok: true, sketches, metadata: catalog.dataMetadata, revisions, previousNames, warnings,
           changes: id === "current" ? [] : diffCatalogs(catalog, readGameBundle(base)) });
+      }
+      if (url.pathname === "/api/sketch-art" && req.method === "GET") {
+        res.setHeader("cache-control", "no-store");
+        const ids = [dataPath, legacyDataPath].flatMap(file => Object.keys(readGameBundle(file).sketches));
+        return sendJson(res, { ok: true, ids: sketchArt.available(ids) });
+      }
+      if (url.pathname.startsWith("/api/sketch-art/") && req.method === "GET") {
+        let id;
+        try { id = decodeURIComponent(url.pathname.slice("/api/sketch-art/".length)); }
+        catch { throw requestError("Invalid sketch ID."); }
+        const drawing = sketchArt.read(id);
+        if (!drawing) throw requestError("No drawing is available for this sketch.", 404);
+        return res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "private, max-age=86400" }).end(drawing);
       }
       if (url.pathname === "/api/targets") {
         const { sketches, dataMetadata } = readGameBundle(url.searchParams.get("edition") === "web" ? legacyDataPath : dataPath);

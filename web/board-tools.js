@@ -74,6 +74,8 @@ const pivotUnavailable = {
 export function initBoardTools({ api, requestSettings }) {
   const panel = document.querySelector("#boardToolsPanel");
   const context = document.querySelector("#boardToolsContext");
+  const medCard = document.querySelector("#boardMeditationCard");
+  const pivotCard = document.querySelector("#boardPivotCard");
   const medHeadline = document.querySelector("#boardMeditationHeadline");
   const medBody = document.querySelector("#boardMeditationBody");
   const deepButton = document.querySelector("#boardDeepMeditation");
@@ -397,6 +399,10 @@ export function initBoardTools({ api, requestSettings }) {
       goal: analysis.nextMoveGoal,
     });
     renderCreativePivot(tools.creativePivot);
+    // A tool that is still locked in this run offers no decision, so it takes no space on the page.
+    medCard.hidden = tools.meditation?.reason === "locked";
+    pivotCard.hidden = tools.creativePivot?.reason === "locked";
+    panel.hidden = medCard.hidden && pivotCard.hidden;
   }
 
   deepButton.addEventListener("click", async () => {

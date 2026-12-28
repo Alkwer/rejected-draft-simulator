@@ -19,10 +19,16 @@ import { renderPatchDiff } from "./patch-diff.js";
 import { initAllPercent, initQPresets } from "./q-presets.js";
 import { initAlertSettings, initRunJournal } from "./run-journal.js";
 import { initShortcuts } from "./shortcuts.js";
+import { loadSketchArt, sketchArt } from "./sketch-art.js";
+import { formatAmount, statLabel } from "./stat-format.js";
+import { initViews, revealView, showView } from "./views.js";
 import { renderUiDiagnostics as renderUiDiagnosticsPanel } from "./ui-diagnostics.js";
 
 // Preserve changes for this page when browser storage is blocked or full.
 const sessionStorageFallback = new Map();
+// Opponents without a sampled win fold into one row once there are this many of them.
+const ZERO_FOLD_SIZE = 8;
+const RELIABLE_WIN_RATE = 0.8;
 function savePreference(key, value) {
   let pending = false;
   try {
@@ -100,6 +106,10 @@ const els = {
   messageBar: document.querySelector("#messageBar"),
   nextActionBody: document.querySelector("#nextActionBody"),
   nextActionPanel: document.querySelector("#nextActionPanel"),
+  nextActionArt: document.querySelector("#nextActionArt"),
+  nextActionStats: document.querySelector("#nextActionStats"),
+  reliableFights: document.querySelector("#reliableFights"),
+  reliableRows: document.querySelector("#reliableRows"),
   nextMoveGoal: document.querySelector("#nextMoveGoal"),
   redrawWindow: document.querySelector("#redrawWindow"),
   pendingQGoal: document.querySelector("#pendingQGoal"),
@@ -181,6 +191,7 @@ const state = {
   activeSketches: [],
   boardItems: [],
   selectedSketchId: null,
+  showZeroRows: false,
   autoAnalyzeTimer: null,
   pendingAnalysis: false,
   analysisController: null,
@@ -259,19 +270,17 @@ initShortcuts({
     els.nextMoveGoal.value = goal;
     els.nextMoveGoal.dispatchEvent(new Event("change"));
   },
-  focusTargetFilter: () => {
-    document.querySelector("#farmPlanner").open = true;
-    document.querySelector("#plannerStrategy").open = true;
-    els.targetFilterInput.focus();
-  },
+  focusTargetFilter,
   openHelp: () => {
     const help = document.querySelector("#advancedTools #helpGlossary");
     if (!help) return;
+    const visible = help.getClientRects().length > 0;
+    revealView(help);
     // Open every panel around the glossary so the toggle is always visible.
     for (let parent = help.parentElement?.closest("details"); parent; parent = parent.parentElement?.closest("details")) {
       parent.open = true;
     }
-    help.open = !help.open;
+    help.open = !(visible && help.open);
     if (help.open) help.scrollIntoView({ behavior: "smooth", block: "nearest" });
   },
 });
@@ -280,6 +289,15 @@ init();
 async function init() {
   applyDensityMode(storage.getItem("rd-sim-density") ?? "comfortable");
   bindEvents();
+  initViews();
+  // Drawings can arrive after the first board, so repaint the rows that already show initials.
+  void loadSketchArt().then((count) => {
+    if (count && state.lastAnalysis && !state.isBusy) {
+      renderBoard(state.boardItems, state.lastAnalysis.recommendation);
+      renderActionFight(state.lastAnalysis);
+      renderReliableFights(state.lastAnalysis);
+    }
+  });
   document.querySelector("#copyDiagnostics").addEventListener("click", copyDiagnostics);
   renderHistory();
   renderUiDiagnostics();
@@ -303,12 +321,15 @@ function bindEvents() {
     analyze({ importing: true });
   });
   document.querySelector("#openTargetForecast").addEventListener("click", openTargetForecast);
-  document.querySelector("#changeForecastTarget").addEventListener("click", () => {
-    document.querySelector("#farmPlanner").open = true;
-    document.querySelector("#plannerStrategy").open = true;
-    els.targetFilterInput.focus();
-  });
+  document.querySelector("#changeForecastTarget").addEventListener("click", focusTargetFilter);
   els.boardRows.addEventListener("click", (event) => {
+    if (event.target.closest("#boardZeroToggle")) {
+      state.showZeroRows = !state.showZeroRows;
+      const selected = els.boardRows.querySelector(`[data-zero][data-row="${CSS.escape(state.selectedSketchId ?? "")}"]`);
+      if (!state.showZeroRows && selected) inspectSketch(null);
+      syncZeroRows();
+      return;
+    }
     const button = event.target.closest("button[data-opponent]");
     if (!button) return;
     inspectSketch(button.dataset.opponent === state.selectedSketchId ? null : button.dataset.opponent);
@@ -504,7 +525,16 @@ function analyzeIfReady() {
   analyze();
 }
 
+function focusTargetFilter() {
+  const planner = document.querySelector("#farmPlanner");
+  revealView(planner);
+  planner.open = true;
+  document.querySelector("#plannerStrategy").open = true;
+  els.targetFilterInput.focus();
+}
+
 function openTargetForecast() {
+  revealView(els.forecastDetails);
   els.forecastDetails.open = true;
   document.querySelector("#forecastHeading").focus();
 }
@@ -690,12 +720,14 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       showMessage("Fix the highlighted Most Q field to update the forecast.");
       if (!els.redrawWindow.contains(document.activeElement)) {
         const field = els.redrawMinutes.validity.valid ? els.pendingQGoal : els.redrawMinutes;
+        revealView(field);
         field.focus();
       }
       return;
     }
   }
   if (!replay && !els.maxSecondsInput.validity.valid) {
+    revealView(els.maxSecondsInput);
     document.querySelector("#advancedTools").open = true;
     els.maxSecondsInput.reportValidity();
     els.maxSecondsInput.focus();
@@ -724,6 +756,8 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     const focus = document.activeElement;
     if (focus !== document.body && focus !== els.startSteamButton && !els.otherSave.contains(focus)
       && !focus.closest(".watch-plan, #watchReload")) return;
+    showView("now");
+    els.otherSave.open = false;
     for (const panel of document.querySelectorAll(".decision-workspace details[open]")) {
       if (!panel.parentElement.closest("details")) panel.open = false;
     }
@@ -858,7 +892,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       rememberRowFocus();
       document.body.classList.add("board-preview");
       renderBoard(progress.board ?? progress.roster, progress.boardDecision?.recommendation, true);
-      renderNextAction(progress.boardDecision ?? {});
+      renderNextAction({ ...progress.boardDecision, activeSketches: progress.board });
       const status = progress.boardDecision ? "Calculating the target forecast…" :
         progress.board ? "Choosing the next move…" : "Waiting for fight estimates…";
       const wait = progress.queueWaitMs >= 1000 ? ` (queued for ${seconds(progress.queueWaitMs / 1000)})` : "";
@@ -917,6 +951,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
         document.body.classList.remove("board-preview");
         renderBoard(state.boardItems, state.lastAnalysis?.recommendation);
         renderNextAction(state.lastAnalysis ?? {});
+        renderReliableFights(state.lastAnalysis);
       }
       state.analysisController = null;
       els.startSteamButton.textContent = state.slotName ? "Reload Steam slot" : "Use active Steam slot";
@@ -938,6 +973,7 @@ function renderAnalysis(analysis, queueWaitMs) {
   renderAssumptionComparisons(analysis.assumptionComparisons);
   renderFightTrace(analysis.fightTrace);
   renderNextAction(analysis);
+  renderReliableFights(analysis);
   renderStrategyPlan(analysis.strategicPlan);
   renderRollWishlist(analysis.rollWishlist);
   renderRedrawFarmPlans(analysis.redrawFarmPlan, analysis.target);
@@ -1125,14 +1161,34 @@ function renderBoard(items, recommendation, preview = false) {
   const pick = recommendation?.action === "finish_first" && recommendation.farm?.best?.opening?.meditation
     ? "Farm after meditation" : "Recommended fight";
   els.boardInspector.closest("tr")?.remove();
-  els.boardRows.innerHTML = items.map((item) => `
-    <tr><th scope="row">${preview ? escapeHtml(item.name) : `<button type="button" data-opponent="${escapeHtml(item.id)}"
-      aria-controls="boardInspector" aria-expanded="false" aria-label="Inspect ${escapeHtml(item.name)}"><span class="board-chevron" aria-hidden="true"></span>${escapeHtml(item.name)}</button>`}
+  // Boards late in a run are mostly opponents without a single sampled win. Fold them so the usable fights fit on screen.
+  const isZero = (item) => boardWinMeter(item) === 0 && item.id !== preferred;
+  const zeroItems = items.filter(isZero);
+  const folds = zeroItems.length >= ZERO_FOLD_SIZE && zeroItems.length < items.length;
+  const rowMarkup = (item) => `
+    <tr data-row="${escapeHtml(item.id)}"${folds && isZero(item) ? " data-zero" : ""}${item.id === preferred ? " data-pick" : ""}><th scope="row">${preview ? `<span class="board-name">${escapeHtml(item.name)}</span>` : `<button type="button" data-opponent="${escapeHtml(item.id)}"
+      aria-controls="boardInspector" aria-expanded="false" aria-label="Inspect ${escapeHtml(item.name)}"><span class="board-name">${escapeHtml(item.name)}</span></button>`}
       ${item.id === preferred ? `<small class="board-pick">${pick}</small>` : ""}</th>
-    <td>${boardOddsMarkup(item)}</td><td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td></tr>
-  `).join("");
+    <td>${boardOddsMarkup(item)}</td></tr>`;
+  const zeroToggle = `<tr class="board-zero"><td colspan="2"><button type="button" id="boardZeroToggle"><span class="board-chevron" aria-hidden="true"></span>${zeroItems.length} opponents with no sampled win</button></td></tr>`;
+  els.boardRows.innerHTML = folds
+    ? items.filter((item) => !isZero(item)).map(rowMarkup).join("") + zeroToggle + zeroItems.map(rowMarkup).join("")
+    : items.map(rowMarkup).join("");
+  const byId = new Map(items.map((item) => [item.id, item]));
+  for (const row of els.boardRows.querySelectorAll("[data-row]")) {
+    const name = row.querySelector(".board-name");
+    name.before(sketchArt(byId.get(row.dataset.row)));
+  }
+  syncZeroRows();
   if (preview) els.boardInspector.hidden = true;
   else renderBoardInspector();
+}
+
+function syncZeroRows() {
+  const toggle = els.boardRows.querySelector("#boardZeroToggle");
+  if (!toggle) return;
+  toggle.setAttribute("aria-expanded", String(state.showZeroRows));
+  for (const row of els.boardRows.querySelectorAll("[data-zero]")) row.hidden = !state.showZeroRows;
 }
 
 function boardOddsMarkup(item) {
@@ -1159,17 +1215,21 @@ function inspectSketch(id) {
 function renderBoardInspector() {
   const item = state.boardItems.find((row) => row.id === state.selectedSketchId);
   let selected;
-  for (const button of els.boardRows.querySelectorAll("button")) {
+  for (const button of els.boardRows.querySelectorAll("button[data-opponent]")) {
     const active = button.dataset.opponent === item?.id;
     button.setAttribute("aria-expanded", String(active));
     if (active) selected = button;
   }
   els.boardInspector.closest("tr")?.remove();
   if (selected) {
+    if (selected.closest("[data-zero][hidden]")) {
+      state.showZeroRows = true;
+      syncZeroRows();
+    }
     const row = document.createElement("tr");
     const cell = document.createElement("td");
     row.append(cell);
-    cell.colSpan = 3;
+    cell.colSpan = 2;
     cell.append(els.boardInspector);
     selected.closest("tr").after(row);
   } else els.boardTable.after(els.boardInspector);
@@ -1180,7 +1240,9 @@ function renderBoardInspector() {
     <dt>95% interval</dt><dd>${confidenceRange(item.winRateCi95)}</dd>
     ${item.chained ? `<dt>Win chance with Auto Challenge</dt><dd>${percent(item.chained.winRate)}</dd>` : ""}
     <dt>Median fight time</dt><dd>${seconds(item.medianSeconds, item.medianCensored)}</dd>
-    <dt>Timeout</dt><dd>${percent(item.timeoutRate)}</dd></dl>
+    <dt>p90 time</dt><dd>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</dd>
+    <dt>Timeout</dt><dd>${percent(item.timeoutRate)}</dd>
+    ${rewardText(item.id) ? `<dt>Reward per victory</dt><dd>${escapeHtml(rewardText(item.id))}</dd>` : ""}</dl>
     <p>${item.trials} simulated fights with the current build.${item.chained ? " Auto Challenge starts the fight after a win with your remaining health and statuses. Farm times use its win chance." : ""}</p>` : "";
 }
 
@@ -1344,21 +1406,76 @@ function traceStatuses(statuses = {}) {
   return `P ${format(statuses.player)} / E ${format(statuses.enemy)}`;
 }
 
+/** The opponent the next move names, if it names one. */
+function actionFight({ nextAction, recommendation, activeSketches = [] }) {
+  const id = nextAction?.targetId ?? recommendation?.targetId;
+  const row = activeSketches.find((item) => item.id === id);
+  return row && nextAction?.title.endsWith(` ${row.name}`) ? row : null;
+}
+
+function renderActionFight(analysis) {
+  const row = actionFight(analysis);
+  const meditation = analysis.recommendation?.farm?.best?.opening?.meditation;
+  const subject = row ?? (meditation && analysis.nextAction?.title.endsWith(` ${meditation.name}`) ? meditation : null);
+  els.nextActionArt.hidden = !subject?.id;
+  els.nextActionArt.replaceChildren(...(subject?.id ? [sketchArt(subject, { eager: true })] : []));
+  els.nextActionStats.hidden = !row;
+  if (!row) return els.nextActionStats.replaceChildren();
+  const stats = [
+    ["Win chance", boardWinChance(row)],
+    // Names the second odds figure so nobody has to guess which one a percentage means.
+    row.chained && ["With Auto Challenge", percent(row.chained.winRate)],
+    row.p90Seconds != null && ["90% of fights end within", seconds(row.p90Seconds, row.p90Censored)],
+    Number(row.maxVictories) > 0 && ["Victories so far", `${formatNumber(row.totalVictories)}/${formatNumber(row.maxVictories)}`],
+  ].filter(Boolean);
+  els.nextActionStats.innerHTML = stats.map(([label, value]) =>
+    `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("");
+}
+
+function rewardText(id) {
+  // Until the full analysis arrives, the rewards on hand belong to the previous one.
+  if (document.body.matches(".primary-result-only, .board-preview")) return "";
+  const delta = state.lastAnalysis?.activeDeltas?.[id];
+  const signed = (amount) => `${Number(amount) < 0 ? "−" : "+"}${formatAmount(Math.abs(Number(amount)))}`;
+  return [
+    ...(delta?.statRewards ?? []).map((item) => `${signed(item.amount)} ${statLabel(item.statName)}`),
+    ...(delta?.currencyRewards ?? []).map((item) => `${signed(item.amount)} ${item.name}`),
+  ].join(", ");
+}
+
+/** Safe alternatives to the recommended fight, in the board's own win-rate order. */
+function renderReliableFights(analysis) {
+  const pick = analysis && actionFight(analysis)?.id;
+  const rows = (analysis?.activeSketches ?? [])
+    .filter((item) => item.id !== pick && !state.hiddenSketchIds.has(item.id) && item.winRate >= RELIABLE_WIN_RATE)
+    .slice(0, 5);
+  els.reliableFights.hidden = !rows.length;
+  els.reliableRows.innerHTML = rows.map((item) => `<tr data-row="${escapeHtml(item.id)}">
+    <th scope="row"><span class="reliable-name">${escapeHtml(item.name)}</span></th>
+    <td>${boardOddsMarkup(item)}</td>
+    <td>${item.p90Seconds == null ? "—" : seconds(item.p90Seconds, item.p90Censored)}</td>
+    <td>${escapeHtml(rewardText(item.id) || "—")}</td></tr>`).join("");
+  for (const [index, name] of [...els.reliableRows.querySelectorAll(".reliable-name")].entries()) name.before(sketchArt(rows[index]));
+}
+
 function renderNextAction(analysis) {
   const action = analysis.nextAction;
   els.nextActionPanel.hidden = !action;
+  renderActionFight(analysis);
   if (!action) {
     els.nextActionBody.replaceChildren();
     return;
   }
   const qPlan = analysis.recommendation?.qPlan;
   document.querySelector("#nextActionLabel").textContent = analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move";
+  // The strip under the verdict shows these two numbers, so the sentence keeps only the reasoning.
+  const reasoning = els.nextActionStats.hidden ? action.detail : action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "");
   const canCheckRoute = action.type === "no_target_farm" && analysis.targetBoardStatus === "available"
     && Array.isArray(analysis.longFarmBoosters);
   els.nextActionBody.dataset.tone = canCheckRoute ? "neutral" : decisionTone(action);
   els.nextActionBody.innerHTML = `
     <h2>${escapeHtml(canCheckRoute ? "Check this board before farming" : action.title)}</h2>
-    <span>${escapeHtml(action.detail)}</span>
+    ${reasoning ? `<span>${escapeHtml(reasoning)}</span>` : ""}
   `;
   if (qPlan?.baseline != null) renderBoardQComparison(qPlan);
   if (action.batch) {

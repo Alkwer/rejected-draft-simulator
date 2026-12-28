@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
-    <div class="app-shell">
+    <div class="app-shell dashboard-shell">
       <header class="topbar">
         <div class="brand">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
@@ -21,9 +21,12 @@
             <p id="saveSourceLabel" aria-live="polite"></p>
           </div>
         </div>
-      </header>
-
-      <main class="decision-workspace">
+        <nav class="view-nav" aria-label="Dashboard views">
+          <button type="button" data-show-view="now" aria-current="page">Now</button>
+          <button type="button" data-show-view="plan">Plan</button>
+          <button type="button" data-show-view="redraw">Redraw &amp; Q</button>
+          <button type="button" data-show-view="tools">Tools</button>
+        </nav>
         <section class="start-import" aria-labelledby="importTitle">
           <h2 id="importTitle">Start with your save</h2>
           <button id="startSteamButton" class="icon-button primary" type="button">Use active Steam slot</button>
@@ -45,64 +48,10 @@
           </details>
           <div id="messageBar" class="message-bar hidden" role="status" aria-live="polite"></div>
         </section>
-        <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
-          <p id="nextActionLabel" class="action-label">Next move</p>
-          <div class="next-action-body">
-            <div id="nextActionBody" tabindex="-1"></div>
-            <div id="targetBoardDecision" role="status" hidden></div>
-            <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
-          </div>
-          <div class="next-move-settings">
-            <label><span id="nextMoveGoalLabel">Goal</span>
-              <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
-                <option value="board">Farm the current board</option>
-                <option value="target">Beat the selected target</option>
-                <option value="pending_q">Most Q this run</option>
-              </select>
-            </label>
-            <div id="redrawWindow" hidden>
-              <label for="redrawMinutes">Redraw in (minutes)</label>
-              <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
-              <small id="redrawError" role="status"></small>
-              <label for="pendingQGoal">Pending Q goal (optional)</label>
-              <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
-              <small id="pendingQError" role="status"></small>
-            </div>
-            <div class="next-action-export">
-              <button id="exportDecisionMarkdown" type="button" class="text-button" disabled>Export Markdown</button>
-              <button id="exportDecisionJson" type="button" class="text-button" disabled>Export JSON</button>
-            </div>
-          </div>
-        </section>
-        <section id="boardToolsPanel" class="board-tools" aria-labelledby="boardToolsTitle" hidden>
-          <div class="section-head">
-            <h2 id="boardToolsTitle">Meditation &amp; Creative Pivot</h2>
-            <span id="boardToolsContext" class="counter"></span>
-          </div>
-          <div class="board-tools-grid">
-            <article id="boardMeditationCard" class="board-tool-column" aria-labelledby="boardMeditationHeading">
-              <div class="board-tool-head">
-                <h3 id="boardMeditationHeading">Meditation</h3>
-                <button id="boardDeepMeditation" type="button" class="mini-button" hidden>Run deeper check</button>
-              </div>
-              <p id="boardMeditationHeadline" class="board-tool-headline" role="status"></p>
-              <div id="boardMeditationBody" class="board-tool-body"></div>
-            </article>
-            <article id="boardPivotCard" class="board-tool-column" aria-labelledby="boardPivotHeading">
-              <div class="board-tool-head">
-                <h3 id="boardPivotHeading">Creative Pivot</h3>
-                <span id="boardPivotUses" class="counter"></span>
-              </div>
-              <p id="boardPivotHeadline" class="board-tool-headline" role="status"></p>
-              <div id="boardPivotBody" class="board-tool-body"></div>
-            </article>
-          </div>
-        </section>
-        <section class="redraw-watch" aria-labelledby="watchTitle">
-          <div class="watch-heading">
-            <h2 id="watchTitle">Steam redraw watch</h2>
-            <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
-          </div>
+      </header>
+
+      <main class="decision-workspace">
+        <div id="liveStatus" class="live-status">
           <div id="watchStatus" hidden>
             <p id="watchMessage" role="status"></p>
             <ul id="watchMatches" class="watch-list" aria-label="Watched sketches on this board"></ul>
@@ -112,824 +61,897 @@
             <span>The planner is showing a different board.</span>
             <button type="button" class="watch-action" id="watchReload">Reload Steam slot</button>
           </div>
-          <details id="redrawWatchSettings">
-            <summary>Edit targets (<span id="watchCount">0</span>)</summary>
-            <div class="watch-controls">
-              <ul id="watchTargets" class="watch-list" aria-label="Watched targets"></ul>
-              <div class="watch-picker">
-                <label for="watchTarget">Add a watched sketch</label>
-                <select id="watchTarget" disabled><option value="">Loading sketches…</option></select>
-                <button id="watchAdd" class="mini-button" type="button" disabled>Add target</button>
-              </div>
-            </div>
-          </details>
-          <details id="autoRedrawSettings">
-            <summary>Automatic redraw</summary>
-            <div class="auto-redraw-controls">
-              <p>Keeps redrawing until a board shows your watched sketches.</p>
-              <div class="compact-grid auto-redraw-grid">
-                <label for="autoRedrawCustomMinimums">Require minimums (optional)
-                  <input id="autoRedrawCustomMinimums" type="text" placeholder="e.g. 23/12/1/0">
-                </label>
-                <label for="autoRedrawMinMatches">Min target matches
-                  <input id="autoRedrawMinMatches" type="number" min="1" max="32" step="1" value="1">
-                </label>
-                <label for="autoRedrawMinQ">Min projected Q (optional)
-                  <input id="autoRedrawMinQ" type="text" placeholder="e.g. 1e400">
-                </label>
-              </div>
-              <label class="watch-toggle"><input id="auditAfterMatch" type="checkbox"> Run Adaptive Audit Threshold after a match</label>
-              <label class="watch-toggle"><input id="autoRedrawNotify" type="checkbox"> Sound and desktop alerts for matches, audit completion and errors</label>
-              <p id="autoRedrawMinimums">Uses the rarity minimums currently set in the game.</p>
-              <p>In the Windows Steam game, open Archive → Redraw and show the last redraw summary. Keep automatic summaries on and the game’s Auto-Redraw off.</p>
-              <button id="autoRedrawStart" type="button" class="mini-button" disabled>Start automatic redraw</button>
-            </div>
-          </details>
-          <details id="auditSettings">
-            <summary>Adaptive Audit Threshold</summary>
-            <div class="auto-redraw-controls">
-              <p>Changes the in-game slider on Windows. Enable Auto-Challenge and Portfolio Review, keep Audit Threshold visible and turn Randomizer off.</p>
-              <div class="compact-grid audit-grid">
-                <label>Opening threshold
-                  <input id="auditOpening" type="number" min="10" step="5" value="150" required>
-                </label>
-                <label>First Opus round
-                  <input id="auditOpus" type="number" min="5" step="5" value="5" required>
-                </label>
-              </div>
-              <p>At the first Opus, the slider switches to the lower threshold. Once each active Opus reaches it, the slider returns to Max Victories. Hidden and priority 0 sketches stay excluded.</p>
-              <button id="auditStart" type="button" class="mini-button" disabled>Start audit on current board</button>
-            </div>
-          </details>
-          <details id="alertSettings">
-            <summary>Phone and webhook alerts</summary>
-            <div class="auto-redraw-controls">
-              <p>The simulator posts alerts to this address while it runs. The address stays on this computer.</p>
-              <div class="compact-grid alert-grid">
-                <label>Service
-                  <select id="alertType">
-                    <option value="discord">Discord webhook</option>
-                    <option value="ntfy">ntfy topic</option>
-                    <option value="json">JSON webhook</option>
-                  </select>
-                </label>
-                <label>Address
-                  <input id="alertUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…">
-                </label>
-              </div>
-              <div class="alert-events">
-                <label class="watch-toggle"><input data-alert-event="matched" type="checkbox" checked> Redraw matched</label>
-                <label class="watch-toggle"><input data-alert-event="audit" type="checkbox" checked> Audit complete</label>
-                <label class="watch-toggle"><input data-alert-event="error" type="checkbox" checked> Redraw or audit stopped by an error</label>
-                <label class="watch-toggle"><input data-alert-event="redrawDue" type="checkbox" checked> Time to redraw, once Q per hour has peaked</label>
-              </div>
-              <div class="tool-actions">
-                <button id="alertSave" type="button" class="mini-button">Save alerts</button>
-                <button id="alertTest" type="button" class="mini-button" disabled>Send test alert</button>
-                <button id="alertRemove" type="button" class="text-button" disabled>Delete address</button>
-              </div>
-              <p id="alertStatus" role="status"></p>
-            </div>
-          </details>
           <div class="auto-redraw-result">
             <p id="autoRedrawStatus" role="status"></p>
             <button id="autoRedrawStop" type="button" class="mini-button" hidden>Stop automatic redraw</button>
           </div>
-        </section>
-        <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">
-          <div class="section-head"><h2 id="boardTitle" tabindex="-1">Current board</h2><span id="boardCount" class="counter"></span></div>
-          <p id="boardEmpty" class="board-empty">Load a save to see available opponents.</p>
-          <table id="boardTable" class="board-table" hidden>
-            <thead><tr><th scope="col">Opponent</th><th scope="col">Win chance</th><th scope="col">p90 time</th></tr></thead>
-            <tbody id="boardRows"></tbody>
-          </table>
-          <div id="boardInspector" class="board-inspector" hidden aria-live="polite"></div>
-        </section>
-
-        <details id="forecastDetails" class="disclosure forecast-disclosure">
-          <summary id="forecastHeading">Target forecast</summary>
-          <div class="forecast-content">
-            <div class="forecast-target">
-              <h3 id="targetLabel">none</h3>
-              <button id="changeForecastTarget" type="button" class="text-button">Change target</button>
-            </div>
-            <p id="targetAvailability" class="forecast-availability"></p>
-            <p id="resultAssumptions" class="result-assumptions" hidden></p>
-            <p class="forecast-rate"><strong id="winRate">--</strong> win chance</p>
-            <p id="winRateCi" class="forecast-sample">CI --</p>
-            <section id="meditationPanel" aria-labelledby="meditationTitle" hidden>
-              <div class="meditation-heading">
-                <h3 id="meditationTitle">Meditation</h3>
-                <button id="compareMeditations" type="button" class="mini-button">Compare meditations</button>
-              </div>
-              <p id="meditationStatus" role="status"></p>
-              <div id="meditationResult"></div>
-            </section>
-            <details id="forecastConfidence">
-              <summary id="forecastConfidenceLabel">Model confidence</summary>
-              <p id="forecastConfidenceReason"></p>
-            </details>
-            <details class="forecast-details">
-              <summary>Fight details</summary>
-              <dl><dt>Timeout</dt><dd id="timeoutRate">--</dd><dt>Duration</dt><dd id="fightTime">p90 --</dd></dl>
-              <h3>Failures</h3><div id="failureBreakdown" class="breakdown-list empty-state">No data</div>
-              <h3>Thresholds</h3><div id="thresholds" class="threshold-list empty-state">No data</div>
-            </details>
-          </div>
-        </details>
-
-        <details id="farmPlanner" class="disclosure">
-          <summary>Plan a farm</summary>
-          <div class="tool-content">
-            <details id="plannerStrategy" class="planner-group" open>
-              <summary>Target and strategy</summary>
-              <div class="tool-content">
-                <section class="control-section compact-grid run-target">
-                  <label>
-                    Target filter
-                    <input id="targetFilterInput" type="text" placeholder="name, rarity, reward">
-                  </label>
-                  <label>
-                    Target
-                    <select id="targetSelect"></select>
-                  </label>
-                </section>
-                <div id="plannerTarget" class="planner-target" hidden>
-                  <button id="openTargetForecast" type="button">View target forecast</button>
-                  <span id="plannerTargetSummary"></span>
+        </div>
+        <div class="view view-now" data-view="now">
+          <div class="now-main">
+            <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
+              <div class="next-action-hero">
+                <div id="nextActionArt" class="next-action-art" hidden></div>
+                <div class="next-action-body">
+                  <p id="nextActionLabel" class="action-label">Next move</p>
+                  <div id="nextActionBody" tabindex="-1"></div>
+                  <div id="targetBoardDecision" role="status" hidden></div>
+                  <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
                 </div>
-                <section class="control-section strategy-controls">
-                  <h2>Strategy presets</h2>
-                  <div id="strategyPresetButtons" class="preset-row">
-                    <button type="button" class="mini-button" data-strategy-preset="farm-q" data-tooltip="Compare Framed farming with starting Q production now">Q farm</button>
-                    <button type="button" class="mini-button" data-strategy-preset="farm-currency" data-tooltip="Prioritize selected currency income">Currency farm</button>
-                    <button type="button" class="mini-button" data-strategy-preset="masterpiece" data-tooltip="Prepare for a Masterpiece target">Masterpiece</button>
-                    <button type="button" class="mini-button" data-strategy-preset="paragon" data-tooltip="Prepare for Transcendent Paragon">Paragon</button>
-                    <button type="button" class="mini-button" data-strategy-preset="finish-run" data-tooltip="Evaluate the current run">Finish run</button>
-                  </div>
-                  <details id="farmOptions">
-                    <summary>Custom farm settings</summary>
-                    <div class="compact-grid">
-                      <label>
-                        Profile
-                        <select id="strategyProfileSelect">
-                          <option value="">custom</option>
-                          <option value="farm-q">farm Q</option>
-                          <option value="farm-photon">farm Photon</option>
-                          <option value="farm-gold-leaf">farm Gold Leaf</option>
-                          <option value="farm-acrylic">farm Acrylic</option>
-                          <option value="3-masterpiece">3 Masterpiece</option>
-                          <option value="4-masterpiece">4 Masterpiece</option>
-                          <option value="transcendent-paragon">Transcendent Paragon</option>
-                        </select>
-                      </label>
-                      <label>
-                        Mode
-                        <select id="strategyModeSelect">
-                          <option value="">auto</option>
-                          <option value="safe-farm">safe farm</option>
-                          <option value="greedy-farm">greedy farm</option>
-                          <option value="boss-approach">boss approach</option>
-                          <option value="redraw-fishing">redraw fishing</option>
-                        </select>
-                      </label>
-                      <label>
-                        Risk preference
-                        <select id="riskTolerance"><option value="">Profile default</option><option value="0">Cautious</option><option value="0.5">Balanced</option><option value="1">Point estimate</option></select>
-                      </label>
-                      <label>
-                        Q goal
-                        <input id="strategyGoalQInput" type="text" inputmode="decimal" placeholder="e.g. 1e230">
-                      </label>
-                      <label>
-                        Softcap (s)
-                        <input id="strategySoftcapSecondsInput" type="number" min="0" step="60" placeholder="e.g. 600">
-                      </label>
-                      <label>
-                        Currency goal
-                        <input id="strategyGoalCurrencyInput" type="text" placeholder="Photon=1e230">
-                      </label>
-                      <label>
-                        Farm window (s)
-                        <input id="strategyFarmSecondsInput" type="number" min="0" max="86400" step="1" value="3600">
-                      </label>
-                      <label>
-                        Target win chance
-                        <select id="strategyWinGoal">
-                          <option value="">Profile default</option>
-                          <option value="0.1">10%</option>
-                          <option value="0.25">25%</option>
-                          <option value="0.5">50%</option>
-                          <option value="0.75">75%</option>
-                          <option value="0.9">90%</option>
-                          <option value="0.95">95%</option>
-                        </select>
-                      </label>
-                    </div>
-                    <label>
-                      Booster candidates
-                      <input id="strategyBoosterCandidatesInput" type="text" placeholder="old:franklyn,vinchy~new:new_tone,mariline">
-                    </label>
-                    <label>
-                      Compare profiles
-                      <input id="strategyCompareProfilesInput" type="text" placeholder="farm-q,3-masterpiece,transcendent-paragon">
-                    </label>
-                  </details>
-                  <section id="framedQPlan" aria-labelledby="framedQTitle" hidden>
-                    <h3 id="framedQTitle">Framed farming and the next Q softcap</h3>
-                    <p></p>
-                    <dl></dl>
-                    <details><summary>Fight route, earnings and assumptions</summary><ul></ul></details>
-                  </section>
-                </section>
-                <section class="panel strategy-panel">
-                  <div class="section-head">
-                    <h2>Strategy planner</h2>
-                    <span id="strategySummary" class="counter">none</span>
-                  </div>
-                  <div class="result-grid strategy-grid">
-                    <div class="metric">
-                      <span id="strategyDecisionLabel">For your planning target</span>
-                      <strong id="strategyDecision">--</strong>
-                      <small id="strategyReadiness">--</small>
-                    </div>
-                    <div class="metric">
-                      <span>Wait vs redraw</span>
-                      <strong id="strategySoftcap">--</strong>
-                      <small id="strategySoftcapReason">--</small>
-                    </div>
-                    <div class="metric">
-                      <span>Farm</span>
-                      <strong id="strategyFarmGoal">--</strong>
-                      <small id="strategyFarmEta">--</small>
-                    </div>
-                  </div>
-                  <div class="split strategy-split">
-                    <div>
-                      <h3>Top Opuses</h3>
-                      <div id="strategyOpusList" class="breakdown-list empty-state">No data</div>
-                    </div>
-                    <div>
-                      <h3>Decisions by goal</h3>
-                      <div id="strategyDecisionsList" class="breakdown-list empty-state">No data</div>
-                    </div>
-                  </div>
-                  <div>
-                    <h3>Profile</h3>
-                    <div id="strategyProfileList" class="breakdown-list empty-state">No data</div>
-                  </div>
-                </section>
               </div>
-            </details>
-            <details id="plannerRoute" class="planner-group">
-              <summary>Farm route</summary>
-              <div class="tool-content">
-                <section id="firstWinPanel" class="panel" aria-labelledby="firstWinTitle">
-                  <div class="section-head"><h2 id="firstWinTitle">First win this session</h2><span id="firstWinTarget" class="counter"></span></div>
-                  <div class="long-farm-body">
-                    <form id="firstWinForm" hidden>
-                      <label>Session length (min)<input id="firstWinMinutes" type="number" min="1" max="1440" step="1" value="20" required></label>
-                      <label>Farm for one win first<select id="firstWinHelper"></select></label>
-                      <button class="mini-button" type="submit">Compare chances</button>
-                    </form>
-                    <p id="firstWinStatus" role="status">Load a Steam save and choose a target on its board.</p>
-                    <div id="firstWinResult"></div>
-                  </div>
-                </section>
-                <section id="longFarmPanel" class="panel" aria-labelledby="longFarmTitle">
-                  <div class="section-head">
-                    <h2 id="longFarmTitle" tabindex="-1">Long farm on this board</h2>
-                    <span id="longFarmTarget" class="counter"></span>
-                  </div>
-                  <div class="long-farm-body">
-                    <form id="longFarmForm" hidden>
-                      <label>Generator time after farming (min)
-                        <input id="longFarmMinutes" type="number" min="0" max="1440" step="1" value="60" required>
-                      </label>
-                      <label>Additional Reward Booster
-                        <select id="longFarmBooster"><option value="">Use saved boosters</option></select>
-                      </label>
-                      <button class="mini-button" type="submit">Find farm route</button>
-                    </form>
-                    <p id="longFarmStatus" role="status">Load a Steam save and choose a target on its board.</p>
-                    <div id="longFarmResult"></div>
-                    <button id="trackFarmRoute" class="mini-button" type="button" hidden>Track route in Steam</button>
-                    <p id="farmProgress" role="status"></p>
-                  </div>
-                </section>
-                <section class="control-section active-run-section">
-                  <div class="section-head">
-                    <h2>Active run</h2>
-                    <span id="activeCount" class="counter">0</span>
-                  </div>
-                  <p id="assumedBudget" hidden></p>
-                  <div id="activeSketches" class="sketch-list empty-state">No data</div>
-                  <section id="sketchDeltaPanel" aria-labelledby="sketchDeltaName" hidden>
-                    <h3 id="sketchDeltaName"></h3>
-                    <div id="sketchDeltaBody" class="breakdown-list"></div>
-                  </section>
-                  <button type="button" id="restoreSketchButton" class="mini-button" hidden>Restore hidden sketch</button>
-                </section>
-                <section class="control-section">
-                  <div class="section-head">
-                    <h2>Route planner</h2>
-                    <button id="clearRouteButton" type="button" class="mini-button" data-tooltip="Clear planned route">Clear</button>
-                  </div>
-                  <p id="routeBudget" aria-live="polite" hidden></p>
-                  <div id="routePlannerList" class="breakdown-list empty-state">No route</div>
-                  <p id="routePreviewSummary" class="route-summary" hidden></p>
-                </section>
-                <details id="farmCheckpoint" class="disclosure">
-                  <summary>Before and after farming</summary>
-                  <div class="tool-content">
-                    <p id="checkpointSummary"></p>
-                    <div class="preset-row">
-                      <button type="button" class="mini-button" id="pinCheckpoint" disabled>Pin active Steam save</button>
-                      <button type="button" class="mini-button" id="compareCheckpoint" disabled>Compare with active slot</button>
-                    </div>
-                    <button id="retryCheckpoint" type="button" class="mini-button" hidden>Reload checkpoint</button>
-                    <p id="checkpointStatus" role="status"></p>
-                    <div id="checkpointResult"></div>
-                  </div>
-                </details>
-                <section id="redrawFarmPanel" class="panel" aria-labelledby="redrawFarmTitle">
-                  <div class="section-head">
-                    <h2 id="redrawFarmTitle">Redraw farm plans</h2>
-                    <span id="redrawFarmTarget" class="counter"></span>
-                  </div>
-                  <p id="redrawFarmSummary" class="redraw-summary">Load a save and choose a target to see possible boards.</p>
-                  <div id="redrawFarmPlans"></div>
-                  <p id="redrawFarmNote" class="redraw-note" hidden></p>
-                </section>
-              </div>
-            </details>
-            <details id="plannerEconomy" class="planner-group">
-              <summary>Economy and rolls</summary>
-              <div class="tool-content">
-                <section class="panel">
-                  <div class="section-head">
-                    <h2>Economy planner</h2>
-                  </div>
-                  <div class="split strategy-split">
-                    <div>
-                      <h3>Buy now</h3>
-                      <div id="economyBuyList" class="breakdown-list empty-state">No data</div>
-                    </div>
-                    <div>
-                      <h3>Bottlenecks</h3>
-                      <div id="economyBottleneckList" class="breakdown-list empty-state">No data</div>
-                    </div>
-                  </div>
-                  <div class="split strategy-split">
-                    <div>
-                      <h3>Forecasts</h3>
-                      <div id="economyForecastList" class="breakdown-list empty-state">No data</div>
-                    </div>
-                    <div>
-                      <h3>Wasted rewards</h3>
-                      <div id="economyWasteList" class="breakdown-list empty-state">No data</div>
-                    </div>
-                  </div>
-                </section>
-                <section id="rollWishlistPanel" class="panel">
-                  <div class="section-head">
-                    <h2>Roll wishlist</h2>
-                    <span id="rollWishlistSummary" class="counter">none</span>
-                  </div>
-                  <div id="rollWishlistList" class="breakdown-list empty-state">No data</div>
-                </section>
-              </div>
-            </details>
-          </div>
-        </details>
-
-        <details id="artistDetails" class="disclosure">
-          <summary>The Artist</summary>
-          <div class="tool-content">
-            <section class="control-section">
-              <p>Checks your saved stats against this universe’s Artist.</p>
-              <div class="tool-actions">
-                <button id="checkArtist" class="mini-button" type="button">Check the Artist</button>
-              </div>
-              <div id="artistResult" role="status"></div>
-            </section>
-          </div>
-        </details>
-
-        <details id="allPercentDetails" class="disclosure">
-          <summary>Skill Tree purchases · ALL %</summary>
-          <div class="tool-content">
-            <section class="control-section">
-              <p>Plan the fewest ALL % clicks to match cheapest-first purchases within your skill priorities.</p>
-              <div class="tool-actions">
-                <label for="allPercentBudget">Q budget</label>
-                <select id="allPercentBudget">
-                  <option value="wallet">Current wallet</option>
-                  <option value="redraw">After redraw (estimate)</option>
-                </select>
-                <button id="planAllPercent" class="mini-button" type="button">Plan purchases</button>
-              </div>
-              <p id="allPercentStatus" role="status"></p>
-              <div id="allPercentResult"></div>
-            </section>
-          </div>
-        </details>
-
-        <details id="runJournalDetails" class="disclosure">
-          <summary>Redraw timing and run journal</summary>
-          <div class="tool-content">
-            <section class="control-section">
-              <h2>When to redraw for the most Q per hour</h2>
-              <div id="redrawTiming" role="status">Reading the active Steam slot…</div>
-            </section>
-            <section class="control-section">
-              <h2>Q if you close the game</h2>
-              <label class="closed-hours">Hours closed
-                <input id="closedHours" type="number" min="0.5" max="1440" step="any" value="8" required>
-              </label>
-              <div id="closedGame" role="status">Reading the active Steam slot…</div>
-            </section>
-            <section class="control-section">
-              <h2>Brush swaps before a redraw</h2>
-              <p>Plans which Brushes to wear, and when to switch, for the most Q at the redraw.</p>
-              <form id="brushPlanForm" class="tool-actions">
-                <label class="closed-hours">Minutes until redraw
-                  <input id="brushMinutes" type="number" min="1" max="4320" step="1" value="60" required>
-                </label>
-                <button class="mini-button" type="submit">Plan swaps</button>
-              </form>
-              <div id="brushPlan" role="status"></div>
-            </section>
-            <section class="control-section">
-              <h2>Run journal</h2>
-              <p id="runJournalStatus" role="status"></p>
-              <div id="runLoadouts" class="table-wrap" tabindex="0" role="region" aria-label="Loadouts by Q per hour"></div>
-              <div id="runHistory" class="table-wrap" tabindex="0" role="region" aria-label="Latest runs"></div>
-            </section>
-          </div>
-        </details>
-
-        <details id="qPresetsDetails" class="disclosure">
-          <summary>Q redraw presets, search &amp; generator</summary>
-          <div id="qPresetsContent" class="tool-content">
-            <section class="control-section">
-              <h2>Compare Targeted Redraw settings for Most Q</h2>
-              <div class="compact-grid">
-                <label>Preset JSON files (optional, up to 12)
-                  <input id="qPresetFiles" type="file" accept=".json,application/json" multiple>
-                </label>
-                <label>Boards per setting
-                  <input id="qPresetBoards" type="number" min="1" max="64" step="1" value="8">
-                </label>
-                <label>Q horizon (hours)
-                  <input id="qPresetHorizonHours" type="number" min="0.5" max="168" step="0.5" value="24">
-                </label>
-                <label>Candidate minimums (optional)
-                  <input id="qPresetCandidates" type="text" placeholder="e.g. 23/12/1/0~25/11/1/0">
-                </label>
-              </div>
-              <div class="tool-actions">
-                <button id="runQPresetsButton" type="button" class="mini-button">Compare Q presets</button>
-                <button id="cancelQPresetsButton" type="button" class="text-button" hidden>Cancel</button>
-              </div>
-              <p id="qPresetsStatus" role="status"></p>
-              <ul id="qPresetsWarnings" class="patch-diff-list"></ul>
-              <div id="qPresetsResults" class="table-wrap" tabindex="0" role="region" aria-label="Q redraw presets results"></div>
-            </section>
-            <section class="control-section">
-              <h2>Improve a preset</h2>
-              <p>Tries single changes to guarantees, banishes, auto tools, fight priorities and minimums. A change is kept only when it still gains Q on boards the search has not seen.</p>
-              <div class="compact-grid">
-                <label>Start from
-                  <select id="optimizeSource">
-                    <option value="save">Save’s loadout and priorities</option>
+              <dl id="nextActionStats" class="next-action-stats" hidden></dl>
+              <div class="next-move-settings">
+                <label><span id="nextMoveGoalLabel">Goal</span>
+                  <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
+                    <option value="board">Farm the current board</option>
+                    <option value="target">Beat the selected target</option>
+                    <option value="pending_q">Most Q this run</option>
                   </select>
                 </label>
-                <label>Search time (minutes)
-                  <input id="optimizeMinutes" type="number" min="1" max="60" step="1" value="5">
-                </label>
-                <label>Starting minimums (optional)
-                  <input id="optimizeMinimums" type="text" placeholder="Best allowed setting">
-                </label>
+                <div id="redrawWindow" hidden>
+                  <label for="redrawMinutes">Redraw in (minutes)</label>
+                  <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
+                  <small id="redrawError" role="status"></small>
+                  <label for="pendingQGoal">Pending Q goal (optional)</label>
+                  <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
+                  <small id="pendingQError" role="status"></small>
+                </div>
+                <div class="next-action-export">
+                  <button id="exportDecisionMarkdown" type="button" class="text-button" disabled>Export Markdown</button>
+                  <button id="exportDecisionJson" type="button" class="text-button" disabled>Export JSON</button>
+                </div>
               </div>
-              <div class="tool-actions">
-                <button id="optimizePresetButton" type="button" class="mini-button">Search for a better preset</button>
-                <button id="cancelOptimizeButton" type="button" class="text-button" hidden>Cancel search</button>
-              </div>
-              <p id="optimizeStatus" role="status"></p>
-              <div id="optimizeOutput"></div>
             </section>
-            <section class="control-section">
-              <h2>Generate Auto-*.json preset</h2>
-              <div class="compact-grid">
-                <label>Preset goal
-                  <select id="generatePresetGoal">
-                    <option value="most_q">Most Q (synthesis &amp; Pinnacle)</option>
-                    <option value="target">Selected target boss</option>
-                  </select>
-                </label>
+            <section id="reliableFights" class="reliable-fights" aria-labelledby="reliableFightsTitle" hidden>
+              <h2 id="reliableFightsTitle">Other reliable fights</h2>
+              <table class="reliable-table">
+                <thead><tr><th scope="col">Sketch</th><th scope="col">Win chance</th><th scope="col">90% end within</th><th scope="col">Reward per victory</th></tr></thead>
+                <tbody id="reliableRows"></tbody>
+              </table>
+            </section>
+            <section id="boardToolsPanel" class="board-tools" aria-labelledby="boardToolsTitle" hidden>
+              <div class="section-head">
+                <h2 id="boardToolsTitle">Meditation &amp; Creative Pivot</h2>
+                <span id="boardToolsContext" class="counter"></span>
               </div>
-              <div class="tool-actions">
-                <button id="generatePresetButton" type="button" class="mini-button">Generate preset</button>
+              <div class="board-tools-grid">
+                <article id="boardMeditationCard" class="board-tool-column" aria-labelledby="boardMeditationHeading">
+                  <div class="board-tool-head">
+                    <h3 id="boardMeditationHeading">Meditation</h3>
+                    <button id="boardDeepMeditation" type="button" class="mini-button" hidden>Run deeper check</button>
+                  </div>
+                  <p id="boardMeditationHeadline" class="board-tool-headline" role="status"></p>
+                  <div id="boardMeditationBody" class="board-tool-body"></div>
+                </article>
+                <article id="boardPivotCard" class="board-tool-column" aria-labelledby="boardPivotHeading">
+                  <div class="board-tool-head">
+                    <h3 id="boardPivotHeading">Creative Pivot</h3>
+                    <span id="boardPivotUses" class="counter"></span>
+                  </div>
+                  <p id="boardPivotHeadline" class="board-tool-headline" role="status"></p>
+                  <div id="boardPivotBody" class="board-tool-body"></div>
+                </article>
               </div>
-              <p id="generatePresetStatus" role="status"></p>
-              <div id="generatePresetOutput"></div>
             </section>
           </div>
-        </details>
-
-        <details id="advancedTools" class="disclosure">
-          <summary>Advanced settings and tools</summary>
-          <div class="tool-content">
-            <section class="control-section compact-grid analysis-settings">
-              <label>
-                Attempts
-                <select id="trialsSelect">
-                  <option value="auto" selected>auto</option>
-                  <option value="100">100</option>
-                  <option value="500">500</option>
-                  <option value="2000">2000</option>
-                  <option value="4000">4000</option>
-                </select>
-              </label>
-              <label>
-                Fight limit (s)
-                <input id="maxSecondsInput" type="number" min="5" max="1800" step="5" value="300" required>
-              </label>
-              <label>
-                Density
-                <select id="densityModeSelect">
-                  <option value="comfortable">comfortable</option>
-                  <option value="compact">compact</option>
-                  <option value="dense">dense</option>
-                </select>
-              </label>
-            </section>
-            <div class="tool-actions">
-              <button id="analyzeButton" class="mini-button" type="button">Run simulation</button>
-              <button id="newSampleButton" class="mini-button" type="button">Draw new sample</button>
-              <button id="importBundleButton" class="mini-button" type="button">Refresh Steam data</button>
+          <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">
+            <div class="section-head"><h2 id="boardTitle" tabindex="-1">Current board</h2><span id="boardCount" class="counter"></span></div>
+            <p id="boardEmpty" class="board-empty">Load a save to see available opponents.</p>
+            <table id="boardTable" class="board-table" hidden>
+              <thead><tr><th scope="col">Opponent</th><th scope="col">Win chance</th></tr></thead>
+              <tbody id="boardRows"></tbody>
+            </table>
+            <div id="boardInspector" class="board-inspector" hidden aria-live="polite"></div>
+          </section>
+        </div>
+        <div class="view" data-view="plan" data-opens="#farmPlanner" hidden>
+          <details id="forecastDetails" class="disclosure forecast-disclosure">
+            <summary id="forecastHeading">Target forecast</summary>
+            <div class="forecast-content">
+              <div class="forecast-target">
+                <h3 id="targetLabel">none</h3>
+                <button id="changeForecastTarget" type="button" class="text-button">Change target</button>
+              </div>
+              <p id="targetAvailability" class="forecast-availability"></p>
+              <p id="resultAssumptions" class="result-assumptions" hidden></p>
+              <p class="forecast-rate"><strong id="winRate">--</strong> win chance</p>
+              <p id="winRateCi" class="forecast-sample">CI --</p>
+              <section id="meditationPanel" aria-labelledby="meditationTitle" hidden>
+                <div class="meditation-heading">
+                  <h3 id="meditationTitle">Meditation</h3>
+                  <button id="compareMeditations" type="button" class="mini-button">Compare meditations</button>
+                </div>
+                <p id="meditationStatus" role="status"></p>
+                <div id="meditationResult"></div>
+              </section>
+              <details id="forecastConfidence">
+                <summary id="forecastConfidenceLabel">Model confidence</summary>
+                <p id="forecastConfidenceReason"></p>
+              </details>
+              <details class="forecast-details">
+                <summary>Fight details</summary>
+                <dl><dt>Timeout</dt><dd id="timeoutRate">--</dd><dt>Duration</dt><dd id="fightTime">p90 --</dd></dl>
+                <h3>Failures</h3><div id="failureBreakdown" class="breakdown-list empty-state">No data</div>
+                <h3>Thresholds</h3><div id="thresholds" class="threshold-list empty-state">No data</div>
+              </details>
             </div>
-            <ul class="tool-links" aria-label="Other pages">
-              <li><a href="/sketch-library.html">Sketch encyclopedia</a></li>
-              <li><a href="/research-library.html">Save snapshots and fight observations</a></li>
-              <li><a id="steamFightLogLink" href="/steam-fights.html">Steam fight log</a></li>
-            </ul>
-            <p id="bundleStatus">Game data: loading</p>
-            <div id="patchDiffPanel" class="patch-diff" hidden aria-live="polite"></div>
-            <details id="whatIf">
-              <summary>Compare loadouts</summary>
-              <div id="whatIfContent" class="tool-content"></div>
-              <details id="batchSweepDetails" class="planner-group">
-                <summary>Batch loadout sweep (multi-worker)</summary>
-                <div id="batchSweepContent" class="tool-content">
-                  <div class="compact-grid">
-                    <label>Time budget (s)
-                      <input id="batchSweepSeconds" type="number" min="1" max="120" step="1" value="15">
+          </details>
+          <details id="farmPlanner" class="disclosure">
+            <summary>Plan a farm</summary>
+            <div class="tool-content">
+              <details id="plannerStrategy" class="planner-group" open>
+                <summary>Target and strategy</summary>
+                <div class="tool-content">
+                  <section class="control-section compact-grid run-target">
+                    <label>
+                      Target filter
+                      <input id="targetFilterInput" type="text" placeholder="name, rarity, reward">
                     </label>
-                    <label>Replicates
-                      <input id="batchSweepReplicates" type="number" min="2" max="10" step="1" value="2">
+                    <label>
+                      Target
+                      <select id="targetSelect"></select>
                     </label>
-                    <label>Fight trials
-                      <input id="batchSweepTrials" type="number" min="1" max="512" step="1" value="128">
-                    </label>
+                  </section>
+                  <div id="plannerTarget" class="planner-target" hidden>
+                    <button id="openTargetForecast" type="button">View target forecast</button>
+                    <span id="plannerTargetSummary"></span>
                   </div>
-                  <label>Matrix or loadout array JSON
-                    <textarea id="batchSweepConfig" spellcheck="false" rows="5" placeholder='{"base":{},"matrix":{"boostedIds":[[],["ominous_sphere"]]}}'></textarea>
-                  </label>
-                  <div class="tool-actions">
-                    <button id="runBatchSweepButton" type="button" class="mini-button">Run batch sweep</button>
-                    <button id="fillBatchSweepExample" type="button" class="text-button">Fill example</button>
-                    <button id="cancelBatchSweepButton" type="button" class="text-button" hidden>Cancel</button>
-                  </div>
-                  <p id="batchSweepStatus" role="status"></p>
-                  <div id="batchSweepResults" class="table-wrap" tabindex="0" role="region" aria-label="Batch loadout sweep results"></div>
+                  <section class="control-section strategy-controls">
+                    <h2>Strategy presets</h2>
+                    <div id="strategyPresetButtons" class="preset-row">
+                      <button type="button" class="mini-button" data-strategy-preset="farm-q" data-tooltip="Compare Framed farming with starting Q production now">Q farm</button>
+                      <button type="button" class="mini-button" data-strategy-preset="farm-currency" data-tooltip="Prioritize selected currency income">Currency farm</button>
+                      <button type="button" class="mini-button" data-strategy-preset="masterpiece" data-tooltip="Prepare for a Masterpiece target">Masterpiece</button>
+                      <button type="button" class="mini-button" data-strategy-preset="paragon" data-tooltip="Prepare for Transcendent Paragon">Paragon</button>
+                      <button type="button" class="mini-button" data-strategy-preset="finish-run" data-tooltip="Evaluate the current run">Finish run</button>
+                    </div>
+                    <details id="farmOptions">
+                      <summary>Custom farm settings</summary>
+                      <div class="compact-grid">
+                        <label>
+                          Profile
+                          <select id="strategyProfileSelect">
+                            <option value="">custom</option>
+                            <option value="farm-q">farm Q</option>
+                            <option value="farm-photon">farm Photon</option>
+                            <option value="farm-gold-leaf">farm Gold Leaf</option>
+                            <option value="farm-acrylic">farm Acrylic</option>
+                            <option value="3-masterpiece">3 Masterpiece</option>
+                            <option value="4-masterpiece">4 Masterpiece</option>
+                            <option value="transcendent-paragon">Transcendent Paragon</option>
+                          </select>
+                        </label>
+                        <label>
+                          Mode
+                          <select id="strategyModeSelect">
+                            <option value="">auto</option>
+                            <option value="safe-farm">safe farm</option>
+                            <option value="greedy-farm">greedy farm</option>
+                            <option value="boss-approach">boss approach</option>
+                            <option value="redraw-fishing">redraw fishing</option>
+                          </select>
+                        </label>
+                        <label>
+                          Risk preference
+                          <select id="riskTolerance"><option value="">Profile default</option><option value="0">Cautious</option><option value="0.5">Balanced</option><option value="1">Point estimate</option></select>
+                        </label>
+                        <label>
+                          Q goal
+                          <input id="strategyGoalQInput" type="text" inputmode="decimal" placeholder="e.g. 1e230">
+                        </label>
+                        <label>
+                          Softcap (s)
+                          <input id="strategySoftcapSecondsInput" type="number" min="0" step="60" placeholder="e.g. 600">
+                        </label>
+                        <label>
+                          Currency goal
+                          <input id="strategyGoalCurrencyInput" type="text" placeholder="Photon=1e230">
+                        </label>
+                        <label>
+                          Farm window (s)
+                          <input id="strategyFarmSecondsInput" type="number" min="0" max="86400" step="1" value="3600">
+                        </label>
+                        <label>
+                          Target win chance
+                          <select id="strategyWinGoal">
+                            <option value="">Profile default</option>
+                            <option value="0.1">10%</option>
+                            <option value="0.25">25%</option>
+                            <option value="0.5">50%</option>
+                            <option value="0.75">75%</option>
+                            <option value="0.9">90%</option>
+                            <option value="0.95">95%</option>
+                          </select>
+                        </label>
+                      </div>
+                      <label>
+                        Booster candidates
+                        <input id="strategyBoosterCandidatesInput" type="text" placeholder="old:franklyn,vinchy~new:new_tone,mariline">
+                      </label>
+                      <label>
+                        Compare profiles
+                        <input id="strategyCompareProfilesInput" type="text" placeholder="farm-q,3-masterpiece,transcendent-paragon">
+                      </label>
+                    </details>
+                    <section id="framedQPlan" aria-labelledby="framedQTitle" hidden>
+                      <h3 id="framedQTitle">Framed farming and the next Q softcap</h3>
+                      <p></p>
+                      <dl></dl>
+                      <details><summary>Fight route, earnings and assumptions</summary><ul></ul></details>
+                    </section>
+                  </section>
+                  <section class="panel strategy-panel">
+                    <div class="section-head">
+                      <h2>Strategy planner</h2>
+                      <span id="strategySummary" class="counter">none</span>
+                    </div>
+                    <div class="result-grid strategy-grid">
+                      <div class="metric">
+                        <span id="strategyDecisionLabel">For your planning target</span>
+                        <strong id="strategyDecision">--</strong>
+                        <small id="strategyReadiness">--</small>
+                      </div>
+                      <div class="metric">
+                        <span>Wait vs redraw</span>
+                        <strong id="strategySoftcap">--</strong>
+                        <small id="strategySoftcapReason">--</small>
+                      </div>
+                      <div class="metric">
+                        <span>Farm</span>
+                        <strong id="strategyFarmGoal">--</strong>
+                        <small id="strategyFarmEta">--</small>
+                      </div>
+                    </div>
+                    <div class="split strategy-split">
+                      <div>
+                        <h3>Top Opuses</h3>
+                        <div id="strategyOpusList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                      <div>
+                        <h3>Decisions by goal</h3>
+                        <div id="strategyDecisionsList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                    </div>
+                    <div>
+                      <h3>Profile</h3>
+                      <div id="strategyProfileList" class="breakdown-list empty-state">No data</div>
+                    </div>
+                  </section>
                 </div>
               </details>
-            </details>
-            <details id="diagnosticsDetails">
-              <summary>Diagnostics</summary>
-              <button id="copyDiagnostics" type="button" class="mini-button">Copy local diagnostics</button>
-              <span id="copyStatus" role="status"></span>
-              <div class="tool-content">
-                <section class="control-section current-specs">
-                  <div class="section-head">
-                    <h2>Current specs</h2>
-                    <span id="specsSource" class="counter"></span>
-                  </div>
-                  <div id="currentSpecsGrid" class="stat-matrix">
-                    <div data-stat-key="maxHp"><span>HP</span><strong>--</strong></div>
-                    <div data-stat-key="attack"><span>ATK</span><strong>--</strong></div>
-                    <div data-stat-key="attackSpeed"><span>SPD</span><strong>--</strong></div>
-                    <div data-stat-key="accuracy"><span>ACC</span><strong>--</strong></div>
-                    <div data-stat-key="armor"><span>ARM</span><strong>--</strong></div>
-                    <div data-stat-key="armorPen"><span>APN</span><strong>--</strong></div>
-                    <div data-stat-key="regen"><span>RGN</span><strong>--</strong></div>
-                    <div data-stat-key="burnDamage"><span>BRN</span><strong>--</strong></div>
-                    <div data-stat-key="blockChance"><span>BLK</span><strong>--</strong></div>
-                    <div data-stat-key="freezeChance"><span>FRZ</span><strong>--</strong></div>
-                    <div data-stat-key="hasteChance"><span>HST</span><strong>--</strong></div>
-                    <div data-stat-key="critChance"><span>CRT</span><strong>--</strong></div>
-                  </div>
-                </section>
-                <section id="diagnosticWhyPanel" class="panel">
-                  <div class="section-head">
-                    <h2>Why this result?</h2>
-                    <span id="confidenceBadge" class="counter" tabindex="0" aria-describedby="confidenceBadgeHelp" data-tooltip="Estimate quality considers the sample, combat mechanics and build compatibility">none</span>
-                    <span id="confidenceBadgeHelp" hidden>Estimate quality considers the sample, combat mechanics and build compatibility</span>
-                  </div>
-                  <div class="diagnostic-metadata" hidden>
-                    <p id="diagnosticSample"></p>
-                    <p id="modelBuildStatus"></p>
-                  </div>
-                  <div class="split">
-                    <div>
-                      <h3>Causes</h3>
-                      <div id="whyResultList" class="breakdown-list empty-state">No data</div>
+              <details id="plannerRoute" class="planner-group">
+                <summary>Farm route</summary>
+                <div class="tool-content">
+                  <section id="firstWinPanel" class="panel" aria-labelledby="firstWinTitle">
+                    <div class="section-head"><h2 id="firstWinTitle">First win this session</h2><span id="firstWinTarget" class="counter"></span></div>
+                    <div class="long-farm-body">
+                      <form id="firstWinForm" hidden>
+                        <label>Session length (min)<input id="firstWinMinutes" type="number" min="1" max="1440" step="1" value="20" required></label>
+                        <label>Farm for one win first<select id="firstWinHelper"></select></label>
+                        <button class="mini-button" type="submit">Compare chances</button>
+                      </form>
+                      <p id="firstWinStatus" role="status">Load a Steam save and choose a target on its board.</p>
+                      <div id="firstWinResult"></div>
                     </div>
-                    <div>
-                      <h3>Sanity</h3>
-                      <div id="sanityChecksList" class="breakdown-list empty-state">No data</div>
+                  </section>
+                  <section id="longFarmPanel" class="panel" aria-labelledby="longFarmTitle">
+                    <div class="section-head">
+                      <h2 id="longFarmTitle" tabindex="-1">Long farm on this board</h2>
+                      <span id="longFarmTarget" class="counter"></span>
                     </div>
-                  </div>
-                  <div class="split">
-                    <div>
-                      <h3>Warnings</h3>
-                      <div id="mechanicWarningsList" class="breakdown-list empty-state">No data</div>
+                    <div class="long-farm-body">
+                      <form id="longFarmForm" hidden>
+                        <label>Generator time after farming (min)
+                          <input id="longFarmMinutes" type="number" min="0" max="1440" step="1" value="60" required>
+                        </label>
+                        <label>Additional Reward Booster
+                          <select id="longFarmBooster"><option value="">Use saved boosters</option></select>
+                        </label>
+                        <button class="mini-button" type="submit">Find farm route</button>
+                      </form>
+                      <p id="longFarmStatus" role="status">Load a Steam save and choose a target on its board.</p>
+                      <div id="longFarmResult"></div>
+                      <button id="trackFarmRoute" class="mini-button" type="button" hidden>Track route in Steam</button>
+                      <p id="farmProgress" role="status"></p>
                     </div>
-                    <div>
-                      <h3>Practice vs model</h3>
-                      <label class="diagnostic-control">Observed outcome
-                        <select id="observedOutcomeSelect">
-                          <option value="">none</option>
-                          <option value="win">I win</option>
-                          <option value="loss">I lose</option>
-                          <option value="timeout">timeout/stall</option>
-                        </select>
-                      </label>
-                      <div id="observationMismatch" class="breakdown-list empty-state">No observation</div>
+                  </section>
+                  <section class="control-section active-run-section">
+                    <div class="section-head">
+                      <h2>Active run</h2>
+                      <span id="activeCount" class="counter">0</span>
                     </div>
-                  </div>
-                  <div>
-                    <h3>Extreme stats</h3>
-                    <div id="extremeStatsList" class="breakdown-list empty-state">No data</div>
-                  </div>
-                </section>
-                <section class="panel">
-                  <div class="section-head">
-                    <h2>Model assumptions</h2>
-                    <span id="assumptionSample" class="counter" hidden></span>
-                  </div>
-                  <div class="table-wrap" tabindex="0" role="region" aria-label="Model assumptions table">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Variant</th>
-                          <th>Win</th>
-                          <th>Delta</th>
-                          <th>Timeout</th>
-                          <th>p90</th>
-                          <th>Problem</th>
-                        </tr>
-                      </thead>
-                      <tbody id="assumptionComparisonTable"></tbody>
-                    </table>
-                  </div>
-                </section>
-
-                <section class="panel">
-                  <div class="section-head">
-                    <h2>Fight trace</h2>
-                    <span class="counter">one sample</span>
-                  </div>
-                  <label class="diagnostic-control trace-window">Trace (s)
-                    <input id="traceSecondsInput" type="number" min="5" max="120" step="5" value="60">
-                  </label>
-                  <div id="fightTraceList" class="breakdown-list empty-state">No trace</div>
-                </section>
-
-                <section id="uiDiagnosticsPanel" class="panel ui-diagnostics">
-                  <div class="section-head">
-                    <h2>UI diagnostics</h2>
-                    <span id="uiDiagnosticsBadge" class="counter" tabindex="0" aria-describedby="uiDiagnosticsBadgeHelp" data-tooltip="Theme, accessibility and layout audit">pending</span>
-                    <span id="uiDiagnosticsBadgeHelp" hidden>Theme, accessibility and layout audit</span>
-                  </div>
-                  <div id="uiDiagnosticsList" class="breakdown-list empty-state">No diagnostics yet</div>
-                </section>
-              </div>
-            </details>
-            <details id="compareDetails">
-              <summary>Compare and view history</summary>
-              <div class="tool-content">
-                <section class="panel">
-                  <div class="section-head">
-                    <h2>Build comparison</h2>
-                    <span class="counter" id="buildComparisonLimit"></span>
-                  </div>
-                  <div class="table-wrap" tabindex="0" role="region" aria-label="Build comparison table">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Build</th>
-                          <th>Target</th>
-                          <th>Win</th>
-                          <th>CI</th>
-                          <th>p90</th>
-                          <th>Problem</th>
-                        </tr>
-                      </thead>
-                      <tbody id="buildComparison"></tbody>
-                    </table>
-                  </div>
-                </section>
-
-                <section id="fullComparePanel" class="panel">
-                  <div class="section-head">
-                    <h2>All targets</h2>
-                    <span class="counter" id="targetComparisonLimit"></span>
-                  </div>
-                  <div class="table-wrap" tabindex="0" role="region" aria-label="All targets table">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Source</th>
-                          <th>Target</th>
-                          <th>Rarity</th>
-                          <th>Win</th>
-                          <th>CI</th>
-                          <th>p90</th>
-                          <th>Problem</th>
-                        </tr>
-                      </thead>
-                      <tbody id="fullCompareTable"></tbody>
-                    </table>
-                  </div>
-                </section>
-
-                <section class="panel history-panel">
-                  <div class="section-head">
-                    <h2>History</h2>
-                    <button id="clearHistoryButton" type="button" class="icon-only" title="Clear history" data-tooltip="Clear history">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                  </div>
-                  <div id="historyList" class="history-list empty-state">No history</div>
-                </section>
-              </div>
-            </details>
-            <details class="run-summary">
-              <summary>Run summary</summary>
-              <section id="resourceStrip" class="resource-strip" aria-label="Run resources">
-                <div class="resource-tile accent-violet">
-                  <span>Quintessence</span>
-                  <strong id="stripQ">--</strong>
-                  <small id="stripQDelta">waiting for save</small>
+                    <p id="assumedBudget" hidden></p>
+                    <div id="activeSketches" class="sketch-list empty-state">No data</div>
+                    <section id="sketchDeltaPanel" aria-labelledby="sketchDeltaName" hidden>
+                      <h3 id="sketchDeltaName"></h3>
+                      <div id="sketchDeltaBody" class="breakdown-list"></div>
+                    </section>
+                    <button type="button" id="restoreSketchButton" class="mini-button" hidden>Restore hidden sketch</button>
+                  </section>
+                  <section class="control-section">
+                    <div class="section-head">
+                      <h2>Route planner</h2>
+                      <button id="clearRouteButton" type="button" class="mini-button" data-tooltip="Clear planned route">Clear</button>
+                    </div>
+                    <p id="routeBudget" aria-live="polite" hidden></p>
+                    <div id="routePlannerList" class="breakdown-list empty-state">No route</div>
+                    <p id="routePreviewSummary" class="route-summary" hidden></p>
+                  </section>
+                  <details id="farmCheckpoint" class="disclosure">
+                    <summary>Before and after farming</summary>
+                    <div class="tool-content">
+                      <p id="checkpointSummary"></p>
+                      <div class="preset-row">
+                        <button type="button" class="mini-button" id="pinCheckpoint" disabled>Pin active Steam save</button>
+                        <button type="button" class="mini-button" id="compareCheckpoint" disabled>Compare with active slot</button>
+                      </div>
+                      <button id="retryCheckpoint" type="button" class="mini-button" hidden>Reload checkpoint</button>
+                      <p id="checkpointStatus" role="status"></p>
+                      <div id="checkpointResult"></div>
+                    </div>
+                  </details>
+                  <section id="redrawFarmPanel" class="panel" aria-labelledby="redrawFarmTitle">
+                    <div class="section-head">
+                      <h2 id="redrawFarmTitle">Redraw farm plans</h2>
+                      <span id="redrawFarmTarget" class="counter"></span>
+                    </div>
+                    <p id="redrawFarmSummary" class="redraw-summary">Load a save and choose a target to see possible boards.</p>
+                    <div id="redrawFarmPlans"></div>
+                    <p id="redrawFarmNote" class="redraw-note" hidden></p>
+                  </section>
                 </div>
-                <div class="resource-tile accent-red">
-                  <span>Target</span>
-                  <strong id="stripTarget">--</strong>
-                  <small>planning target</small>
+              </details>
+              <details id="plannerEconomy" class="planner-group">
+                <summary>Economy and rolls</summary>
+                <div class="tool-content">
+                  <section class="panel">
+                    <div class="section-head">
+                      <h2>Economy planner</h2>
+                    </div>
+                    <div class="split strategy-split">
+                      <div>
+                        <h3>Buy now</h3>
+                        <div id="economyBuyList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                      <div>
+                        <h3>Bottlenecks</h3>
+                        <div id="economyBottleneckList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                    </div>
+                    <div class="split strategy-split">
+                      <div>
+                        <h3>Forecasts</h3>
+                        <div id="economyForecastList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                      <div>
+                        <h3>Wasted rewards</h3>
+                        <div id="economyWasteList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                    </div>
+                  </section>
+                  <section id="rollWishlistPanel" class="panel">
+                    <div class="section-head">
+                      <h2>Roll wishlist</h2>
+                      <span id="rollWishlistSummary" class="counter">none</span>
+                    </div>
+                    <div id="rollWishlistList" class="breakdown-list empty-state">No data</div>
+                  </section>
                 </div>
-                <div class="resource-tile accent-green">
-                  <span>Win</span>
-                  <strong id="stripWin">--</strong>
-                  <small id="stripWinDetail">CI --</small>
+              </details>
+            </div>
+          </details>
+          <details id="artistDetails" class="disclosure">
+            <summary>The Artist</summary>
+            <div class="tool-content">
+              <section class="control-section">
+                <p>Checks your saved stats against this universe’s Artist.</p>
+                <div class="tool-actions">
+                  <button id="checkArtist" class="mini-button" type="button">Check the Artist</button>
                 </div>
-                <div class="resource-tile accent-blue">
-                  <span>Timeout</span>
-                  <strong id="stripTimeout">--</strong>
-                  <small id="stripTimeDetail">p90 --</small>
-                </div>
-                <div class="resource-tile accent-orange">
-                  <span>Decision</span>
-                  <strong id="stripDecision">--</strong>
-                  <small>current board</small>
-                </div>
-                <div class="resource-tile accent-cyan">
-                  <span>Bundle</span>
-                  <strong id="stripBundle">local</strong>
-                  <small>game data</small>
-                </div>
+                <div id="artistResult" role="status"></div>
               </section>
-            </details>
-            <details id="helpGlossary" class="disclosure">
-              <summary>Shortcuts &amp; glossary</summary>
-              <div class="tool-content">
-                <dl class="glossary-list">
-                  <dt><kbd>R</kbd></dt><dd>Reload active Steam slot</dd>
-                  <dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>Switch Next move goal (Board / Target / Most Q)</dd>
-                  <dt><kbd>/</kbd></dt><dd>Focus target filter in Plan a farm</dd>
-                  <dt><kbd>?</kbd></dt><dd>Open or close this shortcuts and glossary panel</dd>
-                  <dt>p90</dt><dd>90th-percentile fight duration — 90% of simulated attempts finish at or below this time.</dd>
-                  <dt>95% CI</dt><dd>95% confidence interval around the simulated win rate given the number of Monte Carlo trials.</dd>
-                  <dt>Softcap</dt><dd>Point where pending Quintessence exceeds the current lifetime Q base and production slows down.</dd>
-                  <dt>Pinnacle</dt><dd>Run-scoped Quintessence multiplier earned for each sketch maxed during the current redraw.</dd>
-                  <dt>Concept milestone</dt><dd>Threshold in a currency Concept that multiplies Quintessence synthesis rates.</dd>
-                </dl>
+            </div>
+          </details>
+        </div>
+        <div class="view" data-view="redraw" hidden>
+          <section class="redraw-watch" aria-labelledby="watchTitle">
+            <div class="watch-heading">
+              <h2 id="watchTitle">Steam redraw watch</h2>
+              <label class="watch-toggle"><input id="watchEnabled" type="checkbox"> Watch active Steam slot</label>
+            </div>
+            <details id="redrawWatchSettings">
+              <summary>Edit targets (<span id="watchCount">0</span>)</summary>
+              <div class="watch-controls">
+                <ul id="watchTargets" class="watch-list" aria-label="Watched targets"></ul>
+                <div class="watch-picker">
+                  <label for="watchTarget">Add a watched sketch</label>
+                  <select id="watchTarget" disabled><option value="">Loading sketches…</option></select>
+                  <button id="watchAdd" class="mini-button" type="button" disabled>Add target</button>
+                </div>
               </div>
             </details>
-          </div>
-        </details>
+            <details id="autoRedrawSettings">
+              <summary>Automatic redraw</summary>
+              <div class="auto-redraw-controls">
+                <p>Keeps redrawing until a board shows your watched sketches.</p>
+                <div class="compact-grid auto-redraw-grid">
+                  <label for="autoRedrawCustomMinimums">Require minimums (optional)
+                    <input id="autoRedrawCustomMinimums" type="text" placeholder="e.g. 23/12/1/0">
+                  </label>
+                  <label for="autoRedrawMinMatches">Min target matches
+                    <input id="autoRedrawMinMatches" type="number" min="1" max="32" step="1" value="1">
+                  </label>
+                  <label for="autoRedrawMinQ">Min projected Q (optional)
+                    <input id="autoRedrawMinQ" type="text" placeholder="e.g. 1e400">
+                  </label>
+                </div>
+                <label class="watch-toggle"><input id="auditAfterMatch" type="checkbox"> Run Adaptive Audit Threshold after a match</label>
+                <label class="watch-toggle"><input id="autoRedrawNotify" type="checkbox"> Sound and desktop alerts for matches, audit completion and errors</label>
+                <p id="autoRedrawMinimums">Uses the rarity minimums currently set in the game.</p>
+                <p>In the Windows Steam game, open Archive → Redraw and show the last redraw summary. Keep automatic summaries on and the game’s Auto-Redraw off.</p>
+                <button id="autoRedrawStart" type="button" class="mini-button" disabled>Start automatic redraw</button>
+              </div>
+            </details>
+            <details id="auditSettings">
+              <summary>Adaptive Audit Threshold</summary>
+              <div class="auto-redraw-controls">
+                <p>Changes the in-game slider on Windows. Enable Auto-Challenge and Portfolio Review, keep Audit Threshold visible and turn Randomizer off.</p>
+                <div class="compact-grid audit-grid">
+                  <label>Opening threshold
+                    <input id="auditOpening" type="number" min="10" step="5" value="150" required>
+                  </label>
+                  <label>First Opus round
+                    <input id="auditOpus" type="number" min="5" step="5" value="5" required>
+                  </label>
+                </div>
+                <p>At the first Opus, the slider switches to the lower threshold. Once each active Opus reaches it, the slider returns to Max Victories. Hidden and priority 0 sketches stay excluded.</p>
+                <button id="auditStart" type="button" class="mini-button" disabled>Start audit on current board</button>
+              </div>
+            </details>
+            <details id="alertSettings">
+              <summary>Phone and webhook alerts</summary>
+              <div class="auto-redraw-controls">
+                <p>The simulator posts alerts to this address while it runs. The address stays on this computer.</p>
+                <div class="compact-grid alert-grid">
+                  <label>Service
+                    <select id="alertType">
+                      <option value="discord">Discord webhook</option>
+                      <option value="ntfy">ntfy topic</option>
+                      <option value="json">JSON webhook</option>
+                    </select>
+                  </label>
+                  <label>Address
+                    <input id="alertUrl" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…">
+                  </label>
+                </div>
+                <div class="alert-events">
+                  <label class="watch-toggle"><input data-alert-event="matched" type="checkbox" checked> Redraw matched</label>
+                  <label class="watch-toggle"><input data-alert-event="audit" type="checkbox" checked> Audit complete</label>
+                  <label class="watch-toggle"><input data-alert-event="error" type="checkbox" checked> Redraw or audit stopped by an error</label>
+                  <label class="watch-toggle"><input data-alert-event="redrawDue" type="checkbox" checked> Time to redraw, once Q per hour has peaked</label>
+                </div>
+                <div class="tool-actions">
+                  <button id="alertSave" type="button" class="mini-button">Save alerts</button>
+                  <button id="alertTest" type="button" class="mini-button" disabled>Send test alert</button>
+                  <button id="alertRemove" type="button" class="text-button" disabled>Delete address</button>
+                </div>
+                <p id="alertStatus" role="status"></p>
+              </div>
+            </details>
+          </section>
+          <details id="runJournalDetails" class="disclosure">
+            <summary>Redraw timing and run journal</summary>
+            <div class="tool-content">
+              <section class="control-section">
+                <h2>When to redraw for the most Q per hour</h2>
+                <div id="redrawTiming" role="status">Reading the active Steam slot…</div>
+              </section>
+              <section class="control-section">
+                <h2>Q if you close the game</h2>
+                <label class="closed-hours">Hours closed
+                  <input id="closedHours" type="number" min="0.5" max="1440" step="any" value="8" required>
+                </label>
+                <div id="closedGame" role="status">Reading the active Steam slot…</div>
+              </section>
+              <section class="control-section">
+                <h2>Brush swaps before a redraw</h2>
+                <p>Plans which Brushes to wear, and when to switch, for the most Q at the redraw.</p>
+                <form id="brushPlanForm" class="tool-actions">
+                  <label class="closed-hours">Minutes until redraw
+                    <input id="brushMinutes" type="number" min="1" max="4320" step="1" value="60" required>
+                  </label>
+                  <button class="mini-button" type="submit">Plan swaps</button>
+                </form>
+                <div id="brushPlan" role="status"></div>
+              </section>
+              <section class="control-section">
+                <h2>Run journal</h2>
+                <p id="runJournalStatus" role="status"></p>
+                <div id="runLoadouts" class="table-wrap" tabindex="0" role="region" aria-label="Loadouts by Q per hour"></div>
+                <div id="runHistory" class="table-wrap" tabindex="0" role="region" aria-label="Latest runs"></div>
+              </section>
+            </div>
+          </details>
+          <details id="qPresetsDetails" class="disclosure">
+            <summary>Q redraw presets, search &amp; generator</summary>
+            <div id="qPresetsContent" class="tool-content">
+              <section class="control-section">
+                <h2>Compare Targeted Redraw settings for Most Q</h2>
+                <div class="compact-grid">
+                  <label>Preset JSON files (optional, up to 12)
+                    <input id="qPresetFiles" type="file" accept=".json,application/json" multiple>
+                  </label>
+                  <label>Boards per setting
+                    <input id="qPresetBoards" type="number" min="1" max="64" step="1" value="8">
+                  </label>
+                  <label>Q horizon (hours)
+                    <input id="qPresetHorizonHours" type="number" min="0.5" max="168" step="0.5" value="24">
+                  </label>
+                  <label>Candidate minimums (optional)
+                    <input id="qPresetCandidates" type="text" placeholder="e.g. 23/12/1/0~25/11/1/0">
+                  </label>
+                </div>
+                <div class="tool-actions">
+                  <button id="runQPresetsButton" type="button" class="mini-button">Compare Q presets</button>
+                  <button id="cancelQPresetsButton" type="button" class="text-button" hidden>Cancel</button>
+                </div>
+                <p id="qPresetsStatus" role="status"></p>
+                <ul id="qPresetsWarnings" class="patch-diff-list"></ul>
+                <div id="qPresetsResults" class="table-wrap" tabindex="0" role="region" aria-label="Q redraw presets results"></div>
+              </section>
+              <section class="control-section">
+                <h2>Improve a preset</h2>
+                <p>Tries single changes to guarantees, banishes, auto tools, fight priorities and minimums. A change is kept only when it still gains Q on boards the search has not seen.</p>
+                <div class="compact-grid">
+                  <label>Start from
+                    <select id="optimizeSource">
+                      <option value="save">Save’s loadout and priorities</option>
+                    </select>
+                  </label>
+                  <label>Search time (minutes)
+                    <input id="optimizeMinutes" type="number" min="1" max="60" step="1" value="5">
+                  </label>
+                  <label>Starting minimums (optional)
+                    <input id="optimizeMinimums" type="text" placeholder="Best allowed setting">
+                  </label>
+                </div>
+                <div class="tool-actions">
+                  <button id="optimizePresetButton" type="button" class="mini-button">Search for a better preset</button>
+                  <button id="cancelOptimizeButton" type="button" class="text-button" hidden>Cancel search</button>
+                </div>
+                <p id="optimizeStatus" role="status"></p>
+                <div id="optimizeOutput"></div>
+              </section>
+              <section class="control-section">
+                <h2>Generate Auto-*.json preset</h2>
+                <div class="compact-grid">
+                  <label>Preset goal
+                    <select id="generatePresetGoal">
+                      <option value="most_q">Most Q (synthesis &amp; Pinnacle)</option>
+                      <option value="target">Selected target boss</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="tool-actions">
+                  <button id="generatePresetButton" type="button" class="mini-button">Generate preset</button>
+                </div>
+                <p id="generatePresetStatus" role="status"></p>
+                <div id="generatePresetOutput"></div>
+              </section>
+            </div>
+          </details>
+          <details id="allPercentDetails" class="disclosure">
+            <summary>Skill Tree purchases · ALL %</summary>
+            <div class="tool-content">
+              <section class="control-section">
+                <p>Plan the fewest ALL % clicks to match cheapest-first purchases within your skill priorities.</p>
+                <div class="tool-actions">
+                  <label for="allPercentBudget">Q budget</label>
+                  <select id="allPercentBudget">
+                    <option value="wallet">Current wallet</option>
+                    <option value="redraw">After redraw (estimate)</option>
+                  </select>
+                  <button id="planAllPercent" class="mini-button" type="button">Plan purchases</button>
+                </div>
+                <p id="allPercentStatus" role="status"></p>
+                <div id="allPercentResult"></div>
+              </section>
+            </div>
+          </details>
+        </div>
+        <div class="view" data-view="tools" data-opens="#advancedTools" hidden>
+          <details id="advancedTools" class="disclosure">
+            <summary>Advanced settings and tools</summary>
+            <div class="tool-content">
+              <section class="control-section compact-grid analysis-settings">
+                <label>
+                  Attempts
+                  <select id="trialsSelect">
+                    <option value="auto" selected>auto</option>
+                    <option value="100">100</option>
+                    <option value="500">500</option>
+                    <option value="2000">2000</option>
+                    <option value="4000">4000</option>
+                  </select>
+                </label>
+                <label>
+                  Fight limit (s)
+                  <input id="maxSecondsInput" type="number" min="5" max="1800" step="5" value="300" required>
+                </label>
+                <label>
+                  Density
+                  <select id="densityModeSelect">
+                    <option value="comfortable">comfortable</option>
+                    <option value="compact">compact</option>
+                    <option value="dense">dense</option>
+                  </select>
+                </label>
+              </section>
+              <div class="tool-actions">
+                <button id="analyzeButton" class="mini-button" type="button">Run simulation</button>
+                <button id="newSampleButton" class="mini-button" type="button">Draw new sample</button>
+                <button id="importBundleButton" class="mini-button" type="button">Refresh Steam data</button>
+              </div>
+              <ul class="tool-links" aria-label="Other pages">
+                <li><a href="/sketch-library.html">Sketch encyclopedia</a></li>
+                <li><a href="/research-library.html">Save snapshots and fight observations</a></li>
+                <li><a id="steamFightLogLink" href="/steam-fights.html">Steam fight log</a></li>
+              </ul>
+              <p id="bundleStatus">Game data: loading</p>
+              <div id="patchDiffPanel" class="patch-diff" hidden aria-live="polite"></div>
+              <details id="whatIf">
+                <summary>Compare loadouts</summary>
+                <div id="whatIfContent" class="tool-content"></div>
+                <details id="batchSweepDetails" class="planner-group">
+                  <summary>Batch loadout sweep (multi-worker)</summary>
+                  <div id="batchSweepContent" class="tool-content">
+                    <div class="compact-grid">
+                      <label>Time budget (s)
+                        <input id="batchSweepSeconds" type="number" min="1" max="120" step="1" value="15">
+                      </label>
+                      <label>Replicates
+                        <input id="batchSweepReplicates" type="number" min="2" max="10" step="1" value="2">
+                      </label>
+                      <label>Fight trials
+                        <input id="batchSweepTrials" type="number" min="1" max="512" step="1" value="128">
+                      </label>
+                    </div>
+                    <label>Matrix or loadout array JSON
+                      <textarea id="batchSweepConfig" spellcheck="false" rows="5" placeholder='{"base":{},"matrix":{"boostedIds":[[],["ominous_sphere"]]}}'></textarea>
+                    </label>
+                    <div class="tool-actions">
+                      <button id="runBatchSweepButton" type="button" class="mini-button">Run batch sweep</button>
+                      <button id="fillBatchSweepExample" type="button" class="text-button">Fill example</button>
+                      <button id="cancelBatchSweepButton" type="button" class="text-button" hidden>Cancel</button>
+                    </div>
+                    <p id="batchSweepStatus" role="status"></p>
+                    <div id="batchSweepResults" class="table-wrap" tabindex="0" role="region" aria-label="Batch loadout sweep results"></div>
+                  </div>
+                </details>
+              </details>
+              <details id="diagnosticsDetails">
+                <summary>Diagnostics</summary>
+                <button id="copyDiagnostics" type="button" class="mini-button">Copy local diagnostics</button>
+                <span id="copyStatus" role="status"></span>
+                <div class="tool-content">
+                  <section class="control-section current-specs">
+                    <div class="section-head">
+                      <h2>Current specs</h2>
+                      <span id="specsSource" class="counter"></span>
+                    </div>
+                    <div id="currentSpecsGrid" class="stat-matrix">
+                      <div data-stat-key="maxHp"><span>HP</span><strong>--</strong></div>
+                      <div data-stat-key="attack"><span>ATK</span><strong>--</strong></div>
+                      <div data-stat-key="attackSpeed"><span>SPD</span><strong>--</strong></div>
+                      <div data-stat-key="accuracy"><span>ACC</span><strong>--</strong></div>
+                      <div data-stat-key="armor"><span>ARM</span><strong>--</strong></div>
+                      <div data-stat-key="armorPen"><span>APN</span><strong>--</strong></div>
+                      <div data-stat-key="regen"><span>RGN</span><strong>--</strong></div>
+                      <div data-stat-key="burnDamage"><span>BRN</span><strong>--</strong></div>
+                      <div data-stat-key="blockChance"><span>BLK</span><strong>--</strong></div>
+                      <div data-stat-key="freezeChance"><span>FRZ</span><strong>--</strong></div>
+                      <div data-stat-key="hasteChance"><span>HST</span><strong>--</strong></div>
+                      <div data-stat-key="critChance"><span>CRT</span><strong>--</strong></div>
+                    </div>
+                  </section>
+                  <section id="diagnosticWhyPanel" class="panel">
+                    <div class="section-head">
+                      <h2>Why this result?</h2>
+                      <span id="confidenceBadge" class="counter" tabindex="0" aria-describedby="confidenceBadgeHelp" data-tooltip="Estimate quality considers the sample, combat mechanics and build compatibility">none</span>
+                      <span id="confidenceBadgeHelp" hidden>Estimate quality considers the sample, combat mechanics and build compatibility</span>
+                    </div>
+                    <div class="diagnostic-metadata" hidden>
+                      <p id="diagnosticSample"></p>
+                      <p id="modelBuildStatus"></p>
+                    </div>
+                    <div class="split">
+                      <div>
+                        <h3>Causes</h3>
+                        <div id="whyResultList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                      <div>
+                        <h3>Sanity</h3>
+                        <div id="sanityChecksList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                    </div>
+                    <div class="split">
+                      <div>
+                        <h3>Warnings</h3>
+                        <div id="mechanicWarningsList" class="breakdown-list empty-state">No data</div>
+                      </div>
+                      <div>
+                        <h3>Practice vs model</h3>
+                        <label class="diagnostic-control">Observed outcome
+                          <select id="observedOutcomeSelect">
+                            <option value="">none</option>
+                            <option value="win">I win</option>
+                            <option value="loss">I lose</option>
+                            <option value="timeout">timeout/stall</option>
+                          </select>
+                        </label>
+                        <div id="observationMismatch" class="breakdown-list empty-state">No observation</div>
+                      </div>
+                    </div>
+                    <div>
+                      <h3>Extreme stats</h3>
+                      <div id="extremeStatsList" class="breakdown-list empty-state">No data</div>
+                    </div>
+                  </section>
+                  <section class="panel">
+                    <div class="section-head">
+                      <h2>Model assumptions</h2>
+                      <span id="assumptionSample" class="counter" hidden></span>
+                    </div>
+                    <div class="table-wrap" tabindex="0" role="region" aria-label="Model assumptions table">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Variant</th>
+                            <th>Win</th>
+                            <th>Delta</th>
+                            <th>Timeout</th>
+                            <th>p90</th>
+                            <th>Problem</th>
+                          </tr>
+                        </thead>
+                        <tbody id="assumptionComparisonTable"></tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section class="panel">
+                    <div class="section-head">
+                      <h2>Fight trace</h2>
+                      <span class="counter">one sample</span>
+                    </div>
+                    <label class="diagnostic-control trace-window">Trace (s)
+                      <input id="traceSecondsInput" type="number" min="5" max="120" step="5" value="60">
+                    </label>
+                    <div id="fightTraceList" class="breakdown-list empty-state">No trace</div>
+                  </section>
+
+                  <section id="uiDiagnosticsPanel" class="panel ui-diagnostics">
+                    <div class="section-head">
+                      <h2>UI diagnostics</h2>
+                      <span id="uiDiagnosticsBadge" class="counter" tabindex="0" aria-describedby="uiDiagnosticsBadgeHelp" data-tooltip="Theme, accessibility and layout audit">pending</span>
+                      <span id="uiDiagnosticsBadgeHelp" hidden>Theme, accessibility and layout audit</span>
+                    </div>
+                    <div id="uiDiagnosticsList" class="breakdown-list empty-state">No diagnostics yet</div>
+                  </section>
+                </div>
+              </details>
+              <details id="compareDetails">
+                <summary>Compare and view history</summary>
+                <div class="tool-content">
+                  <section class="panel">
+                    <div class="section-head">
+                      <h2>Build comparison</h2>
+                      <span class="counter" id="buildComparisonLimit"></span>
+                    </div>
+                    <div class="table-wrap" tabindex="0" role="region" aria-label="Build comparison table">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Build</th>
+                            <th>Target</th>
+                            <th>Win</th>
+                            <th>CI</th>
+                            <th>p90</th>
+                            <th>Problem</th>
+                          </tr>
+                        </thead>
+                        <tbody id="buildComparison"></tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section id="fullComparePanel" class="panel">
+                    <div class="section-head">
+                      <h2>All targets</h2>
+                      <span class="counter" id="targetComparisonLimit"></span>
+                    </div>
+                    <div class="table-wrap" tabindex="0" role="region" aria-label="All targets table">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Source</th>
+                            <th>Target</th>
+                            <th>Rarity</th>
+                            <th>Win</th>
+                            <th>CI</th>
+                            <th>p90</th>
+                            <th>Problem</th>
+                          </tr>
+                        </thead>
+                        <tbody id="fullCompareTable"></tbody>
+                      </table>
+                    </div>
+                  </section>
+
+                  <section class="panel history-panel">
+                    <div class="section-head">
+                      <h2>History</h2>
+                      <button id="clearHistoryButton" type="button" class="icon-only" title="Clear history" data-tooltip="Clear history">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </button>
+                    </div>
+                    <div id="historyList" class="history-list empty-state">No history</div>
+                  </section>
+                </div>
+              </details>
+              <details class="run-summary">
+                <summary>Run summary</summary>
+                <section id="resourceStrip" class="resource-strip" aria-label="Run resources">
+                  <div class="resource-tile accent-violet">
+                    <span>Quintessence</span>
+                    <strong id="stripQ">--</strong>
+                    <small id="stripQDelta">waiting for save</small>
+                  </div>
+                  <div class="resource-tile accent-red">
+                    <span>Target</span>
+                    <strong id="stripTarget">--</strong>
+                    <small>planning target</small>
+                  </div>
+                  <div class="resource-tile accent-green">
+                    <span>Win</span>
+                    <strong id="stripWin">--</strong>
+                    <small id="stripWinDetail">CI --</small>
+                  </div>
+                  <div class="resource-tile accent-blue">
+                    <span>Timeout</span>
+                    <strong id="stripTimeout">--</strong>
+                    <small id="stripTimeDetail">p90 --</small>
+                  </div>
+                  <div class="resource-tile accent-orange">
+                    <span>Decision</span>
+                    <strong id="stripDecision">--</strong>
+                    <small>current board</small>
+                  </div>
+                  <div class="resource-tile accent-cyan">
+                    <span>Bundle</span>
+                    <strong id="stripBundle">local</strong>
+                    <small>game data</small>
+                  </div>
+                </section>
+              </details>
+              <details id="helpGlossary" class="disclosure">
+                <summary>Shortcuts &amp; glossary</summary>
+                <div class="tool-content">
+                  <dl class="glossary-list">
+                    <dt><kbd>R</kbd></dt><dd>Reload active Steam slot</dd>
+                    <dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>Switch Next move goal (Board / Target / Most Q)</dd>
+                    <dt><kbd>/</kbd></dt><dd>Focus target filter in Plan a farm</dd>
+                    <dt><kbd>?</kbd></dt><dd>Open or close this shortcuts and glossary panel</dd>
+                    <dt>p90</dt><dd>90th-percentile fight duration — 90% of simulated attempts finish at or below this time.</dd>
+                    <dt>95% CI</dt><dd>95% confidence interval around the simulated win rate given the number of Monte Carlo trials.</dd>
+                    <dt>Softcap</dt><dd>Point where pending Quintessence exceeds the current lifetime Q base and production slows down.</dd>
+                    <dt>Pinnacle</dt><dd>Run-scoped Quintessence multiplier earned for each sketch maxed during the current redraw.</dd>
+                    <dt>Concept milestone</dt><dd>Threshold in a currency Concept that multiplies Quintessence synthesis rates.</dd>
+                  </dl>
+                </div>
+              </details>
+            </div>
+          </details>
+        </div>
       </main>
     </div>
 

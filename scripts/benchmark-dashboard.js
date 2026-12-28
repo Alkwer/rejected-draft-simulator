@@ -45,9 +45,10 @@ async function measure(page, url, scenario) {
   // Hold the softcap reference time constant across measurements.
   await page.addInitScript(() => { Date.now = () => Date.UTC(2026, 5, 1, 12); });
   await page.goto(url);
-  await page.locator("#farmPlanner > summary").click();
+  // The first click on a tab also opens its main section.
+  await page.locator('[data-show-view="plan"]').click();
   await page.locator("#targetSelect").selectOption(scenario.target);
-  await page.locator("#advancedTools > summary").click();
+  await page.locator('[data-show-view="tools"]').click();
   await page.locator("#trialsSelect").selectOption("100");
   await page.locator("#maxSecondsInput").fill(String(scenario.maxSeconds));
   await page.locator("#otherSave > summary").click();
@@ -56,7 +57,6 @@ async function measure(page, url, scenario) {
     state: { playerStats: scenario.stats, availableSketches: scenario.active, ...scenario.redraw },
   }));
   await page.locator("#otherSave > summary").click();
-  await page.locator("#farmPlanner > summary").click();
   const samples = [];
   const primarySamples = [];
   const oddsSamples = [];
@@ -84,7 +84,7 @@ async function measure(page, url, scenario) {
         const decision = document.querySelector("#nextActionBody");
         onRender("primary", rows, { childList: true }, () => rows.rows.length > 0);
         onRender("odds", rows, { childList: true }, () => rows.querySelector("td")?.textContent.includes("%"));
-        onRender("decision", decision, { childList: true }, () => decision.getClientRects().length && decision.querySelector("h2"));
+        onRender("decision", decision, { childList: true }, () => !decision.closest("#nextActionPanel").hidden && decision.querySelector("h2"));
         onRender("dashboard", button, { attributeFilter: ["disabled"] }, () => !button.disabled);
       }, { once: true, capture: true });
     });

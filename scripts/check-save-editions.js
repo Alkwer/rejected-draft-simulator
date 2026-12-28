@@ -6,14 +6,40 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, firefox } from "playwright-core";
 import { createWebServer } from "../src/web-server.js";
+import { writeSteamArchive } from "../fixtures/steam-archive.js";
 import { DEFAULT_DATA_PATH } from "../src/game-data-update.js";
 import { ANALYSIS_MODEL_VERSION } from "../src/model-version.js";
 import { completedAnalysis } from "./browser-analysis.js";
 import { redrawFarmFixture } from "../fixtures/redraw-farm.js";
 import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
 
+// Each dashboard view hides the others, so a check first opens the tab that holds its control.
+async function showViewOf(page, locator) {
+  const view = await locator.first().evaluate((element) => element.closest("[data-view]")?.dataset.view);
+  if (view) await showView(page, view);
+}
+
+async function showView(page, name) {
+  const tab = page.locator(`[data-show-view="${name}"]`);
+  if (await tab.getAttribute("aria-current")) return;
+  // The tab opens its main section. Checks open sections themselves and count the ones left closed.
+  const open = await page.locator("[data-view] > details[open]").evaluateAll((items) => items.map((item) => item.id));
+  // A page that just opened ignores its tabs until the script has bound them.
+  const deadline = Date.now() + 30000;
+  await tab.press("Enter");
+  while (!await tab.getAttribute("aria-current")) {
+    assert.ok(Date.now() < deadline, `The ${name} view did not open.`);
+    await page.waitForTimeout(50);
+    await tab.press("Enter");
+  }
+  await page.locator("[data-view] > details[open]").evaluateAll((items, kept) => {
+    for (const item of items) if (!kept.includes(item.id)) item.open = false;
+  }, open);
+}
+
 async function openDetails(page, selector) {
   const details = page.locator(selector);
+  await showViewOf(page, details);
   if (!await details.evaluate((element) => element.open)) {
     await details.locator(":scope > summary").press("Enter");
   }
@@ -365,6 +391,7 @@ async function checkRedrawWatch(browser, url, dir) {
     await page.clock.install();
     await page.addInitScript(() => { if (!localStorage.getItem("rd-sim-redraw-watch")) localStorage.setItem("rd-sim-redraw-watch", JSON.stringify({ targets: ["removed_from_catalog"] })); });
     await page.goto(url);
+    await showView(page, "redraw");
     const settingsSummary = page.locator(".redraw-watch #redrawWatchSettings > summary");
     const bounds = await settingsSummary.boundingBox();
     assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 844);
@@ -379,7 +406,7 @@ async function checkRedrawWatch(browser, url, dir) {
     }
     assert.equal(reads, 0);
     await page.locator("#watchEnabled").check();
-    const status = page.locator(".redraw-watch #watchStatus");
+    const status = page.locator("#liveStatus #watchStatus");
     const meta = status.locator("#watchBoardMeta");
     const matches = status.getByRole("list", { name: "Watched sketches on this board" });
     await status.getByText("No watched targets on this board").waitFor();
@@ -424,12 +451,14 @@ async function checkRedrawWatch(browser, url, dir) {
       playerStats: { maxHp: 1e16, attack: 1e16, attackSpeed: 100, accuracy: 100, minDamage: 100, maxDamage: 100 } } };
     await writeFile(file, JSON.stringify(save));
     await writeFile(path.join(dir, "last-slot.txt"), "3");
+    await showView(page, "redraw");
     await page.locator("#watchEnabled").check();
     await matches.getByText("Artistotle", { exact: true }).waitFor();
     assert.match(await meta.innerText(), /Redraw #1173/);
     await page.locator("#startSteamButton").click();
     await page.getByRole("heading", { name: "Fight Artistotle", exact: true }).waitFor();
     const boardGoal = page.waitForResponse(response => response.url().endsWith("/api/analyze") && response.request().postDataJSON().nextMoveGoal === "board");
+    await showView(page, "now");
     await page.locator("#nextMoveGoal").selectOption("board");
     await completedAnalysis(boardGoal);
     const boardReload = page.waitForResponse(response => response.url().endsWith("/api/analyze"));
@@ -450,6 +479,7 @@ async function checkRedrawWatch(browser, url, dir) {
     page.off("request", onSearch);
     await page.locator("#targetFilterInput").fill("");
     await page.locator("#targetSelect").selectOption("duct_taped_banana");
+    await showView(page, "now");
     await page.getByRole("heading", { name: "Redraw for Duct-Taped Banana" }).waitFor();
     const reload = page.waitForResponse(response => response.url().endsWith("/api/analyze"));
     await page.locator("#startSteamButton").click();
@@ -474,10 +504,12 @@ async function checkRedrawWatch(browser, url, dir) {
       await page.setViewportSize({ width, height: 900 });
       await openDetails(page, "#redrawWatchSettings");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      await showView(page, "now");
       const heading = await page.getByRole("heading", { name: "Rematch Artistotle" }).boundingBox();
       assert.ok(heading.y + heading.height <= (await page.locator("#nextMoveGoal").boundingBox()).y);
       if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "watch-" + width + ".png") });
     }
+    await openDetails(page, "#redrawWatchSettings");
     await picker.selectOption("awakened_paragon");
     await page.locator("#watchAdd").click();
     await page.reload();
@@ -753,6 +785,7 @@ async function checkPivotQ(browser, url) {
     await completedAnalysis(loaded);
     await openDetails(page, "#farmPlanner");
     const compared = response();
+    await showView(page, "now");
     await page.getByLabel("Goal", { exact: true }).selectOption("pending_q");
     await completedAnalysis(compared);
     const pivotStatus = page.locator("#boardPivotHeadline");
@@ -826,6 +859,7 @@ async function checkTimeSkipNote(browser, url) {
       buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
     await finish(loaded);
     await openDetails(page, "#farmPlanner");
+    await showView(page, "now");
     const [compared] = await Promise.all([response(), page.getByRole("combobox", { name: "Goal", exact: true }).selectOption("pending_q")]);
     const { analysis } = await finish(compared);
     // The one-hour window spends the two stored charges at once.
@@ -861,6 +895,7 @@ async function checkNextMoveQ(browser, url) {
     const selected = response();
     await page.locator("#targetSelect").selectOption("hyena_hulk");
     await finish(selected);
+    await showView(page, "now");
     await body.getByRole("heading", { name: "Hyena Hulk reached the victory limit" }).waitFor();
     assert.match(await body.innerText(), /2\/2/);
     assert.equal(await page.locator("#boardRows .board-pick").count(), 0);
@@ -870,6 +905,7 @@ async function checkNextMoveQ(browser, url) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       if (process.env.AUDIT_SCREENSHOTS) await body.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "completed-target-" + width + ".png") });
     }
+    await showView(page, "now");
     const [compared] = await Promise.all([response(), page.getByRole("combobox", { name: "Goal", exact: true }).selectOption("pending_q")]);
     const { analysis } = await finish(compared);
     assert.equal(analysis.recommendation.targetId, "pickle_oh");
@@ -909,6 +945,7 @@ async function checkNextMoveQ(browser, url) {
     assert.equal(saved.nextMoveGoal, "pending_q");
     assert.equal(saved.redrawInSeconds, 0.06);
     const restored = response();
+    await showView(page, "now");
     await page.getByLabel("Goal", { exact: true }).selectOption("target");
     await finish(restored);
     assert.ok(await page.getByLabel("Redraw in (minutes)").isHidden());
@@ -917,12 +954,14 @@ async function checkNextMoveQ(browser, url) {
     const replay = response();
     await page.locator(".history-item").filter({ hasText: "farm_for_q" }).getByRole("button", { name: "Repeat analysis" }).click();
     await finish(replay);
+    await showView(page, "now");
     await body.getByRole("heading", { name: "Farm Pickle-Oh" }).waitFor();
     assert.equal(await page.getByLabel("Redraw in (minutes)").inputValue(), "60");
     assert.equal(await page.getByLabel("Goal", { exact: true }).inputValue(), "pending_q");
     await page.getByLabel("Redraw in (minutes)").fill("0");
     await openDetails(page, "#otherSave");
     await page.locator("#clearButton").click();
+    await showView(page, "now");
     assert.ok(await page.locator("#nextActionPanel").isHidden());
     const reimport = response();
     await page.locator("#saveFile").setInputFiles({ name: "next-board.json", mimeType: "application/json",
@@ -1101,6 +1140,7 @@ async function checkLongFarm(browser, dir) {
     const shortcut = page.getByRole("button", { name: "Find a multi-step farm route" });
     assert.ok(await shortcut.isHidden());
     const retargeted = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await showView(page, "now");
     await page.locator("#nextMoveGoal").selectOption("target");
     const { analysis } = await completedAnalysis(retargeted);
     await page.getByRole("heading", { name: "Check this board before farming" }).waitFor();
@@ -1133,8 +1173,10 @@ async function checkLongFarm(browser, dir) {
     assert.ok(await panel.locator("ol").isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await panel.getByLabel(/Generator time/).fill("15");
+    await showView(page, "now");
     assert.ok(await decision.isHidden());
     assert.ok(await shortcut.isVisible());
+    await showView(page, "plan");
     assert.equal(await panel.locator("ol").count(), 0);
     const session = page.locator("#firstWinPanel");
     await session.getByRole("button", { name: "Compare chances" }).click();
@@ -1228,6 +1270,7 @@ async function checkLongFarm(browser, dir) {
     await panel.getByText("First win within one hour").click();
     await panel.getByText(/Fight now · 0\/512 sessions with a win/).waitFor();
     await panel.getByText("Final setup check · 0/4096 target fights won").waitFor();
+    await showView(page, "now");
     await page.locator("#nextMoveGoal").selectOption("board");
     await decision.waitFor({ state: "hidden" });
   } finally {
@@ -1417,6 +1460,7 @@ async function checkMobileImport(browser, server, url) {
     assert.equal(analysis.finalStats.berserk, 0);
     assert.equal(await page.locator("#specsSource").textContent(), "playerStats · saved");
     await ready();
+    await showView(page, "now");
     assert.ok(await page.locator("#nextActionPanel").isVisible());
     assert.equal(await page.locator("#forecastConfidenceLabel").innerText(), `Model confidence: ${analysis.diagnostics.confidence.level}`);
     const sample = await page.locator("#winRateCi").textContent();
@@ -1431,8 +1475,9 @@ async function checkMobileImport(browser, server, url) {
     assert.equal(await page.locator("#winRateCi").innerText(), sample);
     assert.equal(recalculations, 0);
 
-    await openDetails(page, "#compareDetails");
+    await showView(page, "plan");
     await page.locator("#forecastHeading").press("Enter");
+    await openDetails(page, "#compareDetails");
     const compareForecast = page.locator("#fullCompareTable").getByRole("button", { name: "View target forecast for Rose Window" });
     const forecasted = response();
     await compareForecast.press("Enter");
@@ -1467,6 +1512,7 @@ async function checkMoreTrials(browser, server, url) {
     const { analysis } = await completedAnalysis(first);
     assert.equal(analysis.nextAction.targetId, "little_stapler");
     assert.equal(analysis.nextAction.trials, 100);
+    await showView(page, "now");
     const button = page.getByRole("button", { name: "Run 500 trials", exact: true });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
@@ -1525,6 +1571,7 @@ async function checkMoreTrials(browser, server, url) {
     });
     const boardResponse = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
     try {
+      await showView(page, "now");
       await page.locator("#nextMoveGoal").selectOption("board");
       await page.getByText("Calculating the target forecast…", { exact: false }).waitFor();
       assert.ok(await page.locator("#forecastDetails").isHidden());
@@ -1610,12 +1657,14 @@ async function checkDefaultSteamImport(browser, url) {
         assert.equal(pixels.changed, 0, `Page background shifts at ${width}px: ${JSON.stringify(pixels)}`);
       }
       const targeted = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await showView(page, "now");
       await page.locator("#nextMoveGoal").selectOption("target");
       const targetAnalysis = (await completedAnalysis(targeted)).analysis;
       assert.equal(targetAnalysis.target.id, "little_stapler");
       assert.equal(targetAnalysis.recommendation.action, "no_target_farm");
       await page.getByRole("heading", { name: "Check this board before farming" }).waitFor();
       if (width === 1440) {
+        await openDetails(page, "#farmPlanner");
         await page.locator("#targetSelect").selectOption("rorschach_bat");
         await page.waitForFunction(() => localStorage.getItem("rd-sim-target:steam") === "rorschach_bat");
         await page.reload();
@@ -1649,6 +1698,7 @@ async function checkOlderSteamServer(browser, url) {
 
     await page.getByRole("button", { name: "Reload Steam slot" }).waitFor();
     assert.equal(await page.locator("#saveSourceLabel").textContent(), "Steam · slot-1.json");
+    await showView(page, "now");
     assert.ok(await page.locator("#boardRows").getByRole("button", { name: /Little Stapler/ }).isVisible());
     assert.equal(await page.locator('#currentSpecsGrid [data-stat-key="maxHp"] strong').textContent(), "45.00K");
     assert.ok(await page.locator("#messageBar.error").isHidden());
@@ -1704,6 +1754,7 @@ async function checkAnalysisInputs(browser, server, url) {
       await page.locator("#clearButton").click();
       assert.ok(await input.isEnabled());
       assert.ok(await page.locator("#startSteamButton").isEnabled());
+      await showView(page, "now");
       assert.ok(await page.locator("#nextActionPanel").isHidden());
       if (!heldResponse.destroyed) await once(heldResponse, "close", { signal: AbortSignal.timeout(10000) });
     }
@@ -1788,13 +1839,16 @@ async function checkRetargetDuringAnalysis(browser, server, url) {
     server.prependListener("request", holdFinal);
     await page.locator("#startSteamButton").click();
     await page.getByText("Steam · slot-1.json · Waiting for fight estimates…").waitFor();
+    await showView(page, "now");
     const first = page.locator("#boardRows tr").first();
     assert.ok(await first.isVisible());
     assert.equal(await first.locator("td").first().innerText(), "—");
+    await showView(page, "now");
     assert.ok(await page.locator("#nextActionPanel").isHidden());
     releaseOdds();
     await page.getByText(/Choosing the next move/).waitFor();
     assert.match(await first.locator("td").first().innerText(), /%/);
+    await showView(page, "now");
     assert.ok(await page.locator("#nextActionPanel").isHidden());
     releasePlan();
     await page.getByText(/Calculating strategy and comparisons/).waitFor();
@@ -1908,6 +1962,7 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
     assert.equal(await page.locator("#restoreSketchButton").isVisible(), false);
     await analyze(assumed);
     await writeFile(marker, "2");
+    await openDetails(page, "#advancedTools");
     const switched = await analyze(rerun);
     assert.equal(switched.slotName, "slot-2.json");
     assert.equal(switched.analysis.finalStats.attack, 200);
@@ -1969,7 +2024,6 @@ async function checkDashboard(browser, server, url, testDir) {
   await saveSummary.press("Space");
   assert.ok(await page.locator("#saveInput").isHidden());
   assert.ok(await page.locator("#targetSelect").isVisible());
-  assert.ok(await page.locator("#trialsSelect").isVisible());
   assert.ok(await saveSummary.evaluate((summary) => summary === document.activeElement));
   await saveSummary.press("Space");
   assert.ok(await page.locator("#saveInput").isVisible());
@@ -1984,8 +2038,10 @@ async function checkDashboard(browser, server, url, testDir) {
   await page.locator("#saveFile").setInputFiles({ name: "unavailable.txt", mimeType: "text/plain", buffer: Buffer.from("save") });
   await page.locator("#messageBar").getByText(/Could not read the save file/).waitFor();
   await target.selectOption("little_stapler");
+  await openDetails(page, "#advancedTools");
   await page.locator("#trialsSelect").selectOption("100");
   await page.locator("#maxSecondsInput").fill("5");
+  await openDetails(page, "#farmPlanner");
   await page.locator("#targetFilterInput").fill("Little Stapler");
 
   const saveText = (await readFile(new URL("../fixtures/synthetic-save.txt", import.meta.url), "utf8")).trim();
@@ -2025,8 +2081,8 @@ async function checkDashboard(browser, server, url, testDir) {
   assert.equal(await target.inputValue(), "little_stapler");
   await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
 
-  await openDetails(page, "#advancedTools");
   await openDetails(page, "#farmPlanner");
+  await openDetails(page, "#advancedTools");
   const attempts = page.locator("#trialsSelect");
   await page.locator("#densityModeSelect").selectOption("compact");
   assert.equal(await page.evaluate(() => localStorage.getItem("rd-sim-density")), "compact");
@@ -2039,10 +2095,12 @@ async function checkDashboard(browser, server, url, testDir) {
     await route.continue();
   });
   const firstRequest = page.waitForRequest((r) => r.url().endsWith("/api/analyze"));
+  await showView(page, "plan");
   await page.locator("#targetFilterInput").fill("Stapler");
   assert.equal(await target.inputValue(), "little_stapler");
   assert.equal(await page.locator("#analyzeButton").isEnabled(), true);
   await page.locator("#targetFilterInput").fill("");
+  await openDetails(page, "#advancedTools");
   await page.locator("#analyzeButton").press("Enter");
   await firstRequest;
   await attempts.selectOption("2000");
@@ -2064,6 +2122,7 @@ async function checkDashboard(browser, server, url, testDir) {
   assert.ok(await historyRow.getByRole("button", { name: "Repeat analysis" }).isVisible());
   await openDetails(page, "#forecastDetails");
   await page.locator("#forecastHeading").press("Enter");
+  await openDetails(page, "#compareDetails");
   const historyForecast = historyRow.getByRole("button", { name: "View target forecast", exact: true });
   const requestsBeforeForecast = requests.length;
   await historyForecast.press("Enter");
@@ -2073,6 +2132,7 @@ async function checkDashboard(browser, server, url, testDir) {
   assert.equal(requests.length, requestsBeforeForecast);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.setViewportSize({ width: 1440, height: 900 });
+  await openDetails(page, "#compareDetails");
   const changedResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
   await page.locator(".history-item").filter({ hasText: "Legacy web" }).getByRole("button", { name: "Repeat analysis" }).click();
   assert.equal((await changedResponse).status(), 409);
@@ -2230,10 +2290,79 @@ async function checkDashboard(browser, server, url, testDir) {
   assert.deepEqual(errors, []);
 }
 
+async function checkViewsAndArt(browser, url, dir) {
+  // The game's drawings stay out of the repository, so a generated image stands in for one.
+  const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+  writeSteamArchive(dir, { "dist/assets/sketches/smudge_0.jpg": pixel });
+  const strong = ["rex", "hyena_hulk", "awakened_paragon", "transcendent_paragon", "nascent_paragon", "mona_lisa", "starry_night", "the_scream", "david"];
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    const listed = page.waitForResponse((response) => response.url().endsWith("/api/sketch-art"));
+    await page.goto(url);
+    assert.deepEqual((await (await listed).json()).ids, ["smudge"]);
+    const loaded = page.waitForResponse((response) => response.url().endsWith("/api/analyze"));
+    await page.locator("#saveFile").setInputFiles({ name: "views.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ version: 87, meta: { profile: "steam" }, state: {
+        playerStats: { maxHp: 500, attack: 60, attackSpeed: 500, accuracy: 100 }, availableSketches: ["smudge", "scribble", ...strong] } })) });
+    const { analysis } = await completedAnalysis(loaded);
+    await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+    const rows = page.locator("#boardRows [data-row]");
+    const zero = analysis.activeSketches.filter((row) => row.winRate === 0);
+    assert.ok(zero.length >= 8 && zero.length < analysis.activeSketches.length);
+
+    // A known drawing loads; every other sketch keeps a paper card with its initial.
+    await page.waitForFunction(() => document.querySelector('#boardRows [data-row="smudge"] img')?.naturalWidth === 1);
+    assert.equal(await page.locator("#boardRows img").count(), 1);
+    assert.equal(await page.locator('#boardRows [data-row="scribble"] .sketch-art').textContent(), "S");
+    assert.equal(await page.locator("#nextActionArt .sketch-art").count(), 1);
+
+    // Opponents without a sampled win fold into one row and stay reachable by keyboard.
+    const toggle = page.locator("#boardZeroToggle");
+    assert.equal(await rows.count(), analysis.activeSketches.length);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await rows.filter({ visible: true }).count(), analysis.activeSketches.length - zero.length);
+    await toggle.press("Enter");
+    assert.equal(await rows.filter({ visible: true }).count(), analysis.activeSketches.length);
+    await page.getByRole("button", { name: `Inspect ${zero[0].name}`, exact: true }).press("Enter");
+    assert.ok(await page.locator("#boardInspector").isVisible());
+    await toggle.press("Enter");
+    assert.ok(await page.locator("#boardInspector").isHidden());
+
+    // One view shows at a time. A tab opens its main section and returning keeps the state.
+    const views = page.locator("[data-view]");
+    for (const [tab, section] of [["Plan", "#farmPlanner"], ["Redraw & Q", ".redraw-watch"], ["Tools", "#advancedTools"], ["Now", "#boardPanel"]]) {
+      const button = page.getByRole("navigation", { name: "Dashboard views" }).getByRole("button", { name: tab, exact: true });
+      await button.press("Enter");
+      assert.equal(await button.getAttribute("aria-current"), "page");
+      assert.equal(await page.locator("[data-show-view][aria-current]").count(), 1);
+      assert.equal(await views.filter({ visible: true }).count(), 1);
+      assert.ok(await page.locator(section).isVisible());
+      for (const width of [390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${tab} overflows at ${width}px`);
+      }
+    }
+    assert.ok(await page.locator("#farmPlanner").evaluate((element) => element.open));
+
+    // Shortcuts reach controls in other views.
+    await page.keyboard.press("/");
+    assert.ok(await page.locator("#targetFilterInput").evaluate((element) => element === document.activeElement));
+    await page.locator('[data-show-view="now"]').focus();
+    await page.keyboard.press("?");
+    assert.ok(await page.locator("#helpGlossary dl").isVisible());
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 const browser = process.env.RD_TEST_BROWSER === "firefox" ? await firefox.launch() : await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chrome", headless: true });
 const scenarios = [
   ["AnalysisInputs", (browser, server, url) => checkAnalysisInputs(browser, server, url)],
   ["FirstRunAndStorage", (browser, _server, url) => checkFirstRunAndStorage(browser, url)],
+  ["ViewsAndArt", (browser, _server, url, testDir) => checkViewsAndArt(browser, url, testDir)],
   ["Dashboard", (browser, server, url, testDir) => checkDashboard(browser, server, url, testDir)],
   ["CompanionAndLibrary", (browser, _server, url) => checkCompanionAndLibrary(browser, url.slice(0, -1))],
   ["ResearchLibrary", (browser, _server, url) => checkResearchLibrary(browser, url)],
@@ -2262,7 +2391,7 @@ try {
   assert.ok(selected.length, "Unknown browser scenario: " + process.env.RD_TEST_SCENARIO);
   for (const [name, run] of selected) {
     const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
-    const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false,
+    const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, steamDir: testDir,
       fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir,
       journalDir: path.join(testDir, "journal"), notificationsPath: path.join(testDir, "notifications.json"), libraryDir: path.join(testDir, "research-library") });
     let lastScreen = "";

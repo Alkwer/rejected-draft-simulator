@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { writeSteamArchive } from "../fixtures/steam-archive.js";
 import { syncSteamCatalog } from "../src/steam-catalog.js";
 import { readGameBundle } from "../src/sketch-data.js";
 
@@ -24,25 +25,7 @@ function writeTestArchive(dir, { profile = "steam", stat = 40, checksum, shopEff
     "dist/assets/game-store-A.js": store,
     "dist/assets/data-sketches-A.js": sketch,
   };
-  const tree = { files: {} };
-  const chunks = [];
-  let offset = 0;
-  for (const [name, content] of Object.entries(members)) {
-    const segments = name.split("/");
-    const file = segments.pop();
-    let folder = tree;
-    for (const part of segments) folder = folder.files[part] ??= { files: {} };
-    const bytes = Buffer.from(content);
-    folder.files[file] = { offset: String(offset), size: bytes.length };
-    chunks.push(bytes);
-    offset += bytes.length;
-  }
-  const index = Buffer.from(JSON.stringify(tree));
-  const header = Buffer.alloc(16 + Math.ceil(index.length / 4) * 4);
-  [4, header.length - 8, header.length - 12, index.length].forEach((value, i) => header.writeUInt32LE(value, 4 * i));
-  index.copy(header, 16);
-  fs.mkdirSync(path.join(dir, "resources"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "resources", "app.asar"), Buffer.concat([header, ...chunks]));
+  writeSteamArchive(dir, members);
 }
 
 test("Steam import discovers a secondary library, verifies resources, and replaces the catalog as one file", (t) => {

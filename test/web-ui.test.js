@@ -157,6 +157,12 @@ test("web UI starts with Steam import and keeps optional tasks in closed disclos
   assert.match(html, /<button id="startSteamButton"/);
   assert.doesNotMatch(html, /role="tablist"/);
   assert.ok(html.indexOf('id="nextActionPanel"') < html.indexOf('id="farmPlanner"'));
+  const names = (attribute) => [...html.matchAll(new RegExp(`${attribute}="([^"]+)"`, "g"))].map((match) => match[1]);
+  assert.deepEqual(names("data-show-view"), ["now", "plan", "redraw", "tools"]);
+  assert.deepEqual(names("data-view"), names("data-show-view"));
+  // Only the first view starts visible, and its tab says so.
+  assert.equal(html.match(/data-view="[^"]+"[^>]*\bhidden>/g).length, 3);
+  assert.match(html, /data-show-view="now" aria-current="page"/);
 });
 
 test("web UI uses the Rejected Draft sketchbook design system", () => {
