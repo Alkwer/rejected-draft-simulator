@@ -188,7 +188,8 @@ function formatMechanic(mechanic) {
     return `Resonance ${mechanic.status} +${formatNumber(mechanic.stacks)} ->${formatNumber(mechanic.after)}`;
   }
   if (mechanic.type === "purge") {
-    return `Purge ${formatRemovedTransitions(mechanic.removed)}`;
+    const converted = mechanic.converted ? ` converted ${formatRemovedTransitions(mechanic.converted)}` : "";
+    return `Purge ${formatRemovedTransitions(mechanic.removed)}${converted}`;
   }
   if (mechanic.type === "regen") {
     if (Number(mechanic.appliedHealing) > 0) {

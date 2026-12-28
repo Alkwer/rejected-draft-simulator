@@ -50,4 +50,6 @@ On December 28, 2026, model 34 differed from build 27222381 in 35 of 423 scenari
 | Varnish does not save a side from Thorns, Curse, Bleed recoil, Balloon, Hot Potato or reflected Parry damage. | Saves from all damage |
 | Exposure after Paralysis also doubles Brittle damage. | Not doubled |
 
-Model 35 adds these rules for Steam fights. Archived web fights keep their earlier behavior. At 2,000 fights each, 1 of 423 scenarios still needs review: Transcendent Paragon. The difference repeated on three new seeds at 10,000 fights each. The player loses about 1% of these fights in the game and never in the simulator. The cause is not known.
+Model 35 adds these rules for Steam fights. Archived web fights keep their earlier behavior. One scenario still differed: the player lost about 1% of the Transcendent Paragon fights in the game and never in the simulator.
+
+Model 36 adds the missing Purge rule. In the game each purged buff stack has a 1% chance to become Plague, Curse or Brittle, with equal odds. Transcendent Paragon purges on nearly every hit, and a single stack of Brittle can then double with each hit the player takes. At 2,000 fights each, no scenario needs review, and three more seeds at 10,000 fights each agree for Transcendent Paragon.

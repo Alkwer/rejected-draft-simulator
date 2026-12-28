@@ -284,7 +284,7 @@ function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnl
     player: prepared.player,
     enemy: prepared.enemy,
     assumptions: prepared.assumptions,
-    // Archived forecasts of models 30 to 33 set legacyHitRules to replay without the model 35 rules.
+    // Archived forecasts of models 30 to 33 set legacyHitRules to replay without the rules added in models 35 and 36.
     steamHitRules: steam && prepared.assumptions.steam.legacyHitRules !== true,
     trace: traceRecorder,
     winRateOnly,
@@ -1812,6 +1812,9 @@ function applyPurge(rng, attacker, defender, defenderStatuses, options = {}) {
       after: defenderStatuses[picked] ?? 0,
     });
   }
+  const converted = options.combat.steamHitRules
+    ? convertPurgedBuffs(rng, removed.length, defender, defenderStatuses)
+    : [];
   if (removed.length > 0) {
     recordMechanic(options.combat, {
       type: "purge",
@@ -1819,8 +1822,25 @@ function applyPurge(rng, attacker, defender, defenderStatuses, options = {}) {
       defenderSide: options.defenderSide,
       stacks,
       removed,
+      ...(converted.length > 0 && { converted }),
     });
   }
+}
+
+// On Steam each purged stack has a 1% chance to become Plague, Curse or Brittle, with equal odds.
+function convertPurgedBuffs(rng, removedStacks, defender, defenderStatuses) {
+  const total = rollSteamBuffConversion(rng, removedStacks, 0.01, "status.Purge.convert");
+  if (total === 0) return [];
+  const plague = rollSteamBuffConversion(rng, total, 1 / 3, "status.Purge.plague");
+  const curse = rollSteamBuffConversion(rng, total - plague, 0.5, "status.Purge.curse");
+  const converted = [];
+  for (const [status, stacks] of [["Plague", plague], ["Curse", curse], ["Brittle", total - plague - curse]]) {
+    if (stacks <= 0 || defender.immunities.has(STATUS_TO_STAT[status])) continue;
+    const before = defenderStatuses[status] ?? 0;
+    addStatus(defenderStatuses, status, stacks);
+    converted.push({ status, before, after: defenderStatuses[status] });
+  }
+  return converted;
 }
 
 function applySelfBuffs({ rng, combat, attackerSide, attacker }) {

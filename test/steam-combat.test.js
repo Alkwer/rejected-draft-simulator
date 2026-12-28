@@ -589,6 +589,28 @@ test("Steam Frailty damage uses the target's vulnerability and Paralysis exposur
   assert.equal(after - before, stacks * 2);
 });
 
+test("Steam Purge can turn removed buffs into Plague, Curse or Brittle", () => {
+  const purger = { ...fixedDamage, maxHp: 1e6, attack: 1, attackSpeed: 500, purgeChance: 100 };
+  const target = { ...fixedDamage, maxHp: 1e6, attack: 1, attackSpeed: 300, hasteChance: 100 };
+  // A conversion succeeds when its roll is below its chance.
+  const purge = (rolls, options = {}, side = "player") => firstAttackBy(side, purger, { ...target, ...options.target }, {
+    assumptions: options.assumptions ?? steamAssumptions,
+    rng: (label) => rolls[label.replace("status.Purge.", "")] ?? (label.startsWith("status.Purge.") ? 0.9 : 0.5),
+  }).mechanics.find(({ type }) => type === "purge");
+  for (const side of ["player", "enemy"]) {
+    assert.equal(purge({ convert: 0.02 }, {}, side).converted, undefined);
+    for (const [rolls, status] of [[{ plague: 0.1 }, "Plague"], [{ curse: 0.1 }, "Curse"], [{}, "Brittle"]]) {
+      const result = purge({ convert: 0.005, ...rolls }, {}, side);
+      assert.deepEqual(result.removed, [{ status: "Haste", before: 1, after: 0 }]);
+      assert.deepEqual(result.converted, [{ status, before: 0, after: 1 }]);
+    }
+  }
+  assert.equal(purge({ convert: 0.005 }, { target: { immunities: ["brittleChance"] } }).converted, undefined);
+  for (const assumptions of [{}, { ...steamAssumptions, steam: { ...steamAssumptions.steam, legacyHitRules: true } }]) {
+    assert.equal(purge({ convert: 0.005 }, { assumptions }).converted, undefined);
+  }
+});
+
 test("Steam Varnish saves from hits but not from reflected or self-inflicted damage", () => {
   // The enemy acts at 0.3 s and leaves the player at 20 HP. The player's own attack at 0.5 s then sets off each source.
   const attacker = { ...fixedDamage, maxHp: 920, attack: 1e6, attackSpeed: 500, varnish: 100 };
