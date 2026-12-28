@@ -4,7 +4,7 @@
 
 | Build and model | Evidence | Completion criterion |
 | --- | --- | --- |
-| Steam 27222381 (v0.9782), model 36 | Sixty-four controlled native fights in eight scenarios agree with the forecasts. See the [model 36 validation](docs/steam-model36-validation.md). The [engine parity check](docs/engine-parity.md) compares 446 scenarios with the game's own combat code. | Extend the native suite to loadouts it does not cover, such as Meditation buffs, Precise Eraser, Surrealism and Purge. |
+| Steam 27222381 (v0.9782), model 36 | Sixty-four controlled native fights in eight scenarios agree with the forecasts. See the [model 36 validation](docs/steam-model36-validation.md). The [engine parity check](docs/engine-parity.md) compares 462 scenarios with the game's own combat code. | Extend the native suite to loadouts it does not cover, such as Meditation buffs, Precise Eraser, Surrealism and Purge. |
 | Future Steam patches | Encounter rules and catalog identity are versioned. | On each renderer change, review the mechanics diff surfaced on catalog refresh and rerun regression and native comparisons for affected opponents. |
 
 ## History

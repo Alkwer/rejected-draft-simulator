@@ -37,11 +37,12 @@ if (!store.persist.hasHydrated()) throw Error("The game did not load the copied 
 // every frame, and this runner jumps from event to event, so Seppuku would come one event late. Leave it out.
 const loaded = store.getState();
 store.setState({ activeBattleSpeedupRemainingSeconds: 0, challengeCooldownUntil: 0, combatDiscoveryAnimation: null, queuedChallenge: null,
-  autoChallengeActive: false, autoRetryActive: false, randomizerActive: false, erasedSketchIds: new Set(),
+  autoChallengeActive: false, autoRetryActive: false, randomizerActive: false, cleanSlateActive: false, erasedSketchIds: new Set(),
   seppukuConfig: { ...loaded.seppukuConfig, enabled: false },
   trainingState: { ...loaded.trainingState, isActive: false },
   combatState: { ...loaded.combatState, isFighting: false, isPlayerDefeated: false, lastVictory: null } });
 const base = store.getState();
+const ZERO_TIMES = { startTime: 0, processedCombatTime: 0, lastPlayerAttackTime: 0, lastEnemyAttackTime: 0, lastRegenTick: 0, lastStatusTick: 0 };
 
 process.stdout.write(JSON.stringify(job.capture ? captureState() : job.scenarios.map(simulate)), () => process.exit(0));
 
@@ -52,12 +53,16 @@ function captureState() {
 }
 
 function simulate(scenario) {
-  const template = startFight(scenario);
+  const { targetId, chainLength = 1 } = scenario;
+  const opening = startFight(scenario);
   // The game draws from Math.random. An unrelated seeded generator keeps runs repeatable.
   Math.random = sfc32(`${job.seed}:${scenario.name}`);
   const outcomes = [], seconds = [], margins = [];
-  for (let fight = 0; fight < job.fights; fight++) {
-    const end = runFight(template, scenario.maxSeconds * 1000);
+  let end = null;
+  for (let fight = 0; fight < job.fights * chainLength; fight++) {
+    // Auto Challenge goes on after a win. A new chain, a loss and a timeout start from the opening state.
+    const goesOn = fight % chainLength > 0 && end.currentEnemyHp.lte(0) && end.currentPlayerHp.gt(0);
+    end = runFight(goesOn ? continueFight(targetId, end) : opening, scenario.maxSeconds * 1000);
     const player = share(end.currentPlayerHp, store.getState().playerStats.maxHp), enemy = share(end.currentEnemyHp, end.enemyMaxHp);
     outcomes.push(enemy <= 0 ? 0 : player <= 0 ? 1 : 2);
     seconds.push(outcomes.at(-1) === 2 ? scenario.maxSeconds : end.processedCombatTime / 1000);
@@ -71,7 +76,7 @@ function share(hp, max) {
 }
 
 // The game's Challenge button builds the opening state, including universe and eraser effects.
-function startFight({ targetId, playerStats, universeId, erased, flowStateLevel, artist }) {
+function startFight({ targetId, playerStats, universeId, erased, flowStateLevel, artist, chainLength }) {
   const stats = { ...base.playerStats };
   for (const [key, value] of Object.entries(playerStats)) {
     if (typeof stats[key]?.plus !== "function") throw Error(`The game has no player stat ${key}.`);
@@ -94,8 +99,17 @@ function startFight({ targetId, playerStats, universeId, erased, flowStateLevel,
   const state = store.getState().combatState;
   if (!state.isFighting || state.enemyId !== targetId) throw Error(`The game did not start a fight with ${targetId}.`);
   if (artist) checkArtist(artist.stats);
-  return { ...state, isInFlowState: flowStateLevel != null, startTime: 0, processedCombatTime: 0, lastPlayerAttackTime: 0,
-    lastEnemyAttackTime: 0, lastRegenTick: 0, lastStatusTick: 0 };
+  // A chain earns Flow State with its first win.
+  return { ...state, isInFlowState: flowStateLevel != null && !chainLength, ...ZERO_TIMES };
+}
+
+// The game starts the fight after a win from the finished one, with the time of that win.
+function continueFight(targetId, end) {
+  store.setState({ combatState: { ...end, lastVictory: { enemyId: targetId, time: Date.now() } } });
+  store.getState().challengeSketch(targetId, true);
+  const state = store.getState().combatState;
+  if (state.encounterId === end.encounterId || !state.isInFlowState) throw Error(`The game did not go on fighting ${targetId}.`);
+  return { ...state, ...ZERO_TIMES };
 }
 
 // The game builds the Artist when the fight starts. Its stats must match our table, not just give similar fights.
@@ -113,7 +127,7 @@ function checkArtist(expected) {
 // after a number of events and asks to be called again.
 function runFight(template, limit) {
   const state = store.getState();
-  state.combatState = { ...template, statuses: { player: {}, enemy: {} }, pendingCombatEffects: [] };
+  state.combatState = { ...template, statuses: { player: { ...template.statuses.player }, enemy: {} }, pendingCombatEffects: [] };
   for (let calls = 0; calls < 100_000; calls++) {
     const { combatState } = state.consolidateCombatTick(limit, false);
     if (combatState) state.combatState = combatState;
