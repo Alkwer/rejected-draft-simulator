@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { compareFights, joinChains, judgeParity, kolmogorovSmirnov, twoShareP } from "../src/engine-parity.js";
+import { compareFights, compareProduction, joinChains, judgeParity, kolmogorovSmirnov, twoShareP } from "../src/engine-parity.js";
 import { createRng } from "../src/rng.js";
+import { productionScenarios } from "../scripts/engine-parity/production-scenarios.mjs";
 
 function sample(seed, { count = 2000, win = 0.5, shift = 0 } = {}) {
   const rng = createRng(seed);
@@ -49,6 +50,22 @@ test("a chain counts as one entry with its last fight, total time and wins", () 
   const many = wins => ({ ...joinChains(sample, 3), wins: Array.from({ length: 500 }, () => wins) });
   assert.ok(compareFights(many(2), many(1)).tests.wins < 1e-9);
   assert.equal("wins" in compareFights(sample, sample).tests, false);
+});
+
+test("production differs when an amount drifts past its limit or a milestone level is off", () => {
+  const synthesis = (pending, level = 2) => ({ pending, concepts: { Graphite: "1e400" }, earned: { Graphite: "0" }, milestones: { Graphite: level } });
+  const game = synthesis("1e500");
+  assert.equal(compareProduction(game, synthesis("1.0000001e500")).verdict, "consistent");
+  assert.deepEqual(compareProduction(game, synthesis("1.001e500")).differs, ["pending Q"]);
+  assert.equal(compareProduction(game, synthesis("1.001e500"), { live: true }).verdict, "consistent");
+  assert.deepEqual(compareProduction(game, synthesis("1e500", 3), { live: true }).differs, ["Graphite milestone"]);
+  assert.equal(compareProduction(game, synthesis("0")).worst.gap, 1);
+  assert.equal(compareProduction(game, { unsupported: "unsupported_steam_build" }).verdict, "review");
+});
+
+test("production scenarios have distinct names", () => {
+  const names = productionScenarios().map(({ name }) => name);
+  assert.equal(new Set(names).size, names.length);
 });
 
 test("the stat sweep covers every player stat of the native suite except health and attack", () => {

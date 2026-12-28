@@ -52,6 +52,10 @@
 
       <main class="decision-workspace">
         <div id="liveStatus" class="live-status">
+          <div id="gameBuildNotice" role="status" hidden>
+            <span id="gameBuildMessage"></span>
+            <button type="button" class="watch-action" id="gameBuildRefresh">Refresh Steam data</button>
+          </div>
           <div id="watchStatus" hidden>
             <p id="watchMessage" role="status"></p>
             <ul id="watchMatches" class="watch-list" aria-label="Watched sketches on this board"></ul>

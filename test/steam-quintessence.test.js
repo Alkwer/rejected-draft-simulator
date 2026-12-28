@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { averageSteamQuintessence, conceptMilestonesAfterRedraw, estimateSteamQuintessence, refillTimeSkipCharges, TIME_SKIP_DEFAULTS } from "../src/steam-quintessence.js";
+import { averageSteamQuintessence, conceptMilestonesAfterRedraw, estimateSteamQuintessence, projectSynthesis, refillTimeSkipCharges, TIME_SKIP_DEFAULTS } from "../src/steam-quintessence.js";
 
 function steamState(overrides = {}) {
   return {
@@ -36,6 +36,18 @@ test("a redraw keeps the Concept milestones the game keeps", () => {
     { Graphite: 5, Ink: 1 });
   assert.deepEqual(kept({ currentUniverseId: "mv-easy-4", firstClearPerkIds: [waxCharcoal, "concept-spark"], conceptSparkCurrency: "Ink" }),
     { Graphite: 5 });
+});
+
+// Pending Q from the combat store of build 27222381, ticked every 33 ms (see docs/engine-parity.md).
+test("after a jump in production the open game pays its first steps at the old softcap tier", () => {
+  const state = (Graphite) => steamState({ pendingQuintessence: "20", concepts: { Graphite: "1", Wax: "1" },
+    conceptMilestones: { Graphite, Wax: 4 } });
+  for (const [graphite, seconds, game] of [[1, 2, 1281016.25759496], [3, 2, 17016830387.3804], [3, 60, 18087951454.8225]]) {
+    const pending = Number(projectSynthesis(state(graphite), { seconds, milestonePolicy: "fixed" }).pending);
+    assert.ok(Math.abs(pending / game - 1) < 0.005, `Graphite ${graphite}, ${seconds} s: ${pending} against ${game}`);
+  }
+  // A closed game solves the same stretch at once and never overshoots a tier.
+  assert.ok(Number(projectSynthesis(state(3), { seconds: 60, milestonePolicy: "fixed", closed: true }).pending) < 1.8e10);
 });
 
 test("Steam synthesis integrates every active concept link with native production modifiers", () => {

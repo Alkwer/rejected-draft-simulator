@@ -52,7 +52,7 @@ Open the printed local URL, usually `http://127.0.0.1:5173`. Click **Use active 
 
 ## After a Steam patch
 
-After a Steam patch, use **Refresh Steam data** or run `npm.cmd run update-data`. The import checks the sketch, store and skill-tree assets against the installed renderer manifest and refreshes `.local/steam-catalog.json`. The bundled `data/steam-catalog.json` seeds a new cache and supplies the regression fixtures. Set `REJECTED_DRAFT_CATALOG_CACHE` to use another cache path. Archived catalog revisions support replay. It works offline. To select a custom installation:
+The dashboard compares the installed game with its data when it opens and every five minutes, and says when Steam has installed another build, including hotfixes that keep the version number. After a Steam patch, use **Refresh Steam data** or run `npm.cmd run update-data`. The import checks the sketch, store and skill-tree assets against the installed renderer manifest and refreshes `.local/steam-catalog.json`. The bundled `data/steam-catalog.json` seeds a new cache and supplies the regression fixtures. Set `REJECTED_DRAFT_CATALOG_CACHE` to use another cache path. Archived catalog revisions support replay. It works offline. To select a custom installation:
 
 ```powershell
 npm.cmd run update-data -- --steam-dir "D:\SteamLibrary\steamapps\common\Rejected Draft"

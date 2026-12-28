@@ -14,6 +14,7 @@ import { runtimeSteamCatalog } from "./game-data-update.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { findActiveSteamSave } from "./save.js";
 import { readOnlyGameBundle } from "./sketch-data.js";
+import { installedSteamBuild } from "./steam-catalog.js";
 
 const host = process.env.HOST ?? "127.0.0.1";
 const startPort = Number(process.env.PORT ?? 5173);
@@ -27,12 +28,19 @@ listen(startPort);
 function logStartupContext() {
   let gameVersion = null;
   let sketchCount = null;
+  let metadata = null;
   try {
     const { sketches, dataMetadata } = readOnlyGameBundle(dataPath);
+    metadata = dataMetadata;
     gameVersion = dataMetadata?.gameVersion ?? null;
     sketchCount = Object.keys(sketches).length;
   } catch (error) {
     logger.warn(`Could not read catalog ${path.basename(dataPath)}: ${error.message}`);
+  }
+  try {
+    if (installedSteamBuild({ metadata })?.stale) logger.warn("The installed game is a different build than the catalog. Use Refresh Steam data in the dashboard.");
+  } catch (error) {
+    logger.warn(`Could not check the installed game: ${error.message}`);
   }
   let steamSlot = null;
   try {

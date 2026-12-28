@@ -199,7 +199,7 @@ export function validateDataCompatibility({ save, steamSave = isSteamSave(save),
       warnings.push({ code: "unknown_universe", message: `Unknown Steam universe ${universe}. Estimates use original-universe modifiers.` });
     }
     if (dataMetadata?.buildId && !VERIFIED_STEAM_BUILDS.has(dataMetadata.buildId)) {
-      warnings.push({ code: "unverified_build", message: `Catalog build ${dataMetadata.buildId} differs from the combat model's verified Steam build ${VERIFIED_STEAM_BUILD}.` });
+      warnings.push({ code: "unverified_build", message: `Catalog build ${dataMetadata.buildId} differs from the combat model's verified Steam build ${VERIFIED_STEAM_BUILD}. With the source code, npm run engine-parity compares fights and Q with the installed game.` });
     }
     if (save.state?.quintessence != null && readAmount(save.state.quintessence) == null) {
       warnings.push({ code: "invalid_quintessence", message: "The saved Q balance could not be read. Progress toward Q goals is unknown." });

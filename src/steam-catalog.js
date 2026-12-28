@@ -123,6 +123,23 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
   return { updated: stale, offline: false, metadata: stale ? remote : local, dataPath, ...(previous && { previous }) };
 }
 
+/**
+ * Compare a catalog with the installed game without parsing the game's data. A hotfix can keep the version number,
+ * so this compares builds. Returns null when no game is installed.
+ * @param {{ metadata: Record<string, any> | null | undefined, steamDir?: string, roots?: string[] }} options
+ */
+export function installedSteamBuild({ metadata, steamDir, roots }) {
+  const install = findSteamInstall({ steamDir, roots });
+  if (!install) return null;
+  const installed = withGameArchive(install.dir, (read) => {
+    const manifest = JSON.parse(read("dist/steam-build-renderer.json"));
+    return { buildId: install.buildId, rendererBuildId: manifest.buildId, gameVersion: `v${JSON.parse(read("package.json")).version}`.replace(/\.0$/, "") };
+  });
+  const stale = metadata?.rendererBuildId !== installed.rendererBuildId ||
+    (installed.buildId !== null && metadata?.buildId !== installed.buildId);
+  return { stale, installed };
+}
+
 function steamCacheIssue(catalog) {
   if (catalog?.metadata?.platform !== "steam") return "metadata.platform";
   if (!isRecord(catalog.sketches) || !Object.keys(catalog.sketches).length) return "sketches";

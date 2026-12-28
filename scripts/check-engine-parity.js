@@ -10,14 +10,15 @@ import { parseArgs } from "node:util";
 import { scaleArtist } from "../src/artist-plan.js";
 import { STEAM_ARTISTS } from "../src/combat/steam-artists.js";
 import { STEAM_UNIVERSES } from "../src/combat/steam-universes.js";
-import { compareFights, joinChains, judgeParity, OUTCOMES } from "../src/engine-parity.js";
+import { compareFights, compareProduction, joinChains, judgeParity, OUTCOMES } from "../src/engine-parity.js";
 import { runtimeSteamCatalog } from "../src/game-data-update.js";
 import { ANALYSIS_MODEL_VERSION } from "../src/model-version.js";
 import { defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile } from "../src/save.js";
 import { readGameBundle } from "../src/sketch-data.js";
 import { findSteamInstall, withGameArchive } from "../src/steam-install.js";
+import { productionScenarios } from "./engine-parity/production-scenarios.mjs";
 
-const GROUPS = ["suite", "stats", "universes", "sketches", "artists", "chains"];
+const GROUPS = ["suite", "stats", "universes", "sketches", "artists", "chains", "production"];
 const { values } = parseArgs({ options: {
   save: { type: "string" }, "steam-dir": { type: "string" }, data: { type: "string" }, out: { type: "string" },
   groups: { type: "string", default: GROUPS.join(",") }, only: { type: "string" }, fights: { type: "string", default: "1000" },
@@ -44,8 +45,10 @@ const source = values.save ?? findActiveSteamSave(defaultSteamSaveDir());
 if (!source) throw Error("No Steam slot found. Pass --save.");
 const envelope = readSaveFile(source);
 if (!isFullSteamSave(envelope)) throw Error("A full Rejected Draft Steam save is required.");
-const scenarios = listScenarios().filter(({ name }) => !values.only || name.includes(values.only));
-if (!scenarios.length) throw Error("No scenario matches --only.");
+const wanted = ({ name }) => !values.only || name.includes(values.only);
+const scenarios = listScenarios().filter(wanted);
+const production = groups.includes("production") ? productionScenarios().filter(wanted) : [];
+if (!scenarios.length && !production.length) throw Error("No scenario matches --only.");
 
 const started = performance.now();
 const work = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "rd-engine-parity-"));
@@ -56,7 +59,8 @@ try {
   const save = path.join(work, "slot.json");
   fs.writeFileSync(save, JSON.stringify(envelope));
   const game = job => runEngine("game.mjs", { ...job, store, save, seed: values.seed, fights }, true);
-  const capture = await game({ capture: true });
+  const synthesis = await compareSynthesis(game);
+  const capture = scenarios.length ? await game({ capture: true }) : null;
   const batches = Array.from({ length: Math.min(scenarios.length, parallel * 3) }, () => []);
   scenarios.forEach((scenario, index) => batches[index % batches.length].push(scenario));
   const compared = new Map();
@@ -69,10 +73,22 @@ try {
         ...compareFights(joinChains(native[index], scenario.chainLength), joinChains(model[index], scenario.chainLength)) }));
     }
   }));
-  report(judgeParity(scenarios.map(({ name }) => compared.get(name))));
+  report(judgeParity(scenarios.map(({ name }) => compared.get(name))), synthesis);
 } finally {
   for (const child of running) child.kill();
   fs.rmSync(work, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+}
+
+// Production has no luck in it, so one run of each scenario is enough.
+async function compareSynthesis(game) {
+  if (!production.length) return [];
+  const batches = Array.from({ length: Math.min(parallel, production.length) }, (_, first) => production.filter((_, index) => index % parallel === first));
+  const results = await Promise.all(batches.map(batch => game({ production: true, scenarios: batch })));
+  const played = production.map((_, index) => results[index % parallel][Math.floor(index / parallel)]);
+  const model = await runEngine("model.mjs", { production: true, catalog,
+    scenarios: production.map(({ skips, seconds, policy }, index) => ({ skips, seconds, policy, start: played[index].start })) }, false);
+  return production.map(({ name, seconds }, index) => ({ name, live: Boolean(seconds),
+    ...compareProduction(played[index].end, model[index], { live: Boolean(seconds) }) }));
 }
 
 function listScenarios() {
@@ -149,11 +165,30 @@ function runEngine(script, job, sandbox) {
   });
 }
 
-function report(rows) {
+function report(rows, synthesis) {
   const review = rows.filter(row => row.verdict === "review").sort((a, b) => Math.max(b.secondsDistance, b.marginDistance) - Math.max(a.secondsDistance, a.marginDistance));
-  const percent = value => (value * 100).toFixed(1).padStart(5);
   console.log(`Model ${ANALYSIS_MODEL_VERSION} against Steam ${dataMetadata.gameVersion}, build ${dataMetadata.buildId}`);
-  console.log(`${rows.length} scenarios, ${fights} fights or chains each per engine, ${((performance.now() - started) / 1000).toFixed(0)} s`);
+  console.log(`${rows.length + synthesis.length} scenarios, ${rows.length ? `${fights} fights or chains each per engine, ` : ""}${((performance.now() - started) / 1000).toFixed(0)} s`);
+  if (rows.length) reportFights(rows, review);
+  const apart = synthesis.filter(row => row.verdict === "review");
+  if (synthesis.length) reportSynthesis(synthesis, apart);
+  if (values.out) {
+    fs.writeFileSync(values.out, JSON.stringify({ modelVersion: ANALYSIS_MODEL_VERSION, dataMetadata, fights, seed: values.seed, outcomes: OUTCOMES, rows, production: synthesis }, null, 2), { flag: "wx" });
+  }
+  if (review.length || apart.length) process.exitCode = 2;
+}
+
+function reportSynthesis(rows, apart) {
+  for (const { name, unsupported, differs, worst } of apart) {
+    console.log(unsupported ? `REVIEW ${name}  the forecast does not support this state (${unsupported})`
+      : `REVIEW ${name}  largest gap ${(worst.gap * 100).toPrecision(3)}% in ${worst.key}: game ${worst.game}, model ${worst.model}  [${differs.join(", ")}]`);
+  }
+  const largest = live => Math.max(0, ...rows.filter(row => row.live === live && row.worst).map(row => row.worst.gap));
+  console.log(`${apart.length} of ${rows.length} production scenarios need review. Largest gap: ${(largest(false) * 100).toExponential(1)}% after Temporal Skips, ${(largest(true) * 100).toFixed(3)}% in live play.`);
+}
+
+function reportFights(rows, review) {
+  const percent = value => (value * 100).toFixed(1).padStart(5);
   for (const { name, game, model, secondsDistance, marginDistance, differs } of review) {
     console.log(`REVIEW ${name}  win % game ${percent(game.shares[0])} model ${percent(model.shares[0])}` +
       `  mean s game ${game.meanSeconds.toFixed(2)} model ${model.meanSeconds.toFixed(2)}` +
@@ -162,8 +197,4 @@ function report(rows) {
   const mixed = rows.filter(({ game }) => game.shares[0] > 0.1 && game.shares[0] < 0.9);
   const gap = mixed.reduce((sum, { game, model }) => sum + Math.abs(game.shares[0] - model.shares[0]), 0) / Math.max(1, mixed.length);
   console.log(`${review.length} of ${rows.length} scenarios need review. ${mixed.length} have a 10–90% win chance, with a mean gap of ${(gap * 100).toFixed(2)} points.`);
-  if (values.out) {
-    fs.writeFileSync(values.out, JSON.stringify({ modelVersion: ANALYSIS_MODEL_VERSION, dataMetadata, fights, seed: values.seed, outcomes: OUTCOMES, rows }, null, 2), { flag: "wx" });
-  }
-  if (review.length) process.exitCode = 2;
 }

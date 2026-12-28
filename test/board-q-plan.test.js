@@ -164,7 +164,8 @@ test("the best deadline strategy can reach the next softcap later than another s
   assert.ok(earlyResult.secondsToSoftcap < lateResult.secondsToSoftcap);
   assert.ok(comparePendingQuintessence(lateResult.pendingQ, earlyResult.pendingQ) > 0);
   const best = result.routes.find(row => row.id === result.bestId);
-  assert.deepEqual(best.steps.map(step => step.id), ["late", "early"]);
+  // The Wax jump comes after the Graphite one, so its first steps still pay at the old softcap tier.
+  assert.deepEqual(best.steps.map(step => step.id), ["early", "late"]);
   assert.ok(comparePendingQuintessence(best.pendingQ, lateResult.pendingQ) > 0);
   assert.equal(result.baseline, "1e1");
 });
