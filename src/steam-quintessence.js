@@ -272,9 +272,8 @@ function isAutosynthesized(simulation, index) {
 
 function upgradeMilestone(simulation, index) {
   const level = simulation.milestones[index] + 1;
-  if (!isAutosynthesized(simulation, index)) {
-    simulation.manualMilestones.push({ currency: CURRENCIES[index], level, seconds: simulation.elapsed });
-  }
+  const purchases = isAutosynthesized(simulation, index) ? simulation.automaticMilestones : simulation.manualMilestones;
+  purchases.push({ currency: CURRENCIES[index], level, seconds: simulation.elapsed });
   simulation.bestMilestones[index] = Math.max(simulation.bestMilestones[index], level);
   if (simulation.milestones[index]++ === 0) simulation.concepts[index] = simulation.concepts[index].plus(ONE);
 }
@@ -397,6 +396,7 @@ function getProjectionState(state, milestonePolicy, timeSkips) {
     elapsed: 0,
     hit: null,
     manualMilestones: [],
+    automaticMilestones: [],
     timeSkips: getTimeSkips(state, timeSkips),
   };
 }
@@ -597,7 +597,8 @@ function pendingRate(simulation) {
  * in the starting save and the horizon covers preparation and waiting.
  * The "affordable" milestone policy buys every reachable level at once and
  * lists the purchases Steam leaves to the player in manualMilestones; "bridge"
- * applies only the levels Steam autosynthesizes. With timeSkips, the forecast
+ * applies only the levels Steam autosynthesizes and lists them in automaticMilestones; "fixed"
+ * buys none, like a closed game. With timeSkips, the forecast
  * uses every unlocked Temporal Skip charge as soon as it is whole.
  * @param {Record<string, any>} state
  * @param {{ phases?: Record<string, any>[], horizonSeconds?: number, maxWaitSeconds?: number,
@@ -667,6 +668,7 @@ export function estimateSteamQuintessence(state, {
       projectedTier: simulation.tier,
       projectedConceptMilestones: Object.fromEntries(CURRENCIES.map((currency, index) => [currency, simulation.milestones[index]])),
       ...milestoneOutlook(simulation),
+      ...(milestonePolicy === "bridge" && { automaticMilestones: simulation.automaticMilestones }),
       ...(simulation.timeSkips && { timeSkipsUsed: simulation.timeSkips.used, timeSkipSeconds: simulation.timeSkips.seconds }),
     };
   } catch (error) {

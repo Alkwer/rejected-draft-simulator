@@ -1,5 +1,5 @@
 // The server records runs from the active Steam slot. This panel shows them and the redraw timing.
-import { formatDuration, formatQ, timingSummary } from "./run-journal-text.js";
+import { closedGameSummary, formatDuration, formatQ, timingSummary } from "./run-journal-text.js";
 
 const REFRESH_MS = 60_000;
 const fromLog10 = value => (Number.isFinite(value) ? formatQ(`${10 ** (value - Math.floor(value))}e${Math.floor(value)}`) : "—");
@@ -31,15 +31,21 @@ function table(caption, headers, rows) {
 export function initRunJournal({ api }) {
   const panel = document.querySelector("#runJournalDetails");
   const timing = panel.querySelector("#redrawTiming");
+  const closedHours = panel.querySelector("#closedHours");
+  const closedResult = panel.querySelector("#closedGame");
   const status = panel.querySelector("#runJournalStatus");
   const loadouts = panel.querySelector("#runLoadouts");
   const history = panel.querySelector("#runHistory");
   let timer;
   let generation = 0;
 
+  // An invalid entry falls back to the last valid one, so the timing and journal keep updating.
+  let hours = closedHours.value;
+  const journalUrl = () => `/api/run-journal?closedHours=${encodeURIComponent(hours)}`;
+
   async function rename(input, loadout) {
     try {
-      const next = await api("/api/run-journal", post({ action: "label", loadout, label: input.value }));
+      const next = await api(journalUrl(), post({ action: "label", loadout, label: input.value }));
       show(next);
     } catch (error) { status.textContent = error.message; }
   }
@@ -67,6 +73,14 @@ export function initRunJournal({ api }) {
     return text;
   }
 
+  function showClosed(forecast) {
+    // An answer requested before the hours changed must not replace the newer forecast.
+    if (forecast && forecast.seconds !== Number(hours) * 3600) return;
+    const [headline, ...details] = closedGameSummary(forecast);
+    closedResult.replaceChildren(Object.assign(document.createElement("strong"), { textContent: headline }),
+      ...details.map(text => Object.assign(document.createElement("p"), { textContent: text })));
+  }
+
   function show(journal) {
     const [headline, ...details] = timingSummary(journal.timing);
     const lead = document.createElement("strong");
@@ -74,6 +88,7 @@ export function initRunJournal({ api }) {
     const list = document.createElement("ul");
     list.append(...details.map(text => Object.assign(document.createElement("li"), { textContent: text })));
     timing.replaceChildren(lead, ...(details.length ? [list] : []));
+    showClosed(journal.closed);
     const count = `${journal.total} ${journal.total === 1 ? "run" : "runs"} recorded.`;
     const search = journal.medianSearchSeconds == null ? "" : ` Finding a board takes ${formatDuration(journal.medianSearchSeconds)} (median).`;
     status.textContent = journal.total ? count + search
@@ -98,12 +113,20 @@ export function initRunJournal({ api }) {
     // A refresh would drop a name that is still being typed.
     if (!loadouts.contains(document.activeElement) && !document.hidden) {
       try {
-        const journal = await api("/api/run-journal");
+        const journal = await api(journalUrl());
         if (current === generation && !loadouts.contains(document.activeElement)) show(journal);
       } catch (error) { if (current === generation) status.textContent = error.message; }
     }
     if (current === generation && panel.open) timer = window.setTimeout(refresh, REFRESH_MS);
   }
+  // Leaving the field can focus the loadout table, which holds back a refresh, so update only this forecast.
+  closedHours.addEventListener("change", async () => {
+    if (!closedHours.reportValidity()) return;
+    hours = closedHours.value;
+    try {
+      showClosed((await api(journalUrl())).closed);
+    } catch (error) { status.textContent = error.message; }
+  });
   panel.addEventListener("toggle", refresh);
 }
 

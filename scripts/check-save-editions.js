@@ -596,6 +596,26 @@ async function checkRunJournal(browser, url, dir) {
     await openDetails(page, "#runJournalDetails");
     await page.getByText("Redraw now. Waiting no longer raises Q per hour.").waitFor();
     await page.getByText("3 runs recorded. Finding a board takes 8 min (median).").waitFor();
+    await page.locator("#closedGame").getByText(/^Closed for 8 h: /).waitFor();
+    // A refresh asked before the hours changed answers last and must not win.
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    let caught;
+    const requested = new Promise(resolve => { caught = resolve; });
+    await page.route(/closedHours=8$/, async route => { const response = await route.fetch(); caught(); await held; await route.fulfill({ response }); });
+    await page.locator("#runJournalDetails > summary").press("Enter");
+    await openDetails(page, "#runJournalDetails");
+    await requested;
+    await page.getByLabel("Hours closed").fill("48");
+    await page.getByLabel("Hours closed").press("Tab");
+    await page.locator("#closedGame").getByText(/^Closed for 2\.0 days: /).waitFor();
+    // The loadout table holds back a refresh while focused.
+    await page.getByLabel("Hours closed").focus();
+    const late = page.waitForResponse(/closedHours=8$/);
+    release();
+    await late;
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+    assert.match(await page.locator("#closedGame").innerText(), /^Closed for 2\.0 days: /);
     const loadouts = page.locator("#runLoadouts tbody tr");
     assert.equal(await loadouts.count(), 2);
     // The longer run earns more Q per hour, so its loadout leads.

@@ -10,6 +10,12 @@ Open **Redraw timing and run journal**. The first line says whether to redraw no
 npm.cmd run simulate -- --save latest --redraw-timing
 ```
 
+**Q if you close the game** forecasts a stretch with the game closed, such as a night or a trip. A closed game keeps synthesizing but buys no Concept milestones, so the forecast holds them at the levels in the last save. It also shows the Q with the game left running and when Steam would buy each missed milestone. If the first one is close, keep the game open until then. On the command line, add the hours:
+
+```powershell
+npm.cmd run simulate -- --save latest --redraw-timing --closed-hours 48
+```
+
 ## Run journal
 
 While the simulator is open, it reads the active Steam slot and records each finished run: Quintessence, length, wins, maxed sketches, loadout and the search that led to it. Boards rejected during a redraw search count as search time. Name a loadout to compare its median Quintessence per hour with others. **Actual / forecast** compares the result with a forecast made from the save right after the redraw. **At least** marks a run whose end the simulator did not see. The journal stays in `.local/run-journal`.

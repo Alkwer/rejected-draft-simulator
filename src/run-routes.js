@@ -1,13 +1,15 @@
 // @ts-check
+import { isClosedHours, MAX_CLOSED_HOURS } from "./redraw-timing.js";
 import { requestError } from "./web-request-limits.js";
 
 /**
  * Run journal and webhook settings. Returns the JSON answer. The caller checks that the request is local.
  * @param {{ journal: ReturnType<typeof import("./run-journal.js").createRunJournal>,
  *   notifier: ReturnType<typeof import("./notifications.js").createNotifier>, pathname: string, method: string,
+ *   searchParams: URLSearchParams,
  *   headers: import("node:http").IncomingHttpHeaders, readBody: () => Promise<Record<string, any>> }} request
  */
-export async function handleRunRequest({ journal, notifier, pathname, method, headers, readBody }) {
+export async function handleRunRequest({ journal, notifier, pathname, searchParams, method, headers, readBody }) {
   if (!["GET", "POST"].includes(method)) throw requestError("Unsupported operation.", 405);
   /** @type {Record<string, any> | null} */
   let body = null;
@@ -18,11 +20,13 @@ export async function handleRunRequest({ journal, notifier, pathname, method, he
     body = await readBody();
   }
   if (pathname === "/api/run-journal") {
+    const closedHours = searchParams.has("closedHours") ? Number(searchParams.get("closedHours")) : undefined;
+    if (closedHours !== undefined && !isClosedHours(closedHours)) throw requestError(`Enter more than 0 and at most ${MAX_CLOSED_HOURS} hours.`);
     if (body) {
       if (body.action !== "label" || !journal.known(body.loadout)) throw requestError("Choose a loadout from the journal.");
       journal.setLabel(body.loadout, body.label);
     }
-    return { ok: true, ...journal.overview() };
+    return { ok: true, ...journal.overview({ closedHours }) };
   }
   if (body?.action === "save") notifier.save(body);
   else if (body?.action === "remove") notifier.remove();

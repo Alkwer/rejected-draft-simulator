@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { planRedrawTiming, DEFAULT_REDRAW_OVERHEAD_SECONDS } from "./redraw-timing.js";
+import { planClosedGame, planRedrawTiming, DEFAULT_REDRAW_OVERHEAD_SECONDS } from "./redraw-timing.js";
 import { amountLog10, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
 import { findActiveSteamSave, isFullSteamSave, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
 import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
@@ -316,20 +316,25 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
       writeJsonFile(files.labels, next);
     },
     known(loadout) { return typeof loadout === "string" && (records().some(run => run.loadout === loadout) || current?.first.loadout === loadout); },
-    overview({ limit = 50 } = {}) {
+    /** @param {{ limit?: number, closedHours?: number }} [options] */
+    overview({ limit = 50, closedHours } = {}) {
       const summary = summarizeRuns(records(), labels());
       /** @type {ReturnType<typeof planRedrawTiming> | null} */
       let timing = null;
+      /** @type {ReturnType<typeof planClosedGame> | null} */
+      let closed = null;
       /** @type {Observation | null} */
       let state = null;
       try {
         const saveFile = readSave();
         if (saveFile && isFullSteamSave(saveFile)) {
           state = observeRun(saveFile, getSketches());
-          timing = planRedrawTiming(projectionStateFromSave(saveFile), { overheadSeconds: summary.medianSearchSeconds ?? undefined });
+          const projection = projectionStateFromSave(saveFile);
+          closed = planClosedGame(projection, { hours: closedHours });
+          timing = planRedrawTiming(projection, { overheadSeconds: summary.medianSearchSeconds ?? undefined });
         }
       } catch (error) { onError(error); }
-      return { watching: timer != null, total: summary.runs.length, ...summary, runs: summary.runs.slice(0, limit), timing,
+      return { watching: timer != null, total: summary.runs.length, ...summary, runs: summary.runs.slice(0, limit), timing, closed,
         current: state && { redraw: state.redraw, startedAt: state.startedAt, savedAt: state.savedAt, quintessence: state.pendingQ,
           victories: state.victories, maxed: state.maxed, loadout: state.loadout, setup: state.setup, label: labels()[state.loadout] ?? "" } };
     },
