@@ -2,7 +2,9 @@
 import { projectRouteEconomy } from "./route.js";
 import { toNumber } from "./save.js";
 
+// Repeated wins follow the Auto Challenge odds when the row has them: health and statuses carry over there.
 export function expectedSecondsPerWin(row, state) {
+  if (row.chained?.winRate > 0) row = row.chained;
   if (!(row.winRate > 0)) return Infinity;
   const fight = Math.max(0.033, row.avgSeconds ?? row.p90Seconds ?? Infinity);
   const timeout = row.timeoutRate ?? 0;

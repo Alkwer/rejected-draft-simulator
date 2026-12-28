@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { boardChainNote } from "../web/board-odds.js";
 import { DEFAULT_LIBRARY, importObservations, libraryOverview } from "./research-library.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
@@ -1595,7 +1596,8 @@ function printRemainingTargetsTable(targets) {
       + formatConfidenceInterval(item.winRateCi95).padEnd(18)
       + formatSeconds(item.p90Seconds, item.p90Censored, 1).padEnd(10)
       + String(item.remainingToMax).padEnd(8)
-      + (item.topFailure ?? item.topVictory ?? "none"),
+      + (item.topFailure ?? item.topVictory ?? "none")
+      + (boardChainNote(item) ? ` · ${boardChainNote(item)}` : ""),
     );
   }
 }

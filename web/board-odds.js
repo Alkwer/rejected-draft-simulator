@@ -27,3 +27,8 @@ export function boardWinMeter(item = {}) {
   const value = item.winRate == null ? NaN : Number(item.winRate);
   return Number.isFinite(value) ? Math.min(100, Math.max(0, value * 100)) : null;
 }
+
+// Shown only when carried-over health changes the odds by more than sampling noise.
+export function boardChainNote({ winRate, chained } = {}) {
+  return chained && Math.abs(winRate - chained.winRate) >= 0.05 ? `Auto Challenge ${percent(chained.winRate)}` : "";
+}

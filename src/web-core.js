@@ -1,3 +1,4 @@
+import { chainedFightOdds } from "./fight-chain.js";
 import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { createHash } from "node:crypto";
 import { createRunRecommendation, parseTrialsSetting, resolveTargetId, runCombatSimulation } from "./cli-convenience.js";
@@ -255,7 +256,7 @@ export function createWebAnalysis({
   const sharedBaseline = boardGoal && currentTargetVisible && !assumedRouteIds.length &&
     trialsSetting.mode === "fixed" && trialsSetting.trials === boardTrialsSetting.trials ? simulateTarget(forecastOptions) : null;
   const activeSketches = createActiveSketchRows({
-    active: analysis.run.active, sketches, baseStats, trialsSetting: boardTrialsSetting, maxSeconds: boardLimit,
+    state, active: analysis.run.active, sketches, baseStats, trialsSetting: boardTrialsSetting, maxSeconds: boardLimit,
     seed, assumptions: combatAssumptions, targetId: resolvedTargetId,
     currentTargetResult: currentSimulation?.result ?? null,
     configuredTargetBaseline: sharedBaseline,
@@ -347,7 +348,7 @@ export function createWebAnalysis({
   finishStage("diagnostics");
   const projectedLimit = assumedRouteIds.length && !boardGoal ? targetMaxSeconds : boardLimit;
   const projectedOptions = {
-    active: analyzeActiveSketches({ state: rewardState, sketches, targetId: resolvedTargetId }),
+    state: rewardState, active: analyzeActiveSketches({ state: rewardState, sketches, targetId: resolvedTargetId }),
     sketches, baseStats: finalStats, trialsSetting: auxiliaryTrialsSetting, seed, assumptions: combatAssumptions, targetId: resolvedTargetId,
   };
   const projectedActive = assumedRouteIds.length ? createActiveSketchRows({
@@ -683,7 +684,7 @@ function simulateBoardRow(options, allowExtended, configuredBaseline = null) {
 }
 
 function createActiveSketchRows({
-  active, sketches, baseStats, trialsSetting, maxSeconds, seed, assumptions, targetId,
+  state, active, sketches, baseStats, trialsSetting, maxSeconds, seed, assumptions, targetId,
   currentTargetResult, configuredTargetBaseline = null, allowExtended = true,
 }) {
   const rows = [];
@@ -694,6 +695,8 @@ function createActiveSketchRows({
       || simulateBoardRow(options, allowExtended, item.id === targetId ? configuredTargetBaseline : null);
     const extendedMaxSeconds = result.extendedMaxSeconds
       ?? (result.timeLimit?.extended ? result.timeLimit.effectiveMaxSeconds : null);
+    const chained = chainedFightOdds({ state, row: result, remaining: item.rewardProgress?.remainingToMax, player: baseStats,
+      enemy: enemyFromSketch(sketch), maxSeconds: extendedMaxSeconds ?? maxSeconds, seed: `${seed}:${item.id}`, assumptions });
     rows.push({
       id: item.id,
       name: sketch.name ?? item.name ?? item.id,
@@ -706,6 +709,7 @@ function createActiveSketchRows({
       winRate: result.winRate,
       winRateCi95: result.winRateCi95,
       avgSeconds: result.avgSeconds,
+      ...(chained && { chained }),
       ...(result.winCreditCounts && { winCreditCounts: result.winCreditCounts }),
       ...(extendedMaxSeconds != null && { extendedMaxSeconds }),
       ci95HalfWidth: round(result.winRateCi95?.halfWidth ?? 0),

@@ -1,3 +1,4 @@
+import { chainedFightOdds } from "./fight-chain.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -190,6 +191,8 @@ export function createCurrentRunReport({
       seed: `${seed}:${id}`,
       assumptions,
     });
+    const chained = chainedFightOdds({ state, row: simulation, remaining: remainingToMax, player: baseStats,
+      enemy: enemyFromSketch(sketch, id), maxSeconds, seed: `${seed}:${id}`, assumptions });
     targets.push({
       id,
       name: sketch.name ?? id,
@@ -202,6 +205,7 @@ export function createCurrentRunReport({
       ...(simulation.winCreditCounts && { winCreditCounts: simulation.winCreditCounts }),
       winRate: simulation.winRate,
       winRateCi95: simulation.winRateCi95,
+      ...(chained && { chained }),
       ci95HalfWidth: round(simulation.winRateCi95?.halfWidth ?? 0),
       timeoutRate: round(simulation.timeoutRate ?? 0),
       medianSeconds: round(simulation.medianSeconds ?? 0),

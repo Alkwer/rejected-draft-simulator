@@ -106,6 +106,32 @@ export function createSeededFight({ player, enemy, seed, maxSeconds, assumptions
   return (trial) => simulateFightTrial(prepared, createRng(`${seed}:${trial}`), maxSeconds, null, winRateOnly);
 }
 
+/**
+ * Fights against one sketch as Steam's Auto Challenge runs them. After a win the next fight starts with the
+ * health and statuses the player has left. Flow State applies too, since the win adds the sketch to the
+ * glossary. After a loss or timeout the next fight starts fresh.
+ * The first fight of every series is fresh and counts too, so short farms are not understated.
+ */
+export function runFightSeries({ player, enemy, seed = "default", trials = 1000, maxSeconds = 300, assumptions = {}, seriesLength = 25 }) {
+  const fresh = prepareFight(player, enemy, { ...assumptions, flowStateActive: false });
+  const chained = prepareFight(player, enemy, { ...assumptions, flowStateActive: true, flowStateKnownTargetIds: [enemy.id] });
+  const summary = { trials, wins: 0, losses: 0, timeouts: 0, winRate: 0, avgSeconds: 0 };
+  let carried = null;
+  let seconds = 0;
+  for (let trial = 0; trial < trials; trial += 1) {
+    if (trial % seriesLength === 0) carried = null;
+    const result = simulateFightTrial(carried ? chained : fresh, createRng(`${seed}:${trial}`), maxSeconds, null, false, carried);
+    carried = result.winner === "player" && result.playerHp > 0 ? { hp: result.playerHp, statuses: result.playerStatuses } : null;
+    if (result.winner === "player") summary.wins += 1;
+    else if (result.winner === "enemy") summary.losses += 1;
+    else summary.timeouts += 1;
+    seconds += result.seconds;
+  }
+  summary.winRate = summary.wins / Math.max(1, trials);
+  summary.avgSeconds = seconds / Math.max(1, trials);
+  return summary;
+}
+
 export function createMonteCarloAccumulator({
   player,
   enemy,
@@ -239,7 +265,7 @@ function prepareFight(player, enemy, assumptions) {
   };
 }
 
-function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnly) {
+function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnly, carried = null) {
   const fightRng = createTraceRng(rng, traceRecorder);
   const {
     playerFirstAttackDelayMultiplier, steam, initialSpeed, battleSpeedupEnd, seppukuRules, seppukuTimes,
@@ -257,9 +283,9 @@ function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnl
     assumptions: prepared.assumptions,
     trace: traceRecorder,
     winRateOnly,
-    playerHp: prepared.playerHp,
+    playerHp: carried ? Math.min(carried.hp, prepared.playerHp) : prepared.playerHp,
     enemyHp: prepared.enemyHp,
-    playerStatuses: {},
+    playerStatuses: carried ? { ...carried.statuses } : {},
     enemyStatuses: {},
     damageBreakdown: winRateOnly ? null : {
       player: createDamageBreakdown(),
@@ -497,6 +523,7 @@ function finish(winner, reason, combat, extra = {}) {
     seconds: combat.time,
     playerHp: Math.max(0, combat.playerHp),
     enemyHp: Math.max(0, combat.enemyHp),
+    playerStatuses: { ...combat.playerStatuses },
     damageBreakdown: cloneBreakdowns(combat.damageBreakdown),
     healingBreakdown: cloneBreakdowns(combat.healingBreakdown),
     deathCause, lethalEvent, dominantDamageCause,
