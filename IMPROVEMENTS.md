@@ -5,7 +5,7 @@
 | Build and model | Evidence | Completion criterion |
 | --- | --- | --- |
 | Steam 27222381 (v0.9782), model 33 | Forty controlled native fights in five scenarios agree with the forecasts. See the [model 33 validation](docs/steam-model33-validation.md). | Extend the suite to loadouts it does not cover, such as Meditation buffs, Precise Eraser and high Varnish against other opponents. |
-| Steam 27222381 (v0.9782), model 35 | The [engine parity check](docs/engine-parity.md) agrees in 422 of 423 scenarios. In the game the player loses about 1% of the Transcendent Paragon fights in this check, and never in the simulator. | Explain and fix the Transcendent Paragon losses. Rerun the native suite, last completed with model 33. |
+| Steam 27222381 (v0.9782), model 36 | The [engine parity check](docs/engine-parity.md) compares 423 scenarios with the game's own combat code. | Rerun the native suite, last completed with model 33. |
 | Future Steam patches | Encounter rules and catalog identity are versioned. | On each renderer change, review the mechanics diff surfaced on catalog refresh and rerun regression and native comparisons for affected opponents. |
 
 ## History
