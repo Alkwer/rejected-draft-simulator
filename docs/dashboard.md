@@ -12,7 +12,7 @@ The simulator reads the sketch drawings from your installed Steam game while it 
 
 ## Next move and board odds
 
-The dashboard shows the opponents as soon as it reads the save. In board farming mode, actionable recommendations arrive with the board odds, before the detailed target forecast. **Why this result?** shows how long the analysis waited for the simulation worker.
+The dashboard shows the opponents as soon as it reads the save. It lists only those the game has revealed. Sketches past your lookahead join the list after you beat the ones before them. In board farming mode, actionable recommendations arrive with the board odds, before the detailed target forecast. **Why this result?** shows how long the analysis waited for the simulation worker.
 
 In **Active run**, the victory budget is shared across visible opponents. **Max** uses the smaller of the remaining budget and the opponent’s remaining victories. Restoring a hidden opponent fits its assumed victories into the available budget.
 

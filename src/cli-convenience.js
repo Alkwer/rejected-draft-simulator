@@ -6,6 +6,7 @@ import path from "node:path";
 import { createMonteCarloAccumulator, runMonteCarlo } from "./combat.js";
 import { confidenceInterval95 } from "./combat/math.js";
 import { chooseBoardFight } from "./board-farm.js";
+import { unrevealedSketchIds, visibleFarmSketchIds } from "./tool-rules.js";
 import { findActiveSteamSave, toNumber } from "./save.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
@@ -164,7 +165,9 @@ export function createCurrentRunReport({
     missing: [],
     hidden: [],
     completed: [],
+    unrevealed: [],
   };
+  const unrevealed = unrevealedSketchIds(state, sketches);
 
   const targets = [];
   for (const id of available) {
@@ -182,6 +185,10 @@ export function createCurrentRunReport({
     }
     if (isHidden && !includeHidden) {
       skipped.hidden.push(id);
+      continue;
+    }
+    if (unrevealed.has(id)) {
+      skipped.unrevealed.push(id);
       continue;
     }
 
@@ -231,6 +238,7 @@ export function createCurrentRunReport({
       simulated: targets.length,
       hiddenSkipped: skipped.hidden.length,
       completedSkipped: skipped.completed.length,
+      unrevealedSkipped: skipped.unrevealed.length,
       missingSkipped: skipped.missing.length,
     },
   };
@@ -269,6 +277,16 @@ export function createRunRecommendation({ currentRun, targetId = null, rewardCon
   }
 
   const favorable = (item) => (recommendationInterval(item)?.lower ?? item.winRate) >= 0.5;
+  const { state, sketches } = rewardContext ?? {};
+  const unrevealed = Boolean(targetId && !target && unrevealedSketchIds(state, sketches).has(targetId));
+  // The target is on this board, so a redraw would throw it away. Win the fight that reveals the most sketches.
+  const revealTarget = () => {
+    const revealed = ({ id }) => visibleFarmSketchIds({ ...state, sketchVictories: { ...state.sketchVictories, [id]: 1 } }, sketches).size;
+    const now = visibleFarmSketchIds(state, sketches).size;
+    const [next] = targets.filter((item) => favorable(item) && revealed(item) > now).sort((a, b) => revealed(b) - revealed(a));
+    return next ? { action: "finish_first", targetId: next.id, confidence: confidenceForEstimate(next), reason: "reveals_target", hideCandidates }
+      : { action: "no_target_farm", targetId: null, confidence: "low", reason: "target_not_revealed", hideCandidates };
+  };
   if (targetFarmOptions && rewardContext?.sketches[targetId]?.stats) {
     // A favorable target is fought regardless of the farm search, which can take minutes on a
     // close board. Callers that show the decision first can ask for it before the farm details.
@@ -292,6 +310,7 @@ export function createRunRecommendation({ currentRun, targetId = null, rewardCon
     if (target && recommendationInterval(target)?.upper >= 0.5) return {
       ...common, action: "increase_trials", targetId, confidence: "low", reason: "win_interval_crosses_fight_threshold",
     };
+    if (unrevealed) return revealTarget();
     if (!target && farm.baseline.winRate === 1) return {
       ...common, action: "redraw", targetId: null, confidence: "medium", reason: "requested_target_not_in_visible_run",
     };
@@ -318,6 +337,7 @@ export function createRunRecommendation({ currentRun, targetId = null, rewardCon
     reason: "win_interval_crosses_fight_threshold", hideCandidates,
   };
 
+  if (unrevealed) return revealTarget();
   if (targetId && !target) {
     return {
       action: "redraw",

@@ -583,6 +583,101 @@ async function checkArtist(browser, url) {
   }
 }
 
+async function checkSkillRanking(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const ndjson = records => ({ status: 200, contentType: "application/x-ndjson; charset=utf-8", body: records.map(record => JSON.stringify(record) + "\n").join("") });
+  const row = (id, name, level, cost, costShare, affordable, q, artist) => ({ id, name, level, cost, costShare, affordable,
+    q: { gain: q, verdict: q ? "better" : "same" }, artist: { gain: artist, verdict: artist ? "better" : "same" } });
+  const plan = { status: "ok", budgetQ: "8.19e48", boards: 12, qHorizonSeconds: 21_600, hasQ: true, artistBoost: 2.7,
+    rows: [row("coffee", "Coffee Refinement", 19, "3.26e46", 0.004, "now", 0.0017, 0), row("overclock", "Wax Overclock", 2, "1e52", 1221, null, 1.04, 0.018), row("speed", "Autobuy Speed", 1, "1e40", 1e-8, "now", 0, 0)],
+    forQ: ["coffee", "overclock"], forArtist: ["overclock"] };
+  try {
+    await page.goto(url);
+    await openDetails(page, "#skillRankingDetails");
+    const rank = page.getByRole("button", { name: "Rank skills" }), status = page.locator("#skillRankingStatus"), result = page.locator("#skillRanking");
+    await rank.click();
+    await status.getByText("Load a full Steam save first.").waitFor();
+    await openDetails(page, "#otherSave");
+    await page.locator("#saveInput").fill('{"state":{"playerStats":{"maxHp":1,"attack":1,"attackSpeed":500}}}');
+    await rank.click();
+    await status.getByText(/full Steam save/).waitFor();
+    assert.ok(await rank.isEnabled());
+
+    let answer;
+    const held = new Promise(resolve => { answer = resolve; });
+    await page.route("**/api/skill-ranking", async route => { await held; await route.abort().catch(() => {}); }, { times: 1 });
+    await rank.press("Enter");
+    await status.getByText("Simulating the next run…").waitFor();
+    assert.ok(await rank.isDisabled());
+    await page.locator("#cancelRankSkills").press("Enter");
+    await status.getByText("Ranking canceled.").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "rankSkills");
+    answer();
+
+    let request;
+    await page.route("**/api/skill-ranking", route => {
+      request = route.request().postDataJSON();
+      return route.fulfill(ndjson([{ progress: { completed: 1, total: 4 } }, { ok: true, plan }]));
+    });
+    await page.locator("#skillRankingHours").fill("6");
+    await rank.click();
+    await result.getByRole("heading", { name: "Closer to the Artist" }).waitFor();
+    assert.equal(request.qHorizonHours, 6);
+    assert.equal(await status.textContent(), "");
+    assert.match(await result.locator("table").first().innerText(), /Coffee Refinement, level 20[\s\S]*3\.26e46 Q, 0\.40% of your Q[\s\S]*\+0\.39%/);
+    assert.match(await result.innerText(), /over 12 simulated runs of 6 hours[\s\S]*1221× your Q[\s\S]*about 2\.7× your ATK[\s\S]*1 other skill shows/);
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.locator("#skillRankingDetails").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "skills-" + width + ".png") });
+    }
+    await page.locator("#saveInput").fill("");
+    assert.equal(await result.textContent(), "");
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkVersionNotices(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  let forecastsQ = false, reply = { ok: true, matches: false };
+  try {
+    await page.route("**/api/game-build", route => route.fulfill({ json: { ok: true, stale: false, installed: null, catalog: { gameVersion: "v0.99", buildId: "1" }, forecastsQ } }));
+    await page.route("**/api/game-check", route => route.fulfill({ status: reply.ok ? 200 : 500, json: reply }));
+    await page.route("**/api/app-update", route => route.fulfill({ json: { ok: true, current: "0.1.0", release: { version: "9.0.0", url: "https://example.com/release" } } }));
+    await page.goto(url);
+    const notice = page.locator("#gameCheckNotice"), run = page.getByRole("button", { name: "Check against the game" });
+    await notice.getByText("Quintessence forecasts are off: v0.99 has not been checked yet.").waitFor();
+    const update = page.locator("#appUpdateNotice");
+    await update.getByText("Simulator 9.0.0 is available.").waitFor();
+    assert.equal(await update.getByRole("link", { name: "See the release" }).getAttribute("href"), "https://example.com/release");
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "notices-" + width + ".png") });
+    }
+    await run.click();
+    await notice.getByText(/produces Quintessence differently, so its forecasts stay off/).waitFor();
+    reply = { ok: false, error: "Rejected Draft was not found." };
+    await run.click();
+    await notice.getByText("The check did not finish: Rejected Draft was not found.").waitFor();
+    reply = { ok: true, matches: true };
+    forecastsQ = true;
+    await run.click();
+    await notice.waitFor({ state: "hidden" });
+
+    await update.getByRole("button", { name: "Hide" }).click();
+    await update.waitFor({ state: "hidden" });
+    const again = page.waitForResponse("**/api/app-update");
+    await page.reload();
+    await again;
+    await page.waitForTimeout(100);
+    assert.ok(await update.isHidden());
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkPresetSearch(browser, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const ndjson = records => ({ status: 200, contentType: "application/x-ndjson; charset=utf-8", body: records.map(record => JSON.stringify(record) + "\n").join("") });
@@ -2590,6 +2685,8 @@ const scenarios = [
   ["Artist", (browser, _server, url) => checkArtist(browser, url)],
   ["FightJournal", (browser, _server, url, testDir) => checkFightJournal(browser, url, testDir)],
   ["AllPercent", (browser, _server, url) => checkAllPercent(browser, url)],
+  ["SkillRanking", (browser, _server, url) => checkSkillRanking(browser, url)],
+  ["VersionNotices", (browser, _server, url) => checkVersionNotices(browser, url)],
   ["PresetSearch", (browser, _server, url) => checkPresetSearch(browser, url)],
   ["RunJournal", (browser, _server, url, testDir) => checkRunJournal(browser, url, testDir)],
   ["NextMoveQ", (browser, _server, url) => checkNextMoveQ(browser, url)],

@@ -1,8 +1,6 @@
 import { STEAM_GENERATORS } from "./steam-economy-data.js";
+import { isVerifiedSteamVersion } from "./steam-versions.js";
 
-// Synthesis, milestone thresholds and softcap rules checked against Steam builds 26933131 and 27080706.
-// Builds 27189221 (v0.9781) and 27222381 (v0.9782) matched the projected pending Q rate across consecutive native autosaves.
-const VERIFIED_STEAM_BUILDS = new Set(["0.9773", "0.978", "0.9781", "0.9782"]);
 const CURRENCIES = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
 const FUNDAMENTAL_KEYS = ["graphite", "wax", "charcoal", "coffee", "ink", "marker", "acrylic", "spray", "photon", "goldLeaf"];
 const MILESTONE_THRESHOLDS = ["1618", "16777216", "3.2e9", "1e15", "6.626e34", "1e80",
@@ -363,7 +361,7 @@ function getProjectionState(state, milestonePolicy, timeSkips) {
   if (state.saveProfile && state.saveProfile !== "steam") throw new InvalidProjection("unsupported_steam_build");
   if (!state.lastOpenedGameVersion) throw new InvalidProjection("unknown_steam_build");
   const version = String(state.lastOpenedGameVersion).replace(/^v/i, "").replace(/\.0$/, "");
-  if (!VERIFIED_STEAM_BUILDS.has(version)) throw new InvalidProjection("unsupported_steam_build");
+  if (!isVerifiedSteamVersion(version)) throw new InvalidProjection("unsupported_steam_build");
   const universe = state.multiverse?.currentUniverseId ?? "mv-original";
   if (!KNOWN_UNIVERSE.test(universe)) throw new InvalidProjection("unsupported_steam_universe");
   const gameMode = state.gameMode ?? "standard";

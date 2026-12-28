@@ -13,13 +13,15 @@ import { initMeditation } from "./meditation.js";
 import { initSlotFollow } from "./slot-follow.js";
 import { initStatCurve } from "./stat-curve.js";
 import { fightHealthChart, fightTimeChart } from "./fight-charts.js";
+import { isOnBoard } from "./board-status.js";
 import { initBoardTools } from "./board-tools.js";
 import { decisionTone } from "./decision-tone.js";
 import { boardAttemptDetails, boardAttemptNote, boardChainNote, boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
 import { initBatchSweep } from "./batch-sweep.js";
 import { initDecisionExport } from "./decision-export.js";
 import { renderPatchDiff } from "./patch-diff.js";
-import { initGameBuild } from "./game-build.js";
+import { initSkillRanking } from "./skill-ranking.js";
+import { initAppUpdate, initGameBuild } from "./game-build.js";
 import { initAllPercent, initQPresets } from "./q-presets.js";
 import { initAlertSettings, initRunJournal } from "./run-journal.js";
 import { initShortcuts } from "./shortcuts.js";
@@ -269,8 +271,13 @@ const updateDecisionExport = initDecisionExport({
 });
 const clearAllPercent = initAllPercent(savePayloadForTools);
 const clearArtist = initArtist(savePayloadForTools);
-const clearSavePlans = () => { clearAllPercent(); clearArtist(); };
-const checkGameBuild = initGameBuild({ api, refresh: () => { if (!state.isBusy) void importBundle(); } });
+const clearSkillRanking = initSkillRanking(savePayloadForTools);
+const clearSavePlans = () => { clearAllPercent(); clearSkillRanking(); clearArtist(); };
+const checkGameBuild = initGameBuild({ api, refresh: () => { if (!state.isBusy) void importBundle(); }, checked: () => {
+  showMessage("Quintessence production matches the game. Forecasts are on.", "ok");
+  analyzeIfReady();
+} });
+void initAppUpdate({ api });
 initRunJournal({ api });
 initAlertSettings({ api });
 initQPresets({
@@ -1307,6 +1314,7 @@ function renderResult(analysis) {
   const boardStatuses = {
     available: "On the current board", absent: "Outside the current board",
     completed: "On the board · victory limit reached", hidden: "On the board · hidden from available fights",
+    unrevealed: "On the board · not revealed yet",
     unknown: "Board unavailable in this save",
   };
   els.targetAvailability.textContent = boardStatuses[analysis.targetBoardStatus] ?? boardStatuses.unknown;
@@ -1543,7 +1551,7 @@ function renderNextAction(analysis) {
   document.querySelector("#nextActionLabel").textContent = analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move";
   // The strip under the verdict shows these two numbers, so the sentence keeps only the reasoning.
   const reasoning = els.nextActionStats.hidden ? action.detail : action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "");
-  const canCheckRoute = action.type === "no_target_farm" && analysis.targetBoardStatus === "available"
+  const canCheckRoute = action.type === "no_target_farm" && isOnBoard(analysis.targetBoardStatus)
     && Array.isArray(analysis.longFarmBoosters);
   els.nextActionBody.dataset.tone = canCheckRoute ? "neutral" : decisionTone(action);
   els.nextActionBody.innerHTML = `

@@ -16,17 +16,19 @@ import { ANALYSIS_MODEL_VERSION } from "../src/model-version.js";
 import { defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile } from "../src/save.js";
 import { readGameBundle } from "../src/sketch-data.js";
 import { findSteamInstall, withGameArchive } from "../src/steam-install.js";
+import { recordVerifiedGame } from "../src/steam-versions.js";
 import { productionScenarios } from "./engine-parity/production-scenarios.mjs";
 
 const GROUPS = ["suite", "stats", "universes", "sketches", "artists", "chains", "production"];
 const { values } = parseArgs({ options: {
   save: { type: "string" }, "steam-dir": { type: "string" }, data: { type: "string" }, out: { type: "string" },
   groups: { type: "string", default: GROUPS.join(",") }, only: { type: "string" }, fights: { type: "string", default: "1000" },
-  seed: { type: "string", default: "engine-parity" }, parallel: { type: "string" }, help: { type: "boolean" },
+  seed: { type: "string", default: "engine-parity" }, parallel: { type: "string" }, record: { type: "boolean" }, help: { type: "boolean" },
 } });
 if (values.help) {
   console.log(`Usage: node scripts/check-engine-parity.js [--groups ${GROUPS.join(",")}] [--only text] [--fights 1000] [--seed text]
-  [--parallel 1-16] [--save <slot>] [--steam-dir <game>] [--data <catalog>] [--out report.json]`);
+  [--parallel 1-16] [--save <slot>] [--steam-dir <game>] [--data <catalog>] [--out report.json]
+  [--record]  Allow Q forecasts for this game version once every production scenario matches.`);
   process.exit(0);
 }
 const fights = Number(values.fights);
@@ -35,6 +37,7 @@ const groups = values.groups.split(",").map(name => name.trim());
 if (!Number.isInteger(fights) || fights < 100 || fights > 100_000) throw Error("--fights must be from 100 to 100000.");
 if (!Number.isInteger(parallel) || parallel < 1 || parallel > 16) throw Error("--parallel must be from 1 to 16.");
 if (groups.some(name => !GROUPS.includes(name))) throw Error(`--groups accepts ${GROUPS.join(", ")}.`);
+if (values.record && (!groups.includes("production") || values.only)) throw Error("--record needs the whole production group.");
 if (values.out && fs.existsSync(values.out)) throw Error("Choose a new report file with --out.");
 
 const install = findSteamInstall({ steamDir: values["steam-dir"] });
@@ -176,6 +179,11 @@ function report(rows, synthesis) {
     fs.writeFileSync(values.out, JSON.stringify({ modelVersion: ANALYSIS_MODEL_VERSION, dataMetadata, fights, seed: values.seed, outcomes: OUTCOMES, rows, production: synthesis }, null, 2), { flag: "wx" });
   }
   if (review.length || apart.length) process.exitCode = 2;
+  else if (values.record) {
+    const { gameVersion, buildId, rendererBuildId } = dataMetadata;
+    recordVerifiedGame({ gameVersion, buildId, rendererBuildId, scenarios: synthesis.length });
+    console.log(`Q forecasts are on for ${gameVersion}.`);
+  }
 }
 
 function reportSynthesis(rows, apart) {

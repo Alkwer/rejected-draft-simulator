@@ -2,6 +2,7 @@ import { extractStats, isSteamSave, steamSaveGameVersion, toNumber } from "./sav
 import { readAmount } from "./quintessence-amount.js";
 import { STEAM_UNIVERSES, VERIFIED_STEAM_BUILD, VERIFIED_STEAM_BUILDS } from "./combat/steam-universes.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
+import { unrevealedSketchIds } from "./tool-rules.js";
 import { invalidCombatStats, validateCombatStatSources } from "../web/save-format.js";
 
 export function analyzeSave({ save, sketches = {}, targetId = null, dataMetadata = null }) {
@@ -112,9 +113,11 @@ export function analyzeActiveSketches({ state, sketches, targetId }) {
   const runVictories = state.sketchRunVictories ?? {};
   const totalVictories = state.sketchVictories ?? {};
   const maxVictories = maxSketchVictories(state);
+  const unrevealed = unrevealedSketchIds(state, sketches);
   const groups = {
     defeated: [],
     hidden: [],
+    unrevealed: [],
     remaining: [],
     target: null,
   };
@@ -129,6 +132,7 @@ export function analyzeActiveSketches({ state, sketches, targetId }) {
       name: sketch.name ?? id,
       rarity: sketch.rarity ?? "unknown",
       hidden: hidden.has(id),
+      unrevealed: unrevealed.has(id),
       isTarget: id === targetId,
       defeatedThisRun: remainingToMax <= 0,
       rewardProgress: {
@@ -143,6 +147,7 @@ export function analyzeActiveSketches({ state, sketches, targetId }) {
     if (item.isTarget) groups.target = item;
     else if (item.defeatedThisRun) groups.defeated.push(item);
     else if (item.hidden) groups.hidden.push(item);
+    else if (item.unrevealed) groups.unrevealed.push(item);
     else groups.remaining.push(item);
 
     return item;

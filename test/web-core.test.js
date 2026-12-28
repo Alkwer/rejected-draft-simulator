@@ -8,6 +8,7 @@ import {
   createWebAnalysis,
   createWebLongFarmPlan,
   summarizeGameBundle,
+  createBoardRoster,
 } from "../src/web-core.js";
 
 test("dashboard strategy rejects invalid goals before publishing any combat result", () => {
@@ -149,6 +150,34 @@ test("board farming ranks the saved opponents independently of the target foreca
   assert.equal(target.nextAction.title, "Redraw for Duct-Taped Banana");
   const empty = createWebAnalysis({ ...options, save: { state: { ...state, availableSketches: [] } } });
   assert.equal(empty.nextAction.title, "Consider redraw");
+});
+
+test("the board lists and recommends only opponents the lookahead reveals", () => {
+  const catalog = Object.fromEntries(["beaten", "next", "later"].map(id => [id, { id, name: id, rarity: "rough",
+    stats: { maxHp: id === "later" ? 1 : 100, attack: 1, attackSpeed: 1000 }, rewards: [{ statName: "attack", amount: id === "later" ? 1000 : 1 }] }]));
+  // Saves keep the draw order. The game reveals sketches in catalog order.
+  const state = { playerStats: { maxHp: 1000, attack: 100, attackSpeed: 1000 }, availableSketches: ["later", "next", "beaten"],
+    sketchVictories: { beaten: 1 }, fundamentals: { maxVictories: 1, lookahead: 1 } };
+  const analyze = (saved, targetId, options) => createWebAnalysis({ save: { state: saved }, sketches: catalog, targetId, trials: 20, maxSeconds: 30, ...options });
+  const board = analyze(state, "next", { nextMoveGoal: "board" });
+  assert.deepEqual(board.activeSketches.map(({ id }) => id), ["next"]);
+  assert.equal(board.recommendation.targetId, "next");
+  assert.deepEqual(createBoardRoster({ state, sketches: catalog }), [{ id: "next", name: "next" }]);
+
+  const target = analyze(state, "later", { nextMoveGoal: "target" });
+  assert.equal(target.targetBoardStatus, "unrevealed");
+  assert.notEqual(target.recommendation.targetId, "later");
+  assert.deepEqual([target.recommendation.targetId, target.recommendation.reason], ["next", "reveals_target"]);
+  assert.equal(target.nextAction.title, "Fight next");
+  assert.match(target.nextAction.detail, /reveals more of the board/);
+  assert.equal(target.strategicPlan.stopFarming.reason, "target_not_revealed");
+  assert.equal(target.strategicPlan.stopFarming.decision, "farm_more");
+
+  // A win moves the window on.
+  const after = { ...state, sketchVictories: { beaten: 1, next: 1 } };
+  assert.deepEqual(analyze(after, "later").activeSketches.map(({ id }) => id), ["later"]);
+  // Saves without the setting keep the whole board.
+  assert.equal(analyze({ ...state, fundamentals: { maxVictories: 1 } }, "next").activeSketches.length, 2);
 });
 
 test("streamed and complete forecasts distinguish a planning target from the saved board", () => {

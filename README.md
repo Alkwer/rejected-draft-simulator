@@ -66,6 +66,10 @@ npm.cmd run update-data -- --steam-dir "D:\SteamLibrary\steamapps\common\Rejecte
 
 You can also set `REJECTED_DRAFT_STEAM_DIR` for both the UI and CLI. `npm.cmd run update-data -- --check` compares the catalog with the installed build. Add `--fail-if-stale` for automated checks. The exit code is 0 for a matching catalog, 2 for a stale catalog and 1 if the comparison fails. The check requires access to the installation. Simulation can use the included snapshot on its own.
 
+Quintessence forecasts work only for game versions whose Q production has been compared with the simulator. After a patch to a new version they stay off and the dashboard offers **Check against the game**. The check runs the installed game's production code beside the simulator in under a minute. If they agree, forecasts turn on for that version on this computer. If they differ, wait for a simulator update. From the command line, use `node scripts/check-engine-parity.js --groups production --record`.
+
+The dashboard also asks GitHub at most once a day whether a newer simulator release is out, and shows a link if so. The request contains nothing about you or your save. Set `SIMULATOR_UPDATE_CHECK=off` to turn it off.
+
 ## Legacy web companion
 
 The original browser game has its own save format and balance. Recognized web saves use the archived web catalog. The read-only Tampermonkey overlay for that edition and its fight-fixture capture are described in [Legacy web companion](docs/legacy-web-companion.md). [Developer announcement on save compatibility](https://steamcommunity.com/app/4574820/allnews/)

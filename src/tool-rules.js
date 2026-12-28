@@ -12,6 +12,13 @@ export function visibleFarmSketchIds(state, sketches) {
   return new Set(ordered.slice(0, lastWin + 1 + lookahead));
 }
 
+/** Sketches drawn for this board that the game does not show yet. */
+export function unrevealedSketchIds(state, sketches) {
+  const visible = visibleFarmSketchIds(state, sketches);
+  // An ID missing from the catalog has no known place in the order.
+  return new Set((sketchIds(state?.availableSketches) ?? []).filter(id => sketches?.[id] && !visible.has(id)));
+}
+
 export function getSketchFightEligibility(sketch, state = {}) {
   if (!sketch?.id) {
     return { eligible: false, reason: "unknown_sketch", message: "The sketch is missing from the catalog." };

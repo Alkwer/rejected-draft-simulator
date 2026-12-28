@@ -1,3 +1,4 @@
+import { isOnBoard } from "./board-status.js";
 import { duration, formatPendingQ } from "./framed-q-summary.js";
 
 const percent = value => `${(value * 100).toFixed(1)}%`;
@@ -395,7 +396,7 @@ export function initBoardTools({ api, requestSettings }) {
     context.textContent = goalLabels[analysis.nextMoveGoal] ?? "";
     renderMeditation(tools.meditation, {
       deep: false,
-      targetOnBoard: analysis.targetBoardStatus === "available",
+      targetOnBoard: isOnBoard(analysis.targetBoardStatus),
       goal: analysis.nextMoveGoal,
     });
     renderCreativePivot(tools.creativePivot);
@@ -425,7 +426,7 @@ export function initBoardTools({ api, requestSettings }) {
       if (signal.aborted) return;
       renderMeditation(deepPlan, {
         deep: true,
-        targetOnBoard: currentAnalysis.targetBoardStatus === "available",
+        targetOnBoard: isOnBoard(currentAnalysis.targetBoardStatus),
         goal: currentAnalysis.nextMoveGoal,
       });
     } catch (error) {

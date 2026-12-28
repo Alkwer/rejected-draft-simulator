@@ -56,7 +56,8 @@ import { planBrushes, planBrushesToSoftcap } from "./brush-plan.js";
 import { planClosedGame, planRedrawTiming } from "./redraw-timing.js";
 import { optimizerProgress, optimizerSummary, qLeaderNote, qRatioRange } from "../web/q-leader.js";
 import { generateAutoPreset } from "./preset-generator.js";
-import { optimizePresetParallel, planRedrawQPresetsParallel } from "./q-presets-worker.js";
+import { optimizePresetParallel, planRedrawQPresetsParallel, rankSkillsParallel } from "./q-presets-worker.js";
+import { skillRankingText } from "../web/skill-ranking-text.js";
 import { validatePresetLoadout } from "./redraw-q-presets.js";
 import {
   estimateFindNewSketchOdds,
@@ -134,6 +135,24 @@ if (args.artist) {
     if (keeps.length) console.log(`\nSkill levels you keep after beating the Artist and reincarnating:\n\n${keeps.map(line => `- ${line}`).join("\n")}`);
   }
   process.exit();
+}
+
+if (args["rank-skills"]) {
+  const plan = await rankSkillsParallel({
+    state: save && projectionStateFromSave(save), sketches,
+    ...(args.boards && { boards: Math.max(2, Number(args.boards)) }), ...(args.seed && { seed: args.seed }),
+    ...(args.workers && { workers: Number(args.workers) }),
+    ...(args["q-horizon-hours"] && { qHorizonSeconds: Number(args["q-horizon-hours"]) * 3600 }),
+  });
+  const text = skillRankingText(plan);
+  if (wantsJsonOutput(args)) console.log(JSON.stringify(plan, null, 2));
+  else if (text.message) console.error(text.message);
+  else {
+    const heading = wantsMarkdownOutput(args) ? "## " : "";
+    console.log([text.intro, ...text.tables.flatMap(({ title, column, rows, empty }) => ["", `${heading}${title} (${column})`, "",
+      ...(rows.length ? rows.map(({ skill, price, gain }) => `- ${skill}: ${gain} for ${price}`) : [empty])]), "", ...text.notes].join("\n"));
+  }
+  process.exit(plan.message ? 1 : 0);
 }
 
 if (args["plan-all-percent"]) {
@@ -943,6 +962,8 @@ Options:
   --plan-redraw          Estimate Targeted Redraw odds and keep/redraw decision.
   --redraw-farm          Find boards and ordered farm wins for the selected target.
   --artist               Show your odds against this universe's Artist and what is missing.
+  --rank-skills          Rank the next level of every buyable skill by Q per run and distance to the Artist.
+                         Uses --boards (at least 2), --q-horizon-hours and --workers.
   --plan-all-percent     Plan Skill Tree ALL % clicks for the Steam wallet, targeting cheapest-first levels.
   --after-redraw         Include the estimated redraw payout in --plan-all-percent.
   --plan-q-presets       Compare Targeted Redraw minimums and loadout presets for the most Q. No target needed.
@@ -1637,6 +1658,7 @@ function printSaveInspection(analysis) {
   console.log(`  Target: ${formatSketch(analysis.run.active.target)}`);
   console.log(`  Defeated this run: ${analysis.run.active.defeated.length}`);
   console.log(`  Hidden: ${analysis.run.active.hidden.length}`);
+  if (analysis.run.active.unrevealed.length) console.log(`  Not revealed yet: ${analysis.run.active.unrevealed.length}`);
   console.log(`  Remaining visible: ${analysis.run.active.remaining.length}`);
   for (const item of analysis.run.active.remaining.slice(0, 12)) {
     const progress = item.rewardProgress;

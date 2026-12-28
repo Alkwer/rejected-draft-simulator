@@ -64,6 +64,22 @@ npm.cmd run simulate -- --save latest --optimize-preset --preset-files "Auto-Max
 
 Without `--preset-files` the search starts from the save's loadout and fight priorities. `--redraw-candidates` fixes the starting minimums. Presets have no minimums of their own, so set the reported ones in the game.
 
+## Find the best next skills
+
+Load a full Steam save, open **Skill Tree · best next levels** and select **Rank skills**. The simulator plays your next run on 12 sampled boards, then plays the same boards again with one more level of each skill you can buy. It lists two goals:
+
+- **More Quintessence** shows how much Q one level adds to a run of the chosen length.
+- **Closer to the Artist** shows how much less ATK and max HP you would still need for an even fight with the Artist at the end of the run.
+
+The lists cover every unlocked skill you can pay for after a redraw now, and the ten cheapest you cannot pay for yet. They start with the most gain for the share of your Q, and leave out a gain that could be luck between boards. Each level is valued on its own, so the forecast misses skills that pay off only together. It cannot value conveniences, or skills whose only use is to unlock others.
+
+```powershell
+npm.cmd run simulate -- --save latest --rank-skills
+npm.cmd run simulate -- --save latest --rank-skills --q-horizon-hours 8 --boards 24
+```
+
+More boards separate closer skills and take longer. The default takes about half a minute, or a minute while the computer is busy.
+
 ## Plan Skill Tree purchases with ALL %
 
 Load a full Steam save, open **Skill Tree purchases · ALL %**, then select **Plan purchases**. The default uses the current Q wallet. **After redraw (estimate)** includes the payout for redrawing now. Check the actual wallet again after the game saves, especially in universes with random payouts.

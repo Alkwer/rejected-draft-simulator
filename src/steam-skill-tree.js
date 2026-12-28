@@ -784,6 +784,27 @@ export function nextSkillRanks(state, ids, sketches = null) {
   });
 }
 
+/**
+ * Skills whose next rank can be bought at some price: unlocked, below their cap, switched on and useful in this universe.
+ * @param {any} state @param {Record<string, any> | null} [sketches]
+ */
+export function buyableSkillRanks(state, sketches = null) {
+  const nodes = Object.values(steamSkillTree(state) ?? {}).filter(node => node.baseCost != null);
+  const useless = noEffectSkillIds(state, nodes);
+  const names = new Map(nodes.map(node => [node.id, node.name]));
+  const ids = nodes.map(node => node.id).filter(id => !useless.has(id) && !state.disabledSkills?.[id]);
+  return nextSkillRanks(state, ids, sketches).filter(rank => !rank.maxed && !rank.lock)
+    .map(({ id, cost, affordable }) => ({ id, name: names.get(id), level: Math.max(0, Math.floor(toNumber(state.skillLevels?.[id]))), cost, affordable }));
+}
+
+/** The save with one more rank of a skill, without charging for it. @param {any} state @param {string} id */
+export function withSkillRank(state, id) {
+  const before = Object.fromEntries(Object.entries(state.skillLevels ?? {}).map(([key, value]) => [key, Math.max(0, Math.floor(toNumber(value)))]));
+  const levels = { ...before, [id]: (before[id] ?? 0) + 1 };
+  const { fundamentals, sideEffects } = applyPurchasedSkillDeltas(state, steamSkillTree(state), before, levels);
+  return { ...state, ...sideEffects, fundamentals, skillLevels: { ...state.skillLevels, [id]: String(levels[id]) } };
+}
+
 // Prepare the fixed purchase rules once. Each ALL % click starts with its own wallet and levels.
 export function prepareSkillPurchases(state, sketches, nodes) {
   const beforeLevels = Object.fromEntries(

@@ -10,6 +10,7 @@ import {
 import { isFullSteamSave, toNumber } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
+import { evaluateSkillRank, prepareSkillRanking, rankSkillRows } from "./skill-ranking.js";
 import { projectPostRedrawSkillPurchases } from "./steam-skill-tree.js";
 
 const WORKER_TAG = "q-presets-worker";
@@ -26,7 +27,7 @@ if (!isMainThread && workerData?.tag === WORKER_TAG) {
   }
   parentPort.on("message", ({ index, ...task }) => {
     try {
-      const row = evaluatePresetSetting({ ...shared, ...task });
+      const row = Object.hasOwn(task, "skill") ? evaluateSkillRank({ ...shared, ...task }) : evaluatePresetSetting({ ...shared, ...task });
       parentPort.postMessage({ index, row });
     } catch (error) {
       parentPort.postMessage({ index, error: error.message ?? String(error) });
@@ -83,6 +84,19 @@ export async function planRedrawQPresetsParallel({
       }),
       workersUsed: threadCount,
     };
+  } finally {
+    pool.close();
+  }
+}
+
+/** Rank the next rank of every buyable skill by the Q and Artist odds it adds to the next run. */
+export async function rankSkillsParallel({ state, sketches, workers = forecastThreads(), signal = null, onProgress = null, ...options }) {
+  signal?.throwIfAborted();
+  const { plan, tasks, shared } = prepareSkillRanking({ state, sketches, ...options });
+  if (!tasks) return plan;
+  const pool = createPresetPool({ shared, workers: Math.min(workers, tasks.length), signal });
+  try {
+    return rankSkillRows(plan, await pool.run(tasks, (_row, meta) => onProgress?.(meta)));
   } finally {
     pool.close();
   }

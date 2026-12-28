@@ -12,6 +12,8 @@ const descriptions = {
   model_build_unknown: "The game build could not be identified.",
   all_visible_sketches_have_low_odds: "Every visible opponent has a low estimated win chance.",
   no_remaining_visible_sketches: "There are no visible opponents left to fight.",
+  target_not_revealed: "Your target was drawn for this board, but the game has not revealed it yet.",
+  reveals_target: "A win reveals more of the board, up to your target.",
   requested_target_not_in_visible_run: "Your selected target is absent from the visible board.",
   target_present_and_favorable: "Your target is on the board and the forecast favors a win.",
   target_is_visible_and_favorable: "Your target is on the board and the forecast favors a win.",

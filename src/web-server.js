@@ -12,7 +12,7 @@ import { createAnalysisRunner } from "./analysis-worker.js";
 import { runBatchLoadouts } from "./batch-loadouts.js";
 import { diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
 import { ANALYSIS_MODEL_VERSION, LAST_NATIVE_VALIDATED_BUILD, LAST_NATIVE_VALIDATED_MODEL } from "./model-version.js";
-import { optimizePresetParallel, planRedrawQPresetsParallel } from "./q-presets-worker.js";
+import { optimizePresetParallel, planRedrawQPresetsParallel, rankSkillsParallel } from "./q-presets-worker.js";
 import { createNotifier } from "./notifications.js";
 import { parseCandidateSettings } from "./redraw-planner.js";
 import { validatePresetLoadout } from "./redraw-q-presets.js";
@@ -28,6 +28,9 @@ import { catalogRevisions, resolveCatalogFile, diffCatalogs } from "./catalog-hi
 import { TARGET_ALIASES } from "./cli-convenience.js";
 import { targetProfile, catalogCountermeasures } from "./target-profile.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
+import { createReleaseCheck } from "./app-update.js";
+import { checkInstalledProduction } from "./game-check.js";
+import { isVerifiedSteamVersion } from "./steam-versions.js";
 import { decodeSaveText, findActiveSteamSave, isFullSteamSave, isSteamSave, normalizeStats, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
 import { installedSteamBuild } from "./steam-catalog.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
@@ -45,6 +48,10 @@ const PROJECT_ROOT = path.resolve(__dirname, "..");
 // Run lengths the journal forecasts, in hours.
 const JOURNAL_HORIZONS = [0.25, 0.5, 1, 2, 4, 8, 12, 24, 48, 72].map(hours => hours * 3600);
 const APP_VERSION = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8")).version;
+
+/** Looks for a newer simulator on GitHub. SIMULATOR_UPDATE_CHECK=off turns it off. */
+export const defaultReleaseCheck = (env = process.env) =>
+  env.SIMULATOR_UPDATE_CHECK === "off" ? null : createReleaseCheck({ current: APP_VERSION });
 
 export function createWebServer({
   publicDir = path.join(PROJECT_ROOT, "web"),
@@ -66,6 +73,8 @@ export function createWebServer({
   requestLimits,
   maxQueuedAnalyses,
   autoRedraw,
+  releaseCheck = null,
+  checkProductionImpl = checkInstalledProduction,
   logger = null,
 } = {}) {
   const limits = { ...DEFAULT_REQUEST_LIMITS, ...requestLimits };
@@ -144,6 +153,8 @@ export function createWebServer({
     onWorkerError: logger ? (error) => logger.error(`Forecast worker failed: ${error.message ?? String(error)}`, error) : undefined,
   });
   let optimizing = false;
+  /** @type {Promise<boolean> | null} */
+  let productionCheck = null;
   const pendingCaptures = new Map();
   const importObservations = createObservationImporter(libraryDir);
   const server = http.createServer(async (req, res) => {
@@ -382,12 +393,25 @@ export function createWebServer({
       if (url.pathname === "/api/game-build" && req.method === "GET") {
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to check the installed game." }, 403);
         const { dataMetadata } = readGameBundle(dataPath);
+        const known = { ok: true, catalog: { gameVersion: dataMetadata?.gameVersion ?? null, buildId: dataMetadata?.buildId ?? null },
+          forecastsQ: dataMetadata?.platform !== "steam" || isVerifiedSteamVersion(dataMetadata.gameVersion) };
         let found;
         // Steam may be replacing the files right now. The dashboard asks again later.
         try { found = installedSteamBuild({ metadata: dataMetadata, steamDir }); }
-        catch (error) { return sendJson(res, { ok: true, unreadable: error.message }); }
-        return sendJson(res, { ok: true, stale: found?.stale ?? false, installed: found?.installed ?? null,
-          catalog: { gameVersion: dataMetadata?.gameVersion ?? null, buildId: dataMetadata?.buildId ?? null } });
+        catch (error) { return sendJson(res, { ...known, unreadable: error.message }); }
+        return sendJson(res, { ...known, stale: found?.stale ?? false, installed: found?.installed ?? null });
+      }
+      if (url.pathname === "/api/game-check" && req.method === "POST") {
+        if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to check the installed game." }, 403);
+        const save = findActiveSteamSave(steamSaveDir);
+        if (!save) throw requestError("The check needs a Steam save. Start the game once, then try again.", 404);
+        productionCheck ??= checkProductionImpl({ dataPath, save, steamDir }).finally(() => { productionCheck = null; });
+        const matches = await productionCheck;
+        logInfo(`POST /api/game-check ${matches ? "matches" : "differs"} ${formatDurationMs(performance.now() - startedAt)}`);
+        return sendJson(res, { ok: true, matches });
+      }
+      if (url.pathname === "/api/app-update" && req.method === "GET") {
+        return sendJson(res, { ok: true, current: APP_VERSION, release: await releaseCheck?.() ?? null });
       }
       if (url.pathname === "/api/sketch-library" && req.method === "GET") {
         const legacy = url.searchParams.get("edition") === "web";
@@ -444,7 +468,7 @@ export function createWebServer({
           routeStepLimit: limits.routeSteps,
         });
       }
-      if (["/api/artist", "/api/all-percent", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/artist", "/api/all-percent", "/api/skill-ranking", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         let save;
         if (body.saveSource === "steam") {
@@ -473,6 +497,19 @@ export function createWebServer({
             state, sketches: bundle.sketches, skillTree: bundle.skillTree, afterRedraw: body.afterRedraw,
           }, { signal });
           return sendJson(res, { ok: true, plan });
+        }
+        if (url.pathname === "/api/skill-ranking") {
+          const qHorizonHours = body.qHorizonHours ?? 24;
+          if (typeof qHorizonHours !== "number" || !(qHorizonHours >= 0.1 && qHorizonHours <= 168)) throw requestError("Choose a run length from 0.1 to 168 hours.");
+          res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+          let record;
+          try {
+            record = { ok: true, plan: await rankSkillsParallel({ state, sketches: bundle.sketches, qHorizonSeconds: qHorizonHours * 3600, signal,
+              onProgress: progress => { if (!res.destroyed) res.write(JSON.stringify({ progress }) + "\n"); } }) };
+          } catch (error) { record = { ok: false, error: error.message }; } // The response has started, so the error travels as the last record.
+          logInfo(`POST /api/skill-ranking ${record.plan?.status ?? "failed"} ${formatDurationMs(performance.now() - startedAt)}`);
+          if (!res.destroyed) res.end(JSON.stringify(record) + "\n");
+          return;
         }
         const skillStrategy = body.skillStrategy == null ? "cheapest" : String(body.skillStrategy).toLowerCase();
         if (!VALID_SKILL_BUY_STRATEGIES.includes(skillStrategy)) {

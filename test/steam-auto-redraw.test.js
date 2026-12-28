@@ -491,7 +491,8 @@ test("a redraw worker that fails at startup reports its first error line and res
 });
 
 test("a timed out or aborted redraw command stops its worker and the next request starts a fresh one", async t => {
-  const { send, children } = fakeInput({ timeoutMs: 300 });
+  // The limit also covers starting a worker, which takes a while on a busy machine.
+  const { send, children } = fakeInput({ timeoutMs: 3000 });
   t.after(() => send.close());
   await assert.rejects(send("Hang", { minimums }), /Timed out reading the game's redraw controls/);
   await children[0].closed;

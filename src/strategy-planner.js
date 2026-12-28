@@ -19,7 +19,7 @@ import { DEFAULT_REWARD_WEIGHTS, parseStrategyCurrencyGoals, resolveStrategyMode
 export { parseStrategyCurrencyGoals, resolveTargetWinRate, STRATEGY_MODES, STRATEGY_PROFILES } from "./strategy-inputs.js";
 import { applySteamVictoryAvailability } from "./steam-route-availability.js";
 import { applySteamVictoryStatChanges, createSteamStatProjection } from "./steam-stat-projection.js";
-import { boosterRestriction, getSketchFightEligibility, sketchToolUnlockState } from "./tool-rules.js";
+import { boosterRestriction, getSketchFightEligibility, sketchToolUnlockState, unrevealedSketchIds } from "./tool-rules.js";
 import { remainingSketchVictories } from "./victory-limit.js";
 import { sampleVictoryPayout, victoryPayouts } from "./victory-payout.js";
 
@@ -70,6 +70,9 @@ export function createStrategyPlan({
   const targetEligibility = getSketchFightEligibility(sketches[targetId], state);
   const targetBlock = permanentTargetBlock(targetId, state);
   const targetAvailable = currentRows.some((row) => row.id === targetId);
+  // Winning another fight on this board can still reveal it.
+  const unrevealedIds = currentRows.length ? unrevealedSketchIds(state, sketches) : new Set();
+  const targetUnrevealed = unrevealedIds.has(targetId);
   const profileConfig = resolveStrategyProfile(profile ?? strategyProfile, { targetId });
   const modeConfig = resolveStrategyMode(mode ?? strategyMode ?? profileConfig.defaultMode);
   const rewardWeights = resolveRewardWeights({ profile: profileConfig, mode: modeConfig });
@@ -120,6 +123,7 @@ export function createStrategyPlan({
     requireQuintessenceGoal: profileConfig.goal?.type === "quintessence",
     goalCurrencies: normalizedGoalCurrencies,
     targetAvailable,
+    targetUnrevealed,
     targetBlock,
   });
   const opusValues = rankOpusStrategicValue({
@@ -150,7 +154,7 @@ export function createStrategyPlan({
         ? targetEstimate : assessWinRate(getProfileResult(id), winRate);
       farmProjections.set(key, decideStopFarming({
         sketches, state, assumptions, stats, targetEstimate: estimate, currentRows, runEV, opusFarm,
-        targetId: id, targetAvailable: currentRows.some(row => row.id === id),
+        targetId: id, targetAvailable: currentRows.some(row => row.id === id), targetUnrevealed: unrevealedIds.has(id),
         targetBlock: permanentTargetBlock(id, state), trials, maxSeconds, seed,
       }));
     }
@@ -275,7 +279,7 @@ export function createStrategyPlan({
       name: target.name ?? targetId,
       rarity: target.rarity ?? "unknown",
       availableNow: targetAvailable,
-      availabilityReason: targetBlock ?? targetEligibility.reason ?? (targetAvailable ? null : "target_not_in_report"),
+      availabilityReason: targetBlock ?? targetEligibility.reason ?? (targetAvailable ? null : targetUnrevealed ? "target_not_revealed" : "target_not_in_report"),
     },
     profile: {
       id: profileConfig.id,
@@ -732,7 +736,7 @@ function rankToolAdvice(items = [], { currentRows, rewardWeights, tool }) {
 
 function decideStopFarming({
   sketches, state, assumptions, stats, targetEstimate, currentRows, runEV, opusFarm,
-  targetId, targetAvailable, targetBlock, trials, maxSeconds, seed,
+  targetId, targetAvailable, targetUnrevealed, targetBlock, trials, maxSeconds, seed,
 }) {
   const { current, target: targetWinRate, decision } = targetEstimate;
   if (targetBlock) {
@@ -747,8 +751,8 @@ function decideStopFarming({
   }
   if (!targetAvailable && decision !== "below_target") {
     return {
-      decision: "redraw",
-      reason: "target_unavailable",
+      decision: targetUnrevealed ? "farm_more" : "redraw",
+      reason: targetUnrevealed ? "target_not_revealed" : "target_unavailable",
       currentWinRate: roundNumber(current),
       targetWinRate,
       curve: [],
@@ -911,7 +915,7 @@ function assessWinRate(result, target) {
 }
 
 function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, requireQuintessenceGoal,
-  goalCurrencies, targetAvailable, targetBlock }) {
+  goalCurrencies, targetAvailable, targetUnrevealed, targetBlock }) {
   const resources = {
     quintessence: quintessenceGap(state.quintessence, goalQuintessence, roundNumber, requireQuintessenceGoal),
     currencies: {},
@@ -927,9 +931,10 @@ function estimateApproachReadiness({ state, targetEstimate, goalQuintessence, re
     decision: ready ? "ready_to_attempt" : resources.quintessence.ready == null ? "quintessence_unknown"
       : Object.values(resources.currencies).some(gap => gap.ready == null) ? "currency_unknown"
       : targetBlock ? resourceReady ? blockedTargetDecision(targetBlock) : "farm_more"
-      : !targetAvailable && targetEstimate.decision !== "below_target" ? "target_unavailable"
+      : !targetAvailable && !targetUnrevealed && targetEstimate.decision !== "below_target" ? "target_unavailable"
       : targetEstimate.decision === "increase_trials" ? "increase_trials" : "farm_more",
     ...(targetBlock && { targetBlock }),
+    ...(targetUnrevealed && { targetUnrevealed }),
     conditional: !targetAvailable,
     winRate: { ...targetEstimate, current: roundNumber(targetEstimate.current) },
     resources,
@@ -1239,7 +1244,7 @@ function createFarmPlan({ approach, runEV, opusFarm, state, stopFarming, steamWa
       : goal.basis === "pending" && goal.estimatedSeconds === 0 ? goal.payoutConstrained ? "pending_payout_varies" : "redraw_to_claim"
       : goal.type === "quintessence" && goal.perSecond == null ? "quintessence_income_unknown"
       : goal.type === "win_rate" && approach.targetBlock ? approach.decision
-      : approach.conditional && goal.type === "win_rate" && goal.missing <= 0 ? "target_unavailable"
+      : approach.conditional && goal.type === "win_rate" && goal.missing <= 0 ? approach.targetUnrevealed ? "farm_more" : "target_unavailable"
       : goal.type === "win_rate" && (approach.decision === "increase_trials"
         || stopFarming.reason === "farm_confirmation_trials_insufficient") ? "increase_trials"
       : goal.type !== "quintessence" && goal.missing <= 0 ? "goal_reached"
@@ -1730,7 +1735,9 @@ function bestStatRewards(rewards = [], targetStatWeights = {}) {
 }
 
 function normalizeCurrentRows({ currentRun, state, sketches }) {
+  const unrevealed = currentRun?.targets ? new Set() : unrevealedSketchIds(state, sketches);
   const rows = currentRun?.targets ?? normalizeList(state.availableSketches)
+    .filter((id) => !unrevealed.has(id))
     .map((id) => sketches[id])
     .filter(Boolean)
     .map(({ id, name, rarity }) => ({ id, name, rarity }));

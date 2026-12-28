@@ -95,7 +95,8 @@ export function initFirstWin({ api, requestSettings }) {
     document.querySelector("#firstWinTarget").textContent = next?.target?.name ?? "";
     form.hidden = !Array.isArray(next?.longFarmBoosters) || next.targetBoardStatus !== "available";
     if (form.hidden) {
-      status.textContent = "Load a Steam save and choose a target on its board.";
+      status.textContent = next?.targetBoardStatus === "unrevealed" ? "The game has not revealed this target yet."
+        : "Load a Steam save and choose a target on its board.";
       return;
     }
     const helpers = next.activeSketches.filter(row => row.id !== next.target.id && !row.hidden && row.remainingToMax > 0);
