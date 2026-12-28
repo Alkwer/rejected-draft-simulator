@@ -112,6 +112,11 @@ test("a closed game keeps its milestones while a running one buys the automatic 
   const manual = planClosedGame({ ...state, conceptualBridgeUnlocked: false }, { hours: 72 });
   assert.deepEqual([manual.missed, manual.gain], [[], 1]);
   assert.equal(planClosedGame({}).status, "unsupported");
+  // Q that only starts with a missed milestone still shows what closing the game costs.
+  const unstarted = planClosedGame({ ...state, pendingQuintessence: "0" }, { hours: 72 });
+  assert.deepEqual([unstarted.status, unstarted.quintessence, unstarted.gain], ["ok", "0", null]);
+  assert.match(closedGameSummary(unstarted)[1], /^Left running: .* Q \(over 1000x\)\. It would buy Graphite 1 /);
+  assert.equal(planClosedGame({ ...state, pendingQuintessence: "0", conceptualBridgeUnlocked: false }).status, "no_q");
 });
 
 test("another slot, universe or an older save never finishes a run", t => {

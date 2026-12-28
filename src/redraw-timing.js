@@ -90,6 +90,6 @@ export function planClosedGame(state, { hours = DEFAULT_CLOSED_HOURS } = {}) {
   if (closed.status === "unsupported" || running.status === "unsupported") return { status: "unsupported", seconds };
   const [closedLog, runningLog] = [closed, running].map(forecast => collectedLog10(state, seconds, forecast.projectedPendingQuintessence));
   const gain = 10 ** (runningLog - closedLog);
-  return { status: closedLog === -Infinity ? "no_q" : "ok", seconds, quintessence: fromLog10(closedLog), runningQuintessence: fromLog10(runningLog),
+  return { status: runningLog === -Infinity ? "no_q" : "ok", seconds, quintessence: fromLog10(closedLog), runningQuintessence: fromLog10(runningLog),
     gain: Number.isFinite(gain) ? gain : null, missed: running.automaticMilestones };
 }

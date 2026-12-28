@@ -43,7 +43,7 @@ export function timingSummary(timing) {
 export function closedGameSummary(closed) {
   if (!closed) return ["Open the game once so its active Steam slot can be read."];
   if (closed.status === "unsupported") return ["This forecast is not available for this save."];
-  if (closed.status === "no_q") return ["A closed game gains no Q from this save."];
+  if (closed.status === "no_q") return ["This save gains no Q, with the game closed or running."];
   const { seconds, quintessence, runningQuintessence, gain, missed } = closed;
   const levels = missed.map(({ currency, level, seconds: at }) => `${currency} ${level} (${at < 60 ? "now" : `in ${formatDuration(at)}`})`);
   return [

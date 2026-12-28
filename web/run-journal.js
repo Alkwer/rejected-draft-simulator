@@ -74,6 +74,8 @@ export function initRunJournal({ api }) {
   }
 
   function showClosed(forecast) {
+    // An answer requested before the hours changed must not replace the newer forecast.
+    if (forecast && forecast.seconds !== Number(hours) * 3600) return;
     const [headline, ...details] = closedGameSummary(forecast);
     closedResult.replaceChildren(Object.assign(document.createElement("strong"), { textContent: headline }),
       ...details.map(text => Object.assign(document.createElement("p"), { textContent: text })));
@@ -120,10 +122,9 @@ export function initRunJournal({ api }) {
   // Leaving the field can focus the loadout table, which holds back a refresh, so update only this forecast.
   closedHours.addEventListener("change", async () => {
     if (!closedHours.reportValidity()) return;
-    const asked = hours = closedHours.value;
+    hours = closedHours.value;
     try {
-      const journal = await api(journalUrl());
-      if (asked === hours) showClosed(journal.closed);
+      showClosed((await api(journalUrl())).closed);
     } catch (error) { status.textContent = error.message; }
   });
   panel.addEventListener("toggle", refresh);
