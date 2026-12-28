@@ -115,16 +115,12 @@ export function createSeededFight({ player, enemy, seed, maxSeconds, assumptions
  * glossary. After a loss or timeout the next fight starts fresh.
  * The first fight of every series is fresh and counts too, so short farms are not understated.
  */
-export function runFightSeries({ player, enemy, seed = "default", trials = 1000, maxSeconds = 300, assumptions = {}, seriesLength = 25 }) {
-  const fresh = prepareFight(player, enemy, { ...assumptions, flowStateActive: false });
-  const chained = prepareFight(player, enemy, { ...assumptions, flowStateActive: true, flowStateKnownTargetIds: [enemy.id] });
+export function runFightSeries({ trials = 1000, ...options }) {
+  const nextFight = createFightSeries(options);
   const summary = { trials, wins: 0, losses: 0, timeouts: 0, winRate: 0, avgSeconds: 0 };
-  let carried = null;
   let seconds = 0;
   for (let trial = 0; trial < trials; trial += 1) {
-    if (trial % seriesLength === 0) carried = null;
-    const result = simulateFightTrial(carried ? chained : fresh, createRng(`${seed}:${trial}`), maxSeconds, null, false, carried);
-    carried = result.winner === "player" && result.playerHp > 0 ? { hp: result.playerHp, statuses: result.playerStatuses } : null;
+    const result = nextFight();
     if (result.winner === "player") summary.wins += 1;
     else if (result.winner === "enemy") summary.losses += 1;
     else summary.timeouts += 1;
@@ -133,6 +129,21 @@ export function runFightSeries({ player, enemy, seed = "default", trials = 1000,
   summary.winRate = summary.wins / Math.max(1, trials);
   summary.avgSeconds = seconds / Math.max(1, trials);
   return summary;
+}
+
+/** Each call plays the next fight of the series described at runFightSeries. */
+export function createFightSeries({ player, enemy, seed = "default", maxSeconds = 300, assumptions = {}, seriesLength = 25 }) {
+  const fresh = prepareFight(player, enemy, { ...assumptions, flowStateActive: false });
+  const chained = prepareFight(player, enemy, { ...assumptions, flowStateActive: true, flowStateKnownTargetIds: [enemy.id] });
+  let carried = null;
+  let trial = 0;
+  return () => {
+    if (trial % seriesLength === 0) carried = null;
+    const result = simulateFightTrial(carried ? chained : fresh, createRng(`${seed}:${trial}`), maxSeconds, null, false, carried);
+    carried = result.winner === "player" && result.playerHp > 0 ? { hp: result.playerHp, statuses: result.playerStatuses } : null;
+    trial += 1;
+    return result;
+  };
 }
 
 export function createMonteCarloAccumulator({

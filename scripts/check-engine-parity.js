@@ -10,14 +10,14 @@ import { parseArgs } from "node:util";
 import { scaleArtist } from "../src/artist-plan.js";
 import { STEAM_ARTISTS } from "../src/combat/steam-artists.js";
 import { STEAM_UNIVERSES } from "../src/combat/steam-universes.js";
-import { compareFights, judgeParity, OUTCOMES } from "../src/engine-parity.js";
+import { compareFights, joinChains, judgeParity, OUTCOMES } from "../src/engine-parity.js";
 import { runtimeSteamCatalog } from "../src/game-data-update.js";
 import { ANALYSIS_MODEL_VERSION } from "../src/model-version.js";
 import { defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile } from "../src/save.js";
 import { readGameBundle } from "../src/sketch-data.js";
 import { findSteamInstall, withGameArchive } from "../src/steam-install.js";
 
-const GROUPS = ["suite", "stats", "universes", "sketches", "artists"];
+const GROUPS = ["suite", "stats", "universes", "sketches", "artists", "chains"];
 const { values } = parseArgs({ options: {
   save: { type: "string" }, "steam-dir": { type: "string" }, data: { type: "string" }, out: { type: "string" },
   groups: { type: "string", default: GROUPS.join(",") }, only: { type: "string" }, fights: { type: "string", default: "1000" },
@@ -65,7 +65,8 @@ try {
       const model = await runEngine("model.mjs", { scenarios: batch, capture, envelope, catalog, seed: values.seed, fights }, false);
       const played = batch.map((scenario, index) => ({ ...scenario, playerStats: model[index].playerStats }));
       const native = await game({ scenarios: played });
-      played.forEach((scenario, index) => compared.set(scenario.name, { ...scenario, ...compareFights(native[index], model[index]) }));
+      played.forEach((scenario, index) => compared.set(scenario.name, { ...scenario,
+        ...compareFights(joinChains(native[index], scenario.chainLength), joinChains(model[index], scenario.chainLength)) }));
     }
   }));
   report(judgeParity(scenarios.map(({ name }) => compared.get(name))));
@@ -95,6 +96,8 @@ function listScenarios() {
     artists: () => [...Object.keys(STEAM_ARTISTS).map(universeId => [universeId, 0]), ["mv-original", sweep.artistLevel]]
       .map(([universeId, level]) => ({ ...base, universeId, targetId: "mv-artist", name: `artists/${universeId}${level ? `-level-${level}` : ""}`,
         artist: { level, stats: scaleArtist(STEAM_ARTISTS[universeId].stats, level) } })),
+    chains: () => sweep.chains.targetIds.flatMap(targetId => [{}, { flowStateLevel: 50 }].map(flow =>
+      ({ ...base, ...flow, targetId, chainLength: sweep.chains.length, name: `chains/${targetId}${flow.flowStateLevel ? "-flow" : ""}` }))),
   }).filter(([name]) => groups.includes(name)).flatMap(([, build]) => build());
 }
 
@@ -146,7 +149,7 @@ function report(rows) {
   const review = rows.filter(row => row.verdict === "review").sort((a, b) => Math.max(b.secondsDistance, b.marginDistance) - Math.max(a.secondsDistance, a.marginDistance));
   const percent = value => (value * 100).toFixed(1).padStart(5);
   console.log(`Model ${ANALYSIS_MODEL_VERSION} against Steam ${dataMetadata.gameVersion}, build ${dataMetadata.buildId}`);
-  console.log(`${rows.length} scenarios, ${fights} fights each per engine, ${((performance.now() - started) / 1000).toFixed(0)} s`);
+  console.log(`${rows.length} scenarios, ${fights} fights or chains each per engine, ${((performance.now() - started) / 1000).toFixed(0)} s`);
   for (const { name, game, model, secondsDistance, marginDistance, differs } of review) {
     console.log(`REVIEW ${name}  win % game ${percent(game.shares[0])} model ${percent(model.shares[0])}` +
       `  mean s game ${game.meanSeconds.toFixed(2)} model ${model.meanSeconds.toFixed(2)}` +

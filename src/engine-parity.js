@@ -2,13 +2,30 @@
 // Compare fights from the game's own combat code with fights from this simulator.
 
 /** A finished or cut-off fight: outcome code, seconds, and player HP share minus enemy HP share at the end.
- * @typedef {{ outcomes: number[], seconds: number[], margins: number[] }} FightSample */
+ * For Auto Challenge chains one entry is a whole chain: its last outcome and margin, its total seconds and its wins.
+ * @typedef {{ outcomes: number[], seconds: number[], margins: number[], wins?: number[] }} FightSample */
 
 export const OUTCOMES = ["win", "loss", "timeout"];
 // The whole run may raise a false alarm once in a hundred runs.
 export const REVIEW_LEVEL = 0.01;
 // Both engines add up the same delays in a different order, so equal times can differ in the last digits.
 const SAME_VALUE = 1e-6;
+
+/**
+ * Join the consecutive fights of each chain into one entry. Fights in a chain depend on each other, and the
+ * tests below need independent values.
+ * @param {FightSample} sample @param {number} [length] @returns {FightSample}
+ */
+export function joinChains({ outcomes, seconds, margins }, length) {
+  if (!length) return { outcomes, seconds, margins };
+  const chains = Array.from({ length: Math.floor(outcomes.length / length) }, (_, index) => index * length);
+  const last = (/** @type {number[]} */ values) => chains.map(start => values[start + length - 1]);
+  return {
+    outcomes: last(outcomes), margins: last(margins),
+    seconds: chains.map(start => seconds.slice(start, start + length).reduce((sum, value) => sum + value, 0)),
+    wins: chains.map(start => outcomes.slice(start, start + length).filter(code => code === 0).length),
+  };
+}
 
 /** Largest gap between two samples' distributions and its asymptotic two-sided p-value.
  * @param {number[]} a @param {number[]} b */
@@ -72,6 +89,7 @@ export function compareFights(game, model) {
       ...Object.fromEntries(OUTCOMES.map((name, code) =>
         [name, twoShareP(count(game, code), game.outcomes.length, count(model, code), model.outcomes.length)])),
       seconds: seconds.p, margin: margin.p,
+      ...(game.wins && model.wins && { wins: kolmogorovSmirnov(game.wins, model.wins).p }),
     },
   };
 }

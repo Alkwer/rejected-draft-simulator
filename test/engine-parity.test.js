@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { compareFights, judgeParity, kolmogorovSmirnov, twoShareP } from "../src/engine-parity.js";
+import { compareFights, joinChains, judgeParity, kolmogorovSmirnov, twoShareP } from "../src/engine-parity.js";
 import { createRng } from "../src/rng.js";
 
 function sample(seed, { count = 2000, win = 0.5, shift = 0 } = {}) {
@@ -38,6 +38,17 @@ test("matching engines pass and one wrong rule is singled out", () => {
   rows[9] = { name: "9", ...compareFights(sample("game9"), sample("model9", { shift: 0.2 })) };
   const review = judgeParity(rows).filter(row => row.verdict === "review");
   assert.deepEqual(review.map(row => [row.name, row.differs.toSorted()]), [["7", ["loss", "win"]], ["9", ["seconds"]]]);
+});
+
+test("a chain counts as one entry with its last fight, total time and wins", () => {
+  const sample = { outcomes: [0, 0, 1, 0, 2, 0], seconds: [1, 2, 3, 4, 5, 6], margins: [0.5, 0.2, -0.1, 0.4, 0, 0.3] };
+  const chains = joinChains(sample, 3);
+  assert.deepEqual(chains, { outcomes: [1, 0], seconds: [6, 15], margins: [-0.1, 0.3], wins: [2, 2] });
+  assert.equal(joinChains(sample).wins, undefined);
+  // Two chains of three fights can end alike and still differ in wins.
+  const many = wins => ({ ...joinChains(sample, 3), wins: Array.from({ length: 500 }, () => wins) });
+  assert.ok(compareFights(many(2), many(1)).tests.wins < 1e-9);
+  assert.equal("wins" in compareFights(sample, sample).tests, false);
 });
 
 test("the stat sweep covers every player stat of the native suite except health and attack", () => {
