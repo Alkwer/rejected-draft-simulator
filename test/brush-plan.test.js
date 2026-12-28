@@ -139,3 +139,12 @@ test("the softcap plan says when it cannot help", () => {
   assert.match(softcapPlanSummary(far)[0], /more than 3 days away/);
   assert.deepEqual([1, 100, 0, 101, 1.5, "1"].map(isBrushSoftcaps), [true, true, false, false, false, false]);
 });
+
+test("the softcap plan compares arrivals within the last minute", () => {
+  const saved = { ...state({ brushes: [brush("q", { qe: 4 }), brush("wax", { "concept:Wax": 5 })] }), totalQuintessenceGained: "115478.19846894582", pendingQuintessence: "0" };
+  saved.conceptMilestones = Object.fromEntries(CONCEPTS.map((name, index) => [name, index < 2 ? 1 : 0]));
+  const plan = planBrushesToSoftcap(saved, { softcaps: 1 });
+  // The most Q after three minutes comes from a swap at minute 2, which passes the softcap only after 152 seconds.
+  assert.deepEqual(plan.swaps.map(({ minute, brushes }) => [minute, brushes[0].id]), [[0, "wax"], [1, "q"]]);
+  assert.ok(Math.abs(plan.seconds - 138.22) < 0.01, String(plan.seconds));
+});

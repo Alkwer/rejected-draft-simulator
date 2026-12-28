@@ -271,9 +271,14 @@ export function planBrushesToSoftcap(state, { softcaps = 1 } = {}) {
   const plan = { ...base, currentTier, tier, goal: goal.toString() };
   /** @param {Schedule} schedule @param {number} [minutes] @returns {number | null} */
   const arrival = (schedule, minutes = MAX_BRUSH_MINUTES) => estimateSchedule(state, schedule, minutes, plan.goal).secondsToPendingGoal;
+  /** @type {{ swaps: { minute: number, brushes: ReturnType<typeof present> }[], seconds: number }} */
+  let swapped = { swaps: [], seconds: Infinity };
   const reaches = (/** @type {number} */ minutes) => {
     const best = planBrushes(state, { minutes });
-    return "planned" in best && Amount.from(best.planned).compare(goal) >= 0;
+    if (!("planned" in best) || Amount.from(best.planned).compare(goal) < 0) return false;
+    const seconds = arrival(best.swaps.map(({ minute, brushes }) => ({ minute, effects: combinedBrushEffects(brushes) })), Math.ceil(minutes)) ?? Infinity;
+    if (seconds < swapped.seconds) swapped = { swaps: best.swaps, seconds };
+    return true;
   };
   let single = { brushes: first.status === "ok" && "singleBrushes" in first ? first.singleBrushes : [], seconds: Infinity };
   for (const item of candidateCombos(state)) {
@@ -291,12 +296,16 @@ export function planBrushesToSoftcap(state, { softcaps = 1 } = {}) {
     if (reaches(middle)) high = middle;
     else low = middle;
   }
-  const fastest = planBrushes(state, { minutes: high });
-  const swapped = "swaps" in fastest ? fastest.swaps : [];
-  // Swap times are whole minutes and tiny gains are merged away, so one lasting choice can still arrive first.
-  const swappedSeconds = arrival(swapped.map(({ minute, brushes }) => ({ minute, effects: combinedBrushEffects(brushes) })));
-  const useSingle = swapped.length === 1 || single.seconds <= (swappedSeconds ?? Infinity);
-  return { ...plan, status: "ok", seconds: useSingle ? single.seconds : /** @type {number} */ (swappedSeconds),
-    swaps: useSingle ? [{ minute: 0, brushes: single.brushes }] : swapped,
+  // The most Q at the end of a minute is not always the first to reach the goal within it, so narrow the wait to a second.
+  // Swaps stay on whole minutes.
+  while (high - low > 1 / 60) {
+    const middle = (low + high) / 2;
+    if (reaches(middle)) high = middle;
+    else low = middle;
+  }
+  // Tiny gains are merged away, so one lasting choice can still arrive first.
+  const useSingle = swapped.swaps.length < 2 || single.seconds <= swapped.seconds;
+  return { ...plan, status: "ok", seconds: useSingle ? single.seconds : swapped.seconds,
+    swaps: useSingle ? [{ minute: 0, brushes: single.brushes }] : swapped.swaps,
     singleSeconds: Number.isFinite(single.seconds) ? single.seconds : null, singleBrushes: single.brushes, currentSeconds: arrival(worn) };
 }
