@@ -76,7 +76,7 @@ function share(hp, max) {
 }
 
 // The game's Challenge button builds the opening state, including universe and eraser effects.
-function startFight({ targetId, playerStats, universeId, erased, flowStateLevel, artist, chainLength }) {
+function startFight({ targetId, playerStats, universeId, erased, flowStateLevel, artist, chainLength, cleanSlate }) {
   const stats = { ...base.playerStats };
   for (const [key, value] of Object.entries(playerStats)) {
     if (typeof stats[key]?.plus !== "function") throw Error(`The game has no player stat ${key}.`);
@@ -84,11 +84,11 @@ function startFight({ targetId, playerStats, universeId, erased, flowStateLevel,
   }
   store.setState({ ...base, playerStats: stats, sketchVictories: { ...base.sketchVictories, [targetId]: 0 },
     glossaryUnlocks: new Set([...base.glossaryUnlocks, targetId]), erasedSketchIds: new Set(erased ? [targetId] : []),
-    gameMode: "standard",
+    gameMode: "standard", cleanSlateActive: Boolean(cleanSlate),
     // An Artist scenario starts as if its tool were bought and the Artist not beaten yet.
     multiverse: { ...base.multiverse, currentUniverseId: universeId,
       ...(artist && { currentUniverseArtistUnlocked: true, currentUniverseArtistDefeated: false, homeArtistDifficulty: artist.level }) },
-    fundamentals: { ...base.fundamentals, flowStateLevel: flowStateLevel ?? base.fundamentals.flowStateLevel } });
+    fundamentals: { ...base.fundamentals, flowStateLevel: flowStateLevel ?? base.fundamentals.flowStateLevel, ...cleanSlate } });
   store.getState().challengeSketch(targetId);
   // A first encounter waits for its animation. Skip it as the game's timer does.
   if (store.getState().combatDiscoveryAnimation) {
@@ -103,9 +103,10 @@ function startFight({ targetId, playerStats, universeId, erased, flowStateLevel,
   return { ...state, isInFlowState: flowStateLevel != null && !chainLength, ...ZERO_TIMES };
 }
 
-// The game starts the fight after a win from the finished one, with the time of that win.
+// The game starts the fight after a win from the finished one, with the time of that win. Clean Slate acts first.
 function continueFight(targetId, end) {
   store.setState({ combatState: { ...end, lastVictory: { enemyId: targetId, time: Date.now() } } });
+  store.getState().applyCleanSlate();
   store.getState().challengeSketch(targetId, true);
   const state = store.getState().combatState;
   if (state.encounterId === end.encounterId || !state.isInFlowState) throw Error(`The game did not go on fighting ${targetId}.`);

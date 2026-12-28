@@ -37,6 +37,7 @@ import {
   STATUS_TO_STAT,
   addStatus,
   applyRemedy,
+  cleanSlateStatuses,
   hasHarmfulStatusPressure,
   resolveHypnotize,
   shouldSkipTurn,
@@ -111,8 +112,8 @@ export function createSeededFight({ player, enemy, seed, maxSeconds, assumptions
 
 /**
  * Fights against one sketch as Steam's Auto Challenge runs them. After a win the next fight starts with the
- * health and statuses the player has left. Flow State applies too, since the win adds the sketch to the
- * glossary. After a loss or timeout the next fight starts fresh.
+ * health and statuses the player has left. Clean Slate, when on, first removes part of the statuses. Flow State
+ * applies too, since the win adds the sketch to the glossary. After a loss or timeout the next fight starts fresh.
  * The first fight of every series is fresh and counts too, so short farms are not understated.
  */
 export function runFightSeries({ trials = 1000, ...options }) {
@@ -132,13 +133,14 @@ export function runFightSeries({ trials = 1000, ...options }) {
 }
 
 /** Each call plays the next fight of the series described at runFightSeries. */
-export function createFightSeries({ player, enemy, seed = "default", maxSeconds = 300, assumptions = {}, seriesLength = 25 }) {
+export function createFightSeries({ player, enemy, seed = "default", maxSeconds = 300, assumptions = {}, seriesLength = 25, cleanSlate = null }) {
   const fresh = prepareFight(player, enemy, { ...assumptions, flowStateActive: false });
   const chained = prepareFight(player, enemy, { ...assumptions, flowStateActive: true, flowStateKnownTargetIds: [enemy.id] });
   let carried = null;
   let trial = 0;
   return () => {
     if (trial % seriesLength === 0) carried = null;
+    else if (carried && cleanSlate) carried.statuses = cleanSlateStatuses(createRng(`${seed}:${trial}:clean-slate`), carried.statuses, cleanSlate);
     const result = simulateFightTrial(carried ? chained : fresh, createRng(`${seed}:${trial}`), maxSeconds, null, false, carried);
     carried = result.winner === "player" && result.playerHp > 0 ? { hp: result.playerHp, statuses: result.playerStatuses } : null;
     trial += 1;

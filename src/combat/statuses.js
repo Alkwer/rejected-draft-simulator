@@ -51,6 +51,26 @@ export function addStatus(statuses, status, stacks) {
   statuses[status] = Math.min(STATUS_CAPS[status] ?? Number.POSITIVE_INFINITY, uncapped);
 }
 
+/**
+ * Steam's Clean Slate after an Auto Challenge win: one roll, then part of every buff and debuff is lost.
+ * A small buff loss rounds down, everything else rounds up.
+ * @param {() => number} rng @param {Record<string, number>} statuses
+ * @param {{ chance: number, buffLoss: number, debuffRemoval: number }} rules shares from 0 to 1
+ * @returns {Record<string, number>}
+ */
+export function cleanSlateStatuses(rng, statuses, { chance, buffLoss, debuffRemoval }) {
+  if (!(chance > 0) || rng() > chance) return statuses;
+  /** @type {Record<string, number>} */
+  const left = {};
+  for (const [status, stacks] of Object.entries(statuses)) {
+    const removed = HARMFUL_STATUSES.has(status) ? Math.ceil(stacks * debuffRemoval)
+      : !(status in SELF_BUFF_TO_STAT) ? 0
+      : buffLoss < 0.2 ? Math.floor(stacks * buffLoss) : Math.ceil(stacks * buffLoss);
+    if (stacks > removed) left[status] = stacks - removed;
+  }
+  return left;
+}
+
 export function isHarmfulStatus(status) {
   return HARMFUL_STATUSES.has(status);
 }

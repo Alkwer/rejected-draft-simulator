@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { artistFromState } from "../../src/artist-plan.js";
 import { createFightSeries, createSeededFight, runFightSeries, runMonteCarloWinRate } from "../../src/combat.js";
 import { buildSteamEnemy, enemyFromSketch } from "../../src/combat/steam-encounter.js";
+import { cleanSlateRules } from "../../src/fight-chain.js";
 import { readGameBundle } from "../../src/sketch-data.js";
 import { steamFightSetup } from "../../src/steam-fight-forecast.js";
 
@@ -14,9 +15,9 @@ const { sketches } = readGameBundle(job.catalog);
 process.stdout.write(JSON.stringify(job.scenarios.map(scenario => {
   const playerStats = scenario.balance ? balancedStats(scenario) : scenario.playerStats;
   const { player, enemy, assumptions } = setup({ ...scenario, playerStats });
-  const { maxSeconds, chainLength } = scenario;
+  const { maxSeconds, chainLength } = scenario, cleanSlate = chainRules(scenario);
   const options = { player, enemy, assumptions, seed: `${job.seed}:${scenario.name}`, maxSeconds };
-  const fight = chainLength ? createFightSeries({ ...options, seriesLength: chainLength }) : createSeededFight(options);
+  const fight = chainLength ? createFightSeries({ ...options, seriesLength: chainLength, cleanSlate }) : createSeededFight(options);
   const outcomes = [], seconds = [], margins = [];
   for (let trial = 0; trial < job.fights * (chainLength ?? 1); trial++) {
     const result = fight(trial);
@@ -26,6 +27,10 @@ process.stdout.write(JSON.stringify(job.scenarios.map(scenario => {
   }
   return { name: scenario.name, playerStats, outcomes, seconds, margins };
 })));
+
+function chainRules({ cleanSlate }) {
+  return cleanSlate ? cleanSlateRules({ cleanSlateActive: true, fundamentals: cleanSlate }) : null;
+}
 
 function setup({ targetId, playerStats, universeId, erased, flowStateLevel, artist }) {
   const state = { ...job.capture, gameMode: "standard", playerStats: { ...job.capture.playerStats, ...playerStats },
@@ -47,7 +52,7 @@ function balancedStats(scenario) {
     const { player, enemy, assumptions } = setup({ ...scenario, playerStats: scaled(10 ** middle) });
     const options = { player, enemy, assumptions, seed: `balance:${scenario.name}`, maxSeconds: scenario.maxSeconds };
     const winRate = scenario.chainLength
-      ? runFightSeries({ ...options, trials: scenario.chainLength * (step < 8 ? 3 : 20), seriesLength: scenario.chainLength }).winRate
+      ? runFightSeries({ ...options, trials: scenario.chainLength * (step < 8 ? 3 : 20), seriesLength: scenario.chainLength, cleanSlate: chainRules(scenario) }).winRate
       : runMonteCarloWinRate({ ...options, trials: step < 8 ? 9 : 60 });
     if (winRate < 0.5) low = middle; else high = middle;
   }

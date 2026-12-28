@@ -96,8 +96,12 @@ function listScenarios() {
     artists: () => [...Object.keys(STEAM_ARTISTS).map(universeId => [universeId, 0]), ["mv-original", sweep.artistLevel]]
       .map(([universeId, level]) => ({ ...base, universeId, targetId: "mv-artist", name: `artists/${universeId}${level ? `-level-${level}` : ""}`,
         artist: { level, stats: scaleArtist(STEAM_ARTISTS[universeId].stats, level) } })),
-    chains: () => sweep.chains.targetIds.flatMap(targetId => [{}, { flowStateLevel: 50 }].map(flow =>
-      ({ ...base, ...flow, targetId, chainLength: sweep.chains.length, name: `chains/${targetId}${flow.flowStateLevel ? "-flow" : ""}` }))),
+    chains: () => sweep.chains.targetIds.flatMap((targetId, index) => [
+      { name: "" }, { name: "-flow", flowStateLevel: 50 },
+      // Clean Slate treats buffs and debuffs differently, so the player needs some buffs of their own.
+      { name: "-clean-slate", cleanSlate: sweep.chains.cleanSlate[index % sweep.chains.cleanSlate.length],
+        playerStats: { ...suite.playerStats, ...sweep.chains.buffs } },
+    ].map(extra => ({ ...base, ...extra, targetId, chainLength: sweep.chains.length, name: `chains/${targetId}${extra.name}` }))),
   }).filter(([name]) => groups.includes(name)).flatMap(([, build]) => build());
 }
 
