@@ -1,0 +1,104 @@
+// @ts-check
+import { runMonteCarlo, runMonteCarloWinRate } from "./combat.js";
+import { STEAM_ARTISTS } from "./combat/steam-artists.js";
+import { freshFarmAssumptions } from "./long-farm-plan.js";
+import { amountRatio, readAmount, scaleAmount } from "./quintessence-amount.js";
+import { sketchIds, toNumber } from "./save.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
+
+export const ARTIST_GOAL = 0.9;
+const MAX_BOOST = 1e6;
+const SEARCH_TRIALS = 100;
+const SEARCH_STEPS = 9;
+
+/**
+ * Stats of an Artist beaten `level` times on this path.
+ * @param {Record<string, number>} stats @param {number} level @returns {Record<string, number>}
+ */
+export function scaleArtist(stats, level) {
+  if (!(level > 0)) return { ...stats };
+  const defence = 1.025 ** level;
+  const speed = 1.001 ** level;
+  return {
+    ...stats,
+    attack: stats.attack * 1.02 ** level,
+    maxHp: stats.maxHp * 1.03 ** level,
+    attackSpeed: Math.max(100, stats.attackSpeed / speed),
+    ...(stats.armor && { armor: stats.armor * defence }),
+    ...(stats.blockAmount && { blockAmount: stats.blockAmount * defence }),
+    ...(stats.blockChance && { blockChance: Math.min(99, stats.blockChance * speed) }),
+  };
+}
+
+/** The Artist of the save's universe. Universe modifiers do not apply to the fight. @param {any} state */
+export function artistFromState(state) {
+  const multiverse = state?.multiverse;
+  if (!multiverse) return null;
+  const universeId = multiverse.currentUniverseId ?? "mv-original";
+  if (!Object.hasOwn(STEAM_ARTISTS, universeId)) return null;
+  const artist = STEAM_ARTISTS[universeId];
+  const level = toNumber(state.gameMode === "easy" ? state.easyArtistDefeats : multiverse.homeArtistDifficulty);
+  const stats = scaleArtist(artist.stats, level);
+  const enemy = { ...stats, id: "mv-artist", name: "The Artist", rarity: "artist", source: "encounter" };
+  return { universeId, artist, level, stats, enemy };
+}
+
+/** Price of the tool that unlocks the fight and how much of it the wallet holds. @param {any} state @param {{ currency: string, cost: string }} artist */
+function unlockPrice(state, { currency, cost }) {
+  const words = currency.split(" ");
+  const key = words[0].toLowerCase() + words.slice(1).join("");
+  const discount = Math.min(100, Math.max(0, toNumber(state.fundamentals?.[`${key}UpgradeCost`])));
+  const effect = Math.max(0, toNumber(state.multiverse.resolvedEffects?.toolCostMultiplier));
+  const price = scaleAmount(readAmount(cost), (1 - discount / 100) / (1 + effect));
+  const balance = readAmount(state.currencies?.[currency] ?? 0) ?? readAmount(0);
+  return { currency, price: price.toString(), balance: balance.toString(), share: price.m ? Math.min(1, amountRatio(balance, price) ?? (balance.compare(price) > 0 ? 1 : 0)) : 1 };
+}
+
+/** @param {any} state @param {string} universeId */
+function keptSkills(state, universeId) {
+  const cleared = new Set(sketchIds(state.multiverse.completedUniverseIds) ?? []);
+  const already = new Set([...cleared].flatMap(id => (Object.hasOwn(STEAM_ARTISTS, id) ? STEAM_ARTISTS[id].keeps.split(" ") : [])));
+  return STEAM_ARTISTS[universeId].keeps.split(" ").filter(id => !already.has(id)).map(id => ({
+    id, name: state[STEAM_SKILL_CATALOG]?.[id]?.name ?? id, level: toNumber(state.skillLevels?.[id]) }));
+}
+
+/**
+ * Chance to beat the Artist with the saved stats, and the smallest boost that reaches the goal.
+ * @param {{ state: any, baseStats: Record<string, any>, trials?: number, maxSeconds?: number, seed?: string }} options
+ */
+export function planArtist({ state, baseStats, trials = 1000, maxSeconds = 600, seed = "artist" }) {
+  const found = artistFromState(state);
+  if (!found) return { status: "unavailable" };
+  const { universeId, artist, level, stats: artistStats, enemy } = found;
+  const { multiverse } = state;
+  const easy = state.gameMode === "easy";
+  const base = { universeId, typeCode: artist.typeCode, level, goal: ARTIST_GOAL, unlocked: easy && level > 0 || multiverse.currentUniverseArtistUnlocked === true,
+    keeps: keptSkills(state, universeId) };
+  if (multiverse.currentUniverseArtistDefeated === true && !easy) return { ...base, status: "defeated" };
+
+  const assumptions = freshFarmAssumptions(state);
+  const fight = { enemy, assumptions, maxSeconds, seed };
+  const { winRate, winRateCi95, medianSeconds, medianCensored, timeoutRate, trials: fights } = runMonteCarlo({ ...fight, player: baseStats, trials });
+  /** @param {string[]} stats */
+  const boostFor = stats => {
+    /** @param {number} factor */
+    const reaches = factor => runMonteCarloWinRate({ ...fight, trials: SEARCH_TRIALS,
+      player: { ...baseStats, ...Object.fromEntries(stats.map(name => [name, toNumber(baseStats[name]) * factor])) } }) >= ARTIST_GOAL;
+    let high = 2;
+    while (!reaches(high)) {
+      high *= high;
+      if (high > MAX_BOOST) return null;
+    }
+    let low = high === 2 ? 1 : Math.sqrt(high);
+    for (let step = 0; step < SEARCH_STEPS; step += 1) {
+      const middle = Math.sqrt(low * high);
+      if (reaches(middle)) high = middle;
+      else low = middle;
+    }
+    return high;
+  };
+  return { ...base, status: "ok", winRate, winRateCi95, medianSeconds, medianCensored, timeoutRate, trials: fights, maxSeconds,
+    enemy: { maxHp: artistStats.maxHp, attack: artistStats.attack, attackSpeed: artistStats.attackSpeed },
+    boosts: winRate >= ARTIST_GOAL ? null : { attack: boostFor(["attack"]), maxHp: boostFor(["maxHp"]), both: boostFor(["attack", "maxHp"]) },
+    ...(!base.unlocked && { unlock: unlockPrice(state, artist) }) };
+}

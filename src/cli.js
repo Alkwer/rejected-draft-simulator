@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { artistKeeps, artistSummary } from "../web/artist-text.js";
+import { planArtist } from "./artist-plan.js";
 import { boardChainNote } from "../web/board-odds.js";
 import { DEFAULT_LIBRARY, importObservations, libraryOverview } from "./research-library.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
@@ -69,7 +71,7 @@ import { projectSketchRewards, parseIdList } from "./rewards.js";
 import { parseRouteSpecs, parseSwapMap } from "./route-options.js";
 import { compareRoutes, simulateRoute } from "./route.js";
 import { analyzeSave, getStatsBySource } from "./save-analysis.js";
-import { isFullSteamSave, isSteamSave, projectionStateFromSave, readSaveFile } from "./save.js";
+import { isFullSteamSave, isSteamSave, normalizeStats, projectionStateFromSave, readSaveFile } from "./save.js";
 import { runtimeSteamCatalog, LEGACY_DATA_PATH } from "./game-data-update.js";
 import {
   createCombatReport,
@@ -114,6 +116,23 @@ const dataPath = args.data ?? (save && !isSteamSave(save) ? LEGACY_DATA_PATH : r
 const { sketches, dataMetadata, shopUpgrades, skillTree } = readGameBundle(dataPath);
 if (save && shopUpgrades) save.state[STEAM_SHOP_CATALOG] = shopUpgrades;
 if (save && skillTree) save.state[STEAM_SKILL_CATALOG] = skillTree;
+
+if (args.artist) {
+  if (!save || !isFullSteamSave(save)) {
+    console.error("--artist requires a full Steam save.");
+    process.exit(1);
+  }
+  const state = projectionStateFromSave(save);
+  const plan = planArtist({ state, baseStats: normalizeStats(state.playerStats) });
+  if (wantsJsonOutput(args)) console.log(JSON.stringify(plan, null, 2));
+  else {
+    if (wantsMarkdownOutput(args)) console.log("## The Artist\n");
+    console.log(artistSummary(plan).join(wantsMarkdownOutput(args) ? "\n\n" : "\n"));
+    const keeps = artistKeeps(plan);
+    if (keeps.length) console.log(`\nSkill levels you keep after beating the Artist and reincarnating:\n\n${keeps.map(line => `- ${line}`).join("\n")}`);
+  }
+  process.exit();
+}
 
 if (args["plan-all-percent"]) {
   const plan = planAllPercent({ state: save && projectionStateFromSave(save), sketches, afterRedraw: args["after-redraw"] });
@@ -920,6 +939,7 @@ Options:
   --game-version <v>     Version to check with --patch-sanity. Default from data metadata.
   --plan-redraw          Estimate Targeted Redraw odds and keep/redraw decision.
   --redraw-farm          Find boards and ordered farm wins for the selected target.
+  --artist               Show your odds against this universe's Artist and what is missing.
   --plan-all-percent     Plan Skill Tree ALL % clicks for the Steam wallet, targeting cheapest-first levels.
   --after-redraw         Include the estimated redraw payout in --plan-all-percent.
   --plan-q-presets       Compare Targeted Redraw minimums and loadout presets for the most Q. No target needed.

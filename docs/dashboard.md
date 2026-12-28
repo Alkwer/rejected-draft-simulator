@@ -56,6 +56,14 @@ The simulator follows Steam autosaves and adjusts the shared slider through Wind
 
 The game chooses opponents and runs fights. The simulator shows the maxed count and lists unfinished hidden or priority 0 sketches. Re-enable those in the game for a full clear. Check the count and milestones before spending Temporal Skips yourself. The simulator never spends skips or edits the save. **Stop audit** leaves the current threshold in place. A different board, a manual slider change or a stale save stops the audit.
 
+## The Artist
+
+Load a full Steam save, open **The Artist** and select **Check the Artist**. The check simulates 1,000 fights of up to 10 minutes with your saved stats against the Artist of the current universe. Below a 90% win chance it shows how much more attack, max HP or both you need, with your other stats unchanged. These factors come from smaller samples, so treat them as estimates.
+
+If you have not bought the tool that unlocks the fight, the check compares its discounted price with your wallet. The list names the skill levels you keep after the first win in this universe and a reincarnation, and leaves out the ones you already keep. Earlier wins on the home path or in Easy mode make the Artist stronger, and the check includes that.
+
+On the command line, use `npm.cmd run simulate -- --save latest --artist`. Add `--json` for the raw numbers.
+
 ## Plan a redraw farm
 
 Under **Plan a farm**, choose a target and optionally set **Custom farm settings → Target win chance**. Look under **Redraw farm plans** to see which sketches to draw together, the order to fight them, and the number of wins at each step. The final percentage on the fight step assumes those wins. The percentage beside the sketch names estimates how often the entire set appears on one ordinary redraw. Extra sketches can also appear. When the save has rarity minimums, the expanded plan also reports the share of sampled boards meeting those minimums that contained the set.
