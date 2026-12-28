@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { brushAssumption, isBrushMinutes, planBrushes } from "../src/brush-plan.js";
 import { planRedrawTiming } from "../src/redraw-timing.js";
-import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
+import { estimateSteamQuintessence, synthesisTimeline } from "../src/steam-quintessence.js";
 import { brushPlanSummary, timingSummary } from "../web/run-journal-text.js";
 
 const CONCEPTS = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
@@ -51,6 +51,30 @@ test("two Brushes are combined only with the second slot", () => {
   const both = planBrushes(state({ brushes: BRUSHES, perks: ["second-brush-slot"] }), { minutes: 10 });
   assert.ok(ids(both).every(count => count === 2));
   assert.equal(planBrushes(state({ brushes: BRUSHES.slice(0, 1), perks: ["second-brush-slot"] })).swaps.length, 1);
+});
+
+test("two slots hold the runner-up of the same effect", () => {
+  const brushes = [brush("a", { qe: 10 }), brush("b", { qe: 5 }), brush("c", { qe: 2 })];
+  const { swaps } = planBrushes(state({ brushes, perks: ["second-brush-slot"] }), { minutes: 5 });
+  assert.deepEqual(swaps.map(swap => swap.brushes.map(item => item.id)), [["a", "b"]]);
+});
+
+test("a milestone that arrives inside a step changes the rates from there on", () => {
+  const brushes = [brush("q", { qe: 3.5 }), brush("wax", { "concept:Wax": 10 })];
+  const saved = { ...state({ brushes }), conceptualBridgeUnlocked: true, graphitePlusUnlocked: true, maxReachedConceptMilestones: { Graphite: 2 } };
+  saved.concepts = { Graphite: "100", Wax: "1" };
+  saved.conceptMilestones = { Graphite: 1, Wax: 1 };
+  // The generator earns 1e-4 of battle income a second, so Graphite reaches its second milestone after 30 s.
+  saved.totalEarnedCurrencies = { Graphite: String(16777216 - 30) };
+  saved.totalBattleEarnedCurrencies = { Graphite: "10000" };
+  const [stretches] = synthesisTimeline(saved, [60]).steps;
+  assert.equal(stretches.length, 2);
+  assert.ok(Math.abs(stretches[0].seconds - 30) < 1e-6 && stretches[1].rates[0] > stretches[0].rates[0]);
+  const worn = effects => Number(estimateSteamQuintessence({ ...saved, multiverse: { ...saved.multiverse,
+    collectibles: { ...saved.multiverse.collectibles, equippedEffects: effects } } }, { horizonSeconds: 60, milestonePolicy: "bridge" }).projectedPendingQuintessence);
+  const best = Math.max(...brushes.map(item => worn(item.effects)));
+  assert.equal(planBrushes(saved, { minutes: 1 }).swaps[0].brushes[0].id, "wax");
+  assert.equal(Number(planBrushes(saved, { minutes: 1 }).planned), best);
 });
 
 test("Brushes that cannot be worn are left out", () => {

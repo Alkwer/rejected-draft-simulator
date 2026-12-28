@@ -69,20 +69,25 @@ function combo(brushes) {
   return { brushes, effects, logs: Q_EFFECTS.map(key => Math.log(toNumber(effects[key], 1) || 1)) };
 }
 
-/** Drop combinations that another one matches or beats on every effect. @param {Combo[]} combos */
-function undominated(combos) {
-  return combos.filter((item, index) => !combos.some((other, at) => at !== index &&
+/**
+ * Drop combinations that at least `rivals` others match or beat on every effect.
+ * @param {Combo[]} combos @param {number} [rivals]
+ */
+function undominated(combos, rivals = 1) {
+  return combos.filter((item, index) => combos.filter((other, at) => at !== index &&
     other.logs.every((value, key) => value >= item.logs[key]) &&
-    (at < index || other.logs.some((value, key) => value > item.logs[key]))));
+    (at < index || other.logs.some((value, key) => value > item.logs[key]))).length < rivals);
 }
 
 /** @param {Record<string, any>} state */
 function candidateCombos(state) {
-  const singles = undominated(qBrushes(state).map(brush => combo([brush])));
+  // A Brush fills one slot only, so with two slots the runner-up can still belong to the best pair.
+  const slots = hasPerk(state, "second-brush-slot") ? 2 : 1;
+  const singles = undominated(qBrushes(state).map(brush => combo([brush])), slots);
   const kept = new Set(Q_EFFECTS.flatMap((_, key) => singles.filter(item => item.logs[key] > 0)
     .sort((a, b) => b.logs[key] - a.logs[key]).slice(0, BRUSHES_PER_EFFECT)));
   const pool = [...kept];
-  if (!hasPerk(state, "second-brush-slot") || pool.length < 2) return pool;
+  if (slots < 2 || pool.length < 2) return pool;
   return undominated(pool.flatMap((first, index) => pool.slice(index + 1).map(second => combo([...first.brushes, ...second.brushes]))));
 }
 
@@ -93,7 +98,7 @@ for (let n = 1; n <= Q_EFFECTS.length; n += 1) LOG_FACTORIAL.push(LOG_FACTORIAL[
 const addLogs = (a, b) => (a > b ? a + Math.log1p(Math.exp(b - a)) : b + Math.log1p(Math.exp(a - b)));
 
 /**
- * Within one step every rate is constant, so an amount k links up the chain contributes
+ * Within one stretch every rate is constant, so an amount k links up the chain contributes
  * rate products times t^k / k!. `prefix` holds running sums of ln(rate * brush * t).
  * @param {{ seconds: number, rates: number[] }} step @param {number[]} logs
  */
@@ -104,14 +109,14 @@ function prefixSums(step, logs) {
   return prefix;
 }
 
-/** Amounts after a step. Entry 0 is Q, entry i + 1 is Concept i. @param {number[]} amounts @param {number[]} prefix */
+/** Amounts after a stretch. Entry 0 is Q, entry i + 1 is Concept i. @param {number[]} amounts @param {number[]} prefix */
 const forward = (amounts, prefix) => amounts.map((_, to) => {
   let sum = NEVER;
   for (let from = to; from < amounts.length; from += 1) sum = addLogs(sum, amounts[from] + prefix[from] - prefix[to] - LOG_FACTORIAL[from - to]);
   return sum;
 });
 
-/** Value of each amount before a step, in Q at the end. @param {number[]} values @param {number[]} prefix */
+/** Value of each amount before a stretch, in Q at the end. @param {number[]} values @param {number[]} prefix */
 const backward = (values, prefix) => values.map((_, from) => {
   let sum = NEVER;
   for (let to = 0; to <= from; to += 1) sum = addLogs(sum, values[to] + prefix[from] - prefix[to] - LOG_FACTORIAL[from - to]);
@@ -130,9 +135,11 @@ const unlock = (amounts, unlocked) => (unlocked.length
 function optimizeSchedule({ concepts, steps }, combos) {
   const start = [NEVER, ...concepts.map(value => Math.max(NEVER, value))];
   const end = start.map((_, index) => (index === 0 ? 0 : NEVER));
-  const table = steps.map(step => combos.map(item => prefixSums(step, item.logs)));
+  const table = steps.map(step => combos.map(item => step.map(stretch => prefixSums(stretch, item.logs))));
+  /** @param {number[]} amounts @param {number} index @param {number} choice */
+  const runStep = (amounts, index, choice) => steps[index].reduce((now, stretch, at) => forward(unlock(now, stretch.unlocked), table[index][choice][at]), amounts);
   /** @param {number[]} plan */
-  const total = plan => steps.reduce((amounts, step, index) => forward(unlock(amounts, step.unlocked), table[index][plan[index]]), start)[0];
+  const total = plan => plan.reduce((amounts, choice, index) => runStep(amounts, index, choice), start)[0];
 
   const constant = combos.map((_, index) => total(steps.map(() => index)));
   let bestSingle = 0;
@@ -152,14 +159,13 @@ function optimizeSchedule({ concepts, steps }, combos) {
       let after = end;
       for (let index = steps.length - 1; index >= 0; index -= 1) {
         values[index] = after;
-        after = backward(after, table[index][plan[index]]);
+        after = table[index][plan[index]].reduceRight((values, prefix) => backward(values, prefix), after);
       }
       let amounts = start;
       let changed = false;
       for (let index = 0; index < steps.length; index += 1) {
-        amounts = unlock(amounts, steps[index].unlocked);
         /** @param {number} choice */
-        const score = choice => forward(amounts, table[index][choice]).reduce((sum, value, at) => addLogs(sum, value + values[index][at]), NEVER);
+        const score = choice => runStep(amounts, index, choice).reduce((sum, value, at) => addLogs(sum, value + values[index][at]), NEVER);
         let top = plan[index];
         let topScore = score(top);
         for (let choice = 0; choice < combos.length; choice += 1) {
@@ -167,7 +173,7 @@ function optimizeSchedule({ concepts, steps }, combos) {
           if (value > topScore + 1e-9) { top = choice; topScore = value; }
         }
         if (top !== plan[index]) { plan[index] = top; changed = true; }
-        amounts = forward(amounts, table[index][plan[index]]);
+        amounts = runStep(amounts, index, plan[index]);
       }
       if (!changed) break;
     }
