@@ -23,7 +23,7 @@ async function showView(page, name) {
   const tab = page.locator(`[data-show-view="${name}"]`);
   if (await tab.getAttribute("aria-current")) return;
   // The tab opens its main section. Checks open sections themselves and count the ones left closed.
-  const open = await page.locator("[data-view] > details[open]").evaluateAll((items) => items.map((item) => item.id));
+  const open = await page.locator("[data-view] > .view-stack > details[open]").evaluateAll((items) => items.map((item) => item.id));
   // A page that just opened ignores its tabs until the script has bound them.
   const deadline = Date.now() + 30000;
   await tab.press("Enter");
@@ -32,7 +32,7 @@ async function showView(page, name) {
     await page.waitForTimeout(50);
     await tab.press("Enter");
   }
-  await page.locator("[data-view] > details[open]").evaluateAll((items, kept) => {
+  await page.locator("[data-view] > .view-stack > details[open]").evaluateAll((items, kept) => {
     for (const item of items) if (!kept.includes(item.id)) item.open = false;
   }, open);
 }
