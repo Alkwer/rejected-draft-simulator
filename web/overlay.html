@@ -10,6 +10,14 @@
   </head>
   <body class="overlay">
     <main>
+      <div id="gameBuildNotice" role="status" hidden>
+        <span id="gameBuildMessage"></span>
+        <button type="button" class="watch-action" id="gameBuildRefresh">Refresh Steam data</button>
+      </div>
+      <div id="gameCheckNotice" role="status" hidden>
+        <span id="gameCheckMessage"></span>
+        <button type="button" class="watch-action" id="gameCheckRun">Check against the game</button>
+      </div>
       <section id="move" aria-live="polite" hidden>
         <div class="overlay-move">
           <div id="art"></div>

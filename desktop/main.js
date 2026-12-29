@@ -16,6 +16,7 @@ const PRELOAD = fileURLToPath(new URL("./preload.cjs", import.meta.url));
 const WINDOW_CSS = `
   body.overlay { min-height: 0; user-select: none; }
   .overlay main { -webkit-app-region: drag; }
+  .overlay main button { -webkit-app-region: no-drag; }
   html::-webkit-scrollbar { display: none; }
 `;
 
@@ -28,6 +29,8 @@ let updates;
 let simulatorUrl = `http://127.0.0.1:${process.env.PORT ?? 5173}`;
 let failed = false;
 let quitting = false;
+/** What the page can plan for, once it has read a save. */
+let goals = null;
 /** Shortcuts that another program already uses. */
 const taken = new Set();
 
@@ -108,6 +111,11 @@ function createWindow() {
     const [width, current] = window.getSize();
     if (Number.isInteger(height) && height > 0 && height !== current) window.setSize(width, height);
   });
+  ipcMain.on("goals", (_event, received) => {
+    if (JSON.stringify(received) === JSON.stringify(goals)) return;
+    goals = received;
+    updateMenu();
+  });
   window.once("ready-to-show", () => setVisible(true));
   window.on("moved", rememberPlace);
   window.on("resized", rememberPlace);
@@ -173,12 +181,24 @@ function resetPlace() {
   setVisible(true);
 }
 
+function goalMenu() {
+  const item = (label, goal, targetId) => ({ label: label.replaceAll("&", "&&"), type: "radio",
+    checked: goals.goal === goal && (goal !== "target" || goals.targetId === targetId),
+    click: () => window.webContents.send("goal", { goal, targetId }) });
+  return { label: "Goal", submenu: [
+    item("Farm the current board", "board"),
+    item("Most Q this run", "pending_q"),
+    ...goals.targets.map(({ id, name }) => item(`Beat ${name}`, "target", id)),
+  ] };
+}
+
 function updateMenu() {
   if (!tray) return;
   const shortcut = accelerator => (taken.has(accelerator) ? {} : { accelerator });
   const update = updates?.ready();
   tray.setContextMenu(Menu.buildFromTemplate([
     ...(update ? [{ label: `Restart and update to ${update}`, click: () => updates.install() }, { type: "separator" }] : []),
+    ...(goals ? [goalMenu(), { type: "separator" }] : []),
     { label: "Show the window", type: "checkbox", checked: window.isVisible(), ...shortcut(SHOW_KEY), click: ({ checked }) => setVisible(checked) },
     { label: "Let clicks through to the game", type: "checkbox", checked: settings.clickThrough, ...shortcut(CLICK_KEY),
       click: ({ checked }) => setClickThrough(checked) },

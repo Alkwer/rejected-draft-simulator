@@ -23,6 +23,7 @@ import { runSimulationJob } from "./simulation-job-worker.js";
 import { createSketchArt } from "./sketch-art.js";
 import { DATA_DIR } from "./data-dir.js";
 import { createSlotFeed } from "./slot-feed.js";
+import { readSlotSettings, withGoal, writeSlotSettings } from "./slot-goal.js";
 import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
 import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "./steam-auto-redraw.js";
 import { DEFAULT_DATA_PATH, STEAM_CACHE_PATH, runtimeSteamCatalog, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
@@ -77,6 +78,7 @@ export function createWebServer({
   autoRedraw,
   releaseCheck = null,
   slotFeedTiming = {},
+  slotSettingsPath = null,
   checkProductionImpl = checkInstalledProduction,
   logger = null,
 } = {}) {
@@ -188,6 +190,15 @@ export function createWebServer({
       interactiveDiagnostics: body.interactiveDiagnostics === true,
       profileStages: body.profileStages === true,
     }, false, onPrimary, signal, { onStart, onBoard });
+  /** @param {any} settings */
+  const validateSlotSettings = settings => {
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw requestError("The analysis settings must be an object.");
+    if (typeof settings.targetId !== "string" || !settings.targetId) throw requestError("Missing targetId");
+    validateFightSettings(settings, { minSeconds: 5, step: 5 });
+    validateRequestIdentity(settings);
+    validateIdList(settings.hiddenSketchIds, "hiddenSketchIds");
+    validateAnalysisSettings(settings, limits);
+  };
   const slotFeed = createSlotFeed({
     latest: steamSlotFile,
     read: () => {
@@ -203,8 +214,13 @@ export function createWebServer({
       logger?.info(`Followed ${slotName} target=${settings.targetId} ok ${formatDurationMs(performance.now() - startedAt)}`);
       return { ok: true, analysis, ...source };
     },
+    onSettings: settings => {
+      if (!slotSettingsPath) return;
+      try { writeSlotSettings(slotSettingsPath, settings); }
+      catch (error) { logger?.warn(`Could not save the goal of the small window: ${error.message}`); }
+    },
     // Until a dashboard follows the slot, plan the current board like a dashboard opened for the first time.
-    defaults: { targetId: "duct_taped_banana", autoTarget: true, nextMoveGoal: "board", interactiveDiagnostics: true },
+    defaults: (slotSettingsPath && readSlotSettings(slotSettingsPath, validateSlotSettings)) || { targetId: "duct_taped_banana", autoTarget: true, nextMoveGoal: "board", interactiveDiagnostics: true },
     onError: error => logger?.warn(`Following the Steam slot: ${error.message}`),
     ...slotFeedTiming,
   });
@@ -328,18 +344,21 @@ export function createWebServer({
           framed: framed && { selected: framed.length, present: framed.filter(id => board.includes(id)).length },
         });
       }
+      if (url.pathname === "/api/slot-goal" && req.method === "POST") {
+        if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to change the goal." }, 403);
+        const wanted = await readJsonBody(req, limits.jsonBytes);
+        slotFeed.change(settings => {
+          const changed = withGoal(settings, wanted ?? {}, readGameBundle(dataPath).sketches);
+          validateSlotSettings(changed);
+          return changed;
+        });
+        return sendJson(res, { ok: true });
+      }
       if (url.pathname === "/api/slot-feed" && req.method === "POST") {
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to follow the active slot." }, 403);
         const { settings, seen } = await readJsonBody(req, limits.jsonBytes);
         if (seen != null && (typeof seen.slotName !== "string" || !Number.isFinite(seen.savedAt))) throw requestError("Invalid save time.");
-        if (settings !== undefined) {
-          if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw requestError("The analysis settings must be an object.");
-          if (typeof settings.targetId !== "string" || !settings.targetId) throw requestError("Missing targetId");
-          validateFightSettings(settings, { minSeconds: 5, step: 5 });
-          validateRequestIdentity(settings);
-          validateIdList(settings.hiddenSketchIds, "hiddenSketchIds");
-          validateAnalysisSettings(settings, limits);
-        }
+        if (settings !== undefined) validateSlotSettings(settings);
         if (res.destroyed) return;
         res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", connection: "close" });
         const unsubscribe = slotFeed.subscribe({ settings, seen,
@@ -440,6 +459,7 @@ export function createWebServer({
         const update = updateDataOnImport
           ? await updateGameDataImpl({ dataPath, gameUrl, steamDir, offlineFallback: true })
           : { updated: false, offline: false };
+        if (update.updated) slotFeed.refresh();
         const currentBundle = readGameBundle(dataPath);
         const { sketches, dataMetadata } = currentBundle;
         const bundle = summarizeGameBundle({ sketches, dataMetadata });
@@ -483,6 +503,7 @@ export function createWebServer({
         if (!save) throw requestError("The check needs a Steam save. Start the game once, then try again.", 404);
         productionCheck ??= checkProductionImpl({ dataPath, save, steamDir }).finally(() => { productionCheck = null; });
         const matches = await productionCheck;
+        if (matches) slotFeed.refresh();
         logInfo(`POST /api/game-check ${matches ? "matches" : "differs"} ${formatDurationMs(performance.now() - startedAt)}`);
         return sendJson(res, { ok: true, matches });
       }

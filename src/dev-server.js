@@ -10,6 +10,7 @@ import {
   parseDevServerArgs,
 } from "./dev-server-runtime.js";
 import { forecastThreads } from "./farm-forecast-worker.js";
+import { DATA_DIR } from "./data-dir.js";
 import { runtimeSteamCatalog } from "./game-data-update.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { findActiveSteamSave } from "./save.js";
@@ -63,7 +64,8 @@ function logStartupContext() {
 }
 
 function listen(port) {
-  const server = createWebServer({ dataPath, watchSteamFightsOnStart: true, watchRunsOnStart: true, releaseCheck, logger });
+  const server = createWebServer({ dataPath, watchSteamFightsOnStart: true, watchRunsOnStart: true, releaseCheck, logger,
+    slotSettingsPath: path.join(DATA_DIR, "slot-settings.json") });
   server.once("error", (error) => {
     // Windows reserves whole port blocks (EACCES); past the nearby ports, let the OS pick a free one.
     if ((error.code === "EADDRINUSE" || error.code === "EACCES") && port !== 0) {

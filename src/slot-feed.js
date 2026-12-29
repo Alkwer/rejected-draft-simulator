@@ -25,9 +25,9 @@ const keyOf = ({ referenceTimeMs, targetId, ...settings }) => JSON.stringify(set
  * The overlay has no settings of its own and shows the results for whichever apply.
  * @param {{ latest: () => SavePoint | null, read: () => (SavePoint & { save: Record<string, any> }) | null,
  *   analyze: (settings: Record<string, any>, save: SavePoint & { save: Record<string, any> }, options: { signal: AbortSignal }) => Promise<SavePoint & Record<string, any>>,
- *   defaults?: Record<string, any>, onError?: (error: Error) => void, pollMs?: number, gapMs?: number }} options
+ *   defaults?: Record<string, any>, onSettings?: (settings: Record<string, any>) => void, onError?: (error: Error) => void, pollMs?: number, gapMs?: number }} options
  */
-export function createSlotFeed({ latest, read, analyze, defaults = {}, onError, pollMs = POLL_MS, gapMs = GAP_MS }) {
+export function createSlotFeed({ latest, read, analyze, defaults = {}, onSettings, onError, pollMs = POLL_MS, gapMs = GAP_MS }) {
   /** @type {Set<Subscriber>} */
   const subscribers = new Set();
   /** @type {Record<string, any>} */
@@ -68,6 +68,31 @@ export function createSlotFeed({ latest, read, analyze, defaults = {}, onError, 
     running = null;
   }
 
+  /** Forgets the results, so the current save is analyzed again. */
+  function forget() {
+    stop();
+    last = failed = null;
+    finishedAt = -Infinity;
+  }
+
+  /** Takes over with other settings. Pages that asked for the previous ones are told and let go. @param {Record<string, any>} wanted */
+  function lead(wanted) {
+    if (keyOf(wanted) === key) return;
+    for (const subscriber of [...subscribers]) {
+      if (subscriber.passive) {
+        subscriber.seen = null;
+        continue;
+      }
+      subscribers.delete(subscriber);
+      tell(subscriber, { state: "superseded" });
+      subscriber.end();
+    }
+    forget();
+    settings = wanted;
+    key = keyOf(settings);
+    onSettings?.(settings);
+  }
+
   async function run() {
     const controller = running = new AbortController();
     /** @type {SavePoint | null} */
@@ -90,6 +115,7 @@ export function createSlotFeed({ latest, read, analyze, defaults = {}, onError, 
         // The next save belongs to this run too, and the page that shows it asks with these settings from now on.
         settings = { ...settings, assumedVictories: {}, routeIds: [], hiddenSketchIds: [], scenarioSlot: data.slotName, scenarioRunKey: data.runKey };
         key = keyOf(settings);
+        onSettings?.(settings);
       }
       finishedAt = performance.now();
       deliver();
@@ -131,22 +157,7 @@ export function createSlotFeed({ latest, read, analyze, defaults = {}, onError, 
      * @param {{ settings?: Record<string, any>, seen?: SavePoint | null, send: Subscriber["send"], end: () => void }} request
      */
     subscribe({ settings: wanted, seen = null, send, end }) {
-      if (wanted && keyOf(wanted) !== key) {
-        for (const subscriber of [...subscribers]) {
-          if (subscriber.passive) {
-            subscriber.seen = null;
-            continue;
-          }
-          subscribers.delete(subscriber);
-          tell(subscriber, { state: "superseded" });
-          subscriber.end();
-        }
-        stop();
-        settings = wanted;
-        key = keyOf(wanted);
-        last = failed = null;
-        finishedAt = -Infinity;
-      }
+      if (wanted) lead(wanted);
       /** @type {Subscriber} */
       const subscriber = { passive: !wanted, seen, said: "", send, end };
       subscribers.add(subscriber);
@@ -157,6 +168,17 @@ export function createSlotFeed({ latest, read, analyze, defaults = {}, onError, 
         clearTimeout(timer);
         stop();
       };
+    },
+    /** Changes the settings for every page that has none of its own. @param {(settings: Record<string, any>) => Record<string, any>} edit */
+    change(edit) {
+      lead(edit(settings));
+      check();
+    },
+    /** The game data changed, so every page needs a new analysis of the same save. */
+    refresh() {
+      forget();
+      for (const subscriber of subscribers) subscriber.seen = null;
+      check();
     },
     close() {
       closed = true;

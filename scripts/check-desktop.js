@@ -55,6 +55,10 @@ async function checkWindow() {
     await page.waitForFunction(() => document.querySelector("#title").dataset.tone !== "go");
     await page.waitForFunction(() => Math.abs(document.body.getBoundingClientRect().height - window.innerHeight) <= 1);
     if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "desktop-stop.png") });
+    // A goal from the tray menu reaches the simulator and comes back with the next plan.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("goal", { goal: "target", targetId: "little_stapler" }));
+    await page.locator("#goal").getByText("Goal: beat Little Stapler").waitFor();
+    if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "desktop-goal.png") });
     // Closing hides the window and the app goes on.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
     assert.equal((await state()).visible, false);
