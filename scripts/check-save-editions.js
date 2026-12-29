@@ -222,6 +222,8 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
     const route = panel.locator(".sketch-picker", { hasText: "Route fights in order" });
     const routeField = panel.getByLabel("Route fights in order");
     // The route offers the board by name. Typing part of a name and pressing Enter picks it without comparing.
+    // Names are filled in just after the tool opens.
+    await route.locator("datalist option").first().waitFor({ state: "attached" });
     assert.deepEqual(await route.locator("datalist option").evaluateAll(options => options.map(option => option.value).sort()), ["Hyena Hulk", "Little Stapler"]);
     await routeField.pressSequentially("stapl");
     await routeField.press("Enter");
