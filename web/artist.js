@@ -1,4 +1,33 @@
-import { artistGains, artistKeeps, artistSummary } from "./artist-text.js";
+import { artistGains, artistKeeps, artistSummary, universeChecklist } from "./artist-text.js";
+import { revealView } from "./views.js";
+
+/** The universe checklist in the Now view. Returns a function that draws a new analysis and keeps the row open or closed. */
+export function initUniverse() {
+  const panel = document.querySelector("#universePanel");
+  panel.querySelector("#openArtist").addEventListener("click", () => {
+    const details = document.querySelector("#artistDetails");
+    revealView(details);
+    details.open = true;
+    details.scrollIntoView({ block: "start" });
+    details.querySelector("#checkArtist").focus({ preventScroll: true });
+  });
+  return universe => {
+    const list = universeChecklist(universe);
+    panel.hidden = !list;
+    if (!list) return;
+    panel.querySelector("#universeTitle").textContent = list.title;
+    panel.querySelector("#universeHint").textContent = list.hint;
+    panel.querySelector("#universeSteps").replaceChildren(...list.steps.map(({ done, text, detail }) => {
+      const item = document.createElement("li");
+      item.dataset.done = String(done);
+      const status = Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: done ? "Done: " : "To do: " });
+      const title = Object.assign(document.createElement("strong"), { textContent: text });
+      item.append(status, title);
+      if (detail) item.append(Object.assign(document.createElement("p"), { textContent: detail }));
+      return item;
+    }));
+  };
+}
 
 /** Panel for the Artist check. Returns a function that clears it when the save changes. */
 export function initArtist(getSavePayload) {

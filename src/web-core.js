@@ -1,6 +1,7 @@
 import { chainedFightOdds } from "./fight-chain.js";
 import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { createHash } from "node:crypto";
+import { universeProgress } from "./artist-plan.js";
 import { createRunRecommendation, parseTrialsSetting, resolveTargetId, runCombatSimulation } from "./cli-convenience.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { timeToWin } from "./farm-timing.js";
@@ -524,6 +525,7 @@ export function createWebAnalysis({
     nextMoveGoal,
     nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
     boardTools,
+    universe: isFullSteamSave(save) ? universeProgress(state, sketches) : null,
     strategicPlan,
     targetComparisons,
     comparisonMaxSeconds: configuredLimit,

@@ -1343,6 +1343,17 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .reliable-table [scope=row] { font-weight: 600; }
 .reliable-table .sketch-art { width: 38px; height: 38px; margin-right: 12px; vertical-align: middle; }
 .reliable-table .board-meter { margin-left: 0; }
+.universe-panel { background: var(--surface); border-radius: 8px; }
+body:not(.has-analysis) .universe-panel, body:is(.board-preview, .primary-result-only) .universe-panel { display: none; }
+.view-now .universe-panel > summary { padding-inline: 32px 48px; }
+.view-now .universe-panel > .tool-content { padding: 8px 32px 18px; }
+.universe-steps { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.universe-steps li { position: relative; padding-left: 28px; }
+.universe-steps li::before { content: ""; position: absolute; top: 4px; left: 1px; width: 12px; height: 12px; border: 2px solid var(--muted); border-radius: 50%; }
+.universe-steps [data-done="true"]::before { top: 3px; left: 5px; width: 6px; height: 11px; border-color: var(--mint); border-width: 0 2px 2px 0; border-radius: 0; transform: rotate(45deg); }
+.universe-steps strong { color: var(--ink); font-weight: 600; }
+.universe-steps [data-done="true"] strong { color: var(--muted-dark); }
+.universe-steps p { max-width: 65ch; margin: 2px 0 0; color: var(--muted-dark); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 /* Phones list the same fights in the board right below the verdict. */
 @media (max-width: 980px) { .reliable-fights { display: none; } }
 
@@ -1504,7 +1515,8 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
   .next-action-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px 16px; }
   .next-action-stats dd { font-size: 21px; }
   .next-move-settings { padding-inline: 16px; }
-  .board-tools { padding-inline: 16px; }
+  .board-tools, .view-now .universe-panel > .tool-content { padding-inline: 16px; }
+  .view-now .universe-panel > summary { padding-inline: 16px 48px; }
   /* The ID selector keeps these touch targets above the dense-mode control height. */
   :is(.watch-action, .watch-toggle, .watch-picker button, .watch-picker select,
     #autoRedrawStart, #autoRedrawStop, #auditStart) { min-height: 44px; }
