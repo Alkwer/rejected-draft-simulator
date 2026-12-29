@@ -1,9 +1,9 @@
 // @ts-check
-// Repeats the analysis after Steam writes a new save, without taking over what the player is doing.
+// Shows each new analysis of the followed Steam slot, without taking over what the player is doing.
+// The server watches the save. This page listens only while it can show the result.
 
-const POLL_MS = 4000;
-/** Steam can save every few seconds. A slower pace keeps the numbers readable. */
-export const FOLLOW_GAP_MS = 15_000;
+const TICK_MS = 1000;
+const RETRY_MS = 4000;
 const PREF = "rd-sim-follow-slot";
 
 /**
@@ -18,65 +18,129 @@ export function followPause({ busy, planning, scenario, otherView, editing }) {
   return null;
 }
 
+/** What the switch says about a message from the server. @param {any} message @returns {string} */
+export function followStatus(message) {
+  if (message.state === "current") return "Up to date with the last save.";
+  if (message.state === "updating") return "Updating…";
+  if (message.state === "failed") return "The last save could not be analyzed. Waiting for the next one.";
+  if (message.state === "superseded") return "Another window follows this slot with its own settings. Turn this off and on to follow it here.";
+  return `Waiting for the Steam save. ${message.message ?? ""}`.trim();
+}
+
+/** Calls `onMessage` for every line of a followed slot until the server ends it. @param {any} body @param {AbortSignal} signal @param {(message: any) => void} onMessage */
+async function listen(body, signal, onMessage) {
+  const response = await fetch("/api/slot-feed", {
+    method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (response.status === 404) throw new Error("Restart the simulator to follow the slot.");
+  if (!response.ok || !response.body) throw new Error((await response.json()).error ?? "Could not follow the slot.");
+  let buffer = "";
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    const lines = (buffer + value).split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) if (line) onMessage(JSON.parse(line));
+  }
+}
+
 /**
- * @param {{ storage: Pick<Storage, "getItem" | "setItem">, api: (path: string, options?: object) => Promise<{ slotName: string, savedAt?: number }>,
- *   loaded: () => { slotName: string | null, savedAt: number | null }, situation: () => Parameters<typeof followPause>[0], refresh: () => Promise<unknown> }} options
+ * @param {{ storage: Pick<Storage, "getItem" | "setItem">, loaded: () => { slotName: string | null, savedAt: number | null },
+ *   situation: () => Parameters<typeof followPause>[0], settings: () => Record<string, any> | null,
+ *   show: (data: Record<string, any>) => Promise<unknown> }} options
  */
-export function initSlotFollow({ storage, api, loaded, situation, refresh }) {
+export function initSlotFollow({ storage, loaded, situation, settings, show }) {
   const panel = /** @type {HTMLElement} */ (document.querySelector("#slotFollow"));
   const toggle = /** @type {HTMLInputElement} */ (document.querySelector("#slotFollowEnabled"));
   const status = /** @type {HTMLElement} */ (document.querySelector("#slotFollowStatus"));
   toggle.checked = storage.getItem(PREF) === "on";
   /** @type {number | undefined} */
   let timer;
-  let generation = 0;
-  let lastRefresh = -Infinity;
-  /** The save already tried, so a save that cannot be analyzed is not retried every few seconds. */
-  let tried = 0;
+  /** @type {{ key: string, controller: AbortController } | null} */
+  let connection = null;
+  /** Settings another window took over. @type {string | null} */
+  let yielded = null;
+  let retryAt = 0;
+  let showing = false;
 
   const say = (/** @type {string} */ text) => { if (status.textContent !== text) status.textContent = text; };
   const active = () => toggle.checked && loaded().slotName != null;
 
-  async function check() {
-    const current = ++generation;
-    window.clearTimeout(timer);
-    if (!active()) return;
+  function disconnect() {
+    connection?.controller.abort();
+    connection = null;
+  }
+
+  async function connect(/** @type {Record<string, any>} */ wanted, /** @type {string} */ key) {
+    const mine = connection = { key, controller: new AbortController() };
+    const { slotName, savedAt } = loaded();
+    let ended = false;
     try {
-      if (!document.hidden) {
-        const { slotName, savedAt } = await api("/api/steam-board");
-        if (current !== generation || !active()) return;
-        const seen = loaded();
-        const fresh = slotName !== seen.slotName || (savedAt != null && savedAt > (seen.savedAt ?? 0));
-        const pause = followPause(situation());
-        if (savedAt == null) say("Restart the simulator to follow the slot.");
-        else if (pause && (fresh || !pause.startsWith("Waiting"))) say(pause);
-        else if (!fresh) say("Up to date with the last save.");
-        else if (savedAt !== tried && performance.now() - lastRefresh >= FOLLOW_GAP_MS) {
-          tried = savedAt;
-          say("Updating…");
-          const done = await refresh();
-          lastRefresh = performance.now();
-          if (current !== generation) return;
-          say(done ? "Up to date with the last save." : "The last save could not be analyzed. Waiting for the next one.");
+      await listen({ settings: wanted, seen: savedAt == null ? null : { slotName, savedAt } }, mine.controller.signal, message => {
+        if (connection !== mine) return;
+        if (message.state !== "result") {
+          if (message.state === "superseded") { yielded = key; ended = true; }
+          return say(followStatus(message));
         }
-      }
+        // The page changed after it asked. Listening again brings this analysis back when it still fits.
+        if (followPause(situation()) || JSON.stringify(settings()) !== key) { disconnect(); return; }
+        showing = true;
+        void show(message.data).then(done => { if (yielded !== key) say(followStatus({ state: done ? "current" : "failed" })); })
+          .finally(() => { showing = false; });
+      });
     } catch (error) {
-      if (current === generation) say(`Waiting for the Steam save. ${error instanceof Error ? error.message : error}`);
+      // A failed connection reports a TypeError with a different text in every browser.
+      if (connection === mine) say(error instanceof Error && !(error instanceof TypeError) ? error.message : "Waiting for the simulator to respond.");
     }
-    if (current === generation) timer = window.setTimeout(check, POLL_MS);
+    if (connection !== mine) return;
+    connection = null;
+    if (!ended) retryAt = performance.now() + RETRY_MS;
+  }
+
+  function tick() {
+    window.clearTimeout(timer);
+    if (!active()) return disconnect();
+    timer = window.setTimeout(tick, TICK_MS);
+    if (showing) return;
+    if (document.hidden) return disconnect();
+    const now = situation();
+    const pause = followPause(now);
+    if (pause) {
+      disconnect();
+      // A short calculation is already announced beside its own controls.
+      if (now.scenario || now.otherView || now.editing) say(pause);
+      return;
+    }
+    const wanted = settings();
+    if (!wanted) {
+      disconnect();
+      return say("Paused until the highlighted setting is fixed.");
+    }
+    const key = JSON.stringify(wanted);
+    if (connection?.key === key || yielded === key || performance.now() < retryAt) return;
+    disconnect();
+    void connect(wanted, key);
   }
 
   toggle.addEventListener("change", () => {
     storage.setItem(PREF, toggle.checked ? "on" : "off");
+    yielded = null;
+    retryAt = 0;
     say("");
-    void check();
+    tick();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) yielded = null;
+    tick();
   });
   return {
     /** Call when another save is loaded or the slot is left. */
     update() {
       const wasHidden = panel.hidden;
       panel.hidden = loaded().slotName == null;
-      if (panel.hidden || wasHidden) { say(""); void check(); }
+      if (panel.hidden || wasHidden) say("");
+      tick();
     },
   };
 }

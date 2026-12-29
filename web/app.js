@@ -252,8 +252,9 @@ const clearWhatIf = initWhatIf({ api, requestSettings: boardPlanSettings, storag
   getSketches: () => ({ all: state.targetOptions, board: state.boardItems }) });
 const meditation = initMeditation({ api, requestSettings: boardPlanSettings });
 const statCurve = initStatCurve({ api, requestSettings: boardPlanSettings });
-const slotFollow = initSlotFollow({ storage, api, loaded: () => ({ slotName: state.slotName, savedAt: state.savedAt }),
-  refresh: () => analyze({ following: true }),
+const slotFollow = initSlotFollow({ storage, loaded: () => ({ slotName: state.slotName, savedAt: state.savedAt }),
+  settings: followSettings,
+  show: (followed) => analyze({ followed }),
   situation: () => ({
     busy: state.isBusy || state.pendingAnalysis || !state.lastAnalysis,
     planning: runningPlans > 0 || longFarm.isChecking(),
@@ -745,8 +746,42 @@ async function importBundle() {
   if (reanalyze && !state.isBusy) analyzeIfReady();
 }
 
-async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null, following = false } = {}) {
+/** Without a chosen target, the Steam forecast follows the next move. @param {string} edition */
+function choosesTargetItself(edition) {
+  return edition === "steam" && !state.chosenPlanningTarget && !state.restoredTargetId
+    && !redrawWatch.soleWatchedTarget() && els.nextMoveGoal.value !== "target";
+}
+
+function forecastSettings({ loadSlot = false, autoTarget = false } = {}) {
+  return {
+    targetId: analysisTargetId(),
+    ...(autoTarget && { autoTarget: true }),
+    nextMoveGoal: els.nextMoveGoal.value,
+    redrawInSeconds: els.nextMoveGoal.value === "pending_q" ? els.redrawMinutes.valueAsNumber * 60 : 3600,
+    ...(els.nextMoveGoal.value === "pending_q" && els.pendingQGoal.value.trim() && { pendingQGoal: els.pendingQGoal.value.trim() }),
+    assumedVictories: loadSlot ? [] : assumedVictoriesPayload(),
+    routeIds: loadSlot ? [] : state.routeIds.filter((id) => !state.hiddenSketchIds.has(id)),
+    hiddenSketchIds: loadSlot ? [] : [...state.hiddenSketchIds],
+    trials: els.trialsSelect.value,
+    ...(els.nextMoveGoal.value === "board" && state.refineBoard && { refineBoard: true }),
+    maxSeconds: els.maxSecondsInput.valueAsNumber,
+    observedOutcome: els.observedOutcomeSelect.value,
+    traceSeconds: Number(els.traceSecondsInput.value || 60),
+    strategyOptions: strategyOptionsPayload(),
+  };
+}
+
+/** What the server calculates for each new save of the followed slot, or null while a setting is invalid. */
+function followSettings() {
+  if (!validRedrawWindow() || !els.maxSecondsInput.validity.valid || !analysisTargetId()) return null;
+  return { ...forecastSettings({ autoTarget: choosesTargetItself("steam") }), seed: state.seed ?? "web-ui",
+    scenarioSlot: state.slotName, scenarioRunKey: state.runKey, interactiveDiagnostics: true };
+}
+
+/** `followed` is a finished analysis of the followed slot. It is shown without another request. */
+async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null, followed = null } = {}) {
   if (state.isBusy) return;
+  const following = Boolean(followed);
   if (loadSlot || replay) clearSavePlans();
   if (!replay && !planningTarget && !validRedrawWindow()) {
     // Loading a save must not stall on an unfinished goal field: restore its defaults instead.
@@ -829,30 +864,12 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     }
     const targetId = analysisTargetId();
     if (!replay && !targetId) throw new Error("Choose a target before running the simulation.");
-    const autoTarget = Boolean(!replay && edition === "steam" && !planningTarget
-      && !state.chosenPlanningTarget && !state.restoredTargetId
-      && !redrawWatch.soleWatchedTarget() && els.nextMoveGoal.value !== "target");
+    const autoTarget = Boolean(!replay && !planningTarget && choosesTargetItself(edition));
     const now = Date.now();
     // The simulator adds each opponent's ID and trial number to this base seed.
     const currentSeed = loadSlot || importing ? null : state.seed;
-    const settings = replay?.settings ?? {
-      targetId,
-      ...(autoTarget && { autoTarget: true }),
-      nextMoveGoal: els.nextMoveGoal.value,
-      redrawInSeconds: els.nextMoveGoal.value === "pending_q" ? els.redrawMinutes.valueAsNumber * 60 : 3600,
-      ...(els.nextMoveGoal.value === "pending_q" && els.pendingQGoal.value.trim() && { pendingQGoal: els.pendingQGoal.value.trim() }),
-      assumedVictories: loadSlot ? [] : assumedVictoriesPayload(),
-      routeIds: loadSlot ? [] : state.routeIds.filter((id) => !state.hiddenSketchIds.has(id)),
-      hiddenSketchIds: loadSlot ? [] : [...state.hiddenSketchIds],
-      trials: els.trialsSelect.value,
-      ...(els.nextMoveGoal.value === "board" && state.refineBoard && { refineBoard: true }),
-      maxSeconds: els.maxSecondsInput.valueAsNumber,
-      observedOutcome: els.observedOutcomeSelect.value,
-      traceSeconds: Number(els.traceSecondsInput.value || 60),
-      strategyOptions: strategyOptionsPayload(),
-      referenceTimeMs: now,
-      seed: newSeed ? `sample-${crypto.getRandomValues(new Uint32Array(2)).join("-")}` : currentSeed ?? "web-ui",
-    };
+    const settings = replay?.settings ?? { ...forecastSettings({ loadSlot, autoTarget }), referenceTimeMs: now,
+      seed: newSeed ? `sample-${crypto.getRandomValues(new Uint32Array(2)).join("-")}` : currentSeed ?? "web-ui" };
     const saveSource = fromSlot ? "steam" : "export";
     const payload = {
       ...settings, saveSource, saveText: fromSlot ? undefined : exportText,
@@ -893,7 +910,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       }
       if (replay) restoreAnalysisSettings(settings);
     }
-    const response = await fetch("/api/analyze", {
+    const requestAnalysis = () => fetch("/api/analyze", {
       method: "POST",
       signal: controller.signal,
       headers: { "content-type": "application/json", accept: "application/x-ndjson" },
@@ -902,8 +919,8 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     const isCurrent = () => !controller.signal.aborted && generation === state.analysisGeneration &&
       !state.pendingAnalysis && els.saveInput.value === expectedInput;
     const sourceLabel = name => fromSlot ? `Steam · ${name}` : (els.saveFile.files[0]?.name || "Pasted export");
-    const data = await readAnalysisResponse(response, (primary, source) => {
-      if (following || !isCurrent()) return;
+    const data = followed ?? await readAnalysisResponse(await requestAnalysis(), (primary, source) => {
+      if (!isCurrent()) return;
       // Older servers identify the active slot only in the completed response.
       if (fromSlot && !source.slotName) return;
       acceptSource(source);
@@ -926,7 +943,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       finishImportView();
       showMessage(["Calculating strategy and comparisons.", ...primary.warnings.map((item) => item.message)].join(" "), "ok");
     }, progress => {
-      if (following || !isCurrent()) return;
+      if (!isCurrent()) return;
       rememberRowFocus();
       document.body.classList.add("board-preview");
       renderBoard(progress.board ?? progress.roster, progress.boardDecision?.recommendation, true);
