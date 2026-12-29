@@ -34,7 +34,9 @@ const median = values => {
   const middle = sorted.length >> 1;
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
+// Runs written by an older version can lack their Q. They keep their row without an amount.
 const log10Q = value => {
+  if (value == null) return null;
   const log = amountLog10(value);
   return Number.isFinite(log) ? log : null;
 };
@@ -85,7 +87,7 @@ export function finishRun({ first, last, forecast = null, search = null }, next)
   // Skipped redraws pay into the same lifetime total, so only the very next one proves the amount.
   const gained = Amount.from(next.lifetimeQ).minus(Amount.from(last.lifetimeQ));
   const exact = consecutive && gained.m > 0 && Amount.from(next.lifetimeQ).e - gained.e < LIFETIME_DIGITS;
-  const quintessence = exact ? gained.toString() : last.payoutQ;
+  const quintessence = exact ? gained.toString() : last.payoutQ ?? last.pendingQ;
   const { scope, slot, redraw, startedAt, gameVersion, board } = last;
   return { scope, slot, redraw, startedAt, endedAt, seconds: Math.max(1, (endedAt - startedAt) / 1000), quintessence, exact,
     victories: last.victories, maxed: last.maxed, board, gameVersion, loadout: first.loadout, setup: first.setup,

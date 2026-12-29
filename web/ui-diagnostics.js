@@ -102,7 +102,7 @@ export function collectUiDiagnostics() {
 }
 
 export function renderUiDiagnostics({ uiDiagnosticsBadge, uiDiagnosticsList }) {
-  if (!document.querySelector("#advancedTools")?.open || !document.querySelector("#diagnosticsDetails")?.open) return;
+  if (!document.querySelector("#diagnosticsDetails")?.open) return;
   const diagnostics = collectUiDiagnostics();
   const warnings = diagnostics.filter((item) => item.severity !== "ok");
   uiDiagnosticsBadge.textContent = warnings.length === 0 ? "OK" : `${warnings.length} warnings`;

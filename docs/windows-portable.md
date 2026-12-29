@@ -4,7 +4,7 @@ Extract the entire ZIP into a writable folder. Choose one launcher. **Start Simu
 
 ## Analyze a Steam save
 
-Choose **Use active Steam slot** on the dashboard or import a save export. Select an opponent and inspect its forecast, assumptions and game build. In **Next move**, choose the current board, a target, or Quintessence. **Advanced settings and tools** includes loadout comparisons, saved observations and the research library.
+Choose **Use active Steam slot** on the dashboard or import a save export. Select an opponent and inspect its forecast, assumptions and game build. In **Next move**, choose the current board, a target, or Quintessence. **Tools** includes loadout comparisons, saved observations and the research library.
 
 The simulator keeps your observations and refreshed catalog in the extracted folder's `.local` directory. Keep that folder when upgrading. Steam slots are read-only. The dashboard asks GitHub at most once a day for a newer release. Set `SIMULATOR_UPDATE_CHECK=off` to turn that off.
 
@@ -23,6 +23,6 @@ The check compares the local catalog with the installed game. The last command r
 
 ## Automatic redraw
 
-For automatic redraw, open **Steam redraw watch → Automatic redraw**. With the English Steam game open on **Archive → Redraw**, set the rarity minimums, enable automatic redraw summaries, open **View Last Redraw Summary**, and turn off the game’s own **Auto-Redraw** and **Find New Sketch**. Add watched sketches under **Edit targets** (the search uses the rarity minimums configured in the game, or custom minimums from the Q presets planner) and click **Start automatic redraw**. The helper uses Windows accessibility to operate the game and reads the active slot after each completed search. **Stop automatic redraw** ends the helper search.
+For automatic redraw, open **Redraw & Q → Automatic redraw**. With the English Steam game open on **Archive → Redraw**, set the rarity minimums, enable automatic redraw summaries, open **View Last Redraw Summary**, and turn off the game’s own **Auto-Redraw** and **Find New Sketch**. Add watched sketches under **Edit targets** (the search uses the rarity minimums configured in the game, or custom minimums from the Q presets planner) and click **Start automatic redraw**. The helper uses Windows accessibility to operate the game and reads the active slot after each completed search. **Stop automatic redraw** ends the helper search.
 
 [Third-party notices](THIRD_PARTY_NOTICES.md) · [License](LICENSE)

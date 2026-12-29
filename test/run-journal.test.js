@@ -422,3 +422,25 @@ test("journal and alert routes are local, guarded and hide the webhook address",
   assert.equal((await (await post("/api/notifications", { action: "remove" })).json()).configured, false);
   assert.equal((await post("/api/notifications", { action: "launch" })).status, 400);
 });
+
+test("a run recorded without its Q keeps the journal readable", t => {
+  const root = tempDir(t);
+  const journal = createRunJournal({ root, readSave: () => null });
+  journal.observe(saveAt({ redraw: 10, start: 0, saved: 60, pending: "1e100", victories: 500 }));
+  journal.observe(saveAt({ redraw: 11, start: 61, saved: 61.1, lifetime: "1e100" }));
+  const file = path.join(root, "runs.jsonl");
+  const [run] = fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const { quintessence, ...older } = run;
+  fs.appendFileSync(file, `\n${JSON.stringify({ ...older, redraw: 9, startedAt: run.startedAt - 1 })}`);
+  const { runs } = journal.overview();
+  assert.deepEqual(runs.map(({ redraw, log10Q, log10PerHour }) => [redraw, log10Q == null, log10PerHour == null]), [[10, false, false], [9, true, true]]);
+  assert.ok(quintessence);
+
+  // A run started by that version has no payout in its last read. Its pending Q stands in.
+  const current = JSON.parse(fs.readFileSync(path.join(root, "current.json"), "utf8"));
+  delete current.last.payoutQ;
+  Object.assign(current.last, { victories: 500, pendingQ: "2e90" });
+  fs.writeFileSync(path.join(root, "current.json"), JSON.stringify(current));
+  const finished = createRunJournal({ root }).observe(saveAt({ redraw: 13, start: 200, saved: 200.1 }));
+  assert.equal(finished.quintessence, "2e90");
+});
