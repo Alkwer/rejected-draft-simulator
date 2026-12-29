@@ -95,6 +95,11 @@ test("an update is announced once and a failed check is tried again", async () =
         updater.emit("error", error);
         throw error;
       }
+      if (updater.checks === 2) {
+        const error = new Error("connection lost");
+        updater.emit("error", error);
+        return { downloadPromise: Promise.reject(error) };
+      }
       updater.emit("update-downloaded", { version: "0.3.0" });
     },
     quitAndInstall: (...options) => { updater.installed = options; } });
@@ -105,7 +110,7 @@ test("an update is announced once and a failed check is tried again", async () =
   const deadline = Date.now() + 5000;
   while (updater.checks < 4 && Date.now() < deadline) await settle();
   updates.stop();
-  assert.deepEqual([errors, ready, updates.ready()], [["offline"], ["0.3.0"], "0.3.0"]);
+  assert.deepEqual([errors, ready, updates.ready()], [["offline", "connection lost"], ["0.3.0"], "0.3.0"]);
   assert.equal(updater.autoInstallOnAppQuit, true);
   updates.install();
   assert.deepEqual(updater.installed, [true, true]);

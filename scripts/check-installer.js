@@ -45,12 +45,15 @@ try {
   assert.equal(spawnSync(setup(values.old), ["/S"]).status, 0);
   const exe = await until("installation", installed);
   const [oldVersion, newVersion] = [versionOf(exe), /-Setup-(.+)\.exe$/.exec(setup(values.new))[1]];
-  assert.ok(!oldVersion.startsWith(newVersion), `both builds are ${newVersion}`);
+  // Windows keeps only the numbers of a prerelease version.
+  const isNew = version => version.startsWith(newVersion.split("-")[0]);
+  assert.ok(!isNew(oldVersion), `both builds are ${newVersion}`);
   const updateConfig = path.join(path.dirname(exe), "resources", "app-update.yml");
   assert.match(fs.readFileSync(updateConfig, "utf8"), /provider: github/);
   const cacheName = /updaterCacheDirName: (.+)/.exec(fs.readFileSync(updateConfig, "utf8"))[1].trim();
-  // This copy asks the local feed in place of GitHub.
-  fs.writeFileSync(updateConfig, `provider: generic\nurl: http://127.0.0.1:${feed.address().port}\nupdaterCacheDirName: ${cacheName}\n`);
+  // This copy asks the local feed in place of GitHub. A prerelease describes itself in a file named after its channel.
+  const channel = path.basename(fs.readdirSync(values.new).find(name => name.endsWith(".yml") && name !== "builder-debug.yml"), ".yml");
+  fs.writeFileSync(updateConfig, `provider: generic\nurl: http://127.0.0.1:${feed.address().port}\nchannel: ${channel}\nupdaterCacheDirName: ${cacheName}\n`);
   const app = await _electron.launch({ executablePath: exe, args: [`--user-data-dir=${profile}`], env: { ...process.env, APPDATA: profile, PORT: "5399" } });
   const catalog = path.join(profile, "data", "steam-catalog.json");
   await until("own simulator", () => fs.existsSync(catalog));
@@ -58,7 +61,7 @@ try {
   await until("download", () => fs.existsSync(pending));
   // The update installs itself after a normal quit.
   await app.close();
-  await until("update", () => versionOf(installed()).startsWith(newVersion));
+  await until("update", () => isNew(versionOf(installed())));
   assert.ok(requested.includes(path.basename(setup(values.new))));
   assert.ok(fs.existsSync(catalog), "The data survives an update.");
   // The installer can still hold files for a moment.

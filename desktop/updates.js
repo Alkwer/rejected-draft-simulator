@@ -19,9 +19,14 @@ export function watchUpdates({ updater, onReady, onError, checkMs = CHECK_MS }) 
   });
   // Without a connection the next check tries again.
   updater.on("error", onError);
-  const check = () => { Promise.resolve(updater.checkForUpdates()).catch(() => {}); }; // "error" has already reported it.
-  check();
-  const timer = setInterval(check, checkMs);
+  const check = async () => {
+    try {
+      // The download runs on after the check and can fail on its own.
+      await (await updater.checkForUpdates())?.downloadPromise;
+    } catch { /* "error" has already reported it. */ }
+  };
+  void check();
+  const timer = setInterval(() => void check(), checkMs);
   timer.unref?.();
   return {
     ready: () => version,
