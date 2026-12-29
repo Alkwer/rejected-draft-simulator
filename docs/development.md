@@ -28,6 +28,10 @@ The local HTTP API accepts up to 1 MiB of JSON, or 16 MiB for a companion fight 
 
 `POST /api/slot-feed` follows the active Steam slot for local pages. Send the `/api/analyze` settings as `settings` and the save already shown as `seen: { slotName, savedAt }`. The response stays open and sends one JSON object per line. Its `state` is `current`, `updating`, `waiting` (with a `message`), `failed`, `superseded` or `result`, whose `data` matches a completed `/api/analyze` response. Closing the connection stops the following. The last settings win: a request with different ones ends the earlier streams with `superseded`. A request without `settings` receives the results for whichever settings apply and never ends another stream.
 
+## Desktop app
+
+The Electron app in `desktop` has its own `package.json`, so the simulator and its Windows ZIP do not depend on it. `npm run desktop` installs and starts it. `npm run test:desktop` opens it against a pretend Steam slot, after `npm ci --prefix desktop`. The app runs `src/dev-server.js` with Electron's own Node as a child process.
+
 ## Engine parity check
 
 `npm run engine-parity` runs the combat code of the installed Steam game beside this simulator and compares the results. See [Engine parity check](engine-parity.md).
