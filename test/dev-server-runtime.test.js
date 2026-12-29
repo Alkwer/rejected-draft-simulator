@@ -157,11 +157,18 @@ async function startDevServerOnBusyPort(t, busyPort) {
 }
 
 test("dev-server lets the OS pick a port when the nearby ports are all unavailable", async (t) => {
-  const busyPort = await blockPort(t, 0);
-  for (let port = busyPort + 1; port <= busyPort + 20; port += 1) await blockPort(t, port);
-
-  const { actualPort } = await startDevServerOnBusyPort(t, busyPort);
-  assert.ok(actualPort < busyPort || actualPort > busyPort + 20, `served on blocked port ${actualPort}`);
+  let busyPort;
+  let actualPort;
+  // A test running in parallel can hold a nearby port while this one blocks the rest, then free it. Try another range then.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    busyPort = await blockPort(t, 0);
+    const blocked = new Set();
+    for (let port = busyPort + 1; port <= busyPort + 20; port += 1) if (await blockPort(t, port)) blocked.add(port);
+    ({ actualPort } = await startDevServerOnBusyPort(t, busyPort));
+    assert.ok(!blocked.has(actualPort), `served on blocked port ${actualPort}`);
+    if (actualPort < busyPort || actualPort > busyPort + 20) return;
+  }
+  assert.fail(`served on nearby port ${actualPort} instead of one picked by the OS`);
 });
 
 test("dev-server logs the UI address, port fallback warning, and startup summary", async (t) => {
