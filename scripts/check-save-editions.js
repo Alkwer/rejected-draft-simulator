@@ -1300,6 +1300,70 @@ async function checkCharts(browser, url) {
   }
 }
 
+async function checkOverlay(browser, url, dir) {
+  const page = await browser.newPage({ viewport: { width: 380, height: 360 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const file = path.join(dir, "slot-1.json");
+  const write = state => writeFile(file, JSON.stringify({ version: 87, meta: { profile: "steam", slot: 1 }, state: { redrawCount: 5,
+    availableSketches: ["little_stapler", "rorschach_bat"], playerStats: { maxHp: 45000, attack: 100, attackSpeed: 800 }, ...state } }));
+  const shot = async name => { if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, name) }); };
+  try {
+    // The overlay needs no dashboard and says what it waits for.
+    await page.goto(url + "overlay");
+    const status = page.locator("#status");
+    await status.getByText("Waiting for the Steam save. No active Steam save found.").waitFor();
+    await shot("overlay-empty.png");
+    await write();
+    await writeFile(path.join(dir, "last-slot.txt"), "1");
+    const title = page.locator("#title");
+    await title.getByText(/Rorschach Bat$/).waitFor();
+    await status.getByText(/^Slot 1 · saved at /).waitFor();
+    assert.match(await page.locator("#stats").innerText(), /Win chance\s+100\.0%/);
+    await shot("overlay-fight.png");
+    for (const width of [240, 320, 600]) {
+      await page.setViewportSize({ width, height: 360 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      await shot(`overlay-${width}.png`);
+    }
+    await page.setViewportSize({ width: 380, height: 360 });
+    await write({ playerStats: { maxHp: 10, attack: 1, attackSpeed: 800 } });
+    await page.waitForFunction(() => document.querySelector("#title").dataset.tone !== "go");
+    await shot("overlay-stop.png");
+    // A dashboard that follows the slot passes its goal on.
+    const dashboard = await browser.newPage();
+    try {
+      await dashboard.goto(url);
+      const loaded = dashboard.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await dashboard.locator("#startSteamButton").click();
+      await completedAnalysis(loaded);
+      await dashboard.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+      const retargeted = dashboard.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await dashboard.locator("#nextMoveGoal").selectOption("target");
+      await completedAnalysis(retargeted);
+      await dashboard.getByLabel("Update after each Steam save").check();
+      await page.locator("#goal").getByText(/^Goal: beat /).waitFor();
+      await shot("overlay-goal.png");
+      const popup = dashboard.waitForEvent("popup");
+      await dashboard.getByRole("link", { name: "Open small window" }).click();
+      await (await popup).locator("#goal").getByText(/^Goal: beat /).waitFor();
+    } finally {
+      await dashboard.close();
+    }
+    // The goal stays after the dashboard closes. The last result stays while a save is unreadable.
+    const before = await title.innerText();
+    await writeFile(file, "broken");
+    await status.getByText(/^Waiting for the Steam save\./).waitFor();
+    assert.equal(await title.innerText(), before);
+    await write({ playerStats: { maxHp: 45000, attack: 5000, attackSpeed: 800 } });
+    await status.getByText(/^Slot 1 · saved at /).waitFor();
+    assert.match(await page.locator("#goal").innerText(), /^Goal: beat /);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkSlotFollow(browser, url, dir) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
@@ -2805,6 +2869,7 @@ const scenarios = [
   ["LongFarm", (browser, server, url, testDir) => checkLongFarm(browser, testDir)],
   ["MarieObservation", (browser, server, url, testDir) => checkMarieObservation(browser, testDir)],
   ["Charts", (browser, _server, url) => checkCharts(browser, url)],
+  ["Overlay", (browser, _server, url, testDir) => checkOverlay(browser, url, testDir)],
   ["SlotFollow", (browser, _server, url, testDir) => checkSlotFollow(browser, url, testDir)],
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],

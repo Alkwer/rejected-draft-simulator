@@ -7,27 +7,32 @@ const GAP_MS = 15_000;
 
 /** @typedef {{ slotName: string, savedAt: number }} SavePoint */
 /** @typedef {{ state: "current" | "updating" | "failed" | "superseded" } | { state: "waiting", message: string } | { state: "result", data: SavePoint & Record<string, any> }} FeedMessage */
-/** @typedef {{ seen: SavePoint | null, said: string, send: (message: FeedMessage) => void, end: () => void }} Subscriber */
+/** @typedef {{ passive: boolean, seen: SavePoint | null, said: string, send: (message: FeedMessage) => void, end: () => void }} Subscriber */
 
 /** @param {SavePoint} save @param {SavePoint | null | undefined} seen */
 const isNewer = (save, seen) => !seen || save.slotName !== seen.slotName || save.savedAt > seen.savedAt;
 
-/** The analysis time differs with every request and does not make the settings different. @param {Record<string, any>} settings */
-const keyOf = ({ referenceTimeMs, ...settings }) => JSON.stringify(settings);
+/**
+ * The analysis time differs with every request and does not make the settings different.
+ * An automatic target is chosen again for every board, so the previous choice does not either.
+ * @param {Record<string, any>} settings
+ */
+const keyOf = ({ referenceTimeMs, targetId, ...settings }) => JSON.stringify(settings.autoTarget ? settings : { targetId, ...settings });
 
 /**
  * Nothing runs without a subscriber, so a closed or hidden dashboard costs nothing. All subscribers share one analysis.
  * The latest settings win: a dashboard that asks for other ones takes over from those before it.
+ * The overlay has no settings of its own and shows the results for whichever apply.
  * @param {{ latest: () => SavePoint | null, read: () => (SavePoint & { save: Record<string, any> }) | null,
  *   analyze: (settings: Record<string, any>, save: SavePoint & { save: Record<string, any> }, options: { signal: AbortSignal }) => Promise<SavePoint & Record<string, any>>,
- *   onError?: (error: Error) => void, pollMs?: number, gapMs?: number }} options
+ *   defaults?: Record<string, any>, onError?: (error: Error) => void, pollMs?: number, gapMs?: number }} options
  */
-export function createSlotFeed({ latest, read, analyze, onError, pollMs = POLL_MS, gapMs = GAP_MS }) {
+export function createSlotFeed({ latest, read, analyze, defaults = {}, onError, pollMs = POLL_MS, gapMs = GAP_MS }) {
   /** @type {Set<Subscriber>} */
   const subscribers = new Set();
   /** @type {Record<string, any>} */
-  let settings = {};
-  let key = "";
+  let settings = defaults;
+  let key = keyOf(settings);
   /** @type {(SavePoint & Record<string, any>) | null} */
   let last = null;
   /** The save whose analysis failed. It is not tried again with the same settings. @type {SavePoint | null} */
@@ -81,6 +86,11 @@ export function createSlotFeed({ latest, read, analyze, onError, pollMs = POLL_M
       const data = await analyze(settings, snapshot, { signal: controller.signal });
       if (controller.signal.aborted) return;
       last = data;
+      if (data.slotChanged || data.runChanged) {
+        // The next save belongs to this run too, and the page that shows it asks with these settings from now on.
+        settings = { ...settings, assumedVictories: {}, routeIds: [], hiddenSketchIds: [], scenarioSlot: data.slotName, scenarioRunKey: data.runKey };
+        key = keyOf(settings);
+      }
       finishedAt = performance.now();
       deliver();
     } catch (error) {
@@ -118,23 +128,27 @@ export function createSlotFeed({ latest, read, analyze, onError, pollMs = POLL_M
     /**
      * Sends the state of the feed and every new analysis until the returned function is called.
      * `seen` is the save the subscriber already shows.
-     * @param {{ settings: Record<string, any>, seen?: SavePoint | null, send: Subscriber["send"], end: () => void }} request
+     * @param {{ settings?: Record<string, any>, seen?: SavePoint | null, send: Subscriber["send"], end: () => void }} request
      */
     subscribe({ settings: wanted, seen = null, send, end }) {
-      const wantedKey = keyOf(wanted);
-      if (wantedKey !== key) {
+      if (wanted && keyOf(wanted) !== key) {
         for (const subscriber of [...subscribers]) {
+          if (subscriber.passive) {
+            subscriber.seen = null;
+            continue;
+          }
           subscribers.delete(subscriber);
           tell(subscriber, { state: "superseded" });
           subscriber.end();
         }
         stop();
         settings = wanted;
-        key = wantedKey;
+        key = keyOf(wanted);
         last = failed = null;
+        finishedAt = -Infinity;
       }
       /** @type {Subscriber} */
-      const subscriber = { seen, said: "", send, end };
+      const subscriber = { passive: !wanted, seen, said: "", send, end };
       subscribers.add(subscriber);
       if (running) tell(subscriber, { state: "updating" });
       else check();

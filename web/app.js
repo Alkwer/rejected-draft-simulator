@@ -4,8 +4,7 @@ import { initWhatIf } from "./what-if.js";
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecision, describeDecisionReason } from "./decision-reasons.js";
-import { boardQDigits, boardQReason, boardWins, describeBoardQSwitch, describeFramedQ, describeForecastNotes, formatPendingQ,
-  formatReportedNumber } from "./framed-q-summary.js";
+import { boardQDigits, boardQReason, boardWins, describeBoardQSwitch, describeFramedQ, describeForecastNotes, formatPendingQ } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
 import { initFarmCheckpoint } from "./farm-checkpoint.js";
 import { initLongFarm } from "./long-farm.js";
@@ -13,9 +12,9 @@ import { initMeditation } from "./meditation.js";
 import { initSlotFollow } from "./slot-follow.js";
 import { initStatCurve } from "./stat-curve.js";
 import { fightHealthChart, fightTimeChart } from "./fight-charts.js";
-import { isOnBoard } from "./board-status.js";
 import { initBoardTools } from "./board-tools.js";
-import { decisionTone } from "./decision-tone.js";
+import { actionFight, describeNextMove } from "./next-move.js";
+import { formatNumber, percent, seconds } from "./number-format.js";
 import { boardAttemptDetails, boardAttemptNote, boardChainNote, boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
 import { initBatchSweep } from "./batch-sweep.js";
 import { initDecisionExport } from "./decision-export.js";
@@ -324,7 +323,7 @@ async function init() {
   void loadSketchArt().then((count) => {
     if (count && state.lastAnalysis && !state.isBusy) {
       renderBoard(state.boardItems, state.lastAnalysis.recommendation);
-      renderActionFight(state.lastAnalysis);
+      renderActionFight(describeNextMove(state.lastAnalysis));
       renderReliableFights(state.lastAnalysis);
     }
   });
@@ -1496,32 +1495,6 @@ function traceStatuses(statuses = {}) {
   return `P ${format(statuses.player)} / E ${format(statuses.enemy)}`;
 }
 
-/** The opponent the next move names, if it names one. */
-function actionFight({ nextAction, recommendation, activeSketches = [] }) {
-  const id = nextAction?.targetId ?? recommendation?.targetId;
-  const row = activeSketches.find((item) => item.id === id);
-  return row && nextAction?.title.endsWith(` ${row.name}`) ? row : null;
-}
-
-function renderActionFight(analysis) {
-  const row = actionFight(analysis);
-  const meditation = analysis.recommendation?.farm?.best?.opening?.meditation;
-  const subject = row ?? (meditation && analysis.nextAction?.title.endsWith(` ${meditation.name}`) ? meditation : null);
-  els.nextActionArt.hidden = !subject?.id;
-  els.nextActionArt.replaceChildren(...(subject?.id ? [sketchArt(subject, { eager: true })] : []));
-  els.nextActionStats.hidden = !row;
-  if (!row) return els.nextActionStats.replaceChildren();
-  const stats = [
-    ["Win chance", boardWinChance(row)],
-    // Names the second odds figure so nobody has to guess which one a percentage means.
-    row.chained && ["With Auto Challenge", percent(row.chained.winRate)],
-    row.p90Seconds != null && ["90% of fights end within", seconds(row.p90Seconds, row.p90Censored)],
-    Number(row.maxVictories) > 0 && ["Victories so far", `${formatNumber(row.totalVictories)}/${formatNumber(row.maxVictories)}`],
-  ].filter(Boolean);
-  els.nextActionStats.innerHTML = stats.map(([label, value]) =>
-    `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("");
-}
-
 function rewardText(id) {
   // Until the full analysis arrives, the rewards on hand belong to the previous one.
   if (document.body.matches(".primary-result-only, .board-preview")) return "";
@@ -1548,31 +1521,39 @@ function renderReliableFights(analysis) {
   for (const [index, name] of [...els.reliableRows.querySelectorAll(".reliable-name")].entries()) name.before(sketchArt(rows[index]));
 }
 
+/** Shows the drawing and odds of the fight the next move names. @param {ReturnType<typeof describeNextMove>} move */
+function renderActionFight(move) {
+  const subject = move?.subject;
+  const stats = move?.stats ?? [];
+  els.nextActionArt.hidden = !subject?.id;
+  els.nextActionArt.replaceChildren(...(subject?.id ? [sketchArt(subject, { eager: true })] : []));
+  els.nextActionStats.hidden = !stats.length;
+  els.nextActionStats.innerHTML = stats.map(([label, value]) =>
+    `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("");
+}
+
 function renderNextAction(analysis) {
   const action = analysis.nextAction;
-  els.nextActionPanel.hidden = !action;
-  renderActionFight(analysis);
-  if (!action) {
+  const move = describeNextMove(analysis);
+  els.nextActionPanel.hidden = !move;
+  renderActionFight(move);
+  if (!move) {
     els.nextActionBody.replaceChildren();
     return;
   }
   const qPlan = analysis.recommendation?.qPlan;
-  document.querySelector("#nextActionLabel").textContent = analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move";
-  // The strip under the verdict shows these two numbers, so the sentence keeps only the reasoning.
-  const reasoning = els.nextActionStats.hidden ? action.detail : action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "");
-  const canCheckRoute = action.type === "no_target_farm" && isOnBoard(analysis.targetBoardStatus)
-    && Array.isArray(analysis.longFarmBoosters);
-  els.nextActionBody.dataset.tone = canCheckRoute ? "neutral" : decisionTone(action);
+  document.querySelector("#nextActionLabel").textContent = move.label;
+  els.nextActionBody.dataset.tone = move.tone;
   els.nextActionBody.innerHTML = `
-    <h2>${escapeHtml(canCheckRoute ? "Check this board before farming" : action.title)}</h2>
-    ${reasoning ? `<span>${escapeHtml(reasoning)}</span>` : ""}
+    <h2>${escapeHtml(move.title)}</h2>
+    ${move.reasoning ? `<span>${escapeHtml(move.reasoning)}</span>` : ""}
   `;
   if (qPlan?.baseline != null) renderBoardQComparison(qPlan);
   if (action.batch) {
-    const { wins, counter, limit, reason } = action.batch;
+    const { counter, limit, reason } = action.batch;
     const line = document.createElement("p");
     const count = document.createElement("strong");
-    count.textContent = wins === 1 ? "Win 1 fight." : `Win ${action.batch.upTo ? "up to" : "about"} ${wins} fights.`;
+    count.textContent = move.batch;
     line.className = "farm-batch";
     line.append(count);
     const odds = action.batch.victoryLimitOdds;
@@ -2298,12 +2279,6 @@ function hideMessage() {
   els.messageBar.classList.remove("ok", "error", "warning");
 }
 
-function percent(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "--";
-  return `${(number * 100).toFixed(1)}%`;
-}
-
 function confidenceRange(interval) {
   if (!Number.isFinite(interval?.lower) || !Number.isFinite(interval?.upper)) return "--";
   return percent(interval.lower) + "–" + percent(interval.upper);
@@ -2315,27 +2290,10 @@ function signedPercent(value) {
   return `${number >= 0 ? "+" : ""}${(number * 100).toFixed(1)}%`;
 }
 
-function seconds(value, censored = false) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "--";
-  return `${censored ? "≥" : ""}${number.toFixed(1)}s`;
-}
-
 function signedSeconds(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return "+0.0s";
   return `${number >= 0 ? "+" : ""}${number.toFixed(1)}s`;
-}
-
-function formatNumber(value) {
-  return formatReportedNumber(value, formatFiniteNumber);
-}
-
-function formatFiniteNumber(number) {
-  if (Math.abs(number) >= 1e9 || Math.abs(number) < 0.001 && number !== 0) return number.toExponential(2);
-  if (Math.abs(number) >= 1e6) return `${(number / 1e6).toFixed(2)}M`;
-  if (Math.abs(number) >= 1e3) return `${(number / 1e3).toFixed(2)}K`;
-  return `${Math.round(number * 1000) / 1000}`;
 }
 
 function profileProgressLabel(progress) {

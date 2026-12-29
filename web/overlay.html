@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Next move · Rejected Draft Simulator</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/overlay.css">
+  </head>
+  <body class="overlay">
+    <main>
+      <section id="move" aria-live="polite" hidden>
+        <div class="overlay-move">
+          <div id="art"></div>
+          <div class="overlay-title">
+            <h1 id="title"></h1>
+            <p id="batch"></p>
+          </div>
+        </div>
+        <dl id="stats"></dl>
+        <p id="reasoning"></p>
+      </section>
+      <p id="intro">Your next move appears here after the game saves. It updates with every new save.</p>
+      <p id="goal" hidden></p>
+      <p id="universe" hidden></p>
+    </main>
+    <footer>
+      <p id="status" role="status">Connecting to the simulator…</p>
+      <a href="/" target="_blank">Dashboard</a>
+    </footer>
+    <script type="module" src="/overlay.js"></script>
+  </body>
+</html>

@@ -13,10 +13,10 @@ function setup(t, { gapMs = 0 } = {}) {
   t.mock.method(performance, "now", () => now);
   const slot = { save: { slotName: "slot-1.json", savedAt: 1 }, problem: null };
   const runs = [];
-  const feed = createSlotFeed({ pollMs: 10, gapMs, latest: () => slot.save,
+  const feed = createSlotFeed({ pollMs: 10, gapMs, defaults: { targetId: "default" }, latest: () => slot.save,
     read: () => { if (slot.problem) throw new Error(slot.problem); return { ...slot.save, save: {} }; },
     analyze: (settings, { slotName, savedAt }, { signal }) => new Promise((resolve, reject) => {
-      runs.push({ settings, savedAt, signal, finish: () => resolve({ slotName, savedAt }), fail: reject });
+      runs.push({ settings, savedAt, signal, finish: extra => resolve({ slotName, savedAt, ...extra }), fail: reject });
     }) });
   const open = (settings, seen = slot.save) => {
     const log = [];
@@ -79,6 +79,45 @@ test("a slot feed stops with its last window and hands over to new settings", as
   assert.deepEqual(other.log, ["current", "updating", 1]);
 });
 
+test("a page without settings follows those of the dashboard and never takes over", async t => {
+  const { runs, open, poll, settle, write } = setup(t);
+  const overlay = open(undefined, null);
+  assert.equal(runs[0].settings.targetId, "default");
+  const dashboard = open({ targetId: "a", autoTarget: true });
+  assert.equal(runs[0].signal.aborted, true);
+  assert.equal(runs[1].settings.targetId, "a");
+  runs[1].finish();
+  await settle();
+  assert.deepEqual(overlay.log, ["updating", 1]);
+  assert.deepEqual(dashboard.log, ["updating"]);
+  // The automatic target moves with the board and does not start another analysis.
+  dashboard.close();
+  const again = open({ targetId: "b", autoTarget: true });
+  await poll();
+  assert.equal(runs.length, 2);
+  assert.deepEqual([overlay.log.at(-1), again.log], ["current", ["current"]]);
+  again.close();
+  write(2);
+  await poll();
+  assert.equal(runs[2].settings.targetId, "a");
+});
+
+test("a new run clears the settings of the previous one", async t => {
+  const { runs, open, poll, settle, write } = setup(t);
+  const overlay = open(undefined, null);
+  open({ targetId: "a", hiddenSketchIds: ["b"], scenarioRunKey: "old" });
+  runs[1].finish({ runChanged: true, runKey: "new" });
+  await settle();
+  // The dashboard asks again with the new run and gets no second analysis of the same save.
+  const dashboard = open({ targetId: "a", hiddenSketchIds: [], scenarioRunKey: "new", assumedVictories: {}, routeIds: [], scenarioSlot: "slot-1.json" });
+  await poll();
+  assert.equal(runs.length, 2);
+  write(2);
+  await poll();
+  assert.deepEqual(runs[2].settings.hiddenSketchIds, []);
+  assert.deepEqual([dashboard.log, overlay.log.at(-1)], [["current", "updating"], "updating"]);
+});
+
 test("a slot feed retries an unreadable save and a full queue but not a failed analysis", async t => {
   const { runs, open, poll, settle, write, slot } = setup(t);
   const { log } = open({ targetId: "a" });
@@ -132,7 +171,8 @@ test("the slot feed streams analyses of new saves to local pages and lets the se
   const settings = { targetId: "wall", trials: 20, maxSeconds: 60, scenarioSlot: "slot-1.json", assumedVictories: { wall: 1 } };
   const post = (body, headers = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   assert.equal((await post({ settings }, { origin: "https://example.com" })).status, 403);
-  assert.equal((await post({})).status, 400);
+  assert.equal((await post({ settings: null })).status, 400);
+  assert.equal((await post({ settings: {} })).status, 400);
   assert.equal((await post({ settings: { ...settings, trials: 1e9 } })).status, 400);
   assert.equal((await post({ settings, seen: { slotName: 1 } })).status, 400);
   const response = await post({ settings });

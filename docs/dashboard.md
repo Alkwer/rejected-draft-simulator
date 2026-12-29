@@ -40,7 +40,13 @@ The checklist reads the save and runs no fights. **Open the Artist check** takes
 
 An update waits while another view is open, a calculation is running or you are typing in a field. It also stays paused while assumed victories or a route are set, because the new save may already include those wins. **Reload Steam slot** clears them. An update clears comparisons made from the previous save, such as a stat curve, just as a reload does.
 
-The simulator follows the slot only while a dashboard with the switch on is visible. Windows with the same settings share one analysis. If you change the settings in one of them, it takes over and the other window says so. Turn the switch off and on there to follow the slot with that window's settings.
+The simulator follows the slot only while a dashboard with the switch on, or the small window, is visible. Windows with the same settings share one analysis. If you change the settings in one of them, it takes over and the other window says so. Turn the switch off and on there to follow the slot with that window's settings.
+
+### Small window
+
+**Open small window**, next to that switch, opens `http://127.0.0.1:5173/overlay` in a window of its own. It shows the next move, its odds, the goal and the next step in the universe, and it updates after every Steam save. Keep it beside the game or on a second screen. The browser cannot keep it above a full-screen game.
+
+The small window uses the settings of the dashboard that last followed the slot, also after you close that dashboard. Until then it plans the current board. While it is visible, the simulator keeps following the slot even if the dashboard is paused.
 
 ## Beat a selected target
 
