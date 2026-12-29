@@ -45,6 +45,8 @@ To open the browser automatically from the command line:
 npm.cmd run dev:open
 ```
 
+To keep the next move in a small window above the game, run `npm.cmd run desktop`. See [Desktop app](docs/dashboard.md#desktop-app).
+
 Open the printed local URL, usually `http://127.0.0.1:5173`. Click **Use active Steam slot** to see the recommended next move and the odds for opponents on your current board. For a file or pasted export, expand **Other save**. Further simulations using Steam follow the active slot on disk. Changing slots in Steam clears the previous slot’s assumed victories, route and manually hidden sketches on the next analysis. The simulator reads saves locally. Win chances are for a fight started at full health. With Auto Challenge on, the board also shows the odds when health and statuses carry over from the last win.
 
 ## Guides

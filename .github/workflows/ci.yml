@@ -53,6 +53,11 @@ jobs:
           path: ${{ runner.temp }}/Rejected-Draft-Simulator-win-x64.zip
           archive: false
           if-no-files-found: error
+      - name: Open the desktop window
+        if: matrix.node == 24 && runner.os == 'Windows'
+        run: |
+          npm ci --prefix desktop
+          npm run test:desktop
       - run: npx playwright-core install --with-deps firefox
         if: matrix.node == 24 && runner.os == 'Linux'
       - run: npm run test:browser

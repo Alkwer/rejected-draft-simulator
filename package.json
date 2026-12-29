@@ -7,7 +7,7 @@
   "scripts": {
     "test": "node scripts/run-tests.js",
     "test:browser": "node scripts/check-save-editions.js",
-    "lint": "eslint eslint.config.js src test web companion scripts fixtures",
+    "lint": "eslint eslint.config.js src test web companion desktop scripts fixtures",
     "typecheck": "tsc -p tsconfig.json",
     "benchmark": "node src/benchmark.js",
     "benchmark:dashboard": "node scripts/benchmark-dashboard.js",
@@ -18,7 +18,9 @@
     "combat-reference": "node src/extract-combat-reference.js",
     "combat-parity": "node src/extract-combat-parity-map.js",
     "dev": "node src/dev-server.js",
-    "dev:open": "node src/dev-server.js --open"
+    "dev:open": "node src/dev-server.js --open",
+    "desktop": "npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop start",
+    "test:desktop": "node scripts/check-desktop.js"
   },
   "engines": {
     "node": ">=22"

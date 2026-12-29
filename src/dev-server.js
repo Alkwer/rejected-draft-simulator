@@ -87,15 +87,20 @@ function listen(port) {
     });
 
     let shuttingDown = false;
-    function shutdown(signal) {
+    function shutdown(reason) {
       if (shuttingDown) return;
       shuttingDown = true;
-      logger.info(`Received ${signal}; stopping simulator server...`);
+      logger.info(`${reason}; stopping simulator server...`);
       server.close(() => process.exit(0));
       const forceTimer = setTimeout(() => process.exit(0), 3000);
       forceTimer.unref();
     }
-    process.once("SIGINT", () => shutdown("SIGINT"));
-    process.once("SIGTERM", () => shutdown("SIGTERM"));
+    process.once("SIGINT", () => shutdown("Received SIGINT"));
+    process.once("SIGTERM", () => shutdown("Received SIGTERM"));
+    // The desktop window starts this server and stops it by closing the channel, also when the window itself crashes.
+    if (process.send) {
+      process.once("disconnect", () => shutdown("The desktop window closed"));
+      process.send({ url });
+    }
   });
 }

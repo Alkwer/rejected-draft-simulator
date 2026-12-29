@@ -44,9 +44,19 @@ The simulator follows the slot only while a dashboard with the switch on, or the
 
 ### Small window
 
-**Open small window**, next to that switch, opens `http://127.0.0.1:5173/overlay` in a window of its own. It shows the next move, its odds, the goal and the next step in the universe, and it updates after every Steam save. Keep it beside the game or on a second screen. The browser cannot keep it above a full-screen game.
+**Open small window**, next to that switch, opens `http://127.0.0.1:5173/overlay` in a window of its own. It shows the next move, its odds, the goal and the next step in the universe, and it updates after every Steam save. Keep it beside the game or on a second screen. The browser cannot keep it above a full-screen game. The desktop app can.
 
 The small window uses the settings of the dashboard that last followed the slot, also after you close that dashboard. Until then it plans the current board. While it is visible, the simulator keeps following the slot even if the dashboard is paused.
+
+### Desktop app
+
+`npm.cmd run desktop` opens the small window as an app that stays above the game. The first start downloads Electron, about 150 MB. The app uses the simulator already running on port 5173, or starts one and stops it when you quit.
+
+- Drag the window to move it, and drag its side edges to change the width. Its height follows the contents. The app remembers the place and width.
+- **Ctrl+Shift+F9** hides and shows the window. **Ctrl+Shift+F10** lets clicks through to the game, and pressing it again makes the window clickable. If another program uses a shortcut, the tray menu shows the command without it.
+- The tray icon has the same commands, and also opacity, a return to the top right corner, the dashboard and **Quit**. Closing the window only hides it.
+
+A game in exclusive full screen would cover the window. Use borderless or windowed mode there.
 
 ## Beat a selected target
 
