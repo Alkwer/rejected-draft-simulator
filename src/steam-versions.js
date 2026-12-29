@@ -2,15 +2,14 @@
 // Game versions whose synthesis and softcap rules this simulator reproduces.
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { DATA_DIR } from "./data-dir.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 
 // Synthesis, milestone thresholds and softcap rules checked against Steam builds 26933131 and 27080706.
 // Builds 27189221 (v0.9781) and 27222381 (v0.9782) matched the projected pending Q rate across consecutive native autosaves.
 const BUNDLED = new Set(["0.9773", "0.978", "0.9781", "0.9782"]);
 // A newer version counts once the engine parity check has matched its production on this computer.
-export const VERIFIED_GAME_PATH = path.resolve(process.env.REJECTED_DRAFT_VERIFIED_GAME
-  || path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".local", "verified-game.json"));
+export const VERIFIED_GAME_PATH = path.resolve(process.env.REJECTED_DRAFT_VERIFIED_GAME || path.join(DATA_DIR, "verified-game.json"));
 const REREAD_MS = 1000;
 /** @type {Set<string>} */
 const trusted = new Set();

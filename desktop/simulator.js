@@ -58,9 +58,9 @@ export async function startSimulator({ port, script = SCRIPT, env = process.env 
 
 /**
  * Uses the simulator already running at `url`, or starts one and keeps it running.
- * @param {{ url: string, onUrl: (url: string) => void, onFailed: (error: Error) => void, start?: typeof startSimulator, stableMs?: number }} options
+ * @param {{ url: string, options?: { script?: string, env?: NodeJS.ProcessEnv }, onUrl: (url: string) => void, onFailed: (error: Error) => void, start?: typeof startSimulator, stableMs?: number }} options
  */
-export async function connectSimulator({ url, onUrl, onFailed, start = startSimulator, stableMs = STABLE_MS }) {
+export async function connectSimulator({ url, options, onUrl, onFailed, start = startSimulator, stableMs = STABLE_MS }) {
   /** @type {Awaited<ReturnType<typeof startSimulator>> | null} */
   let own = null;
   let stopping = false;
@@ -68,7 +68,7 @@ export async function connectSimulator({ url, onUrl, onFailed, start = startSimu
   async function run() {
     const startedAt = performance.now();
     try {
-      own = await start({ port: Number(new URL(url).port) });
+      own = await start({ ...options, port: Number(new URL(url).port) });
       if (stopping) return void own.stop();
       onUrl(own.url);
       await own.closed;

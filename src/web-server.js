@@ -21,6 +21,7 @@ import { createRunJournal, rolledBoard } from "./run-journal.js";
 import { handleRunRequest } from "./run-routes.js";
 import { runSimulationJob } from "./simulation-job-worker.js";
 import { createSketchArt } from "./sketch-art.js";
+import { DATA_DIR } from "./data-dir.js";
 import { createSlotFeed } from "./slot-feed.js";
 import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
 import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "./steam-auto-redraw.js";
@@ -61,13 +62,13 @@ export function createWebServer({
   legacyDataPath = [STEAM_CACHE_PATH, DEFAULT_DATA_PATH].includes(dataPath) ? LEGACY_DATA_PATH : dataPath,
   steamSaveDir,
   steamDir,
-  fightLogDir = path.join(PROJECT_ROOT, ".local", "steam-fights"),
-  checkpointPath = path.join(PROJECT_ROOT, ".local", "farm-checkpoint.json"),
+  fightLogDir = path.join(DATA_DIR, "steam-fights"),
+  checkpointPath = path.join(DATA_DIR, "farm-checkpoint.json"),
   libraryDir = DEFAULT_LIBRARY,
   watchSteamFightsOnStart = false,
-  journalDir = path.join(PROJECT_ROOT, ".local", "run-journal"),
-  fightJournalDir = path.join(PROJECT_ROOT, ".local", "fight-journal"),
-  notificationsPath = path.join(PROJECT_ROOT, ".local", "notifications.json"),
+  journalDir = path.join(DATA_DIR, "run-journal"),
+  fightJournalDir = path.join(DATA_DIR, "fight-journal"),
+  notificationsPath = path.join(DATA_DIR, "notifications.json"),
   watchRunsOnStart = false,
   updateDataOnImport = true,
   updateGameDataImpl = updateGameData,

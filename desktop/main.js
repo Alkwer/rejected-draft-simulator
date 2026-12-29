@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
 import { MIN_WIDTH, OPACITIES, placeWindow, readSettings, writeSettings } from "./settings.js";
 import { connectSimulator } from "./simulator.js";
+import { watchUpdates } from "./updates.js";
 
 // Function keys, because Ctrl+Alt types letters on many keyboards.
 const SHOW_KEY = "Control+Shift+F9";
@@ -23,6 +24,7 @@ let settings;
 let window;
 let tray;
 let simulator;
+let updates;
 let simulatorUrl = `http://127.0.0.1:${process.env.PORT ?? 5173}`;
 let failed = false;
 let quitting = false;
@@ -51,7 +53,11 @@ async function start() {
       content: `Drag the window to move it. ${taken.has(SHOW_KEY) ? "Click this icon" : "Press Ctrl+Shift+F9"} to hide it. Right-click this icon for more.` });
     save({ introduced: true });
   }
-  simulator = await connectSimulator({ url: simulatorUrl,
+  if (app.isPackaged && process.env.SIMULATOR_UPDATE_CHECK !== "off") {
+    const { default: { autoUpdater } } = await import("electron-updater");
+    updates = watchUpdates({ updater: autoUpdater, onReady: announceUpdate, onError: error => console.error(`Update: ${error.message}`) });
+  }
+  simulator = await connectSimulator({ url: simulatorUrl, options: app.isPackaged ? installedServer() : undefined,
     onUrl(url) {
       failed = false;
       simulatorUrl = url;
@@ -62,6 +68,19 @@ async function start() {
       updateMenu();
       dialog.showErrorBox("The simulator could not start", `${error.message}\n\nQuit from the tray icon and start the app again.`);
     } });
+}
+
+/** The installed app keeps its data outside its folder, which every update replaces, and updates itself. */
+function installedServer() {
+  return { script: path.join(process.resourcesPath, "simulator", "src", "dev-server.js"),
+    env: { ...process.env, SIMULATOR_UPDATE_CHECK: "off",
+      REJECTED_DRAFT_DATA_DIR: process.env.REJECTED_DRAFT_DATA_DIR ?? path.join(app.getPath("userData"), "data") } };
+}
+
+function announceUpdate(version) {
+  updateMenu();
+  tray.displayBalloon?.({ iconType: "none", title: `Version ${version} is ready`,
+    content: "It is installed when you quit. To use it now, right-click this icon and choose the update." });
 }
 
 function createWindow() {
@@ -157,7 +176,9 @@ function resetPlace() {
 function updateMenu() {
   if (!tray) return;
   const shortcut = accelerator => (taken.has(accelerator) ? {} : { accelerator });
+  const update = updates?.ready();
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...(update ? [{ label: `Restart and update to ${update}`, click: () => updates.install() }, { type: "separator" }] : []),
     { label: "Show the window", type: "checkbox", checked: window.isVisible(), ...shortcut(SHOW_KEY), click: ({ checked }) => setVisible(checked) },
     { label: "Let clicks through to the game", type: "checkbox", checked: settings.clickThrough, ...shortcut(CLICK_KEY),
       click: ({ checked }) => setClickThrough(checked) },
@@ -178,4 +199,7 @@ app.on("before-quit", event => {
   // A server that does not answer must not keep the app open.
   void Promise.race([simulator.stop(), new Promise(resolve => { setTimeout(resolve, 4000); })]).then(() => app.quit());
 });
-app.on("will-quit", () => globalShortcut.unregisterAll());
+app.on("will-quit", () => {
+  updates?.stop();
+  globalShortcut.unregisterAll();
+});
