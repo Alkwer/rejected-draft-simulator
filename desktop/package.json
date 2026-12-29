@@ -9,6 +9,64 @@
     "start": "electron ."
   },
   "devDependencies": {
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "description": "Shows the next move for Rejected Draft above the game",
+  "author": "Rejected Draft Simulator contributors",
+  "build": {
+    "appId": "io.github.alkwer.rejected-draft-simulator",
+    "productName": "Rejected Draft Simulator",
+    "files": [
+      "*.js",
+      "preload.cjs",
+      "icon.png",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "simulator",
+        "filter": [
+          "package.json",
+          "LICENSE",
+          "THIRD_PARTY_NOTICES.md",
+          "src/**",
+          "web/**",
+          "companion/**",
+          "fixtures/sketch-snapshots*.json",
+          "fixtures/engine-parity.json",
+          "fixtures/native-suite.json",
+          "scripts/check-engine-parity.js",
+          "scripts/engine-parity/*.mjs",
+          "data/steam-catalog.json",
+          "data/metadata.json",
+          "data/game-versions.json",
+          "data/artistLinks.js"
+        ]
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Rejected-Draft-Simulator-Setup-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Alkwer",
+      "repo": "rejected-draft-simulator"
+    }
   }
 }

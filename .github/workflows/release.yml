@@ -44,10 +44,26 @@ jobs:
           ./scripts/test-windows-package.ps1 -Archive $archive
           $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -LiteralPath "$archive.sha256" -NoNewline -Value "$hash  Rejected-Draft-Simulator-win-x64.zip`n"
+      # The checks job installs and updates the same build. The .yml file tells installed apps about this release.
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          npm ci --prefix desktop
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install the build tools.' }
+          node scripts/build-desktop.js --output "$env:RUNNER_TEMP/desktop"
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
+          $files = Get-ChildItem "$env:RUNNER_TEMP/desktop/*" -File -Include *.exe, *.blockmap, *.yml -Exclude builder-debug.yml
+          if ($files.Count -ne 3) { throw "Expected an installer, its block map and update information, found: $($files.Name)" }
+          $setup = $files | Where-Object Extension -eq '.exe'
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$env:RUNNER_TEMP/$($setup.Name).sha256" -NoNewline -Value "$hash  $($setup.Name)`n"
+          $files | Copy-Item -Destination $env:RUNNER_TEMP
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
-          path: ${{ runner.temp }}/Rejected-Draft-Simulator-win-x64.zip*
+          path: |
+            ${{ runner.temp }}/Rejected-Draft-Simulator-*
+            ${{ runner.temp }}/*.yml
           if-no-files-found: error
 
   # Only this job may write to the repository, and it runs no project code.

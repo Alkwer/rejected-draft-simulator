@@ -20,6 +20,7 @@
     "dev": "node src/dev-server.js",
     "dev:open": "node src/dev-server.js --open",
     "desktop": "npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop start",
+    "build:desktop": "node scripts/build-desktop.js",
     "test:desktop": "node scripts/check-desktop.js"
   },
   "engines": {

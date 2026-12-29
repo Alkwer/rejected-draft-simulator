@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { normalizeSettings, placeWindow, readSettings, writeSettings } from "../desktop/settings.js";
+import { watchUpdates } from "../desktop/updates.js";
 import { connectSimulator, isSimulator, startSimulator } from "../desktop/simulator.js";
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -82,6 +84,42 @@ test("the desktop window restarts a simulator that stops, but not one that canno
   exits[2]();
   await settle();
   assert.deepEqual([exits.length, failures], [3, ["The simulator stopped right after it started."]]);
+});
+
+test("an update is announced once and a failed check is tried again", async () => {
+  const updater = Object.assign(new EventEmitter(), { checks: 0, installed: null,
+    async checkForUpdates() {
+      updater.checks += 1;
+      if (updater.checks === 1) {
+        const error = new Error("offline");
+        updater.emit("error", error);
+        throw error;
+      }
+      updater.emit("update-downloaded", { version: "0.3.0" });
+    },
+    quitAndInstall: (...options) => { updater.installed = options; } });
+  const ready = [];
+  const errors = [];
+  const updates = watchUpdates({ updater, checkMs: 1, onReady: version => ready.push(version), onError: error => errors.push(error.message) });
+  assert.equal(updates.ready(), null);
+  const deadline = Date.now() + 5000;
+  while (updater.checks < 4 && Date.now() < deadline) await settle();
+  updates.stop();
+  assert.deepEqual([errors, ready, updates.ready()], [["offline"], ["0.3.0"], "0.3.0"]);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+  updates.install();
+  assert.deepEqual(updater.installed, [true, true]);
+});
+
+test("the simulator server keeps its data where the desktop app asks", { timeout: 60_000 }, async t => {
+  const dir = tempDir(t);
+  const data = path.join(dir, "data");
+  const env = { ...process.env, PORT: "0", HOST: "127.0.0.1", SIMULATOR_UPDATE_CHECK: "off", APPDATA: dir, XDG_CONFIG_HOME: dir, REJECTED_DRAFT_DATA_DIR: data };
+  delete env.REJECTED_DRAFT_CATALOG_CACHE;
+  const server = await startSimulator({ env });
+  assert.equal((await (await fetch(server.url + "/api/health")).json()).ok, true);
+  await server.stop();
+  assert.ok(fs.existsSync(path.join(data, "steam-catalog.json")));
 });
 
 test("the simulator server reports its address to the desktop window and stops with it", { timeout: 60_000 }, async t => {

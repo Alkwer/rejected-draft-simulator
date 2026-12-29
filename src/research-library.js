@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { calibrationObservationContext, normalizeCombatLogEntry, parseCombatLogImport } from "./calibration.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { runMonteCarlo } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
+import { DATA_DIR } from "./data-dir.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
 import { getStatsBySource, steamSaveGameVersion, validateDataCompatibility } from "./save-analysis.js";
@@ -17,7 +17,7 @@ import { confidenceInterval95 } from "./combat/math.js";
 import { preserveSnapshotFiles, replaceLibraryFile, verifiedSnapshot } from "./research-library-storage.js";
 import { parseObservationCsv } from "./research-library-csv.js";
 
-export const DEFAULT_LIBRARY = fileURLToPath(new URL("../.local/research-library", import.meta.url));
+export const DEFAULT_LIBRARY = path.join(DATA_DIR, "research-library");
 const hash = text => createHash("sha256").update(text).digest("hex");
 const isId = id => typeof id === "string" && /^[a-f0-9]{64}$/.test(id);
 const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));

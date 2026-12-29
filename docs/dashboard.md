@@ -50,11 +50,17 @@ The small window uses the settings of the dashboard that last followed the slot,
 
 ### Desktop app
 
-`npm.cmd run desktop` opens the small window as an app that stays above the game. The first start downloads Electron, about 150 MB. The app uses the simulator already running on port 5173, or starts one and stops it when you quit.
+The app keeps the small window above the game. Download **Rejected-Draft-Simulator-Setup** from the [latest release](https://github.com/Alkwer/rejected-draft-simulator/releases/latest) and run it. It installs for your Windows account, starts, and adds a shortcut. The installer is not signed, so Windows may warn about an unknown publisher: choose **More info → Run anyway**. From the source folder, `npm.cmd run desktop` starts the same app without installing it. Its first start downloads Electron, about 150 MB.
+
+The app uses the simulator already running on port 5173, or starts one and stops it when you quit.
 
 - Drag the window to move it, and drag its side edges to change the width. Its height follows the contents. The app remembers the place and width.
 - **Ctrl+Shift+F9** hides and shows the window. **Ctrl+Shift+F10** lets clicks through to the game, and pressing it again makes the window clickable. If another program uses a shortcut, the tray menu shows the command without it.
 - The tray icon has the same commands, and also opacity, a return to the top right corner, the dashboard and **Quit**. Closing the window only hides it.
+
+The installed app asks GitHub for a new release when it starts and once a day, downloads it in the background and installs it when you quit. The tray menu offers to restart with it at once. Set `SIMULATOR_UPDATE_CHECK=off` to turn this off.
+
+It keeps the journals, observations and refreshed catalog in `%APPDATA%\Rejected Draft Simulator\data`. Updating or removing the app leaves them there. To bring them over from the ZIP or a source folder, quit the app and copy the contents of that folder's `.local` directory there.
 
 A game in exclusive full screen would cover the window. Use borderless or windowed mode there.
 
