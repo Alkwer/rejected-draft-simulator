@@ -6,6 +6,8 @@ import { formatDuration, formatQ } from "./run-journal-text.js";
 const percent = (/** @type {number} */ value) => `${(value * 100).toFixed(value > 0 && value < 0.1 ? 1 : 0)}%`;
 const factor = (/** @type {number} */ value) => `${value.toFixed(value < 10 ? 2 : 0)}x`;
 
+const ownedShare = (/** @type {{ share: number }} */ { share }) => (share < 0.001 ? "under 0.1%" : percent(share));
+
 /** The verdict first, then the numbers behind it. @param {any} plan @returns {string[]} */
 export function artistSummary(plan) {
   if (plan?.status === "defeated") return ["You have beaten this universe's Artist. Reincarnate to meet the next one."];
@@ -21,7 +23,7 @@ export function artistSummary(plan) {
   }
   if (unlock) {
     lines.push(unlock.share >= 1 ? `You can afford the tool that unlocks the fight: ${formatQ(unlock.price)} ${unlock.currency}.`
-      : `The tool that unlocks the fight costs ${formatQ(unlock.price)} ${unlock.currency}. You have ${unlock.share < 0.001 ? "under 0.1%" : percent(unlock.share)} of it.`);
+      : `The tool that unlocks the fight costs ${formatQ(unlock.price)} ${unlock.currency}. You have ${ownedShare(unlock)} of it.`);
   }
   lines.push(`The Artist has ${formatQ(plan.enemy.maxHp.toExponential())} HP and ${formatQ(plan.enemy.attack.toExponential())} attack, hitting every ${(plan.enemy.attackSpeed / 1000).toFixed(2)} s${
     level > 0 ? `, scaled for ${level} earlier ${level === 1 ? "win" : "wins"}` : ""}.`);
@@ -55,6 +57,34 @@ export function artistGains(plan) {
 }
 
 const duration = (/** @type {number} */ seconds) => (seconds < 60 ? "under 1 min" : formatDuration(seconds));
+
+/**
+ * The universe checklist in the Now view. The hint names the next step, so the closed row is enough while playing.
+ * @param {any} universe @returns {{ title: string, hint: string, steps: { done: boolean, text: string, detail: string }[] } | null}
+ */
+export function universeChecklist(universe) {
+  if (!universe) return null;
+  const { easy, beaten, unlocked, unlock, skills } = universe;
+  const steps = [
+    { done: unlocked, text: unlocked ? "Artist unlocked" : "Unlock the Artist",
+      detail: !unlock ? "" : unlock.share >= 1 ? `You can afford the tool: ${formatQ(unlock.price)} ${unlock.currency}.`
+        : `The tool costs ${formatQ(unlock.price)} ${unlock.currency}. You have ${ownedShare(unlock)} of it.` },
+    { done: beaten, text: beaten ? "Artist beaten" : "Beat the Artist", detail: "" },
+  ];
+  const buyable = skills?.cheapest?.next.affordable;
+  if (skills) {
+    const { total, maxed, cheapest } = skills;
+    const done = maxed === total;
+    steps.push({ done, text: done ? "Kept skills at their highest levels" : "Level up the skills you keep",
+      detail: done ? "" : `${maxed} of ${total} at the highest level. ${cheapest
+        ? `Cheapest: ${cheapest.name}, ${cheapest.level > 0 ? `level ${cheapest.level}` : "not bought"}${nextRank(cheapest.next)}.` : "The rest is still locked."}` });
+  }
+  const next = !unlocked ? unlock.share >= 1 ? "Next: buy the tool that unlocks the Artist" : `Next: unlock the Artist, ${ownedShare(unlock)} of the ${unlock.currency}`
+    : !beaten ? "Next: beat the Artist"
+      : easy ? "You can fight the Artist again"
+        : buyable ? "Next: buy kept skill levels before you reincarnate" : "Reincarnate when you are ready";
+  return { title: `Universe ${universe.typeCode}`, hint: `${steps.filter(step => step.done).length} of ${steps.length} done. ${next}`, steps };
+}
 
 /** Skills whose levels stay after the first clear, with their level and next price. @param {any} plan @returns {string[]} */
 export function artistKeeps(plan) {

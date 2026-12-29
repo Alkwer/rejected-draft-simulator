@@ -1,4 +1,4 @@
-import { initArtist } from "./artist.js";
+import { initArtist, initUniverse } from "./artist.js";
 import { createAnalysisHistory } from "./analysis-history.js";
 import { initWhatIf } from "./what-if.js";
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
@@ -273,6 +273,7 @@ const updateDecisionExport = initDecisionExport({
 });
 const clearAllPercent = initAllPercent(savePayloadForTools);
 const clearArtist = initArtist(savePayloadForTools);
+const renderUniverse = initUniverse();
 const clearSkillRanking = initSkillRanking(savePayloadForTools);
 const clearSavePlans = () => { clearAllPercent(); clearSkillRanking(); clearArtist(); };
 const checkGameBuild = initGameBuild({ api, refresh: () => { if (!state.isBusy) void importBundle(); }, checked: () => {
@@ -1017,6 +1018,7 @@ function renderAnalysis(analysis, queueWaitMs) {
   meditation.setTarget(analysis.target);
   statCurve.setTarget(analysis.longFarmBoosters ? analysis.target : null, analysis.baseStats);
   boardTools.setAnalysis(analysis);
+  renderUniverse(analysis.universe);
   renderBundle(analysis.bundle);
   renderResourceStrip(analysis);
   renderCurrentSpecs(analysis);

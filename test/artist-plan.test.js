@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { artistFromState, planArtist, scaleArtist } from "../src/artist-plan.js";
+import { artistFromState, planArtist, scaleArtist, universeProgress } from "../src/artist-plan.js";
 import { rankArtistGains } from "../src/artist-gains.js";
 import { projectVictories } from "../src/route.js";
 import { STEAM_ARTISTS } from "../src/combat/steam-artists.js";
@@ -9,7 +9,7 @@ import { STEAM_UNIVERSES } from "../src/combat/steam-universes.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { runSimulationJob } from "../src/simulation-job-worker.js";
 import { nextSkillRanks } from "../src/steam-skill-tree.js";
-import { artistGains, artistKeeps, artistSummary } from "../web/artist-text.js";
+import { artistGains, artistKeeps, artistSummary, universeChecklist } from "../web/artist-text.js";
 
 function state({ universe = "mv-original", multiverse = {}, ...extra } = {}) {
   return { saveProfile: "steam", gameMode: "standard", fundamentals: {}, currencies: {}, skillLevels: {},
@@ -66,7 +66,7 @@ test("the unlock price follows discounts and the wallet", () => {
   assert.equal(rich.unlock.share, 1);
 });
 
-test("kept skills name their level and skip the ones already kept", async () => {
+test("kept skills name their level and stay listed after the win", async () => {
   const skillTree = { "fund-time-accel": { name: "Time Dilation" } };
   const saved = state({ skillLevels: { "fund-time-accel": 5 }, multiverse: { currentUniverseArtistUnlocked: true } });
   const plan = await runSimulationJob("artist", { state: saved, baseStats: weak, skillTree, ...options });
@@ -74,8 +74,46 @@ test("kept skills name their level and skip the ones already kept", async () => 
   assert.ok(artistKeeps(plan).includes("fund-buy-max: not bought"));
   const again = planArtist({ state: state({ [STEAM_SKILL_CATALOG]: skillTree, multiverse: { completedUniverseIds: ["mv-original"], currentUniverseArtistDefeated: true } }), baseStats: weak });
   assert.equal(again.status, "defeated");
-  assert.deepEqual(again.keeps, []);
+  // The game completes the universe at the win, and levels bought before reincarnating still count.
+  assert.ok(artistKeeps(again).includes("Time Dilation: not bought"));
+  assert.deepEqual(planArtist({ state: { ...saved, gameMode: "easy" }, baseStats: weak, ...options }).keeps, []);
   assert.equal(planArtist({ state: {}, baseStats: weak }).status, "unavailable");
+});
+
+test("the universe checklist names the next step from the save alone", () => {
+  const node = { effectType: "TIME", effectPerLevel: 1, maxLevel: 3, costMultiplier: "10", parentId: null };
+  // This universe keeps two skills.
+  const skillTree = { "fund-2": { ...node, id: "fund-2", name: "Second", baseCost: "1e3" }, "fund-3": { ...node, id: "fund-3", name: "Third", baseCost: "1e2" } };
+  const saved = (multiverse = {}, extra = {}) => state({ universe: "mv-easy-1", multiverse, quintessence: "1e2", pendingQuintessence: "0",
+    currencies: { Ink: "1e5" }, [STEAM_SKILL_CATALOG]: skillTree, ...extra });
+  const list = (...args) => universeChecklist(universeProgress(saved(...args)));
+
+  const locked = list();
+  assert.equal(locked.hint, "0 of 3 done. Next: unlock the Artist, 40% of the Ink");
+  assert.match(locked.steps[0].detail, /costs 250000 Ink\. You have 40% of it/);
+  assert.equal(locked.steps[2].detail, "0 of 2 at the highest level. Cheapest: Third, not bought. Next level: 100 Q, you can buy it now.");
+  assert.match(list({}, { currencies: { Ink: "1e400" } }).hint, /buy the tool that unlocks the Artist$/);
+
+  assert.equal(list({ currentUniverseArtistUnlocked: true }).hint, "1 of 3 done. Next: beat the Artist");
+  const won = { currentUniverseArtistUnlocked: true, currentUniverseArtistDefeated: true, completedUniverseIds: ["mv-easy-1"] };
+  assert.equal(list(won).hint, "2 of 3 done. Next: buy kept skill levels before you reincarnate");
+  const costly = Object.fromEntries(Object.entries(skillTree).map(([id, skill]) => [id, { ...skill, baseCost: "1e90" }]));
+  assert.equal(list(won, { [STEAM_SKILL_CATALOG]: costly }).hint, "2 of 3 done. Reincarnate when you are ready");
+  const maxed = list(won, { skillLevels: { "fund-2": 3, "fund-3": 3 } });
+  assert.equal(maxed.hint, "3 of 3 done. Reincarnate when you are ready");
+  assert.deepEqual(maxed.steps.map(step => step.detail), ["", "", ""]);
+  const chained = { ...skillTree, "fund-2": { ...skillTree["fund-2"], rarityLock: { rarity: "opus", count: 9 } } };
+  assert.match(list({}, { skillLevels: { "fund-3": 3 }, [STEAM_SKILL_CATALOG]: chained }).steps[2].detail, /^1 of 2 at the highest level\. The rest is still locked\.$/);
+});
+
+test("the universe checklist leaves out what does not apply", () => {
+  const list = saved => universeChecklist(universeProgress(saved));
+  // An Easy mode win does not complete the universe, so nothing is kept.
+  const easy = list(state({ gameMode: "easy", easyArtistDefeats: 2, multiverse: { currentUniverseArtistUnlocked: true } }));
+  assert.deepEqual([easy.hint, easy.steps.length], ["2 of 2 done. You can fight the Artist again", 2]);
+  assert.equal(list(state()).steps.length, 2, "no skill data");
+  assert.equal(list(state({ universe: "mv-unknown" })), null);
+  assert.equal(list({}), null);
 });
 
 test("the ranking measures how much each farm cuts the boost still needed", () => {

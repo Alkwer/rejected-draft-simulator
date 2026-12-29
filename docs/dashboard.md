@@ -28,6 +28,12 @@ Board farming starts with up to 100 trials per opponent at the configured fight 
 
 Loading a Steam slot or an export uses a repeatable sample for each opponent. The same save, settings, catalog and model version give the same fight odds, even after reopening the dashboard. Under **Tools**, **Draw new sample** rolls a fresh set of fights. **Run simulation** and settings changes reuse the current sample. Reload the slot or export to return to the default sample.
 
+### Universe checklist
+
+The **Universe** row under the recommendation shows how far you are in the current universe and names the next step. Open it to see whether the Artist is unlocked and beaten, and how many of the skills this universe keeps are at their highest level, with the price of the cheapest next one. After the win it reminds you to buy kept levels you can afford before you reincarnate. In Easy mode the skills are left out, because a win there keeps none.
+
+The checklist reads the save and runs no fights. **Open the Artist check** takes you to the simulation of your chances. It needs a full Steam save.
+
 ### Follow the active slot
 
 **Update after each Steam save**, next to **Other save**, repeats the analysis when Steam writes a new save. It checks the active slot every four seconds and updates at most every 15 seconds. The switch appears once a Steam slot is loaded, and your browser remembers it. The numbers change in one step when the new analysis is complete, and these updates are not added to the history.
@@ -82,7 +88,7 @@ The game chooses opponents and runs fights. The simulator shows the maxed count 
 
 Load a full Steam save, open **The Artist** and select **Check the Artist**. The check simulates 1,000 fights of up to 10 minutes with your saved stats against the Artist of the current universe. Below a 90% win chance it shows how much more attack, max HP or both you need, with your other stats unchanged. These factors come from smaller samples, so treat them as estimates.
 
-If you have not bought the tool that unlocks the fight, the check compares its discounted price with your wallet. The list names the skill levels you keep after the first win in this universe and a reincarnation, and leaves out the ones you already keep. Earlier wins on the home path or in Easy mode make the Artist stronger, and the check includes that.
+If you have not bought the tool that unlocks the fight, the check compares its discounted price with your wallet. The list names the skill levels you keep after a win in this universe and a reincarnation. It stays after the win, because levels bought before you reincarnate still count. An Easy mode win keeps none, so the list is left out there. Earlier wins on the home path or in Easy mode make the Artist stronger, and the check includes that.
 
 Below a 90% win chance the check also ranks what the current board can do. For each opponent it takes the stat rewards of the victories left and shows the attack and max HP boost you would still need afterwards, with the time at your current win chances. Gold Meditations with certain stat rewards are ranked the same way. The last row combines all opponents you beat at least half the time. The ranking leaves out upgrades bought from the currency you earn, and does not account for first wins that remove sketches in some universes. Each kept skill shows the price of its next level and what still locks it.
 

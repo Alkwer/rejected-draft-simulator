@@ -4,7 +4,7 @@ import { runMonteCarlo, runMonteCarloWinRate } from "./combat.js";
 import { STEAM_ARTISTS } from "./combat/steam-artists.js";
 import { freshFarmAssumptions } from "./long-farm-plan.js";
 import { amountRatio, readAmount, scaleAmount } from "./quintessence-amount.js";
-import { sketchIds, toNumber } from "./save.js";
+import { toNumber } from "./save.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { nextSkillRanks } from "./steam-skill-tree.js";
 
@@ -56,14 +56,44 @@ function unlockPrice(state, { currency, cost }) {
   return { currency, price: price.toString(), balance: balance.toString(), share: price.m ? Math.min(1, amountRatio(balance, price) ?? (balance.compare(price) > 0 ? 1 : 0)) : 1 };
 }
 
-/** @param {any} state @param {string} universeId @param {Record<string, any> | null} sketches */
+/**
+ * Skills whose levels this universe keeps. The game marks the universe as completed at the win and stores the higher level
+ * at every reincarnation, so the list stays useful after the win and on a repeat visit. An Easy mode win completes nothing.
+ * @param {any} state @param {string} universeId @param {Record<string, any> | null} sketches
+ */
 function keptSkills(state, universeId, sketches) {
-  const cleared = new Set(sketchIds(state.multiverse.completedUniverseIds) ?? []);
-  const already = new Set([...cleared].flatMap(id => (Object.hasOwn(STEAM_ARTISTS, id) ? STEAM_ARTISTS[id].keeps.split(" ") : [])));
-  const ids = STEAM_ARTISTS[universeId].keeps.split(" ").filter(id => !already.has(id));
+  if (state.gameMode === "easy") return [];
+  const ids = STEAM_ARTISTS[universeId].keeps.split(" ");
   const next = new Map((state[STEAM_SKILL_CATALOG] ? nextSkillRanks(state, ids, sketches) : []).map(rank => [rank.id, rank]));
   return ids.map(id => ({ id, name: state[STEAM_SKILL_CATALOG]?.[id]?.name ?? id, level: toNumber(state.skillLevels?.[id]),
     next: next.get(id) ?? null }));
+}
+
+/** @param {any} state @param {number} level Wins over this Artist on the current path. */
+function artistStage(state, level) {
+  const easy = state.gameMode === "easy";
+  const beaten = easy ? level > 0 : state.multiverse.currentUniverseArtistDefeated === true;
+  return { easy, beaten, unlocked: beaten || state.multiverse.currentUniverseArtistUnlocked === true };
+}
+
+/**
+ * What is left to do in the save's universe, read from the save without simulating a fight.
+ * @param {any} state @param {Record<string, any> | null} [sketches]
+ */
+export function universeProgress(state, sketches = null) {
+  const found = artistFromState(state);
+  if (!found) return null;
+  const { universeId, artist, level } = found;
+  const { easy, beaten, unlocked } = artistStage(state, level);
+  const kept = keptSkills(state, universeId, sketches).flatMap(skill => (skill.next ? [{ ...skill, next: skill.next }] : []));
+  /** @type {any} */
+  let cheapest = null;
+  for (const skill of kept) {
+    if (skill.next.maxed || skill.next.lock) continue;
+    if (!cheapest || readAmount(skill.next.cost).compare(readAmount(cheapest.next.cost)) < 0) cheapest = skill;
+  }
+  return { typeCode: artist.typeCode, easy, beaten, unlocked, unlock: unlocked ? null : unlockPrice(state, artist),
+    skills: kept.length ? { total: kept.length, maxed: kept.filter(skill => skill.next.maxed).length, cheapest } : null };
 }
 
 /**
@@ -75,11 +105,10 @@ export function planArtist({ state, baseStats, sketches = null, trials = 1000, m
   const found = artistFromState(state);
   if (!found) return { status: "unavailable" };
   const { universeId, artist, level, stats: artistStats, enemy } = found;
-  const { multiverse } = state;
-  const easy = state.gameMode === "easy";
-  const base = { universeId, typeCode: artist.typeCode, level, goal: ARTIST_GOAL, unlocked: easy && level > 0 || multiverse.currentUniverseArtistUnlocked === true,
+  const { easy, beaten, unlocked } = artistStage(state, level);
+  const base = { universeId, typeCode: artist.typeCode, level, goal: ARTIST_GOAL, unlocked,
     keeps: keptSkills(state, universeId, sketches) };
-  if (multiverse.currentUniverseArtistDefeated === true && !easy) return { ...base, status: "defeated" };
+  if (beaten && !easy) return { ...base, status: "defeated" };
 
   const assumptions = freshFarmAssumptions(state);
   const fight = { enemy, assumptions, maxSeconds, seed };
