@@ -1,0 +1,30 @@
+/* A small window kept over the game. The verdict must be readable at a glance from the side of the screen. */
+.overlay { display: flex; flex-direction: column; min-width: 0; background: var(--surface); }
+.overlay main { flex: 1; }
+.overlay p { margin: 0; }
+#move { background: var(--verdict); }
+.overlay-move { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+#art:empty { display: none; }
+#art .sketch-art { width: 64px; height: 64px; padding: 3px; font-size: 28px; }
+.overlay-title { min-width: 0; }
+.overlay h1 { margin: 0; color: var(--ink); font: 700 23px/1.15 var(--font-display); letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
+.overlay h1[data-tone="go"] { color: var(--go); }
+.overlay h1[data-tone="caution"] { color: var(--caution); }
+/* The same mark as on the dashboard, so stopping does not depend on color alone. */
+.overlay h1[data-tone="caution"]::before { content: ""; display: inline-block; width: .32em; height: .32em; margin: 0 .3em .16em 0; border: 2px solid currentColor; transform: rotate(45deg); vertical-align: middle; }
+#batch { margin-top: 4px; font-weight: 600; }
+.overlay p:empty { display: none; }
+#stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px 14px; margin: 0; padding: 10px 16px 12px; background: var(--verdict-strip); }
+#stats:empty { display: none; }
+#stats div { display: flex; flex-direction: column; justify-content: space-between; }
+#stats dt { color: var(--muted-dark); font-size: 12px; line-height: 1.3; }
+#stats dd { margin: 2px 0 0; color: var(--ink); font-size: 18px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+#reasoning { padding: 10px 16px 12px; color: var(--muted-dark); font-size: 13px; }
+#stats:empty + #reasoning { padding-top: 0; }
+#goal, #universe, #intro { padding: 10px 16px 0; font-size: 13px; }
+#universe { color: var(--muted-dark); }
+.overlay footer { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 10px 16px 12px; color: var(--muted-dark); font-size: 12px; }
+#status { min-width: 0; overflow-wrap: anywhere; }
+#status[data-problem] { color: var(--caution); }
+.overlay footer a { color: var(--muted-dark); text-underline-offset: 3px; }
+.overlay footer a:hover { color: var(--ink); }

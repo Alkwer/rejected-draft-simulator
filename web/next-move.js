@@ -1,0 +1,47 @@
+// @ts-check
+/** What to do next, in the words shared by the dashboard and the overlay. */
+import { boardWinChance } from "./board-odds.js";
+import { isOnBoard } from "./board-status.js";
+import { decisionTone } from "./decision-tone.js";
+import { formatNumber, percent, seconds } from "./number-format.js";
+
+/** The board row of the opponent named by the recommended action, if there is one. @param {any} analysis */
+export function actionFight({ nextAction, recommendation, activeSketches = [] }) {
+  const id = nextAction?.targetId ?? recommendation?.targetId;
+  const row = activeSketches.find((/** @type {any} */ item) => item.id === id);
+  return row && nextAction?.title.endsWith(` ${row.name}`) ? row : null;
+}
+
+/** @param {any} analysis */
+export function describeNextMove(analysis) {
+  const action = analysis?.nextAction;
+  if (!action) return null;
+  const row = actionFight(analysis);
+  const meditation = analysis.recommendation?.farm?.best?.opening?.meditation;
+  const canCheckRoute = action.type === "no_target_farm" && isOnBoard(analysis.targetBoardStatus)
+    && Array.isArray(analysis.longFarmBoosters);
+  /** @type {[string, string][]} */
+  const stats = [];
+  if (row) {
+    stats.push(["Win chance", boardWinChance(row)]);
+    // Names the second odds figure so nobody has to guess which one a percentage means.
+    if (row.chained) stats.push(["With Auto Challenge", percent(row.chained.winRate)]);
+    if (row.p90Seconds != null) stats.push(["90% of fights end within", seconds(row.p90Seconds, row.p90Censored)]);
+    if (Number(row.maxVictories) > 0) stats.push(["Victories so far", `${formatNumber(row.totalVictories)}/${formatNumber(row.maxVictories)}`]);
+  }
+  return {
+    label: analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move",
+    title: canCheckRoute ? "Check this board before farming" : action.title,
+    tone: canCheckRoute ? "neutral" : decisionTone(action),
+    // The numbers beside the title already show the chance and time, so the sentence keeps only the reasoning.
+    reasoning: row ? action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "") : action.detail,
+    /** The sketch to draw. */
+    subject: row ?? (meditation && action.title.endsWith(` ${meditation.name}`) ? meditation : null),
+    stats,
+    batch: action.batch ? describeBatch(action.batch) : "",
+    canCheckRoute,
+  };
+}
+
+/** @param {{ wins: number, upTo?: boolean }} batch */
+const describeBatch = ({ wins, upTo }) => wins === 1 ? "Win 1 fight." : `Win ${upTo ? "up to" : "about"} ${wins} fights.`;

@@ -27,8 +27,8 @@ export function followStatus(message) {
   return `Waiting for the Steam save. ${message.message ?? ""}`.trim();
 }
 
-/** Calls `onMessage` for every line of a followed slot until the server ends it. @param {any} body @param {AbortSignal} signal @param {(message: any) => void} onMessage */
-async function listen(body, signal, onMessage) {
+/** Without settings, the server uses those of the page that followed the slot last. Calls `onMessage` for every line of a followed slot until the server ends it. @param {any} body @param {AbortSignal} signal @param {(message: any) => void} onMessage */
+export async function listenToSlot(body, signal, onMessage) {
   const response = await fetch("/api/slot-feed", {
     method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
@@ -77,7 +77,7 @@ export function initSlotFollow({ storage, loaded, situation, settings, show }) {
     const { slotName, savedAt } = loaded();
     let ended = false;
     try {
-      await listen({ settings: wanted, seen: savedAt == null ? null : { slotName, savedAt } }, mine.controller.signal, message => {
+      await listenToSlot({ settings: wanted, seen: savedAt == null ? null : { slotName, savedAt } }, mine.controller.signal, message => {
         if (connection !== mine) return;
         if (message.state !== "result") {
           if (message.state === "superseded") { yielded = key; ended = true; }
@@ -133,6 +133,10 @@ export function initSlotFollow({ storage, loaded, situation, settings, show }) {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) yielded = null;
     tick();
+  });
+  document.querySelector("#openOverlay")?.addEventListener("click", event => {
+    // A blocked window falls back to the link, which opens a tab.
+    if (window.open("/overlay", "rd-overlay", "popup,width=380,height=360")) event.preventDefault();
   });
   return {
     /** Call when another save is loaded or the slot is left. */

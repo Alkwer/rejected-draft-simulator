@@ -1588,4 +1588,5 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
 #statRankingStatus { margin: 8px 0; }
 .stat-ranking-summary { max-width: 68ch; margin: 12px 0 8px; font-weight: 500; }
 .slot-follow:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.slot-follow .text-button { display: flex; align-items: center; }
 .slot-follow small { color: var(--muted-dark); font-size: 13px; }

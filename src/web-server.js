@@ -202,6 +202,8 @@ export function createWebServer({
       logger?.info(`Followed ${slotName} target=${settings.targetId} ok ${formatDurationMs(performance.now() - startedAt)}`);
       return { ok: true, analysis, ...source };
     },
+    // Until a dashboard follows the slot, plan the current board like a dashboard opened for the first time.
+    defaults: { targetId: "duct_taped_banana", autoTarget: true, nextMoveGoal: "board", interactiveDiagnostics: true },
     onError: error => logger?.warn(`Following the Steam slot: ${error.message}`),
     ...slotFeedTiming,
   });
@@ -328,13 +330,15 @@ export function createWebServer({
       if (url.pathname === "/api/slot-feed" && req.method === "POST") {
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to follow the active slot." }, 403);
         const { settings, seen } = await readJsonBody(req, limits.jsonBytes);
-        if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw requestError("Following a slot needs the analysis settings.");
-        if (typeof settings.targetId !== "string" || !settings.targetId) throw requestError("Missing targetId");
         if (seen != null && (typeof seen.slotName !== "string" || !Number.isFinite(seen.savedAt))) throw requestError("Invalid save time.");
-        validateFightSettings(settings, { minSeconds: 5, step: 5 });
-        validateRequestIdentity(settings);
-        validateIdList(settings.hiddenSketchIds, "hiddenSketchIds");
-        validateAnalysisSettings(settings, limits);
+        if (settings !== undefined) {
+          if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw requestError("The analysis settings must be an object.");
+          if (typeof settings.targetId !== "string" || !settings.targetId) throw requestError("Missing targetId");
+          validateFightSettings(settings, { minSeconds: 5, step: 5 });
+          validateRequestIdentity(settings);
+          validateIdList(settings.hiddenSketchIds, "hiddenSketchIds");
+          validateAnalysisSettings(settings, limits);
+        }
         if (res.destroyed) return;
         res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", connection: "close" });
         const unsubscribe = slotFeed.subscribe({ settings, seen,
@@ -1019,7 +1023,7 @@ function insideDirectory(root, file) {
 async function serveStatic({ res, publicDir, url }) {
   let pathname;
   try {
-    pathname = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
+    pathname = decodeURIComponent(({ "/": "/index.html", "/overlay": "/overlay.html" })[url.pathname] ?? url.pathname);
   } catch {
     return sendJson(res, { ok: false, error: "Invalid URL encoding." }, 400);
   }
