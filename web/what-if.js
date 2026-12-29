@@ -1,4 +1,6 @@
 import { validRedrawMinimums } from "./redraw-minimums.js";
+import { createPicker, sketchChoices, statChoices } from "./sketch-picker.js";
+import { statLabel } from "./stat-format.js";
 
 const PRESET_STORAGE_KEY = "rejectedDraftSimulator.whatIfPresets.v1";
 const MAX_SAVED_PRESETS = 20;
@@ -41,8 +43,8 @@ function choice(labelText, options) {
   return { label, select };
 }
 
-function loadoutEditor(index, initial, remove, save) {
-  const block = element("details", "", "disclosure");
+function loadoutEditor(index, initial, catalog, remove, save) {
+  const block = element("details");
   block.open = true;
   const defaultName = `Loadout ${index}`;
   const title = element("summary", initial?.name ?? defaultName);
@@ -50,37 +52,45 @@ function loadoutEditor(index, initial, remove, save) {
   const grid = element("div", "", "compact-grid");
   const name = field("Loadout name", { name: "name", value: initial?.name ?? defaultName, maxLength: 80, required: true });
   name.input.addEventListener("input", () => { title.textContent = name.input.value.trim() || defaultName; });
-  const route = field("Route fights in order", { name: "routeIds", maxLength: 808, value: initial?.routeIds.join(", ") });
-  const boosted = field("Reward Booster sketches", { name: "boostedIds", maxLength: 202, value: initial?.boostedIds.join(", ") });
-  const erased = field("Precise Eraser sketches", { name: "erasedIds", maxLength: 808, value: initial?.erasedIds.join(", ") });
-  const guarantees = field("Additional redraw guarantees", { name: "guaranteedIds", maxLength: 1212,
-    value: initial?.guaranteedIds.join(", ") });
-  grid.append(name.label, route.label, boosted.label, erased.label, guarantees.label);
-  const options = element("details", "", "disclosure");
+  const picker = options => createPicker({ getChoices: catalog.sketches, ...options });
+  const route = picker({ label: "Route fights in order", limit: 8, ordered: true, ids: initial?.routeIds, getSuggested: catalog.board });
+  const boosted = picker({ label: "Reward Booster sketches", limit: 2, ids: initial?.boostedIds });
+  const erased = picker({ label: "Precise Eraser sketches", limit: 8, ids: initial?.erasedIds });
+  const guarantees = picker({ label: "Additional redraw guarantees", limit: 12, ids: initial?.guaranteedIds });
+  grid.append(name.label, route.root, boosted.root);
+  const options = element("details");
   const extras = element("div", "", "compact-grid");
-  const sketch = field("Meditation sketch", { name: "meditationSketch", maxLength: 100, value: initial?.meditation?.sketchId });
-  const stats = field("Rolled meditation stats", { name: "meditationStats", maxLength: 505, value: initial?.meditation?.stats.join(", ") });
+  const sketch = picker({ label: "Meditation sketch", limit: 1, ids: initial?.meditation ? [initial.meditation.sketchId] : [] });
+  const stats = picker({ label: "Rolled meditation stats", noun: "stat", limit: 5, ids: initial?.meditation?.stats,
+    getChoices: () => statChoices(catalog.meditationStats(sketch.ids[0])) });
+  // Each sketch offers its own stats, so a new sketch drops the ones it cannot roll.
+  sketch.root.addEventListener("input", () => {
+    const offered = catalog.meditationStats(sketch.ids[0]);
+    if (stats.ids.some(stat => !offered.includes(stat))) stats.ids = stats.ids.filter(stat => offered.includes(stat));
+  });
   const zone = choice("Meditation zone", [["gold", "Gold"], ["teal", "Teal"], ["normal", "Normal"]]);
   zone.select.value = initial?.meditation?.zone ?? "gold";
   const minimums = field("Rarity minimums", { name: "minimums", placeholder: "scrap=1, rough=3", maxLength: 100,
     value: Object.entries(initial?.minimums ?? {}).map(([rarity, amount]) => `${rarity}=${amount}`).join(", ") });
-  extras.append(sketch.label, stats.label, zone.label, minimums.label);
-  options.append(element("summary", "Meditation and rarity minimums"), extras);
+  extras.append(erased.root, guarantees.root, sketch.root, stats.root, zone.label, minimums.label);
+  options.append(element("summary", "Erasers, guarantees, meditation and minimums"), extras);
+  options.open = Boolean(initial?.erasedIds.length || initial?.guaranteedIds.length || initial?.meditation || initial?.minimums);
   const removeButton = button("Remove loadout");
+  removeButton.className = "text-button";
   removeButton.addEventListener("click", remove);
   const saveButton = button("Save preset");
+  saveButton.className = "text-button";
   saveButton.addEventListener("click", () => { if (name.input.reportValidity()) save(read); });
   const actions = element("div", "", "tool-actions");
   actions.append(saveButton, removeButton);
   content.append(grid, options, actions);
   block.append(title, content);
   function read() {
-    const loadout = { name: name.input.value.trim(), routeIds: parseList(route.input.value),
-      boostedIds: parseList(boosted.input.value), erasedIds: parseList(erased.input.value),
-      guaranteedIds: parseList(guarantees.input.value) };
-    if (sketch.input.value.trim() || stats.input.value.trim()) {
-      loadout.meditation = { sketchId: sketch.input.value.trim(), stats: parseList(stats.input.value), zone: zone.select.value };
-    }
+    const loadout = { name: name.input.value.trim(), routeIds: route.read(), boostedIds: boosted.read(),
+      erasedIds: erased.read(), guaranteedIds: guarantees.read() };
+    const [sketchId = ""] = sketch.read();
+    const rolled = stats.read();
+    if (sketchId || rolled.length) loadout.meditation = { sketchId, stats: rolled, zone: zone.select.value };
     if (minimums.input.value.trim()) {
       loadout.minimums = Object.fromEntries(parseList(minimums.input.value).map(pair => {
         const [rarity, amount, extra] = pair.split("=").map(part => part.trim());
@@ -99,7 +109,8 @@ function loadoutEditor(index, initial, remove, save) {
     }
     return loadout;
   }
-  return { block, read, focus: () => name.input.focus() };
+  const pickers = [route, boosted, erased, guarantees, sketch, stats];
+  return { block, read, refresh: () => pickers.forEach(entry => entry.refresh()), focus: () => name.input.focus() };
 }
 
 function validPreset(loadout) {
@@ -136,7 +147,7 @@ export function formatSensitivity({ stat, gain, lower, upper }) {
   return `${displayStat[stat]} · ${points(gain)} pp (${points(lower)} to ${points(upper)})${unclear}`;
 }
 
-function renderComparison(result, comparison, useLoadout) {
+function renderComparison(result, comparison, useLoadout, sketchName) {
   const { rows, budget, targetName, attemptGoal, search } = comparison;
   const heading = element("h3", `Loadouts for ${targetName}`);
   const budgetLine = element("p", `${budget.fightTrials} trials per fight · ${budget.redrawTrials} draws per loadout · ${budget.maxSeconds} s fight limit`);
@@ -172,7 +183,7 @@ function renderComparison(result, comparison, useLoadout) {
     const details = element("details");
     details.append(element("summary", loadout.name));
     for (const [label, ids] of [["Booster", loadout.boostedIds], ["Eraser", loadout.erasedIds], ["Guarantees", loadout.guaranteedIds]]) {
-      if (ids.length) details.append(element("p", `${label} · ${ids.join(", ")}`));
+      if (ids.length) details.append(element("p", `${label} · ${ids.map(sketchName).join(", ")}`));
     }
     if (payout) {
       details.append(element("p", "Target odds assume route victories and include the chance that the payout leaves the target available."));
@@ -196,7 +207,7 @@ function renderComparison(result, comparison, useLoadout) {
     } else details.append(element("p", `Current board · ${fight.reason}`));
     if (fight.status === "ok" || payout) {
       if (fight.meditation) {
-        details.append(element("p", `Meditation · ${fight.meditation.sketchId} · ${fight.meditation.stats.join(", ")} · ${fight.meditation.cooldownSeconds} s cooldown`));
+        details.append(element("p", `Meditation · ${sketchName(fight.meditation.sketchId)} · ${fight.meditation.stats.map(statLabel).join(", ")} · ${fight.meditation.cooldownSeconds} s cooldown`));
       }
       if (fight.sensitivity.length) {
         details.append(element("p", "Win chance change with one stat increased by 10%, with its 95% range"));
@@ -226,7 +237,7 @@ function renderComparison(result, comparison, useLoadout) {
     body.append(...ordered.map(entry => entry.row));
   });
   tableWrapper.append(table);
-  const detailGroup = element("details", "", "disclosure");
+  const detailGroup = element("details");
   detailGroup.append(element("summary", "Fight samples and sensitivity"), explanations);
   const note = element("p", "Redraw odds count which sketches appear together after the rarity minimums. Fight odds use the current build.");
   const controls = element("div", "", "compact-grid");
@@ -239,7 +250,7 @@ function renderComparison(result, comparison, useLoadout) {
     summary.id = "whatIfSearchSummary";
     result.append(summary);
     if (search.rejected.length) {
-      const failed = element("details", "", "disclosure");
+      const failed = element("details");
       const list = element("ul");
       list.append(...search.rejected.map(({ name, reason }) => element("li", `${name} · ${reason}`)));
       failed.append(element("summary", "Rejected combinations"), list);
@@ -258,11 +269,26 @@ function downloadCsv(csv) {
 }
 
 // The dashboard passes its storage wrapper, which keeps presets for the session when browser storage is blocked.
-export function initWhatIf({ api, requestSettings, storage = window.localStorage }) {
+export function initWhatIf({ api, requestSettings, getSketches, storage = window.localStorage }) {
   const root = document.querySelector("#whatIfContent");
   if (!root) return;
+  const sketchName = id => getSketches().all.find(sketch => sketch.id === id)?.name ?? id;
+  const catalog = {
+    sketches: () => sketchChoices(getSketches()),
+    // A route runs on the current board. Offer the whole catalog only while no board is loaded.
+    board: () => {
+      const choices = sketchChoices(getSketches());
+      const onBoard = choices.filter(choice => choice.onBoard);
+      return onBoard.length ? onBoard.map(({ id, name }) => ({ id, name })) : choices;
+    },
+    meditationStats: id => {
+      const { all } = getSketches();
+      return all.find(sketch => sketch.id === id)?.meditationStats
+        ?? [...new Set(all.flatMap(sketch => sketch.meditationStats ?? []))].sort();
+    },
+  };
   const form = element("form", "", "tool-content");
-  const introduction = element("p", "Compare the saved setup and up to five loadouts. Separate sketch IDs with commas and repeat an ID for multiple route fights.");
+  const introduction = element("p", "Compare the saved setup and up to five loadouts. Pick a route fight again to repeat it.");
   const presetActions = element("div", "", "tool-actions");
   const presetsField = choice("Saved loadout presets", []);
   const loadPreset = button("Load preset");
@@ -276,18 +302,23 @@ export function initWhatIf({ api, requestSettings, storage = window.localStorage
   const trials = field("Trials per fight", { name: "trials", type: "number", value: "100", min: "1", max: "512", required: true });
   const draws = field("Redraw trials per loadout", { name: "redrawTrials", type: "number", value: "500", min: "1", max: "2000", required: true });
   settings.append(trials.label, draws.label);
-  const toolSearch = element("details", "", "disclosure");
+  // The default sample suits most comparisons. An invalid entry opens the section, so the browser can point at it.
+  const sampling = element("details");
+  sampling.id = "whatIfSampling";
+  sampling.append(element("summary", "Sample size"), settings);
+  sampling.addEventListener("invalid", () => { sampling.open = true; }, true);
+  const toolSearch = element("details");
   toolSearch.id = "whatIfToolSearch";
   const searchContent = element("div", "", "tool-content");
   const searchFields = element("div", "", "compact-grid");
-  const searchInputs = [
-    ["boosterCandidates", "Booster candidates", "whatIfBoosterCandidates"],
-    ["eraserIds", "Eraser candidates", "whatIfEraserCandidates"],
-    ["guaranteeIds", "Guarantee candidates", "whatIfGuaranteeCandidates"],
-    ["meditationIds", "Meditation candidates", "whatIfMeditationCandidates"],
-  ].map(([name, label, id]) => field(label, { name, id, maxLength: 404 }));
-  searchFields.append(...searchInputs.map(({ label }) => label));
-  const searchHint = element("p", "Enter up to four sketch IDs per tool. Each combination uses the first loadout’s route. Meditation candidates need a guaranteed Gold roll.");
+  const searchPickers = [
+    ["Booster candidates", "whatIfBoosterCandidates"],
+    ["Eraser candidates", "whatIfEraserCandidates"],
+    ["Guarantee candidates", "whatIfGuaranteeCandidates"],
+    ["Meditation candidates", "whatIfMeditationCandidates"],
+  ].map(([label, id]) => createPicker({ label, id, limit: 4, getChoices: catalog.sketches }));
+  searchFields.append(...searchPickers.map(({ root: fieldRoot }) => fieldRoot));
+  const searchHint = element("p", "Pick up to four sketches per tool. Each combination uses the first loadout’s route. Meditation candidates need a guaranteed Gold roll.");
   searchContent.append(searchFields, searchHint);
   toolSearch.append(element("summary", "Search tool combinations"), searchContent);
   const actions = element("div", "", "tool-actions");
@@ -314,7 +345,7 @@ export function initWhatIf({ api, requestSettings, storage = window.localStorage
   }
   function refreshPresetActions() {
     const chosen = presetsField.select.value;
-    const placeholder = element("option", presets.length ? "Choose a preset" : "No presets saved");
+    const placeholder = element("option", "Choose a preset");
     placeholder.value = "";
     presetsField.select.replaceChildren(placeholder, ...presets.map(({ name }) => {
       const option = element("option", name);
@@ -322,7 +353,7 @@ export function initWhatIf({ api, requestSettings, storage = window.localStorage
       return option;
     }));
     presetsField.select.value = presets.some(({ name }) => name === chosen) ? chosen : "";
-    presetsField.select.disabled = presets.length === 0;
+    presetActions.hidden = presets.length === 0;
     loadPreset.disabled = !presetsField.select.value || entries.length >= MAX_EDITORS;
     deletePreset.disabled = !presetsField.select.value;
   }
@@ -347,7 +378,7 @@ export function initWhatIf({ api, requestSettings, storage = window.localStorage
     }
   }
   function addEditor(initial) {
-    const editor = loadoutEditor(++editorIndex, initial, () => {
+    const editor = loadoutEditor(++editorIndex, initial, catalog, () => {
       entries.splice(entries.indexOf(editor), 1);
       editor.block.remove();
       add.disabled = false;
@@ -406,7 +437,7 @@ export function initWhatIf({ api, requestSettings, storage = window.localStorage
       const loadouts = entries.map(entry => entry.read()).filter(loadout =>
         loadout.routeIds.length || loadout.boostedIds.length || loadout.erasedIds.length || loadout.guaranteedIds.length ||
         loadout.meditation || loadout.minimums);
-      const [boosterCandidates, eraserIds, guaranteeIds, meditationIds] = searchInputs.map(({ input }) => parseList(input.value));
+      const [boosterCandidates, eraserIds, guaranteeIds, meditationIds] = searchPickers.map(entry => entry.read());
       const { comparison: payload } = await api("/api/what-if", { method: "POST", signal, body: JSON.stringify({
         ...saved, loadouts, boosterCandidates, toolSearch: { eraserIds, guaranteeIds, meditationIds },
         trials: trials.input.valueAsNumber, redrawTrials: draws.input.valueAsNumber,
@@ -421,7 +452,7 @@ export function initWhatIf({ api, requestSettings, storage = window.localStorage
         return;
       }
       comparison = payload;
-      renderComparison(result, payload, useLoadout);
+      renderComparison(result, payload, useLoadout, sketchName);
       status.textContent = `${payload.rows.length} loadouts compared.`;
       download.hidden = false;
     } catch (error) {
@@ -431,7 +462,9 @@ export function initWhatIf({ api, requestSettings, storage = window.localStorage
     }
   });
   addEditor();
-  form.append(introduction, presetActions, editors, settings, toolSearch, actions, status);
+  form.append(introduction, presetActions, editors, actions, sampling, toolSearch, status);
   root.append(form, result);
+  // Editors are built before the catalog arrives, so names are filled in when the tool opens.
+  root.closest("details")?.addEventListener("toggle", () => [...entries, ...searchPickers].forEach(entry => entry.refresh()));
   return clear;
 }

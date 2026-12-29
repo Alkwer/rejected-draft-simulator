@@ -4,7 +4,7 @@ Spend, compare and time runs for more Quintessence. The commands run from the re
 
 ## When to redraw
 
-Open **Redraw timing and run journal**. The first line says whether to redraw now, wait or keep the run. It compares Quintessence per hour of the whole run at each possible end, including the time to find the next board. The forecast covers synthesis, Concept milestones, Temporal Skips and the softcap. It assumes no further wins, upgrades or Concept milestones you would buy yourself, so keep playing while the run still wins fights.
+Open **Redraw & Q → When to redraw**. The first line says whether to redraw now, wait or keep the run. It compares Quintessence per hour of the whole run at each possible end, including the time to find the next board. The forecast covers synthesis, Concept milestones, Temporal Skips and the softcap. It assumes no further wins, upgrades or Concept milestones you would buy yourself, so keep playing while the run still wins fights.
 
 ```powershell
 npm.cmd run simulate -- --save latest --redraw-timing
@@ -38,7 +38,7 @@ While the simulator is open, it reads the active Steam slot and records each fin
 
 ## Phone and webhook alerts
 
-Under **Steam redraw watch → Phone and webhook alerts**, add a Discord webhook, an [ntfy](https://ntfy.sh) topic or any JSON endpoint. Alerts cover a matched redraw, a finished audit, errors and the moment to redraw. If the redraw alert does not get through, the simulator checks again after five minutes. They are off until you save an address. The address is stored in `.local/notifications.json` and the dashboard never shows it in full. Anyone who knows an ntfy topic name can read it, so choose one that is hard to guess.
+Under **Redraw & Q → Phone and webhook alerts**, add a Discord webhook, an [ntfy](https://ntfy.sh) topic or any JSON endpoint. Alerts cover a matched redraw, a finished audit, errors and the moment to redraw. If the redraw alert does not get through, the simulator checks again after five minutes. They are off until you save an address. The address is stored in `.local/notifications.json` and the dashboard never shows it in full. Anyone who knows an ntfy topic name can read it, so choose one that is hard to guess.
 
 ## Compare presets and Targeted Redraw settings
 
@@ -56,7 +56,7 @@ The **95% range** column shows each setting's Q as a share of the leader's, from
 
 ## Improve a preset
 
-Open **Q redraw presets, search & generator → Improve a preset**, choose a starting preset and select **Search for a better preset**. The search tries single changes to guarantees, banishes, auto boosters, erasers and swappers, fight priorities and rarity minimums. It keeps a change only when the gain holds on boards the search has not seen, then compares the result with the starting preset on another separate set. **Keep the starting preset** means no change passed. Small gains can stay undetected, and a longer search checks more changes.
+Open **Redraw & Q → Redraw presets → Improve a preset**, choose a starting preset and select **Search for a better preset**. The search tries single changes to guarantees, banishes, auto boosters, erasers and swappers, fight priorities and rarity minimums. It keeps a change only when the gain holds on boards the search has not seen, then compares the result with the starting preset on another separate set. **Keep the starting preset** means no change passed. Small gains can stay undetected, and a longer search checks more changes.
 
 ```powershell
 npm.cmd run simulate -- --save latest --optimize-preset --preset-files "Auto-Max-Q.json" --optimize-minutes 10 --out Auto-Improved.json
@@ -66,7 +66,7 @@ Without `--preset-files` the search starts from the save's loadout and fight pri
 
 ## Find the best next skills
 
-Load a full Steam save, open **Skill Tree · best next levels** and select **Rank skills**. The simulator plays your next run on 12 sampled boards, then plays the same boards again with one more level of each skill you can buy. It lists two goals:
+Load a full Steam save, open **Redraw & Q → Skill Tree → Best next levels** and select **Rank skills**. The simulator plays your next run on 12 sampled boards, then plays the same boards again with one more level of each skill you can buy. It lists two goals:
 
 - **More Quintessence** shows how much Q one level adds to a run of the chosen length.
 - **Closer to the Artist** shows how much less ATK and max HP you would still need for an even fight with the Artist at the end of the run.
@@ -82,7 +82,7 @@ More boards separate closer skills and take longer. The default takes about half
 
 ## Plan Skill Tree purchases with ALL %
 
-Load a full Steam save, open **Skill Tree purchases · ALL %**, then select **Plan purchases**. The default uses the current Q wallet. **After redraw (estimate)** includes the payout for redrawing now. Check the actual wallet again after the game saves, especially in universes with random payouts.
+Load a full Steam save, open **Redraw & Q → Skill Tree → ALL % purchases**, then select **Plan purchases**. The default uses the current Q wallet. **After redraw (estimate)** includes the payout for redrawing now. Check the actual wallet again after the game saves, especially in universes with random payouts.
 
 In the game, set **Budget** to each percentage in order and click **ALL** once per step. Repeat a percentage when it appears twice. Each click sets a per-skill limit from the balance at the start of that click. If you have already bought something or changed priorities, refresh the save and plan again. The simulator never spends Q in the game.
 
@@ -95,7 +95,7 @@ The planner aims for the same final skill levels as `cheapest` within the saved 
 
 ## Framed farming and the next Q softcap
 
-Load a full Steam save, choose **Plan a farm → Q farm**, then set **Custom farm settings → Farm window (s)** to the time you can spend (for example, `600` for ten minutes). The **Framed farming and the next Q softcap** comparison appears immediately below the settings. Both routes start at the saved pending Q and target the same next tier. Each reports its pending Q at the deadline. When only some sampled paths cross the softcap, the comparison shows their share and their average arrival time. The verdict favors the route more likely to reach the cap, then the faster route. The **Softcap (s)** field belongs to the separate wait-vs-redraw comparison.
+Load a full Steam save, choose **Plan → Goals and farm settings → Q farm**, then set **Custom farm settings → Farm window (s)** to the time you can spend (for example, `600` for ten minutes). The **Framed farming and the next Q softcap** comparison appears immediately below the settings. Both routes start at the saved pending Q and target the same next tier. Each reports its pending Q at the deadline. When only some sampled paths cross the softcap, the comparison shows their share and their average arrival time. The verdict favors the route more likely to reach the cap, then the faster route. The **Softcap (s)** field belongs to the separate wait-vs-redraw comparison.
 
 The Framed route uses visible opponents on the current board, starting with the highest sampled win chance and breaking ties by fight time. It estimates retries, credits completed fights including Overkill and Victory Lap, and samples fights again as stats improve. Expand the route for credited victories and battle earnings. If the entire board cannot be finished within the window, the planner also models an instant payout of all remaining Framed rewards when that hypothetical clear is possible in the chosen order. That scenario skips fight time and grants each sketch's remaining victories in a single batch.
 

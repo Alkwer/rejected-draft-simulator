@@ -10,6 +10,9 @@ const ratio = log10 => {
 };
 const post = body => ({ method: "POST", headers: { "content-type": "application/json", "x-redraw-control": "1" }, body: JSON.stringify(body) });
 
+const SHOWN_LOADOUTS = 5;
+const SHOWN_RUNS = 10;
+
 function table(caption, headers, rows) {
   const element = document.createElement("table");
   element.createCaption().textContent = caption;
@@ -41,14 +44,18 @@ export function initRunJournal({ api }) {
   const timing = panel.querySelector("#redrawTiming");
   const closedHours = panel.querySelector("#closedHours");
   const closedResult = panel.querySelector("#closedGame");
-  const brushForm = panel.querySelector("#brushPlanForm");
-  const brushMinutes = panel.querySelector("#brushMinutes");
-  const brushGoal = panel.querySelector("#brushGoal");
-  const brushSoftcaps = panel.querySelector("#brushSoftcaps");
-  const brushResult = panel.querySelector("#brushPlan");
-  const status = panel.querySelector("#runJournalStatus");
-  const loadouts = panel.querySelector("#runLoadouts");
-  const history = panel.querySelector("#runHistory");
+  const brushForm = document.querySelector("#brushPlanForm");
+  const brushMinutes = brushForm.querySelector("#brushMinutes");
+  const brushGoal = brushForm.querySelector("#brushGoal");
+  const brushSoftcaps = brushForm.querySelector("#brushSoftcaps");
+  const brushResult = document.querySelector("#brushPlan");
+  const historyPanel = document.querySelector("#runHistoryDetails");
+  const status = historyPanel.querySelector("#runJournalStatus");
+  const loadouts = historyPanel.querySelector("#runLoadouts");
+  const history = historyPanel.querySelector("#runHistory");
+  // Timing and the journal come from one answer, so either section keeps both up to date.
+  const reading = () => panel.open || historyPanel.open;
+  const expanded = new Set();
   let timer;
   let generation = 0;
 
@@ -94,6 +101,27 @@ export function initRunJournal({ api }) {
       ...details.map(text => Object.assign(document.createElement("p"), { textContent: text })));
   }
 
+  /** Adds a table that opens with its first rows. An expanded table stays expanded after a refresh. */
+  function addTable(container, limit, name, ...content) {
+    const element = table(...content);
+    const rows = [...element.tBodies[0].rows];
+    container.append(element);
+    if (rows.length <= limit) return;
+    const toggle = Object.assign(document.createElement("button"), { type: "button", className: "text-button" });
+    const render = () => {
+      const all = expanded.has(name);
+      rows.forEach((row, index) => { row.hidden = !all && index >= limit; });
+      toggle.textContent = all ? "Show fewer" : `Show all ${rows.length} ${name}`;
+      toggle.setAttribute("aria-expanded", String(all));
+    };
+    toggle.addEventListener("click", () => {
+      if (!expanded.delete(name)) expanded.add(name);
+      render();
+    });
+    render();
+    container.append(toggle);
+  }
+
   function show(journal) {
     const [headline, ...details] = timingSummary(journal.timing);
     timing.replaceChildren(...verdict(headline, details));
@@ -106,27 +134,29 @@ export function initRunJournal({ api }) {
     loadouts.replaceChildren();
     history.replaceChildren();
     if (!journal.total) return;
-    loadouts.append(table("Loadouts by median Q per hour, search time included", ["Loadout", "Runs", "Q per hour", "Q", "Length", "Actual / forecast"],
+    addTable(loadouts, SHOWN_LOADOUTS, "loadouts", "Loadouts by median Q per hour, search time included", ["Loadout", "Runs", "Q per hour", "Q", "Length", "Actual / forecast"],
       journal.loadouts.map(item => [loadoutCell(item), String(item.runs), fromLog10(item.medianLog10PerHour), fromLog10(item.medianLog10Q),
-        formatDuration(item.medianSeconds), ratio(item.medianLog10ForecastRatio)])));
-    history.append(table("Latest runs", ["Redraw", "Ended", "Loadout", "Q", "Q per hour", "Length", "Wins", "Maxed", "Actual / forecast"],
+        formatDuration(item.medianSeconds), ratio(item.medianLog10ForecastRatio)]));
+    addTable(history, SHOWN_RUNS, "runs", "Latest runs", ["Redraw", "Ended", "Loadout", "Q", "Q per hour", "Length", "Wins", "Maxed", "Actual / forecast"],
       journal.runs.map(run => [`#${run.redraw}`, new Date(run.endedAt).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }),
-        setupCell(run), `${run.exact ? "" : "at least "}${formatQ(run.quintessence)}`, fromLog10(run.log10PerHour), formatDuration(run.seconds),
-        String(run.victories), String(run.maxed), ratio(run.log10ForecastRatio)])));
+        setupCell(run), `${run.exact || run.quintessence == null ? "" : "at least "}${formatQ(run.quintessence)}`, fromLog10(run.log10PerHour), formatDuration(run.seconds),
+        String(run.victories), String(run.maxed), ratio(run.log10ForecastRatio)]));
   }
 
   async function refresh() {
     const current = ++generation;
     window.clearTimeout(timer);
-    if (!panel.open) return;
+    if (!reading()) return;
     // A refresh would drop a name that is still being typed.
     if (!loadouts.contains(document.activeElement) && !document.hidden) {
       try {
         const journal = await api(journalUrl());
         if (current === generation && !loadouts.contains(document.activeElement)) show(journal);
-      } catch (error) { if (current === generation) status.textContent = error.message; }
+      } catch (error) {
+        if (current === generation) for (const output of [timing, closedResult, status]) output.textContent = error.message;
+      }
     }
-    if (current === generation && panel.open) timer = window.setTimeout(refresh, REFRESH_MS);
+    if (current === generation && reading()) timer = window.setTimeout(refresh, REFRESH_MS);
   }
   // Leaving the field can focus the loadout table, which holds back a refresh, so update only this forecast.
   closedHours.addEventListener("change", async () => {
@@ -134,13 +164,13 @@ export function initRunJournal({ api }) {
     hours = closedHours.value;
     try {
       showClosed((await api(journalUrl())).closed);
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) { closedResult.textContent = error.message; }
   });
   // A disabled field is left out of the form's validation. The browser can restore the goal without a change event.
   const syncBrushGoal = () => {
     const softcap = brushGoal.value === "softcap";
-    panel.querySelector("#brushSoftcapsField").hidden = brushSoftcaps.disabled = !softcap;
-    panel.querySelector("#brushMinutesField").hidden = brushMinutes.disabled = softcap;
+    brushForm.querySelector("#brushSoftcapsField").hidden = brushSoftcaps.disabled = !softcap;
+    brushForm.querySelector("#brushMinutesField").hidden = brushMinutes.disabled = softcap;
   };
   syncBrushGoal();
   window.addEventListener("pageshow", syncBrushGoal);
@@ -161,7 +191,7 @@ export function initRunJournal({ api }) {
     } catch (error) { brushResult.textContent = error.message; }
     button.disabled = false;
   });
-  panel.addEventListener("toggle", refresh);
+  for (const section of [panel, historyPanel]) section.addEventListener("toggle", refresh);
 }
 
 export function initAlertSettings({ api }) {

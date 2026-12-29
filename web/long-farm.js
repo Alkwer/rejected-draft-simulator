@@ -182,7 +182,6 @@ export function initLongFarm({ api, requestSettings }) {
       return;
     }
     revealView(document.querySelector("#farmPlanner"));
-    document.querySelector("#farmPlanner").open = true;
     document.querySelector("#plannerRoute").open = true;
     document.querySelector("#longFarmTitle").focus();
     form.reportValidity();

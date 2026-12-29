@@ -40,12 +40,13 @@ async function showView(page, name) {
 async function openDetails(page, selector) {
   const details = page.locator(selector);
   await showViewOf(page, details);
-  if (!await details.evaluate((element) => element.open)) {
+  // Plan and Tools are plain containers; only the rows inside them open and close.
+  if (await details.evaluate((element) => element.tagName === "DETAILS") && !await details.evaluate((element) => element.open)) {
     await details.locator(":scope > summary").press("Enter");
   }
   // The planner groups its tools; these checks exercise every group.
   if (selector === "#farmPlanner") {
-    for (const group of ["#plannerStrategy", "#plannerRoute", "#plannerEconomy"]) await openDetails(page, group);
+    for (const group of ["#plannerRoute", "#plannerManual", "#plannerRedraw", "#plannerStrategy", "#plannerEconomy"]) await openDetails(page, group);
   }
 }
 
@@ -189,6 +190,11 @@ async function checkResearchLibrary(browser, base) {
   } finally { await page.close(); }
 }
 
+async function pickSketch(field, name) {
+  await field.fill(name);
+  await field.press("Enter");
+}
+
 async function checkLoadoutsAndRouteLimit(browser, base) {
   const context = await browser.newContext({ viewport: { width: 1250, height: 900 } });
   const page = await context.newPage();
@@ -213,9 +219,41 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
     await openDetails(page, "#whatIf");
     const panel = page.locator("#whatIfContent");
     await panel.getByLabel("Loadout name").fill("After Stapler");
-    await panel.getByLabel("Route fights in order").fill("little_stapler");
-    await panel.getByText("Meditation and rarity minimums", { exact: true }).press("Enter");
+    const route = panel.locator(".sketch-picker", { hasText: "Route fights in order" });
+    const routeField = panel.getByLabel("Route fights in order");
+    // The route offers the board by name. Typing part of a name and pressing Enter picks it without comparing.
+    assert.deepEqual(await route.locator("datalist option").evaluateAll(options => options.map(option => option.value).sort()), ["Hyena Hulk", "Little Stapler"]);
+    await routeField.pressSequentially("stapl");
+    await routeField.press("Enter");
+    // The browser reports a choice from its own list as a replacement, which picks at once.
+    await routeField.evaluate(input => {
+      input.value = "Little Stapler";
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText" }));
+    });
+    assert.deepEqual(await route.locator("li").allTextContents(), ["Little Stapler", "Little Stapler"]);
+    await route.getByRole("button", { name: "Remove Little Stapler" }).last().press("Enter");
+    assert.deepEqual(await route.locator("li").allTextContents(), ["Little Stapler"]);
+    assert.ok(await route.getByRole("button", { name: "Remove Little Stapler" }).evaluate(button => button === document.activeElement));
+    await routeField.pressSequentially("no such sketch");
+    await panel.getByRole("button", { name: "Compare loadouts" }).click();
+    await route.getByText("No sketch is called “no such sketch”. Pick one from the list.", { exact: true }).waitFor();
+    assert.ok(await routeField.evaluate(input => input === document.activeElement));
+    await routeField.fill("");
+    const boosters = panel.locator(".sketch-picker", { hasText: "Reward Booster sketches" });
+    await pickSketch(panel.getByLabel("Reward Booster sketches"), "Hyena Hulk, little_stapler");
+    assert.equal(await panel.getByLabel("Reward Booster sketches").getAttribute("placeholder"), "All 2 picked");
+    while (await boosters.locator("li").count()) await boosters.locator("li button").first().click();
+    assert.ok(await panel.getByLabel("Reward Booster sketches").evaluate(input => input === document.activeElement && !input.readOnly));
+    await panel.getByText("Erasers, guarantees, meditation and minimums", { exact: true }).press("Enter");
     await panel.getByLabel("Rarity minimums", { exact: true }).fill("scrap=1");
+    // The stats follow the meditation sketch.
+    const statNames = () => panel.locator(".sketch-picker", { hasText: "Rolled meditation stats" }).locator("datalist option").evaluateAll(options => options.map(option => option.value));
+    await pickSketch(panel.getByLabel("Meditation sketch"), "Little Stapler");
+    await panel.getByLabel("Rolled meditation stats").focus();
+    const { targets } = await (await page.request.get(new URL("/api/targets", base).href)).json();
+    assert.equal((await statNames()).length, targets.find(({ id }) => id === "little_stapler").meditationStats.length);
+    await panel.locator(".sketch-picker", { hasText: "Meditation sketch" }).getByRole("button", { name: "Remove Little Stapler" }).click();
+    await openDetails(page, "#whatIfSampling");
     await panel.getByLabel("Trials per fight").fill("32");
     await panel.getByLabel("Redraw trials per loadout").fill("32");
     const response = page.waitForResponse(r => r.url().endsWith("/api/what-if"));
@@ -250,7 +288,7 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
     await panel.getByRole("button",{ name: "Save preset" }).click();
     await page.getByText("Saved preset After Stapler.",{exact:true}).waitFor();
     await panel.locator("#whatIfLoadPreset").click();
-    assert.equal(await panel.getByLabel("Route fights in order").last().inputValue(), "little_stapler");
+    assert.deepEqual(await panel.locator(".sketch-picker", { hasText: "Route fights in order" }).last().locator("li").allTextContents(), ["Little Stapler"]);
     assert.equal(await panel.getByLabel("Rarity minimums", { exact: true }).last().inputValue(), "scrap=1");
     const another = await page.context().newPage();
     try {
@@ -261,9 +299,10 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
       await another.locator("#whatIfPresetSelect").selectOption("After Stapler");
       await another.locator("#whatIfLoadPreset").click();
       assert.equal(await another.getByLabel("Rarity minimums", { exact: true }).last().inputValue(), "scrap=1");
+      assert.deepEqual(await another.locator(".sketch-picker", { hasText: "Route fights in order" }).last().locator("li").allTextContents(), ["Little Stapler"]);
     } finally { await another.close(); }
     await openDetails(page, "#whatIfToolSearch");
-    await panel.locator("#whatIfEraserCandidates").fill("little_stapler");
+    await panel.locator("#whatIfEraserCandidates").fill("Little Stapler");
     await panel.getByRole("button",{name:"Compare loadouts"}).click();
     await panel.locator("#whatIfSearchSummary").getByText(/combinations/).waitFor();
     await panel.locator("#whatIfDeletePreset").click();
@@ -365,12 +404,12 @@ async function checkAutomaticRedraw(browser, url) {
     assert.deepEqual(commands.at(-1).adaptiveAudit, { opening: 120, opus: 5 });
     await stop.click();
     await page.getByText("Stopped.", { exact: true }).waitFor();
-    // The ? shortcut opens the one glossary, inside Advanced tools, and closes it again.
+    // The ? shortcut opens the one glossary, in Tools, and closes it again.
     assert.equal(await page.locator("[id=helpGlossary]").count(), 1);
     const glossary = page.locator("#advancedTools #helpGlossary");
     await page.locator("body").click({ position: { x: 1, y: 1 } });
     await page.keyboard.press("?");
-    assert.equal(await page.locator("#advancedTools").evaluate(element => element.open), true);
+    assert.equal(await page.locator("#advancedTools").isVisible(), true);
     assert.equal(await glossary.evaluate(element => element.open), true);
     await glossary.getByText("Open or close this shortcuts and glossary panel").waitFor();
     if (process.env.AUDIT_SCREENSHOTS) await glossary.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "help-glossary.png") });
@@ -536,7 +575,7 @@ async function checkAllPercent(browser, url) {
       quintessence: "0", pendingQuintessence: "1000", redrawCount: 1,
     };
     await page.locator("#saveInput").fill(JSON.stringify({ meta: { profile: "steam" }, state }));
-    await openDetails(page, "#allPercentDetails");
+    await openDetails(page, "#skillTreeDetails");
     const plan = page.locator("#planAllPercent");
     await plan.press("Enter");
     await page.locator("#allPercentStatus").getByText(/No affordable levels/).waitFor();
@@ -593,7 +632,7 @@ async function checkSkillRanking(browser, url) {
     forQ: ["coffee", "overclock"], forArtist: ["overclock"] };
   try {
     await page.goto(url);
-    await openDetails(page, "#skillRankingDetails");
+    await openDetails(page, "#skillTreeDetails");
     const rank = page.getByRole("button", { name: "Rank skills" }), status = page.locator("#skillRankingStatus"), result = page.locator("#skillRanking");
     await rank.click();
     await status.getByText("Load a full Steam save first.").waitFor();
@@ -629,7 +668,7 @@ async function checkSkillRanking(browser, url) {
     for (const width of [390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-      if (process.env.AUDIT_SCREENSHOTS) await page.locator("#skillRankingDetails").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "skills-" + width + ".png") });
+      if (process.env.AUDIT_SCREENSHOTS) await page.locator("#skillTreeDetails").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "skills-" + width + ".png") });
     }
     await page.locator("#saveInput").fill("");
     assert.equal(await result.textContent(), "");
@@ -754,6 +793,7 @@ async function checkRunJournal(browser, url, dir) {
     await page.goto(url);
     await openDetails(page, "#runJournalDetails");
     await page.getByText("Redraw now. Waiting no longer raises Q per hour.").waitFor();
+    await openDetails(page, "#runHistoryDetails");
     await page.getByText("3 runs recorded. Finding a board takes 8 min (median).").waitFor();
     await page.locator("#closedGame").getByText(/^Closed for 8 h: /).waitFor();
     // A refresh asked before the hours changed answers last and must not win.
@@ -776,6 +816,7 @@ async function checkRunJournal(browser, url, dir) {
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
     assert.match(await page.locator("#closedGame").innerText(), /^Closed for 2\.0 days: /);
     await page.locator("#redrawTiming").getByText(/Assumes the equipped Brush effects stay on: Q 13x/).waitFor();
+    await openDetails(page, "#brushDetails");
     await page.getByLabel("Minutes until redraw").fill("90");
     await page.getByRole("button", { name: "Plan swaps" }).press("Enter");
     await page.locator("#brushPlan strong").getByText(/^(1 swap in 1 h 30 min|Wear one choice for all 1 h 30 min): .* Q\.$/).waitFor();
@@ -1259,7 +1300,7 @@ async function checkSlotFollow(browser, url, dir) {
     assert.equal(sent.length, 1);
     await openDetails(page, "#farmPlanner");
     const assumed = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
-    await page.locator('[data-sketch-id="little_stapler"] .assume-one-button').click();
+    await page.locator('[data-sketch-id="little_stapler"] .kill-count').fill("1");
     await completedAnalysis(assumed);
     await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
     await showView(page, "now");
@@ -1417,7 +1458,7 @@ async function checkLongFarm(browser, dir) {
     await shortcut.press("Enter");
     const decision = page.locator("#targetBoardDecision");
     await decision.getByText("Please retry.").waitFor();
-    assert.ok(!await page.locator("#farmPlanner").evaluate(el => el.open));
+    assert.ok(!await page.locator("#farmPlanner").isVisible());
     const planned = page.waitForResponse(r => r.url().endsWith("/api/long-farm"));
     await page.getByRole("button", { name: "Retry route check" }).press("Enter");
     const { plan } = await (await planned).json();
@@ -1493,7 +1534,7 @@ async function checkLongFarm(browser, dir) {
     await page.locator("#startSteamButton").click();
     await decision.getByRole("heading", { name: "Redraw for Final Draft" }).waitFor();
     await decision.getByText(/beat First Draft once before redrawing/).waitFor();
-    assert.ok(!await page.locator("#farmPlanner").evaluate(el => el.open));
+    assert.ok(!await page.locator("#farmPlanner").isVisible());
     for (const width of [390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -1522,7 +1563,7 @@ async function checkLongFarm(browser, dir) {
     await decision.getByText(/Board #1348.*0\/4096/).waitFor();
     await page.locator("#watchBoardMeta").getByText(/Redraw #1348/).waitFor();
     await reloadWatch.waitFor({ state: "hidden" });
-    assert.ok(!await page.locator("#farmPlanner").evaluate(el => el.open));
+    assert.ok(!await page.locator("#farmPlanner").isVisible());
     for (const width of [390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -1701,10 +1742,10 @@ async function checkMobileImport(browser, server, url) {
     await completedAnalysis(first);
     await ready();
     const planner = page.locator("#farmPlanner");
-    assert.equal(await planner.evaluate((element) => element.open), false);
+    assert.equal(await planner.isVisible(), false);
     const inspect = page.locator("#boardRows").getByRole("button", { name: /Rorschach Bat/ });
     await inspect.press("Enter");
-    assert.equal(await planner.evaluate((element) => element.open), false);
+    assert.equal(await planner.isVisible(), false);
     assert.ok(await page.locator("#boardPanel #boardInspector").isVisible());
     assert.equal(await page.locator("#boardInspector h3").innerText(), "Rorschach Bat");
     assert.equal(await page.locator("#boardInspector").evaluate(el =>
@@ -1715,13 +1756,13 @@ async function checkMobileImport(browser, server, url) {
     assert.ok(await page.locator("#forecastDetails").evaluate((element) => element.open));
     assert.equal(await page.locator("#targetAvailability").innerText(), "On the current board");
     const selected = response();
-    await page.locator('[data-sketch-id="little_stapler"] .assume-one-button').click();
+    await page.locator('[data-sketch-id="little_stapler"] .kill-count').fill("1");
     assert.equal((await completedAnalysis(selected)).analysis.finalStats.berserk, 0.7);
     await ready();
     assert.equal(await page.locator("#resultAssumptions").textContent(), "Forecast after 1 assumed victory.");
     assert.ok(await page.locator("#resultAssumptions").isVisible());
     const projected = response();
-    await page.locator('[data-sketch-id="smudge"] .assume-one-button').click();
+    await page.locator('[data-sketch-id="smudge"] .kill-count').fill("1");
     const { analysis: preview } = await completedAnalysis(projected);
     await ready();
     await openDetails(page, "#advancedTools");
@@ -1906,7 +1947,7 @@ async function checkDefaultSteamImport(browser, url) {
       assert.equal(await page.locator("[data-mobile-tab], [data-function-tab]").count(), 0);
       const steam = page.locator("#startSteamButton");
       assert.ok(await steam.isVisible());
-      const options = page.locator("#otherSave, #farmPlanner, #advancedTools, #forecastDetails");
+      const options = page.locator("#otherSave, #plannerRoute, #plannerStrategy, #forecastDetails");
       assert.equal(await options.count(), 4);
       assert.deepEqual(await options.evaluateAll((elements) => elements.map((element) => element.open)), [false, false, false, false]);
       const trials = page.locator("#trialsSelect");
@@ -2217,7 +2258,8 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
     assert.deepEqual(reloaded.analysis.activeSketches, firstLoad.analysis.activeSketches);
     assert.deepEqual(reloaded.analysis.recommendation, firstLoad.analysis.recommendation);
     await openDetails(page, "#farmPlanner");
-    const assumed = page.locator('[data-sketch-id="little_stapler"] .assume-one-button');
+    // Typing one extra win starts the analysis on its own.
+    const assumed = { click: () => page.locator('[data-sketch-id="little_stapler"] .kill-count').fill("1") };
     assert.equal((await analyze(assumed)).analysis.finalStats.berserk, 0.7);
     const stapler = page.locator('[data-sketch-id="little_stapler"]');
     const inspect = page.getByRole("button", { name: "Inspect rewards for Rorschach Bat" });
@@ -2238,13 +2280,14 @@ async function checkSteamSlotSwitch(browser, url, dir, server) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     await page.setViewportSize({ width: 1280, height: 720 });
     assert.equal(await page.locator("#routePlannerList").textContent(), "No route");
-    assert.equal((await analyze(stapler.getByText("Route", { exact: true }))).analysis.routePreview.steps.length, 1);
+    assert.equal((await analyze(stapler.getByText("Add to route", { exact: true }))).analysis.routePreview.steps.length, 1);
     const hidden = await analyze(stapler.getByText("Hide", { exact: true }));
     assert.deepEqual(hidden.analysis.assumedVictories, {});
     assert.deepEqual(hidden.analysis.routePreview.steps, []);
     const restored = await analyze(page.getByRole("button", { name: "Restore Little Stapler" }));
     assert.equal(restored.analysis.assumedVictories.little_stapler, 1);
     assert.deepEqual(restored.analysis.routePreview.routeIds, ["little_stapler"]);
+    await inspect.press("Enter");
     await analyze(page.locator('[data-sketch-id="rorschach_bat"] .hide-button'));
     const file = path.join(dir, "slot-1.json");
     const slot = JSON.parse(await readFile(file, "utf8"));
@@ -2507,6 +2550,7 @@ async function checkDashboard(browser, server, url, testDir) {
   assert.equal(withProfile.ok, true, withProfile.error);
   await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
   const hiddenResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
+  await page.getByRole("button", { name: /^Inspect rewards for / }).click();
   await page.getByRole("button", { name: /^Hide / }).click();
   assert.deepEqual((await completedAnalysis(hiddenResponse)).analysis.strategicPlan.runEV.sketches, []);
   await openDetails(page, "#advancedTools");
@@ -2649,7 +2693,7 @@ async function checkViewsAndArt(browser, url, dir) {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${tab} overflows at ${width}px`);
       }
     }
-    assert.ok(await page.locator("#farmPlanner").evaluate((element) => element.open));
+    assert.ok(await page.locator("#runJournalDetails").evaluate((element) => element.open));
 
     // Shortcuts reach controls in other views.
     await page.keyboard.press("/");

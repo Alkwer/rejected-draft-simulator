@@ -4,7 +4,7 @@
 
 ## Automatic comparison
 
-Unlock the **Combat Log**, enable **Victory** and **Defeat** in the game's notification settings, and start the simulator with its launcher. While it runs, it reads each new save of the active Steam slot, takes the fights from the notifications and compares every one with a forecast. Open **Advanced settings and tools → Steam fight log** to see the totals per opponent. The slot is only read, never changed.
+Unlock the **Combat Log**, enable **Victory** and **Defeat** in the game's notification settings, and start the simulator with its launcher. While it runs, it reads each new save of the active Steam slot, takes the fights from the notifications and compares every one with a forecast. Open **Tools → Steam fight log** to see the totals per opponent. The slot is only read, never changed.
 
 - **Forecast wins** adds up the win chances of the fights. It is a range when the save before the fight and the save after it give different chances, because your stats changed in between.
 - Auto Challenge, Auto Retry and Randomizer carry your health and statuses from a win into the next fight, and the forecast follows them. A defeat starts the next fight fresh.
@@ -18,7 +18,7 @@ Fights are skipped when their starting health is unknown or when **Battle Speedu
 ## Compare one fight in detail
 
 1. For automatic results from the 233 named opponents in the v0.9782 full Steam catalog, unlock the **Combat Log** and enable **Victory** and **Defeat** in the game's notification settings. Save the active Steam slot just before starting the fight.
-2. Open **Advanced settings and tools → Steam fight log**, select your opponent and click **Save pre-fight state**. The simulator copies the slot from disk and stores a forecast alongside it. You can also choose an exported Steam save. The default forecast runs 1,000 fights with a 300-second limit.
+2. Open **Tools → Steam fight log**, select your opponent and click **Save pre-fight state**. The simulator copies the slot from disk and stores a forecast alongside it. You can also choose an exported Steam save. The default forecast runs 1,000 fights with a 300-second limit.
 3. Fight that opponent with the captured setup and keep the simulator server running. After Steam writes its next save, the simulator reads the original slot and fills in **Steam result**. You can close the simulator tab while playing. The entry shows the start time and the source of the result.
 
 The Steam slot contains recent victory and defeat notifications. Each linked notification identifies the encounter and records its start and notification timestamps. The simulator compares their difference (**≈**) with the forecast at millisecond precision. The in-game Combat Log finalizes the encounter separately, so its displayed duration can differ slightly.

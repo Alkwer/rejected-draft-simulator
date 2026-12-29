@@ -14,6 +14,7 @@ import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, ha
 import { planFirstWin } from "./first-win-plan.js";
 import { runMonteCarlo } from "./combat.js";
 import { planMeditation } from "./meditation-plan.js";
+import { meditationStatPool } from "./steam-meditation.js";
 import { planCreativePivot } from "./creative-pivot-plan.js";
 import { createPivotFarmOutlook } from "./pivot-farm-outlook.js";
 import { analyzeBuildAdvice } from "./build-advisor.js";
@@ -1425,6 +1426,8 @@ function targetRewardsSummary(target) {
   return {
     rewardStats,
     rewardCurrencies,
+    // Every stat a roll can hold once both meditation upgrades are owned. The comparison checks the saved unlocks.
+    meditationStats: meditationStatPool(Object.keys(target.stats ?? {}), { meditationDefenseUnlocked: 1, meditationOffenseUnlocked: 1 }).sort(),
     searchText: [
       target.id,
       target.name,

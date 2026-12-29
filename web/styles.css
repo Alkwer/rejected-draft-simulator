@@ -643,7 +643,6 @@ button:active {
   display: none;
 }
 
-.strategy-panel { padding-bottom: 16px; }
 #framedQPlan { padding-block: 14px 4px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 #framedQPlan p { max-width: 72ch; margin-block: 6px 12px; }
 #framedQPlan dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin-block: 8px; }
@@ -656,19 +655,9 @@ button:active {
   #framedQPlan dd { margin-block: 2px 8px; }
 }
 
-.result-grid {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr 1.2fr;
-  gap: 12px;
-  padding: 16px;
-}
-
 .metric {
   min-width: 0;
-  padding: 13px;
   color: var(--text);
-  border: 1px solid var(--line);
-  background: var(--sunken);
 }
 
 .metric span,
@@ -690,9 +679,8 @@ button:active {
   margin: 8px 0 4px;
   overflow: hidden;
   color: var(--text);
-  font: 700 24px/1.1 var(--font-display);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font: 700 21px/1.2 var(--font-display);
+  overflow-wrap: anywhere;
 }
 
 .metric strong::first-letter { text-transform: uppercase; }
@@ -750,17 +738,12 @@ h3 {
   background: rgba(255, 255, 255, .035);
 }
 
-#economyForecastList .breakdown-item strong {
-  display: block;
-}
-
 .breakdown-item span,
 .threshold-item span,
 .history-item span,
 .route-item span,
 .route-item small,
-.sketch-main span,
-.sketch-rate {
+.sketch-main span {
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -818,8 +801,8 @@ h3 {
 
 .sketch-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 9px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px 16px;
   align-items: center;
 }
 
@@ -870,12 +853,17 @@ h3 {
   gap: 6px;
 }
 
-.quick-actions {
-  grid-column: 2 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
+.kill-controls span { white-space: nowrap; color: var(--muted-dark); font-size: 13px; }
+
+/* The less common actions join the row once it is open. */
+.quick-actions { display: contents; }
+.quick-actions .text-button { grid-row: 2; justify-self: start; padding: 0; }
+.sketch-row:not(.inspected) .quick-actions .text-button { display: none; }
+.breakdown-item small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.tool-actions[hidden] { display: none; }
+/* A loadout name reads as text until the pointer or focus reaches it. */
+.run-loadout input[type="text"]:not(:hover, :focus) { border-color: transparent; background: none; }
+.run-loadout input[type="text"] { padding-inline: 6px; margin-inline-start: -7px; }
 
 .kill-count {
   width: 64px;
@@ -997,13 +985,11 @@ body[data-density="compact"] .tool-content {
   gap: 12px;
 }
 
-body[data-density="compact"] .disclosure > summary,
-body[data-density="compact"] #farmPlanner .planner-group > summary {
+body[data-density="compact"] .planner-group > summary {
   padding-block: 10px;
 }
 
 body[data-density="compact"] .resource-tile,
-body[data-density="compact"] .metric,
 body[data-density="compact"] .breakdown-item,
 body[data-density="compact"] .threshold-item,
 body[data-density="compact"] .history-item,
@@ -1042,8 +1028,7 @@ body[data-density="dense"] .tool-content {
   padding-bottom: 12px;
 }
 
-body[data-density="dense"] .disclosure > summary,
-body[data-density="dense"] #farmPlanner .planner-group > summary {
+body[data-density="dense"] .planner-group > summary {
   padding-block: 7px;
 }
 
@@ -1055,7 +1040,6 @@ body[data-density="dense"] #boardPanel {
   margin-block: 12px;
 }
 
-body[data-density="dense"] .result-grid,
 body[data-density="dense"] .split,
 body[data-density="dense"] .table-wrap,
 body[data-density="dense"] .history-list,
@@ -1065,7 +1049,6 @@ body[data-density="dense"] .ui-diagnostics .breakdown-list {
 }
 
 body[data-density="dense"] .resource-tile,
-body[data-density="dense"] .metric,
 body[data-density="dense"] .breakdown-item,
 body[data-density="dense"] .threshold-item,
 body[data-density="dense"] .history-item,
@@ -1098,7 +1081,6 @@ body[data-density="dense"] td {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .result-grid,
   .split {
     grid-template-columns: 1fr;
   }
@@ -1135,13 +1117,11 @@ body[data-density="dense"] td {
   }
 
   .sketch-row {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .kill-controls {
-    grid-column: 2 / -1;
-    justify-content: flex-start;
-  }
+  .sketch-main { grid-column: 1 / -1; }
+  .quick-actions .text-button { grid-row: 3; }
 
 }
 
@@ -1166,11 +1146,9 @@ body[data-density="dense"] td {
   }
 }
 
-/* While idle, the watch is one status line so the next move stays the first decision on the page. */
-.redraw-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; padding-block: 8px; border-block: 1px solid var(--paper-line); overflow-wrap: anywhere; }
-.redraw-watch > :is(#watchStatus, #watchStale, .auto-redraw-result), .redraw-watch > details[open] { flex-basis: 100%; }
-.watch-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
-.watch-heading h2 { font-size: 16px; }
+.redraw-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; padding: 13px 20px 8px; overflow-wrap: anywhere; }
+.redraw-watch > details[open], .watch-heading { flex-basis: 100%; }
+.watch-heading h3 { margin: 0; }
 .watch-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
 .watch-toggle, .watch-picker label { font-size: 13px; font-weight: 500; color: var(--muted-dark); }
 .watch-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--mint); }
@@ -1191,7 +1169,6 @@ body[data-density="dense"] td {
 :is(#gameBuildNotice, #gameCheckNotice) { color: var(--gold); }
 a.watch-action { display: inline-flex; align-items: center; }
 #redrawWatchSettings > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
-:is(#autoRedrawSettings, #auditSettings, #alertSettings) > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
 .audit-grid { width: min(100%, 28rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
 .audit-grid label:last-child { grid-column: auto; }
 .alert-grid { width: min(100%, 36rem); grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
@@ -1215,9 +1192,7 @@ a.watch-action { display: inline-flex; align-items: center; }
 #steamFightLogFrame:not([hidden]) { display: block; width: 100%; height: 100%; border: 0; }
 .fight-log-fallback { display: grid; gap: 14px; justify-items: start; max-width: 60ch; padding: clamp(20px, 6vw, 56px); color: var(--text); }
 .fight-log-fallback p { margin: 0; }
-.run-summary { margin-top: 14px; border-top: 1px solid var(--line); }
-.run-summary > summary, .forecast-content summary { padding: 11px 0; cursor: pointer; font-weight: 650; }
-.run-summary > summary { color: var(--muted-dark); }
+.forecast-content summary { padding: 11px 0; cursor: pointer; font-weight: 650; }
 input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder); }
 .next-move-settings { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; padding: 14px 32px 16px; border-top: 1px solid var(--line); }
 .next-move-settings label { max-width: 100%; }
@@ -1292,7 +1267,6 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .board-pick { display: block; margin: -14px 0 6px 56px; font: 500 12px/1.3 var(--font-body); color: var(--mint); }
 .planner-target { grid-column: 1 / -1; padding-top: 12px; color: var(--muted-dark); }
 .planner-target button { padding: 5px 0; margin-right: 10px; background: none; color: var(--mint); text-decoration: underline; }
-.strategy-panel .breakdown-item strong { display: block; }
 .board-inspector { padding: 14px; color: var(--text); background: var(--surface-2); border-radius: 5px; }
 .board-inspector h3, .forecast-content h3 { font: 700 21px/1.2 var(--font-display); overflow-wrap: anywhere; }
 .board-inspector dl, .forecast-details dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; }
@@ -1330,7 +1304,6 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .view-nav button:focus-visible { outline-offset: -3px; }
 .view:not(.view-now) { max-width: 60rem; }
 .view[hidden] { display: none; }
-.view > .redraw-watch, .view > .disclosure:first-child { border-top: 0; }
 .live-status:has(> :is(#gameBuildNotice, #gameCheckNotice, #appUpdateNotice):not([hidden]), > #watchStatus:not([hidden]), > #watchStale:not([hidden]), #autoRedrawStatus:not(:empty), #autoRedrawStop:not([hidden])) { margin-bottom: 20px; padding: 10px 16px; background: var(--surface); border-radius: 8px; overflow-wrap: anywhere; }
 .view-now { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
 .now-main { display: grid; gap: 24px; align-content: start; min-width: 0; }
@@ -1384,7 +1357,7 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .export-controls { display: grid; gap: 8px; max-width: 36rem; padding: 6px 0 16px; }
 .export-controls .file-picker { width: fit-content; }
 .export-controls textarea { min-height: 72px; }
-.export-actions, .tool-actions, .tool-links { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.export-actions, .tool-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 :is(#artistResult, #skillRanking) { max-width: 38rem; font-variant-numeric: tabular-nums; }
 :is(#artistResult, #skillRanking) p { margin-block: 6px 0; }
 :is(#artistResult, #skillRanking):empty { display: none; }
@@ -1425,8 +1398,7 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 #optimizeOutput ul { padding-inline-start: 1.2rem; margin-block: 8px 12px; }
 #optimizeOutput li { padding: 3px 0; overflow-wrap: anywhere; }
 #optimizeStatus:empty, #skillRankingStatus:empty, #allPercentStatus:empty, #allPercentResult:empty { display: none; }
-/* Actions run something; links open another page. Keep them in separate rows so neither wraps into the other. */
-.tool-links { gap: 4px 20px; margin: 0; padding: 0; list-style: none; }
+.tool-links { margin: 0; padding: 0; list-style: none; }
 #saveSourceLabel, #bundleStatus { color: var(--muted-dark); font-size: 13px; overflow-wrap: anywhere; }
 #saveSourceLabel:empty { display: none; }
 /* Once a board is on screen, the import controls shrink into the header row. */
@@ -1437,21 +1409,17 @@ body:is(.has-analysis, .board-preview) #otherSave { margin: 0; }
 body:is(.has-analysis, .board-preview) #otherSave[open] { flex-basis: 100%; order: 1; }
 body:is(.has-analysis, .board-preview) .message-bar { order: 2; margin: 0 0 12px; max-width: none; }
 body:not(.has-analysis):not(.board-preview) #boardPanel,
-body:not(.has-analysis) :is(#boardToolsPanel, #forecastDetails, .run-summary),
-body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, .run-summary, #plannerTarget) { display: none; }
+body:not(.has-analysis) :is(#boardToolsPanel, #forecastDetails, #resourceStrip),
+body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, #resourceStrip, #plannerTarget) { display: none; }
 .action-label { color: var(--muted-dark); font-weight: 600; margin: 0 0 4px; }
 .board-table .board-inspector { font: 400 15px/1.45 var(--font-body); }
 #checkpointResult { overflow-wrap: anywhere; }
 .board-inspector[hidden], .board-table[hidden] { display: none; }
 .board-table button[aria-expanded="true"] { text-decoration: underline; }
-.disclosure { border-top: 1px solid var(--line); }
-/* Top-level sections carry the display face; the groups nested inside them step down to the body face. */
-.disclosure > summary { padding: 13px 2px; color: var(--muted-dark); font: 700 20px/1.25 var(--font-display); overflow-wrap: anywhere; }
-.disclosure[open] > summary { color: var(--ink); }
 .tool-content { display: grid; min-width: 0; gap: 16px; padding: 4px 0 18px; }
 .tool-content > *, .compact-grid > label { min-width: 0; }
 .tool-content .panel { padding-bottom: 12px; }
-.tool-links a { display: inline-block; color: var(--mint); padding: 6px 0; text-underline-offset: .2em; }
+.tool-links a { display: block; padding: 13px 20px; text-decoration: none; }
 .analysis-settings { grid-template-columns: repeat(3, minmax(0, 12rem)); }
 .analysis-settings label:last-child { grid-column: auto; }
 .forecast-content { max-width: 42rem; }
@@ -1462,11 +1430,65 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, .ru
 .forecast-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 17px 0 4px; }
 .forecast-target h3 { margin: 0; }
 .forecast-availability { margin: 0 0 8px; }
-/* The planner splits into target, route and economy so only one group's controls are open at a time. */
-.planner-group { border-top: 1px solid var(--line); }
-#farmPlanner .planner-group > summary { padding: 12px 2px; font: 600 16px/1.3 var(--font-body); color: var(--muted-dark); }
-#farmPlanner .planner-group[open] > summary { color: var(--ink); }
-#farmPlanner .planner-group > .tool-content { padding-top: 0; }
+/* Plan, Redraw & Q and Tools share one shape: the answer first, then groups of rows that each open one tool. */
+.view-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
+.view-lead { min-width: 0; padding: 20px 24px; background: var(--surface); border-radius: 8px; }
+.view-lead > h2 { margin-bottom: 14px; font-size: 21px; }
+.lead-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px 16px; }
+.strategy-verdict.panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px; margin-top: 16px; padding-top: 16px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.metric-lead { grid-column: 1 / -1; }
+.metric-lead strong { font-size: 30px; }
+.metric details { margin-top: 4px; }
+.metric summary { padding: 4px 0; color: var(--muted-dark); font-size: 13px; }
+.metric details p { max-width: 60ch; color: var(--muted-dark); font-size: 13px; }
+.tool-group > h2 { margin: 0 0 8px; color: var(--muted-dark); font: 600 14px/1.3 var(--font-body); }
+.tool-rows { background: var(--surface); border-radius: 8px; }
+.tool-rows > * + * { border-top: 1px solid var(--line); }
+.row-title { display: block; color: var(--ink); font: 600 16px/1.35 var(--font-body); overflow-wrap: anywhere; }
+.row-hint { display: block; margin-top: 2px; color: var(--muted-dark); font: 400 13px/1.4 var(--font-body); }
+.planner-group > summary, details.view-lead > summary { position: relative; padding: 13px 48px 13px 20px; list-style: none; }
+details.view-lead { padding: 0; }
+details.view-lead > summary { padding: 18px 48px 14px 24px; }
+details.view-lead > summary .row-title { font: 700 21px/1.2 var(--font-display); }
+:is(.planner-group, details.view-lead) > summary::-webkit-details-marker { display: none; }
+:is(.planner-group, details.view-lead) > summary::after { content: ""; position: absolute; top: 50%; right: 22px; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
+:is(.planner-group, details.view-lead)[open] > summary::after { margin-top: -2px; transform: rotate(225deg); }
+:is(.planner-group > summary, .tool-links a):hover .row-title { color: var(--mint); }
+.planner-group > :not(summary) { padding-inline: 20px; }
+details.view-lead > .tool-content { padding: 0 24px 20px; }
+/* The row is the surface. Sections inside it are separated by space and one hairline, never by another box. */
+:is(.planner-group, details.view-lead) .panel { background: none; border: 0; border-radius: 0; }
+:is(.planner-group, details.view-lead) :is(.panel, .control-section, #farmCheckpoint) + :is(.panel, .control-section, #farmCheckpoint) { padding-top: 16px; border-top: 1px solid var(--line); }
+.planner-group :is(.section-head, .split, .table-wrap, .history-list, .long-farm-body, .ui-diagnostics .breakdown-list) { padding-inline: 0; }
+.planner-group .section-head { padding-top: 0; }
+.planner-group .section-head + .split { padding-top: 10px; }
+.planner-group :is(.redraw-summary, .redraw-note, #redrawFarmPlans, .trace-window, .trace-chart, .diagnostic-metadata) { margin-inline: 0; }
+.planner-group :is(.control-section, .section-head) h2, details.view-lead h2 { padding: 0; border: 0; font: 600 15px/1.3 var(--font-body); }
+.planner-group h3 { margin-bottom: 4px; color: var(--muted-dark); font: 600 13px/1.3 var(--font-body); }
+.planner-group :is(.breakdown-list, .history-list) { gap: 0; }
+.planner-group :is(.breakdown-item, .history-item, .route-item) { padding: 8px 0; background: none; border: 0; border-top: 1px solid var(--line); }
+.planner-group :is(.breakdown-item, .history-item, .route-item):first-child { border-top: 0; }
+.breakdown-item strong { display: block; }
+/* Every row keeps the same box, so nothing moves when one is picked. */
+.planner-group .sketch-list { gap: 0; }
+.planner-group .sketch-row { margin-inline: -10px; padding: 7px 10px; border-color: transparent; border-top-color: var(--line); }
+.planner-group .sketch-row:not(.selected, .inspected) { background: none; }
+.split:has(> [hidden]) { grid-template-columns: 1fr; }
+#whatIfContent > :empty { display: none; }
+.compact-grid:has(> .sketch-picker) { align-items: start; }
+.sketch-picker { min-width: 0; }
+.picked-sketches { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; counter-reset: pick; }
+.picked-sketches[hidden], .picker-note:empty { display: none; }
+.picked-sketches li { display: flex; align-items: center; min-width: 0; max-width: 100%; padding-left: 10px; background: var(--surface-3); border-radius: var(--radius); font-size: 13px; }
+.picked-sketches span { min-width: 0; padding-block: 5px; overflow-wrap: anywhere; }
+ol.picked-sketches li { counter-increment: pick; }
+ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; color: var(--muted-dark); }
+.picked-sketches button { display: grid; flex: none; place-items: center; width: 30px; min-height: 30px; padding: 0; color: var(--muted-dark); background: none; border: 0; border-radius: var(--radius); cursor: pointer; }
+.picked-sketches button:hover { color: var(--ink); }
+.picked-sketches svg { width: 14px; height: 14px; }
+.picker-note { margin-top: 6px; color: var(--caution); font-size: 13px; }
+.view-lead > .tool-actions { margin-top: 14px; }
+.view-lead > .game-data { margin-top: 12px; color: var(--muted-dark); }
 @media (max-width: 720px) {
   .board-tools-grid { grid-template-columns: 1fr; gap: 16px; }
   .board-tool-column + .board-tool-column { border-top: 1px solid var(--line); padding-top: 14px; }
@@ -1483,18 +1505,19 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, .ru
   .next-action-stats dd { font-size: 21px; }
   .next-move-settings { padding-inline: 16px; }
   .board-tools { padding-inline: 16px; }
-  .watch-heading { justify-content: start; }
   /* The ID selector keeps these touch targets above the dense-mode control height. */
-  .redraw-watch :is(.watch-action, .watch-toggle, .watch-picker button, .watch-picker select,
+  :is(.watch-action, .watch-toggle, .watch-picker button, .watch-picker select,
     #autoRedrawStart, #autoRedrawStop, #auditStart) { min-height: 44px; }
+  .lead-fields, .strategy-verdict.panel { grid-template-columns: minmax(0, 1fr); }
+  .view-lead { padding: 16px; }
   /* Every tap target on a phone reaches 44px, including the dense-mode fields. */
   :is(#gameBuildNotice, #gameCheckNotice, #appUpdateNotice) .watch-action { min-height: 44px; }
   :is(.mini-button, .text-button, .icon-button, .forecast-link, .planner-target button, .board-table button, .tool-links a),
   body :is(select, input[type="text"], input[type="number"], input[type="search"], .file-picker span) { min-height: 44px; }
   .icon-only { width: 44px; height: 44px; }
-  .tool-links a { display: inline-flex; align-items: center; }
+  .picked-sketches button { width: 44px; min-height: 44px; }
   .analysis-settings { grid-template-columns: 1fr; }
-  :is(#redrawWatchSettings, #autoRedrawSettings, #auditSettings) > summary, .board-tool-body summary { padding-block: 12px; min-height: 44px; }
+  #redrawWatchSettings > summary, .board-tool-body summary { padding-block: 12px; min-height: 44px; }
   .brand h1 { font-size: 22px; }
   body:not(.board-preview) .brand #saveSourceLabel:not(:empty) { display: block; }
   .next-action-body h2 { font-size: 28px; }

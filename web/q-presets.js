@@ -104,7 +104,7 @@ export function initAllPercent(getSavePayload) {
 }
 
 export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
-  const root = document.querySelector("#qPresetsContent");
+  const root = document.querySelector("#qPresetsDetails");
   if (!root) return { refresh() {} };
 
   const filesInput = root.querySelector("#qPresetFiles");

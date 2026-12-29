@@ -26,7 +26,7 @@ test("web UI visible copy is English", () => {
     "Compare",
     "Target filter",
     "Attempts",
-    "Strategy planner",
+    "Decisions by goal",
     "No data",
     "Current board",
     "Target forecast",
@@ -150,7 +150,7 @@ test("web UI exposes priority 13 planner controls and panels", () => {
 
 test("web UI starts with Steam import and keeps optional tasks in closed disclosures", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
-  for (const id of ["otherSave", "farmPlanner", "farmOptions", "forecastDetails", "advancedTools", "diagnosticsDetails", "compareDetails"]) {
+  for (const id of ["otherSave", "farmOptions", "forecastDetails", "diagnosticsDetails", "compareDetails"]) {
     assert.match(html, new RegExp(`<details id="${id}"[^>]*>\\s*<summary`));
     assert.doesNotMatch(html, new RegExp(`<details[^>]*id="${id}"[^>]*\\bopen\\b`));
   }
@@ -342,10 +342,10 @@ test("the board shows how close losses come and how long a win takes", async () 
 
 test("dashboard puts the decision before optional tools and names one heading per section", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
-  assert.equal(html.match(/<h2>Strategy planner<\/h2>/g)?.length, 1);
+  assert.equal(html.match(/<h2>Decisions by goal<\/h2>/g)?.length, 1);
   assert.ok(html.indexOf('id="messageBar"') < html.indexOf('id="nextActionPanel"'));
   assert.ok(html.indexOf('id="messageBar"') > html.indexOf('id="saveInput"'));
-  for (const id of ["plannerStrategy", "plannerRoute", "plannerEconomy"]) assert.match(html, new RegExp(`<details id="${id}" class="planner-group"`));
+  for (const id of ["plannerRoute", "plannerManual", "plannerRedraw", "plannerStrategy", "plannerEconomy"]) assert.match(html, new RegExp(`<details id="${id}" class="planner-group"`));
   assert.doesNotMatch(fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8"), /"Inter"/);
   for (const page of ["research-library.html", "steam-fights.html"]) {
     const markup = fs.readFileSync(path.join(projectRoot, "web", page), "utf8");
@@ -356,3 +356,18 @@ test("dashboard puts the decision before optional tools and names one heading pe
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+test("sketch pickers find a sketch by name, ID or a unique part of its name", async () => {
+  const { findChoice, sketchChoices } = await import("../web/sketch-picker.js");
+  const choices = sketchChoices({
+    all: [{ id: "ink", name: "Ink", rarity: "rough" }, { id: "ink_blot", name: "Ink Blot", rarity: "scrap" },
+      { id: "training_dummy_1", name: "Dummy", rarity: "rough" }, { id: "mine", name: "Mine", rarity: "custom" }],
+    board: [{ id: "ink_blot", name: "Ink Blot" }],
+  });
+  assert.deepEqual(choices.map(({ name, detail }) => [name, detail]), [["Ink Blot", "on the board"], ["Ink", "rough"]]);
+  assert.equal(findChoice(choices, "ink").id, "ink");
+  assert.equal(findChoice(choices, "INK_BLOT").id, "ink_blot");
+  assert.equal(findChoice(choices, "blot"), undefined);
+  assert.equal(findChoice(choices, "blot", true).id, "ink_blot");
+  assert.equal(findChoice(choices, "in", true), undefined);
+});
