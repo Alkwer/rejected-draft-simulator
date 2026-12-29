@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createSlotFeed } from "../src/slot-feed.js";
+import { readSlotSettings, withGoal, writeSlotSettings } from "../src/slot-goal.js";
 import { createWebServer } from "../src/web-server.js";
 
 /** A feed over a pretend slot. Analyses finish when the test calls `finish` or `fail`. */
@@ -13,7 +14,8 @@ function setup(t, { gapMs = 0 } = {}) {
   t.mock.method(performance, "now", () => now);
   const slot = { save: { slotName: "slot-1.json", savedAt: 1 }, problem: null };
   const runs = [];
-  const feed = createSlotFeed({ pollMs: 10, gapMs, defaults: { targetId: "default" }, latest: () => slot.save,
+  const saved = [];
+  const feed = createSlotFeed({ pollMs: 10, gapMs, defaults: { targetId: "default" }, onSettings: settings => saved.push(settings), latest: () => slot.save,
     read: () => { if (slot.problem) throw new Error(slot.problem); return { ...slot.save, save: {} }; },
     analyze: (settings, { slotName, savedAt }, { signal }) => new Promise((resolve, reject) => {
       runs.push({ settings, savedAt, signal, finish: extra => resolve({ slotName, savedAt, ...extra }), fail: reject });
@@ -25,7 +27,7 @@ function setup(t, { gapMs = 0 } = {}) {
     return { log, close };
   };
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  return { feed, slot, runs, open, settle, poll: async (ms = 10) => { now += ms; t.mock.timers.tick(ms); await settle(); },
+  return { feed, slot, runs, saved, open, settle, poll: async (ms = 10) => { now += ms; t.mock.timers.tick(ms); await settle(); },
     write: savedAt => { slot.save = { ...slot.save, savedAt }; } };
 }
 
@@ -118,6 +120,49 @@ test("a new run clears the settings of the previous one", async t => {
   assert.deepEqual([dashboard.log, overlay.log.at(-1)], [["current", "updating"], "updating"]);
 });
 
+test("a changed goal or new game data repeats the analysis of the same save", async t => {
+  const { feed, runs, saved, open, poll, settle } = setup(t);
+  const overlay = open(undefined, null);
+  const dashboard = open({ targetId: "a" });
+  runs[1].finish();
+  await settle();
+  await poll();
+  assert.deepEqual([runs.length, saved.length], [2, 1]);
+  feed.change(settings => ({ ...settings, targetId: "b" }));
+  assert.deepEqual([dashboard.log.at(-2), dashboard.log.at(-1)], ["superseded", "end"]);
+  assert.deepEqual([runs[2].settings.targetId, saved.at(-1).targetId], ["b", "b"]);
+  // New data makes the running analysis worthless.
+  feed.refresh();
+  assert.equal(runs[2].signal.aborted, true);
+  runs[3].finish();
+  await settle();
+  assert.deepEqual(overlay.log.slice(-2), ["updating", 1]);
+  feed.change(settings => ({ ...settings }));
+  await poll();
+  assert.deepEqual([runs.length, saved.length], [4, 2]);
+  assert.throws(() => feed.change(() => { throw new Error("Unknown sketch"); }), /Unknown sketch/);
+  assert.equal(saved.length, 2);
+});
+
+test("a goal keeps the other settings and must name a known sketch", t => {
+  const sketches = { wall: {} };
+  const settings = { targetId: "x", autoTarget: true, nextMoveGoal: "board", trials: 500 };
+  assert.deepEqual(withGoal(settings, { goal: "target", targetId: "wall" }, sketches), { targetId: "wall", nextMoveGoal: "target", trials: 500 });
+  assert.deepEqual(withGoal({ ...settings, autoTarget: false }, { goal: "pending_q" }, sketches), { ...settings, nextMoveGoal: "pending_q" });
+  for (const wrong of [{}, { goal: "win" }, { goal: "target" }, { goal: "target", targetId: "toString" }]) {
+    assert.throws(() => withGoal(settings, wrong, sketches), error => error.status === 400);
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-goal-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "data", "slot-settings.json");
+  assert.equal(readSlotSettings(file, () => {}), null);
+  writeSlotSettings(file, settings);
+  assert.deepEqual(readSlotSettings(file, () => {}), settings);
+  assert.equal(readSlotSettings(file, () => { throw new Error("Unknown setting"); }), null);
+  fs.writeFileSync(file, "{");
+  assert.equal(readSlotSettings(file, () => {}), null);
+});
+
 test("a slot feed retries an unreadable save and a full queue but not a failed analysis", async t => {
   const { runs, open, poll, settle, write, slot } = setup(t);
   const { log } = open({ targetId: "a" });
@@ -205,4 +250,30 @@ test("the slot feed streams analyses of new saves to local pages and lets the se
   const closed = new Promise(resolve => server.close(resolve));
   while (await next());
   await closed;
+  // The goal chosen for the small window returns after a restart.
+  const slotSettingsPath = path.join(steamSaveDir, "data", "slot-settings.json");
+  const goalAfterStart = async change => {
+    const restarted = createWebServer({ dataPath, steamSaveDir, slotSettingsPath, slotFeedTiming: { pollMs: 20, gapMs: 0 } });
+    await new Promise(resolve => restarted.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${restarted.address().port}/api/`;
+    const send = (name, body, headers = {}) => fetch(origin + name, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    try {
+      if (change) {
+        assert.equal((await send("slot-goal", change, { origin: "https://example.com" })).status, 403);
+        assert.equal((await send("slot-goal", { goal: "target", targetId: "missing" })).status, 400);
+        assert.equal((await send("slot-goal", change)).status, 200);
+      }
+      let text = "";
+      for await (const chunk of (await send("slot-feed", {})).body.pipeThrough(new TextDecoderStream())) {
+        text += chunk;
+        const line = text.split("\n").slice(0, -1).find(item => item.includes('"result"'));
+        if (line) return JSON.parse(line).data.analysis.nextMoveGoal;
+      }
+    } finally {
+      await new Promise(resolve => restarted.close(resolve));
+    }
+  };
+  assert.equal(await goalAfterStart(), "board");
+  assert.equal(await goalAfterStart({ goal: "target", targetId: "wall" }), "target");
+  assert.equal(await goalAfterStart(), "target");
 });

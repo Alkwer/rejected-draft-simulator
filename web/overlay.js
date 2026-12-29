@@ -1,5 +1,6 @@
 // @ts-check
 import { universeChecklist } from "./artist-text.js";
+import { initGameBuild } from "./game-build.js";
 import { describeNextMove } from "./next-move.js";
 import { loadSketchArt, sketchArt } from "./sketch-art.js";
 import { followStatus, listenToSlot } from "./slot-follow.js";
@@ -15,6 +16,17 @@ let shown = null;
 let connection = null;
 /** @type {number | undefined} */
 let retry;
+
+/** The desktop app shows the goals in its tray menu. @type {{ showGoals: (goals: any) => void, onGoal: (choose: (goal: any) => void) => void } | undefined} */
+const desktop = /** @type {any} */ (window).desktop;
+
+/** @param {string} url @param {RequestInit} [options] */
+async function api(url, options) {
+  const response = await fetch(url, { headers: { "content-type": "application/json" }, ...options });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error ?? "The simulator could not do this.");
+  return data;
+}
 
 /** @param {string} text @param {boolean} [problem] */
 function say(text, problem = false) {
@@ -40,8 +52,14 @@ function show({ analysis, slotName, savedAt }) {
       return pair;
     }));
   }
-  element("goal").hidden = analysis.nextMoveGoal !== "target" && Boolean(move);
-  write("goal", move ? `Goal: beat ${analysis.target.name}` : "No move for this board. Open the dashboard for details.");
+  const goal = analysis.nextMoveGoal;
+  element("goal").hidden = goal === "board" && Boolean(move);
+  write("goal", !move ? "No move for this board. Open the dashboard for details."
+    : goal === "target" ? `Goal: beat ${analysis.target.name}` : goal === "pending_q" ? "Goal: most Q this run" : "");
+  desktop?.showGoals({ goal, targetId: analysis.target.id,
+    // The target can be off this board and still be the goal.
+    targets: [...new Map([...analysis.activeSketches, ...(goal === "target" ? [analysis.target] : [])].map(({ id, name }) => [id, { id, name }])).values()]
+      .sort((a, b) => a.name.localeCompare(b.name)) });
   const universe = universeChecklist(analysis.universe);
   element("universe").hidden = !universe;
   write("universe", universe ? `${universe.title}: ${universe.hint}` : "");
@@ -77,6 +95,29 @@ async function connect() {
   if (connection === mine) retry = window.setTimeout(connect, RETRY_MS);
 }
 
+/** Reads the data of the installed game. The server then analyzes the save again. */
+async function refreshGameData() {
+  const button = /** @type {HTMLButtonElement} */ (element("gameBuildRefresh"));
+  button.disabled = true;
+  write("gameBuildMessage", "Reading the installed game…");
+  let problem = "";
+  try {
+    const { update } = await api("/api/import-bundle", { method: "POST" });
+    if (update.offline) problem = "The installed game could not be read. Try again when Steam has finished updating.";
+    else await loadSketchArt();
+  } catch (error) {
+    problem = `The data was not refreshed: ${error instanceof Error ? error.message : error}`;
+  }
+  button.disabled = false;
+  await checkGameBuild();
+  if (problem) write("gameBuildMessage", problem);
+}
+
+const checkGameBuild = initGameBuild({ api, refresh: refreshGameData, checked() {} });
+desktop?.onGoal(goal => {
+  api("/api/slot-goal", { method: "POST", body: JSON.stringify(goal) })
+    .catch(error => say(`The goal was not changed: ${error.message}`, true));
+});
 document.addEventListener("visibilitychange", connect);
 await loadSketchArt();
 void connect();

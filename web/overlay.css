@@ -2,6 +2,9 @@
 .overlay { display: flex; flex-direction: column; min-width: 0; background: var(--surface); }
 .overlay main { flex: 1; }
 .overlay p { margin: 0; }
+/* Shown above the move, because the move may be wrong. */
+:is(#gameBuildNotice, #gameCheckNotice) { padding: 8px 16px 4px; font-size: 13px; }
+:is(#gameBuildNotice, #gameCheckNotice) .watch-action { min-height: 30px; margin-left: -6px; border: 0; font-size: 13px; cursor: pointer; }
 #move { background: var(--verdict); }
 .overlay-move { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
 #art:empty { display: none; }

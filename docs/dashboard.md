@@ -46,7 +46,9 @@ The simulator follows the slot only while a dashboard with the switch on, or the
 
 **Open small window**, next to that switch, opens `http://127.0.0.1:5173/overlay` in a window of its own. It shows the next move, its odds, the goal and the next step in the universe, and it updates after every Steam save. Keep it beside the game or on a second screen. The browser cannot keep it above a full-screen game. The desktop app can.
 
-The small window uses the settings of the dashboard that last followed the slot, also after you close that dashboard. Until then it plans the current board. While it is visible, the simulator keeps following the slot even if the dashboard is paused.
+The small window uses the settings of the dashboard that last followed the slot, also after you close that dashboard or restart the simulator. Until then it plans the current board. While it is visible, the simulator keeps following the slot even if the dashboard is paused.
+
+After a game patch, the window says that its forecasts still use the old data. **Refresh Steam data** reads the installed game and plans the save again. If the new version needs it, **Check against the game** turns Quintessence forecasts back on.
 
 ### Desktop app
 
@@ -56,6 +58,7 @@ The app uses the simulator already running on port 5173, or starts one and stops
 
 - Drag the window to move it, and drag its side edges to change the width. Its height follows the contents. The app remembers the place and width.
 - **Ctrl+Shift+F9** hides and shows the window. **Ctrl+Shift+F10** lets clicks through to the game, and pressing it again makes the window clickable. If another program uses a shortcut, the tray menu shows the command without it.
+- **Goal** in the menu of the tray icon switches between the current board, the most Q this run and beating a sketch from the board. A dashboard that follows the slot with another goal then stops following, and takes over again when you return to it.
 - The tray icon has the same commands, and also opacity, a return to the top right corner, the dashboard and **Quit**. Closing the window only hides it.
 
 The installed app asks GitHub for a new release when it starts and once a day, downloads it in the background and installs it when you quit. The tray menu offers to restart with it at once. Set `SIMULATOR_UPDATE_CHECK=off` to turn this off.

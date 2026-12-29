@@ -1358,6 +1358,31 @@ async function checkOverlay(browser, url, dir) {
     await write({ playerStats: { maxHp: 45000, attack: 5000, attackSpeed: 800 } });
     await status.getByText(/^Slot 1 · saved at /).waitFor();
     assert.match(await page.locator("#goal").innerText(), /^Goal: beat /);
+    // After a patch the window says so, and one click reads the new data.
+    let build = { ok: true, stale: true, forecastsQ: true, catalog: { gameVersion: "v0.9782", buildId: "1" }, installed: { gameVersion: "v0.98", buildId: "2" } };
+    let update = { updated: false, offline: true };
+    await page.route("**/api/game-build", route => route.fulfill({ json: build }));
+    await page.route("**/api/import-bundle", route => {
+      if (update.updated) build = { ...build, stale: false, forecastsQ: false, catalog: build.installed };
+      return route.fulfill({ json: { ok: true, update } });
+    });
+    await page.reload();
+    const notice = page.locator("#gameBuildNotice");
+    await notice.getByText("Steam installed v0.98. Forecasts still use data from v0.9782.").waitFor();
+    await status.getByText(/^Slot 1 · saved at /).waitFor();
+    await shot("overlay-patch.png");
+    for (const width of [240, 380]) {
+      await page.setViewportSize({ width, height: 360 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+    const refresh = notice.getByRole("button", { name: "Refresh Steam data" });
+    await refresh.click();
+    await notice.getByText(/^The installed game could not be read\./).waitFor();
+    update = { updated: true, offline: false };
+    await refresh.click();
+    await notice.waitFor({ state: "hidden" });
+    await page.locator("#gameCheckNotice").getByText(/^Quintessence forecasts are off/).waitFor();
+    await shot("overlay-check.png");
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
