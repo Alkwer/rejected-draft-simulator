@@ -5,7 +5,7 @@ import { createWebAnalysis } from "../src/web-core.js";
 import { pairedMeanChange, pairedRateChange } from "../src/paired-comparison.js";
 import { planStatCurve, rankStats } from "../src/stat-curve.js";
 import { axisTicks, endedBy, valueAt } from "../web/charts.js";
-import { followPause } from "../web/slot-follow.js";
+import { followPause, followStatus } from "../web/slot-follow.js";
 import { curveSummary, rankingSummary } from "../web/stat-curve.js";
 import { formatSensitivity } from "../web/what-if.js";
 
@@ -133,4 +133,6 @@ test("a followed slot waits for the player and says why", () => {
   assert.match(followPause({ ...free, otherView: true }), /another view/);
   assert.match(followPause({ ...free, planning: true }), /current calculation/);
   assert.match(followPause({ ...free, editing: true }), /leave the field/);
+  assert.equal(followStatus({ state: "waiting", message: "No active Steam save found." }), "Waiting for the Steam save. No active Steam save found.");
+  assert.match(followStatus({ state: "superseded" }), /Another window/);
 });

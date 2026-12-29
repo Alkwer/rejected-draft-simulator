@@ -21,6 +21,7 @@ import { createRunJournal, rolledBoard } from "./run-journal.js";
 import { handleRunRequest } from "./run-routes.js";
 import { runSimulationJob } from "./simulation-job-worker.js";
 import { createSketchArt } from "./sketch-art.js";
+import { createSlotFeed } from "./slot-feed.js";
 import { hasSteamFightNotifications } from "./steam-fight-notifications.js";
 import { createAutoRedraw, readRedrawSlot, windowsRedrawInput } from "./steam-auto-redraw.js";
 import { DEFAULT_DATA_PATH, STEAM_CACHE_PATH, runtimeSteamCatalog, LEGACY_DATA_PATH, updateGameData } from "./game-data-update.js";
@@ -74,6 +75,7 @@ export function createWebServer({
   maxQueuedAnalyses,
   autoRedraw,
   releaseCheck = null,
+  slotFeedTiming = {},
   checkProductionImpl = checkInstalledProduction,
   logger = null,
 } = {}) {
@@ -151,6 +153,57 @@ export function createWebServer({
   const forecastRunner = createAnalysisRunner({
     maxQueued: maxQueuedAnalyses,
     onWorkerError: logger ? (error) => logger.error(`Forecast worker failed: ${error.message ?? String(error)}`, error) : undefined,
+  });
+  const steamSlotFile = () => {
+    const file = findActiveSteamSave(steamSaveDir);
+    // Read the time first: a save written before its content is read then looks newer and is picked up by the next check.
+    return file ? { file, slotName: path.basename(file), savedAt: fs.statSync(file).mtimeMs } : null;
+  };
+  /** @param {Record<string, any>} body @param {Record<string, any>} save @param {{ resetScenario: boolean, signal: AbortSignal, onPrimary?: any, onStart?: any, onBoard?: any }} options */
+  const analyzeDashboard = (body, save, { resetScenario, signal, onPrimary, onStart, onBoard }) =>
+    analysisRunner.run(isSteamSave(save) ? dataPath : legacyDataPath, {
+      identifyInputs: true,
+      expectedSaveHash: body.expectedSaveHash,
+      expectedCatalogHash: body.expectedCatalogHash,
+      expectedCatalogRevision: body.expectedCatalogRevision,
+      expectedModelVersion: body.expectedModelVersion,
+      save,
+      targetId: body.targetId,
+      autoTarget: body.autoTarget === true,
+      assumedVictoryIds: resetScenario ? [] : body.assumedVictoryIds,
+      assumedVictories: resetScenario ? {} : body.assumedVictories,
+      trials: body.trials ?? "auto",
+      maxSeconds: body.maxSeconds ?? 300,
+      seed: body.seed ?? "web-ui",
+      referenceTimeMs: body.referenceTimeMs,
+      strategyOptions: body.strategyOptions,
+      nextMoveGoal: body.nextMoveGoal,
+      refineBoard: body.refineBoard === true,
+      redrawInSeconds: body.redrawInSeconds, pendingQGoal: body.pendingQGoal || null,
+      routeIds: resetScenario ? [] : body.routeIds,
+      hiddenSketchIds: resetScenario ? [] : body.hiddenSketchIds,
+      observedOutcome: body.observedOutcome,
+      traceSeconds: body.traceSeconds,
+      interactiveDiagnostics: body.interactiveDiagnostics === true,
+      profileStages: body.profileStages === true,
+    }, false, onPrimary, signal, { onStart, onBoard });
+  const slotFeed = createSlotFeed({
+    latest: steamSlotFile,
+    read: () => {
+      const slot = steamSlotFile();
+      return slot && { ...slot, save: readSaveFile(slot.file) };
+    },
+    async analyze(settings, { save, slotName, savedAt }, { signal }) {
+      const startedAt = performance.now();
+      const { source, resetScenario } = scenarioSource(settings, { save, slotName, savedAt });
+      // Expected fingerprints belong to one save, and this one is new.
+      const analysis = await analyzeDashboard({ ...settings, referenceTimeMs: Date.now(), expectedSaveHash: undefined,
+        expectedCatalogHash: undefined, expectedCatalogRevision: undefined, expectedModelVersion: undefined }, save, { resetScenario, signal });
+      logger?.info(`Followed ${slotName} target=${settings.targetId} ok ${formatDurationMs(performance.now() - startedAt)}`);
+      return { ok: true, analysis, ...source };
+    },
+    onError: error => logger?.warn(`Following the Steam slot: ${error.message}`),
+    ...slotFeedTiming,
   });
   let optimizing = false;
   /** @type {Promise<boolean> | null} */
@@ -271,6 +324,24 @@ export function createWebServer({
           beatenThisRun: board.filter(id => toNumber(save.state.sketchRunVictories?.[id]) > 0),
           framed: framed && { selected: framed.length, present: framed.filter(id => board.includes(id)).length },
         });
+      }
+      if (url.pathname === "/api/slot-feed" && req.method === "POST") {
+        if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to follow the active slot." }, 403);
+        const { settings, seen } = await readJsonBody(req, limits.jsonBytes);
+        if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw requestError("Following a slot needs the analysis settings.");
+        if (typeof settings.targetId !== "string" || !settings.targetId) throw requestError("Missing targetId");
+        if (seen != null && (typeof seen.slotName !== "string" || !Number.isFinite(seen.savedAt))) throw requestError("Invalid save time.");
+        validateFightSettings(settings, { minSeconds: 5, step: 5 });
+        validateRequestIdentity(settings);
+        validateIdList(settings.hiddenSketchIds, "hiddenSketchIds");
+        validateAnalysisSettings(settings, limits);
+        if (res.destroyed) return;
+        res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", connection: "close" });
+        const unsubscribe = slotFeed.subscribe({ settings, seen,
+          send: message => { if (!res.destroyed) res.write(JSON.stringify(message) + "\n"); },
+          end: () => res.end() });
+        res.once("close", unsubscribe);
+        return;
       }
       if (url.pathname === "/api/steam-fights" || url.pathname.startsWith("/api/steam-fights/")) {
         res.setHeader("cache-control", "no-store");
@@ -664,22 +735,17 @@ export function createWebServer({
         let savedAt;
         if (body.saveSource === "steam") {
           if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to read a Steam slot." }, 403);
-          const file = findActiveSteamSave(steamSaveDir);
-          if (!file) return sendJson(res, { ok: false, error: "No Steam save slot found. Choose a save file or paste an export." }, 404);
-          // Read the time first: a save written in between then looks newer and is picked up by the next check.
-          savedAt = fs.statSync(file).mtimeMs;
-          save = readSaveFile(file);
-          slotName = path.basename(file);
+          const slot = steamSlotFile();
+          if (!slot) return sendJson(res, { ok: false, error: "No Steam save slot found. Choose a save file or paste an export." }, 404);
+          ({ slotName, savedAt } = slot);
+          save = readSaveFile(slot.file);
         }
         if (!body.targetId) {
           return sendJson(res, { ok: false, error: "Missing targetId" }, 400);
         }
         save ??= decodeRequestSave(body.saveText);
-        const slotChanged = Boolean(slotName && body.scenarioSlot && slotName !== body.scenarioSlot);
-        const runKey = slotName && steamRunKey(save.state);
-        const runChanged = Boolean(slotName && !slotChanged && body.scenarioRunKey && body.scenarioRunKey !== runKey);
-        const resetScenario = slotChanged || runChanged;
-        const source = { slotName, runKey, savedAt, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) };
+        const { source, resetScenario } = scenarioSource(body, { save, slotName, savedAt });
+        const { runKey } = source;
         const signal = analysisSignal(res);
         const catalogPath = isSteamSave(save) ? dataPath : legacyDataPath;
         const catalogIdentity = { expectedCatalogRevision: body.expectedCatalogRevision, expectedCatalogHash: body.expectedCatalogHash };
@@ -778,32 +844,8 @@ export function createWebServer({
         const streamBoard = streaming && body.streamBoard === true;
         const hiddenSketchIds = resetScenario ? [] : body.hiddenSketchIds;
         const onPrimary = streaming ? primary => sendProgress({ primary }) : undefined;
-        const analysis = await analysisRunner.run(catalogPath, {
-          identifyInputs: true,
-          expectedSaveHash: body.expectedSaveHash,
-          expectedCatalogHash: body.expectedCatalogHash,
-          expectedCatalogRevision: body.expectedCatalogRevision,
-          expectedModelVersion: body.expectedModelVersion,
-          save,
-          targetId: body.targetId,
-          autoTarget: body.autoTarget === true,
-          assumedVictoryIds: resetScenario ? [] : body.assumedVictoryIds,
-          assumedVictories: resetScenario ? {} : body.assumedVictories,
-          trials: body.trials ?? "auto",
-          maxSeconds,
-          seed: body.seed ?? "web-ui",
-          referenceTimeMs: body.referenceTimeMs,
-          strategyOptions: body.strategyOptions,
-          nextMoveGoal: body.nextMoveGoal,
-          refineBoard: body.refineBoard === true,
-          redrawInSeconds: body.redrawInSeconds, pendingQGoal: body.pendingQGoal || null,
-          routeIds: resetScenario ? [] : body.routeIds,
-          hiddenSketchIds,
-          observedOutcome: body.observedOutcome,
-          traceSeconds: body.traceSeconds,
-          interactiveDiagnostics: body.interactiveDiagnostics === true,
-          profileStages: body.profileStages === true,
-        }, false, onPrimary, signal, {
+        const analysis = await analyzeDashboard(body, save, {
+          resetScenario, signal, onPrimary,
           onStart: ms => {
             queueWaitMs = ms;
             // A replay must verify its saved identity before showing any part of a different board.
@@ -894,6 +936,9 @@ export function createWebServer({
   });
   if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(warnSteamArchive); });
   if (watchRunsOnStart) server.once("listening", () => { journal.start(); fightJournal.start(); });
+  // An open feed would keep the server from closing.
+  const closeServer = server.close.bind(server);
+  server.close = callback => { slotFeed.close(); return closeServer(callback); };
   server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); fightJournal.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());
@@ -928,6 +973,18 @@ function steamRunKey(state) {
   const fallback = redrawCount == null && lastRedrawTime == null
     ? Object.values(availableSketches ?? {}).sort() : null;
   return JSON.stringify([multiverse?.currentUniverseId ?? null, redrawCount ?? null, lastRedrawTime ?? null, fallback]);
+}
+
+/**
+ * Which save an analysis used, and whether its slot or run differs from the one the assumed victories belong to.
+ * @param {Record<string, any>} body @param {{ save: Record<string, any>, slotName?: string, savedAt?: number }} read
+ */
+function scenarioSource(body, { save, slotName, savedAt }) {
+  const slotChanged = Boolean(slotName && body.scenarioSlot && slotName !== body.scenarioSlot);
+  const runKey = slotName && steamRunKey(save.state);
+  const runChanged = Boolean(slotName && !slotChanged && body.scenarioRunKey && body.scenarioRunKey !== runKey);
+  return { resetScenario: slotChanged || runChanged,
+    source: { slotName, runKey, savedAt, ...(slotChanged && { slotChanged }), ...(runChanged && { runChanged }) } };
 }
 
 function isLocalRequest(req) {

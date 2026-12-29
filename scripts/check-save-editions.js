@@ -1312,7 +1312,6 @@ async function checkSlotFollow(browser, url, dir) {
   try {
     await write(100);
     await writeFile(path.join(dir, "last-slot.txt"), "1");
-    await page.clock.install();
     await page.goto(url);
     const follow = page.getByLabel("Update after each Steam save");
     assert.equal(await follow.isVisible(), false);
@@ -1326,18 +1325,18 @@ async function checkSlotFollow(browser, url, dir) {
     await status.getByText("Up to date with the last save.").waitFor();
     const sent = [];
     page.on("request", request => { if (request.url().endsWith("/api/analyze")) sent.push(request.postDataJSON()); });
+    const attackShown = (value, tab = page) => tab.waitForFunction(text => document.querySelector('#currentSpecsGrid [data-stat-key="attack"] strong').textContent === text, String(value));
     // The next save arrives on its own and keeps keyboard focus on the same opponent.
     await page.waitForTimeout(20);
     await write(200);
     const opponent = page.locator('#boardRows button[data-opponent="little_stapler"]');
     await opponent.focus();
-    const updated = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
-    await page.clock.fastForward(5000);
-    assert.equal((await completedAnalysis(updated)).analysis.finalStats.attack, 200);
+    await attackShown(200);
     await page.waitForFunction(() => document.activeElement?.dataset.opponent === "little_stapler");
     await status.getByText("Up to date with the last save.").waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("rd-sim-history")), history);
-    assert.equal(sent.length, 1);
+    // The server calculated it. The page did not ask again.
+    assert.equal(sent.length, 0);
     if (process.env.AUDIT_SCREENSHOTS) for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, `follow-${width}.png`) });
@@ -1348,29 +1347,58 @@ async function checkSlotFollow(browser, url, dir) {
     }
     // Another view and assumed victories hold the update back.
     await showView(page, "plan");
+    await status.getByText("Paused while another view is open.").waitFor({ state: "attached" });
     await write(300);
-    await page.clock.fastForward(20000);
-    await status.getByText("Paused while another view is open.").waitFor();
-    assert.equal(sent.length, 1);
+    await page.waitForTimeout(1500);
+    await attackShown(200);
     await openDetails(page, "#farmPlanner");
     const assumed = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
     await page.locator('[data-sketch-id="little_stapler"] .kill-count').fill("1");
     await completedAnalysis(assumed);
     await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
     await showView(page, "now");
-    await page.waitForTimeout(20);
-    await write(400);
-    await page.clock.fastForward(20000);
     await status.getByText("Paused while assumed victories or a route are set.").waitFor();
-    assert.equal(sent.length, 2);
+    await write(400);
+    await page.waitForTimeout(1500);
+    assert.equal(sent.length, 1);
     // A new run clears them with the reload button and following goes on.
     const reload = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
     await page.locator("#startSteamButton").click();
     assert.equal((await completedAnalysis(reload)).analysis.finalStats.attack, 400);
-    await page.clock.fastForward(5000);
     await status.getByText("Up to date with the last save.").waitFor();
+    // A new run arrives the same way and following goes on with it.
+    await write(500, 6);
+    await attackShown(500);
+    await page.getByText("New run in Steam slot-1.json.").waitFor();
+    await status.getByText("Up to date with the last save.").waitFor();
+    await write(600, 6);
+    await attackShown(600);
+    // A window with other settings takes over until this one asks again.
+    const other = await browser.newPage();
+    try {
+      await other.goto(url);
+      const opened = other.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await other.locator("#startSteamButton").click();
+      await completedAnalysis(opened);
+      await showView(other, "plan");
+      await other.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+      await other.locator("#trialsSelect").evaluate(select => {
+        select.value = [...select.options].find(option => option.value !== select.value).value;
+      });
+      await showView(other, "now");
+      await other.getByLabel("Update after each Steam save").check();
+      await status.getByText(/^Another window follows this slot/).waitFor();
+      await write(700, 6);
+      await attackShown(700, other);
+      await attackShown(600);
+      await follow.uncheck();
+      await follow.check();
+      await attackShown(700);
+      await other.locator("#slotFollowStatus").getByText(/^Another window follows this slot/).waitFor();
+    } finally {
+      await other.close();
+    }
     await writeFile(file, "broken");
-    await page.clock.fastForward(5000);
     await status.getByText(/^Waiting for the Steam save\./).waitFor();
     await follow.uncheck();
     assert.equal(await status.innerText(), "");
@@ -2801,7 +2829,7 @@ try {
   for (const [name, run] of selected) {
     const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
     const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, steamDir: testDir,
-      fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir,
+      fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, slotFeedTiming: { pollMs: 100, gapMs: 0 },
       journalDir: path.join(testDir, "journal"), fightJournalDir: path.join(testDir, "fight-journal"), notificationsPath: path.join(testDir, "notifications.json"), libraryDir: path.join(testDir, "research-library") });
     let lastScreen = "";
     const scenarioBrowser = {
