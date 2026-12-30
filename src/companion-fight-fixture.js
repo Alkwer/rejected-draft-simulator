@@ -1,3 +1,4 @@
+import { sameGameVersion } from "./steam-versions.js";
 import { isDeepStrictEqual } from "node:util";
 import { extractCombatLogs, historicalCombatAssumptions, historicalFightEnemy, normalizeCombatLogEntry } from "./calibration.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
@@ -103,7 +104,7 @@ function selectFightSetup(save, { source, observed, snapshot }, target, dataMeta
     const player = { ...normalizeStats(stats), ...(isRecord(vulnerabilityEffects) && { vulnerabilityEffects }) };
     return { source: "fight_log", player, enemy, assumptions };
   }
-  if (snapshot?.meta?.gameVersion && dataMetadata?.gameVersion && snapshot.meta.gameVersion !== dataMetadata.gameVersion) return null;
+  if (snapshot?.meta?.gameVersion && dataMetadata?.gameVersion && !sameGameVersion(snapshot.meta.gameVersion, dataMetadata.gameVersion)) return null;
   if (snapshot) return { source: "browser_save_history", snapshot };
   // An explicit observation may be paired with a save supplied by the caller.
   if ((!playerStats && !combatAssumptions && !observed?.patchVersion && !observed?.saveVersion &&

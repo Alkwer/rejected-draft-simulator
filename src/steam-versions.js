@@ -19,6 +19,9 @@ let local = { at: -Infinity, version: null };
 /** @param {unknown} version */
 const normalize = version => String(version ?? "").replace(/^v/i, "").replace(/\.0$/, "");
 
+/** Saves and catalogs may write the same version with or without the v prefix. @param {unknown} a @param {unknown} b */
+export const sameGameVersion = (a, b) => normalize(a) === normalize(b);
+
 /** The version checked on this computer, if this model checked it. @param {string} [file] */
 export function readVerifiedGame(file = VERIFIED_GAME_PATH) {
   try {

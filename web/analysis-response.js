@@ -3,7 +3,7 @@
 export async function readAnalysisResponse(response, onPrimary, onBoard, resultKey = "analysis") {
   if (!response.headers.get("content-type")?.includes("application/x-ndjson")) {
     const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.error ?? "Analysis failed.");
+    if (!response.ok || !data.ok) throw Object.assign(new Error(data.error ?? "Analysis failed."), { status: response.status });
     return data;
   }
   let buffer = "";

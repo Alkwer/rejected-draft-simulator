@@ -341,6 +341,11 @@ async function checkAutomaticRedraw(browser, url) {
     await openDetails(page, "#autoRedrawSettings");
     const start = page.getByRole("button", { name: "Start automatic redraw" });
     assert.ok(await start.isDisabled());
+    // The hint stays with its tool and never follows the player to another view.
+    const hint = page.getByText("Add a watched sketch or enter a minimum projected Q.");
+    await hint.waitFor();
+    await showView(page, "tools");
+    assert.ok(await hint.isHidden());
     assert.equal(await page.locator("#autoRedrawMode").count(), 0);
     await page.evaluate(() => localStorage.setItem("rd-sim-redraw-watch", JSON.stringify({ targets: ["marker_polo", "ed_ink_son"] })));
     await page.reload();
@@ -1994,9 +1999,15 @@ async function checkFirstRunAndStorage(browser, url) {
         assert.ok(await steam.isVisible());
         assert.ok(await otherSaveSummary.isVisible());
         assert.ok(await otherSave.locator("#saveInput").isHidden());
+        assert.ok(await page.getByText("never writes to it").isVisible());
         const bounds = await otherSaveSummary.boundingBox();
         assert.ok(bounds.y + bounds.height <= 900);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        // Without a Steam slot the form for a file or an export opens by itself.
+        await steam.press("Enter");
+        await page.getByText("No Steam save slot found.").waitFor();
+        assert.ok(await otherSave.locator("#saveInput").isVisible());
+        errors.length = 0;
         await openDetails(page, "#otherSave");
         const chooser = page.waitForEvent("filechooser");
         await otherSave.locator("label").filter({ has: page.locator("#saveFile") }).click();
@@ -2009,18 +2020,21 @@ async function checkFirstRunAndStorage(browser, url) {
         assert.ok(await otherSave.locator("#saveInput").isHidden());
         assert.equal(await page.locator("#nextMoveGoal").inputValue(), "board");
         assert.ok(await page.locator("#nextActionBody h2").isVisible());
-        assert.match(await page.locator("#strategySoftcapReason").textContent(), /Enter the time to the softcap/);
+        // Without a softcap time or a farm goal the sheet has no run metrics to show.
+        await showView(page, "plan");
+        assert.ok(await page.locator("#targetSheet").isVisible());
+        assert.ok(await page.locator("#planMetrics").isHidden());
         await openDetails(page, "#advancedTools");
         await page.locator("#densityModeSelect").selectOption("compact");
         assert.equal(await page.locator("body").getAttribute("data-density"), "compact");
-        assert.match(await page.locator("#uiDiagnosticsList").textContent(), /No diagnostics yet/);
-        await page.evaluate(() => {
-          const btn = document.createElement("button");
-          btn.dataset.tooltip = "A tooltip alone";
-          document.querySelector("#uiDiagnosticsPanel").append(btn);
-        });
         await openDetails(page, "#diagnosticsDetails");
-        await page.locator("#uiDiagnosticsList").getByText("Missing accessible labels").waitFor();
+        const nameless = await page.evaluate(() => [...document.querySelectorAll("button,input,select,textarea")]
+          .filter(control => !control.closest("[hidden]") && !control.getAttribute("aria-label")?.trim() && !control.title.trim()
+            && !control.getAttribute("aria-labelledby")?.split(/\s+/).some(id => document.getElementById(id)?.textContent.trim())
+            && ![...(control.labels ?? [])].some(label => label.textContent.trim())
+            && !(control.matches("button") && control.textContent.trim()))
+          .map(control => control.outerHTML.slice(0, 120)));
+        assert.deepEqual(nameless, []);
         await page.getByRole("button", { name: "Copy local diagnostics" }).waitFor({ state: "attached" });
         await openDetails(page, "#compareDetails");
         assert.ok(await page.locator("#historyList .history-item").count() > 0);
@@ -2069,7 +2083,7 @@ async function checkMobileImport(browser, server, url) {
     await openDetails(page, "#farmPlanner");
     await page.locator("#openTargetForecast").click();
     assert.ok(await page.locator("#forecastDetails").evaluate((element) => element.open));
-    assert.equal(await page.locator("#targetAvailability").innerText(), "On the current board");
+    assert.match(await page.locator("#plannerTargetSummary").innerText(), /^On the current board/);
     const selected = response();
     await page.locator('[data-sketch-id="little_stapler"] .kill-count').fill("1");
     assert.equal((await completedAnalysis(selected)).analysis.finalStats.berserk, 0.7);
@@ -2111,7 +2125,6 @@ async function checkMobileImport(browser, server, url) {
     await openDetails(page, "#forecastDetails");
     assert.ok(await page.locator("#winRateCi").isVisible());
     assert.match(await page.locator("#winRateCi").textContent(), /100 attempts/);
-    assert.equal(await page.locator("#targetAvailability").innerText(), "Outside the current board");
     assert.match(await page.locator("#forecastConfidenceLabel").innerText(), /Assessing/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
     releaseCompletion();
@@ -2144,8 +2157,8 @@ async function checkMobileImport(browser, server, url) {
     await compareForecast.press("Enter");
     assert.equal((await completedAnalysis(forecasted)).analysis.target.id, "rose_window");
     await page.waitForFunction(() => document.activeElement?.id === "forecastHeading");
-    assert.ok(await page.locator("#targetLabel").isVisible());
-    assert.equal(await page.locator("#targetLabel").textContent(), "Rose Window");
+    assert.ok(await page.locator("#forecastTitle").isVisible());
+    assert.equal(await page.locator("#forecastTitle").textContent(), "Target forecast · Rose Window");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   } finally {
     releaseCompletion?.();
@@ -2428,8 +2441,6 @@ async function checkAnalysisInputs(browser, server, url) {
     await input.setInputFiles(file);
     await completedAnalysis(uploaded);
     await ready();
-    assert.equal(await page.locator("#stripQ").textContent(), "1e400");
-    assert.equal(await page.locator("#stripQDelta").textContent(), "ready");
     await openDetails(page, "#farmPlanner");
     const row = page.locator('#activeSketches [data-sketch-id="pickle_oh"]');
     const kills = row.locator(".kill-count");
@@ -2723,7 +2734,7 @@ async function checkDashboard(browser, server, url, testDir) {
   await openDetails(page, "#forecastDetails");
   await page.waitForFunction(() => document.querySelector("#winRateCi").textContent.includes("95% CI"));
   const { lower, upper } = web.analysis.result.winRateCi95;
-  assert.equal(await page.locator("#stripTarget").textContent(), web.analysis.target.name);
+  assert.equal(await page.locator("#forecastTitle").textContent(), `Target forecast · ${web.analysis.target.name}`);
   const range = `${(100 * lower).toFixed(1)}%–${(100 * upper).toFixed(1)}%`;
   assert.ok((await page.locator("#winRateCi").textContent()).includes(range));
 
@@ -2792,8 +2803,8 @@ async function checkDashboard(browser, server, url, testDir) {
   const requestsBeforeForecast = requests.length;
   await historyForecast.press("Enter");
   await page.waitForFunction(() => document.activeElement?.id === "forecastHeading");
-  assert.ok(await page.locator("#targetLabel").isVisible());
-  assert.equal(await page.locator("#targetLabel").textContent(), repeated.analysis.target.name);
+  assert.ok(await page.locator("#forecastTitle").isVisible());
+  assert.equal(await page.locator("#forecastTitle").textContent(), `Target forecast · ${repeated.analysis.target.name}`);
   assert.equal(requests.length, requestsBeforeForecast);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -2805,9 +2816,8 @@ async function checkDashboard(browser, server, url, testDir) {
   await openDetails(page, "#otherSave");
   await page.locator("#clearButton").press("Enter");
   assert.equal(await page.locator("#saveInput").inputValue(), "");
-  assert.equal(await page.locator("#targetLabel").textContent(), "none");
+  assert.equal(await page.locator("#forecastTitle").textContent(), "Target forecast");
   assert.equal(await page.locator("#winRateCi").textContent(), "CI --");
-  assert.equal(await page.locator("#stripDecision").textContent(), "--");
   assert.equal(await page.locator("#fightTraceList").textContent(), "No trace");
   assert.equal(await page.locator("#fullCompareTable tr").count(), 0);
 
@@ -2869,10 +2879,11 @@ async function checkDashboard(browser, server, url, testDir) {
   const hiddenResponse = page.waitForResponse((r) => r.url().endsWith("/api/analyze"));
   await page.getByRole("button", { name: /^Inspect rewards for / }).click();
   await page.getByRole("button", { name: /^Hide / }).click();
-  assert.deepEqual((await completedAnalysis(hiddenResponse)).analysis.strategicPlan.runEV.sketches, []);
+  const { analysis: withoutBoard } = await completedAnalysis(hiddenResponse);
+  assert.deepEqual(withoutBoard.strategicPlan.runEV.sketches, []);
+  assert.equal(withoutBoard.buildComparison[0].targetId, null);
   await openDetails(page, "#advancedTools");
   await openDetails(page, "#compareDetails");
-  await page.getByRole("cell", { name: "No active farm target" }).waitFor();
   await page.goto(`http://127.0.0.1:${server.address().port}/steam-fights.html`);
   await page.locator("#logSource").selectOption("export");
   state.activeBattleSpeedupRemainingSeconds = 0.1;
@@ -3005,7 +3016,7 @@ async function checkViewsAndArt(browser, url, dir) {
       assert.equal(await page.locator("[data-show-view][aria-current]").count(), 1);
       assert.equal(await views.filter({ visible: true }).count(), 1);
       assert.ok(await page.locator(section).isVisible());
-      for (const width of [390, 768, 1440]) {
+      for (const width of [390, 768, 1000, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${tab} overflows at ${width}px`);
       }

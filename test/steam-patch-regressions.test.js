@@ -68,6 +68,11 @@ test("raw saves, conflicting provenance and unverified scenarios reach the plann
   const conflict = { state, meta: { gameVersion: "v0.978", profile: "steam" } };
   assert.ok(validateDataCompatibility({ save: conflict, dataMetadata }).some(w => w.code === "conflicting_save_version"));
   assert.equal(projectionStateFromSave(conflict).lastOpenedGameVersion, null);
+  // The v prefix alone is not another version.
+  const number = dataMetadata.gameVersion.replace(/^v/, "");
+  const unprefixed = { state: { ...state, lastOpenedGameVersion: `v${number}` }, meta: { gameVersion: number, profile: "steam" } };
+  assert.deepEqual(validateDataCompatibility({ save: unprefixed, dataMetadata }).filter(w => /version/.test(w.code)), []);
+  assert.equal(projectionStateFromSave(unprefixed).lastOpenedGameVersion, number);
   const target = { id: "target", name: "Target", rarity: "rough", stats: { maxHp: 1, attack: 0, attackSpeed: 3000 }, rewards: [], currencyRewards: [] };
   const plan = createWebLongFarmPlan({ save: { state: { ...state, lastOpenedGameVersion: dataMetadata.gameVersion, multiverse: { currentUniverseId: "future" } }, version: 99 },
     sketches: { target }, dataMetadata: { ...dataMetadata, buildId: "future" }, targetId: "target", maxSeconds: 5, seed: "conditions" });

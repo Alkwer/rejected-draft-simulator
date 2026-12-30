@@ -171,50 +171,6 @@ h3 {
 .brand h1 { font-size: 26px; line-height: 1.1; letter-spacing: -.025em; }
 .brand p { margin-top: 4px; color: var(--muted-dark); font-size: 13px; }
 
-.resource-strip {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(120px, 1fr));
-  gap: 0;
-  margin: 12px 0 16px;
-  border: 2px solid var(--ink);
-  background: var(--charcoal-2);
-  box-shadow: var(--shadow);
-  overflow: hidden;
-}
-
-.resource-tile {
-  position: relative;
-  min-width: 0;
-  padding: 12px 16px;
-  color: var(--text);
-  border-right: 1px solid rgba(255, 255, 255, .16);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, .045), transparent),
-    var(--charcoal-2);
-}
-
-.resource-tile:last-child {
-  border-right: 0;
-}
-
-.resource-tile span,
-.resource-tile small {
-  display: block;
-  color: var(--muted-dark);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.resource-tile strong {
-  display: block;
-  margin: 4px 0 1px;
-  overflow: hidden;
-  color: currentColor;
-  font: 700 18px/1.1 var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* One elevation for every panel: a hairline on a slightly lifted surface, the same on the dashboard and its subpages. */
 .panel {
   position: relative;
@@ -585,29 +541,14 @@ button:active {
   gap: 7px;
 }
 
-.accent-green,
 .confidence-badge.high {
   color: var(--mint);
 }
 
-.accent-cyan {
-  color: var(--cyan);
-}
-
-.accent-blue {
-  color: var(--blue);
-}
-
-.accent-orange,
 .confidence-badge.medium {
   color: var(--orange);
 }
 
-.accent-violet {
-  color: var(--violet);
-}
-
-.accent-red,
 .confidence-badge.low,
 .confidence-badge.unknown {
   color: var(--danger);
@@ -955,33 +896,6 @@ td {
 
 .history-forecast { justify-self: start; grid-column: 1 / -1; }
 
-.ui-diagnostics {
-  grid-column: 1 / -1;
-  padding-bottom: 16px;
-}
-
-.ui-diagnostics .breakdown-list {
-  padding: 16px;
-}
-
-.ui-diagnostics .breakdown-item::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  top: 6px;
-  bottom: 6px;
-  width: 1px;
-  background: var(--cyan);
-}
-
-.ui-diagnostics .breakdown-item[data-severity="warning"]::before {
-  background: var(--orange);
-}
-
-.ui-diagnostics .breakdown-item[data-severity="error"]::before {
-  background: var(--danger);
-}
-
 /* Density scales the real containers: the page shell, disclosure rows, tool stacks and panel rows. */
 body[data-density="compact"] .app-shell {
   padding-block: 14px 22px;
@@ -995,7 +909,6 @@ body[data-density="compact"] .planner-group > summary {
   padding-block: 10px;
 }
 
-body[data-density="compact"] .resource-tile,
 body[data-density="compact"] .breakdown-item,
 body[data-density="compact"] .threshold-item,
 body[data-density="compact"] .history-item,
@@ -1025,10 +938,6 @@ body[data-density="dense"] .topbar {
   margin-bottom: 8px;
 }
 
-body[data-density="dense"] .resource-strip {
-  margin: 8px 0 12px;
-}
-
 body[data-density="dense"] .tool-content {
   gap: 8px;
   padding-bottom: 12px;
@@ -1048,13 +957,11 @@ body[data-density="dense"] #boardPanel {
 
 body[data-density="dense"] .split,
 body[data-density="dense"] .table-wrap,
-body[data-density="dense"] .history-list,
-body[data-density="dense"] .ui-diagnostics .breakdown-list {
+body[data-density="dense"] .history-list {
   padding: 10px;
   gap: 8px;
 }
 
-body[data-density="dense"] .resource-tile,
 body[data-density="dense"] .breakdown-item,
 body[data-density="dense"] .threshold-item,
 body[data-density="dense"] .history-item,
@@ -1083,10 +990,6 @@ body[data-density="dense"] td {
 }
 
 @media (max-width: 980px) {
-  .resource-strip {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
   .split {
     grid-template-columns: 1fr;
   }
@@ -1109,10 +1012,6 @@ body[data-density="dense"] td {
 
   .topbar { grid-template-columns: 1fr; gap: 2px; }
 
-  .resource-strip {
-    grid-template-columns: 1fr 1fr;
-  }
-
   .compact-grid,
   .stat-matrix {
     grid-template-columns: 1fr;
@@ -1132,10 +1031,6 @@ body[data-density="dense"] td {
 }
 
 @media (max-width: 560px) {
-  .resource-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .stat-matrix {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1185,7 +1080,7 @@ a.watch-action { display: inline-flex; align-items: center; }
 .auto-redraw-controls select { max-width: 100%; }
 .auto-redraw-controls p, #autoRedrawStatus { max-width: 68ch; font-size: 13px; color: var(--muted-dark); }
 .auto-redraw-result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#autoRedrawStatus:empty { display: none; }
+#autoRedrawStatus:empty, .auto-redraw-controls p:empty { display: none; }
 .watch-controls { display: grid; gap: 12px; max-width: 27rem; padding: 2px 0 12px; }
 #watchTargets li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 #watchTargets .watch-remove { grid-column: 3; }
@@ -1282,10 +1177,8 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .board-inspector dd, .forecast-details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .board-inspector p { font-size: 13px; }
 .forecast-content { padding: 6px 20px 14px; }
-.forecast-availability, .forecast-sample, .forecast-content details p { color: var(--muted-dark); }
+.forecast-sample, .forecast-content details p { color: var(--muted-dark); }
 .forecast-content .result-assumptions { margin: 10px 0; color: var(--orange); }
-.forecast-rate { margin: 12px 0 4px; }
-.forecast-rate strong { font: 650 28px/1.12 var(--font-mono); }
 #meditationPanel { margin: 16px 0; border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere; }
 .meditation-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .meditation-heading h3 { margin: 0; }
@@ -1313,12 +1206,14 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .view[hidden] { display: none; }
 .live-status:has(> :is(#gameBuildNotice, #gameCheckNotice, #appUpdateNotice):not([hidden]), > #watchStatus:not([hidden]), > #watchStale:not([hidden]), #autoRedrawStatus:not(:empty), #autoRedrawStop:not([hidden])) { margin-bottom: 20px; padding: 10px 16px; background: var(--surface); border-radius: 8px; overflow-wrap: anywhere; }
 .view-now { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
-.now-main { display: grid; gap: 24px; align-content: start; min-width: 0; }
+.now-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; min-width: 0; }
 @media (min-width: 981px) {
-  .view-now { grid-template-columns: 22rem minmax(0, 1fr); align-items: start; }
+  /* The last row takes the spare height of a long board, so the verdict and the sections under it stay together. */
+  .view-now { grid-template: auto 1fr / 22rem minmax(0, 1fr); align-items: start; }
   /* The verdict comes first in the page. Wide screens place the board beside it as the list to pick from. */
-  .view-now > .now-main { grid-column: 2; grid-row: 1; }
-  .view-now > #boardPanel { grid-column: 1; grid-row: 1; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }
+  .view-now > .next-action-panel { grid-column: 2; grid-row: 1; }
+  .view-now > .now-more { grid-column: 2; grid-row: 2; }
+  .view-now > #boardPanel { grid-column: 1; grid-row: 1 / 3; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }
 }
 .board-panel { padding: 14px 10px 10px; border: 0; border-radius: 8px; }
 
@@ -1343,7 +1238,7 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .reliable-fights { padding: 18px 32px 10px; background: var(--surface); border-radius: 8px; }
 .reliable-fights[hidden], body:not(.has-analysis) .reliable-fights, body:is(.board-preview, .primary-result-only) .reliable-fights { display: none; }
 .reliable-fights h2 { font-size: 21px; }
-.reliable-table { width: 100%; margin-top: 6px; table-layout: fixed; border-collapse: collapse; background: none; font-variant-numeric: tabular-nums; }
+.reliable-table { width: 100%; min-width: 0; margin-top: 6px; table-layout: fixed; border-collapse: collapse; background: none; font-variant-numeric: tabular-nums; }
 .reliable-table :is(th, td) { padding: 7px 12px 7px 0; color: var(--ink); border: 0; border-top: 1px solid var(--line); text-align: left; vertical-align: middle; font: 500 15px/1.35 var(--font-body); white-space: normal; overflow-wrap: anywhere; }
 .reliable-table thead th { padding-top: 4px; color: var(--muted-dark); border-top: 0; font-size: 13px; }
 .reliable-table [scope=col]:nth-child(1) { width: 34%; }
@@ -1367,11 +1262,12 @@ body:not(.has-analysis) .universe-panel, body:is(.board-preview, .primary-result
 
 .decision-workspace { margin: 0 auto; }
 .start-import { flex-basis: 100%; padding: clamp(24px, 5vw, 48px) 0 20px; }
-.start-import h2 { margin-bottom: 18px; font: 700 clamp(26px, 4vw, 36px)/1.15 var(--font-display); }
+.start-import h2 { margin-bottom: 8px; font: 700 clamp(26px, 4vw, 36px)/1.15 var(--font-display); }
+.import-note { margin-bottom: 18px; max-width: 60ch; color: var(--muted-dark); }
 #startSteamButton { width: auto; min-height: 44px; padding-inline: 18px; font-size: 15px; }
 #otherSave { margin-top: 6px; }
 .dashboard-shell summary { cursor: pointer; }
-#otherSave > summary, .tool-content details > summary { width: fit-content; padding: 10px 2px; }
+#otherSave > summary, #batchSweepDetails > summary, .tool-content details > summary { width: fit-content; padding: 10px 2px; }
 .dashboard-shell summary:hover, .board-table button[aria-expanded="true"] { color: var(--mint); }
 .export-controls { display: grid; gap: 8px; max-width: 36rem; padding: 6px 0 16px; }
 .export-controls .file-picker { width: fit-content; }
@@ -1423,14 +1319,14 @@ body:not(.has-analysis) .universe-panel, body:is(.board-preview, .primary-result
 #saveSourceLabel:empty { display: none; }
 /* Once a board is on screen, the import controls shrink into the header row. */
 body:is(.has-analysis, .board-preview) .start-import { display: contents; }
-body:is(.has-analysis, .board-preview) .start-import h2 { display: none; }
+body:is(.has-analysis, .board-preview) .start-import :is(h2, .import-note) { display: none; }
 body:is(.has-analysis, .board-preview) #startSteamButton { margin-left: auto; color: var(--ink); border-color: var(--paper-line); font-size: 13px; min-height: 38px; }
 body:is(.has-analysis, .board-preview) #otherSave { margin: 0; }
 body:is(.has-analysis, .board-preview) #otherSave[open] { flex-basis: 100%; order: 1; }
 body:is(.has-analysis, .board-preview) .message-bar { order: 2; margin: 0 0 12px; max-width: none; }
 body:not(.has-analysis):not(.board-preview) #boardPanel,
-body:not(.has-analysis) :is(#boardToolsPanel, #forecastDetails, #resourceStrip),
-body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, #resourceStrip, #plannerTarget) { display: none; }
+body:not(.has-analysis) :is(#boardToolsPanel, #forecastDetails),
+body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, #plannerTarget) { display: none; }
 .action-label { color: var(--muted-dark); font-weight: 600; margin: 0 0 4px; }
 .board-table .board-inspector { font: 400 15px/1.45 var(--font-body); }
 #checkpointResult { overflow-wrap: anywhere; }
@@ -1447,9 +1343,6 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, #re
 /* Import feedback sits under the field that caused it. */
 .start-import .message-bar { flex-basis: 100%; margin-top: 10px; max-width: 48rem; }
 #saveInputHint { color: var(--muted-dark); font-size: 13px; }
-.forecast-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 17px 0 4px; }
-.forecast-target h3 { margin: 0; }
-.forecast-availability { margin: 0 0 8px; }
 /* Plan, Redraw & Q and Tools share one shape: the answer first, then groups of rows that each open one tool. */
 .view-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
 .view-lead { min-width: 0; padding: 20px 24px; background: var(--surface); border-radius: 8px; }
@@ -1471,7 +1364,7 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, #re
 /* The row is the surface. Sections inside it are separated by space and one hairline, never by another box. */
 .planner-group .panel { background: none; border: 0; border-radius: 0; }
 .planner-group :is(.panel, .control-section, #farmCheckpoint) + :is(.panel, .control-section, #farmCheckpoint) { padding-top: 16px; border-top: 1px solid var(--line); }
-.planner-group :is(.section-head, .split, .table-wrap, .history-list, .long-farm-body, .ui-diagnostics .breakdown-list) { padding-inline: 0; }
+.planner-group :is(.section-head, .split, .table-wrap, .history-list, .long-farm-body) { padding-inline: 0; }
 .planner-group .section-head { padding-top: 0; }
 .planner-group .section-head + .split { padding-top: 10px; }
 .planner-group :is(.redraw-summary, .redraw-note, #redrawFarmPlans, .trace-window, .trace-chart, .diagnostic-metadata) { margin-inline: 0; }
@@ -1574,7 +1467,7 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
 .steps small { display: block; margin-top: 2px; color: var(--sheet-muted); font-size: 13px; }
 .target-route > .step-note { margin-top: 14px; font-size: 14px; }
 .plan-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px; }
-.plan-metrics[hidden], .target-route[hidden] { display: none; }
+.plan-metrics[hidden], .plan-metrics:not(:has(> .metric:not([hidden]))), .target-route[hidden] { display: none; }
 .sheet .metric { padding: 0; background: none; border: 0; }
 .sheet .metric :is(span, small, summary, p) { color: var(--sheet-muted); }
 .sheet .metric strong { color: var(--sketch-ink); font-size: 19px; }
@@ -1608,12 +1501,14 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
   .view-nav { order: 1; flex-basis: 100%; }
   .view-nav button { flex: 1 1 auto; min-height: 48px; padding: 0 6px; font-size: 14px; }
   body:is(.has-analysis, .board-preview) .start-import > * { order: 1; }
-  .view-now, .now-main { gap: 14px; }
+  .view-now, .now-more { gap: 14px; }
   .next-action-hero { align-items: start; gap: 16px; padding: 16px; }
   .next-action-art .sketch-art { width: 84px; height: 84px; padding: 4px; font-size: 40px; }
-  .next-action-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px 16px; }
+  .next-action-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px 16px; }
+  .next-action-stats > div { display: flex; flex-direction: column; justify-content: space-between; }
   .next-action-stats dd { font-size: 21px; }
-  .next-move-settings { padding-inline: 16px; }
+  .next-move-settings { padding: 10px 16px; }
+  .next-move-settings > label { display: flex; align-items: center; gap: 12px; }
   .board-tools, .view-now .universe-panel > .tool-content { padding-inline: 16px; }
   .view-now .universe-panel > summary { padding-inline: 16px 48px; }
   /* The ID selector keeps these touch targets above the dense-mode control height. */
@@ -1639,6 +1534,8 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
   :is(#gameBuildNotice, #gameCheckNotice, #appUpdateNotice) .watch-action { min-height: 44px; }
   :is(.mini-button, .text-button, .icon-button, .forecast-link, .planner-target button, .board-table button, .tool-links a),
   body :is(select, input[type="text"], input[type="number"], input[type="search"], .file-picker span) { min-height: 44px; }
+  body #startSteamButton.icon-button, .next-move-settings #nextMoveGoal { min-height: 44px; }
+  #otherSave > summary { padding-block: 12px; }
   .icon-only { width: 44px; height: 44px; }
   .picked-sketches button { width: 44px; min-height: 44px; }
   .analysis-settings { grid-template-columns: 1fr; }
@@ -1648,7 +1545,6 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
   .next-action-body h2 { font-size: 28px; }
   .control-section.current-specs .stat-matrix { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-.next-action-export { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px; }
 .auto-redraw-grid { margin-block: 8px; }
 .patch-diff { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .patch-diff-summary { margin: 0 0 8px; color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }

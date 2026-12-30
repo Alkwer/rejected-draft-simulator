@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isSteamSave, parseSaveEnvelope } from "../web/save-format.js";
+import { sameGameVersion } from "./steam-versions.js";
 export { isFullSteamSave, isSteamSave } from "../web/save-format.js";
 
 export function steamSaveGameVersion(save) {
@@ -12,7 +13,7 @@ export function steamSaveGameVersion(save) {
 export function projectionStateFromSave(save) {
   const state = save.state;
   if (!isSteamSave(save)) return state;
-  const conflict = save.meta?.gameVersion && state.lastOpenedGameVersion && save.meta.gameVersion !== state.lastOpenedGameVersion;
+  const conflict = save.meta?.gameVersion && state.lastOpenedGameVersion && !sameGameVersion(save.meta.gameVersion, state.lastOpenedGameVersion);
   return { ...state, saveProfile: state.saveProfile ?? save.meta?.profile,
     lastOpenedGameVersion: conflict ? null : steamSaveGameVersion(save) };
 }

@@ -29,6 +29,7 @@
         </nav>
         <section class="start-import" aria-labelledby="importTitle">
           <h2 id="importTitle">Start with your save</h2>
+          <p class="import-note">The simulator reads your save on this computer and never writes to it.</p>
           <button id="startSteamButton" class="icon-button primary" type="button">Use active Steam slot</button>
           <div id="slotFollow" class="slot-follow" hidden>
             <label class="watch-toggle"><input id="slotFollowEnabled" type="checkbox" aria-describedby="slotFollowStatus"> Update after each Steam save</label>
@@ -85,40 +86,45 @@
           </div>
         </div>
         <div class="view view-now" data-view="now">
-          <div class="now-main">
-            <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
-              <div class="next-action-hero">
-                <div id="nextActionArt" class="next-action-art" hidden></div>
-                <div class="next-action-body">
-                  <p id="nextActionLabel" class="action-label">Next move</p>
-                  <div id="nextActionBody" tabindex="-1"></div>
-                  <div id="targetBoardDecision" role="status" hidden></div>
-                  <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
-                </div>
+          <section id="nextActionPanel" class="next-action-panel" aria-label="Recommended action for this board" hidden>
+            <div class="next-action-hero">
+              <div id="nextActionArt" class="next-action-art" hidden></div>
+              <div class="next-action-body">
+                <p id="nextActionLabel" class="action-label">Next move</p>
+                <div id="nextActionBody" tabindex="-1"></div>
+                <div id="targetBoardDecision" role="status" hidden></div>
+                <button id="findMultiStepFarm" class="mini-button" type="button" hidden>Find a multi-step farm route</button>
               </div>
-              <dl id="nextActionStats" class="next-action-stats" hidden></dl>
-              <div class="next-move-settings">
-                <label><span id="nextMoveGoalLabel">Goal</span>
-                  <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
-                    <option value="board">Farm the current board</option>
-                    <option value="target">Beat the selected target</option>
-                    <option value="pending_q">Most Q this run</option>
-                  </select>
-                </label>
-                <div id="redrawWindow" hidden>
-                  <label for="redrawMinutes">Redraw in (minutes)</label>
-                  <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
-                  <small id="redrawError" role="status"></small>
-                  <label for="pendingQGoal">Pending Q goal (optional)</label>
-                  <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
-                  <small id="pendingQError" role="status"></small>
-                </div>
-                <div class="next-action-export">
-                  <button id="exportDecisionMarkdown" type="button" class="text-button" disabled>Export Markdown</button>
-                  <button id="exportDecisionJson" type="button" class="text-button" disabled>Export JSON</button>
-                </div>
+            </div>
+            <dl id="nextActionStats" class="next-action-stats" hidden></dl>
+            <div class="next-move-settings">
+              <label><span id="nextMoveGoalLabel">Goal</span>
+                <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
+                  <option value="board">Farm the current board</option>
+                  <option value="target">Beat the selected target</option>
+                  <option value="pending_q">Most Q this run</option>
+                </select>
+              </label>
+              <div id="redrawWindow" hidden>
+                <label for="redrawMinutes">Redraw in (minutes)</label>
+                <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
+                <small id="redrawError" role="status"></small>
+                <label for="pendingQGoal">Pending Q goal (optional)</label>
+                <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
+                <small id="pendingQError" role="status"></small>
               </div>
-            </section>
+            </div>
+          </section>
+          <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">
+            <div class="section-head"><h2 id="boardTitle" tabindex="-1">Current board</h2><span id="boardCount" class="counter"></span></div>
+            <p id="boardEmpty" class="board-empty">Load a save to see available opponents.</p>
+            <table id="boardTable" class="board-table" hidden>
+              <thead><tr><th scope="col">Opponent</th><th scope="col">Win chance</th></tr></thead>
+              <tbody id="boardRows"></tbody>
+            </table>
+            <div id="boardInspector" class="board-inspector" hidden aria-live="polite"></div>
+          </section>
+          <div class="now-more">
             <section id="reliableFights" class="reliable-fights" aria-labelledby="reliableFightsTitle" hidden>
               <h2 id="reliableFightsTitle">Other reliable fights</h2>
               <table class="reliable-table">
@@ -158,15 +164,6 @@
               </div>
             </details>
           </div>
-          <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">
-            <div class="section-head"><h2 id="boardTitle" tabindex="-1">Current board</h2><span id="boardCount" class="counter"></span></div>
-            <p id="boardEmpty" class="board-empty">Load a save to see available opponents.</p>
-            <table id="boardTable" class="board-table" hidden>
-              <thead><tr><th scope="col">Opponent</th><th scope="col">Win chance</th></tr></thead>
-              <tbody id="boardRows"></tbody>
-            </table>
-            <div id="boardInspector" class="board-inspector" hidden aria-live="polite"></div>
-          </section>
         </div>
         <div class="view view-wide" data-view="plan" hidden>
           <div id="farmPlanner" class="view-stack">
@@ -190,13 +187,13 @@
                 </div>
                 <div id="targetRoute" class="target-route" hidden></div>
                 <div id="planMetrics" class="plan-metrics" hidden>
-                  <div class="metric">
+                  <div id="softcapMetric" class="metric">
                     <span>Wait or redraw</span>
                     <strong id="strategySoftcap">--</strong>
                     <small id="strategySoftcapReason">--</small>
                     <details id="strategySoftcapNotes" hidden><summary>What this assumes</summary><p></p></details>
                   </div>
-                  <div class="metric">
+                  <div id="farmMetric" class="metric">
                     <span>Farm</span>
                     <strong id="strategyFarmGoal">--</strong>
                     <small id="strategyFarmEta">--</small>
@@ -223,13 +220,7 @@
                 <details id="forecastDetails" class="planner-group">
                   <summary id="forecastHeading"><span id="forecastTitle" class="row-title">Target forecast</span><span class="row-hint">Win chance by stat, meditations and fight length</span></summary>
                   <div class="forecast-content">
-                    <div class="forecast-target">
-                      <h3 id="targetLabel">none</h3>
-                      <button id="changeForecastTarget" type="button" class="text-button">Change target</button>
-                    </div>
-                    <p id="targetAvailability" class="forecast-availability"></p>
                     <p id="resultAssumptions" class="result-assumptions" hidden></p>
-                    <p class="forecast-rate"><strong id="winRate">--</strong> win chance</p>
                     <p id="winRateCi" class="forecast-sample">CI --</p>
                     <section id="meditationPanel" aria-labelledby="meditationTitle" hidden>
                       <div class="meditation-heading">
@@ -609,6 +600,7 @@
                     <label class="watch-toggle"><input id="autoRedrawNotify" type="checkbox"> Sound and desktop alerts for matches, audit completion and errors</label>
                     <p id="autoRedrawMinimums">Uses the rarity minimums currently set in the game.</p>
                     <p>In the Windows Steam game, open Archive → Redraw and show the last redraw summary. Keep automatic summaries on and the game’s Auto-Redraw off.</p>
+                    <p id="autoRedrawHint" role="status"></p>
                     <button id="autoRedrawStart" type="button" class="mini-button" disabled>Start automatic redraw</button>
                   </div>
                 </details>
@@ -752,6 +744,7 @@
                       </label>
                     </div>
                     <p>At the first Opus, the slider switches to the lower threshold. Once each active Opus reaches it, the slider returns to Max Victories. Hidden and priority 0 sketches stay excluded.</p>
+                    <p id="auditHint" role="status"></p>
                     <button id="auditStart" type="button" class="mini-button" disabled>Start audit on current board</button>
                   </div>
                 </details>
@@ -840,6 +833,11 @@
                 <p id="bundleStatus">Game data: loading</p>
                 <button id="importBundleButton" class="text-button" type="button">Refresh Steam data</button>
               </div>
+              <div class="tool-actions game-data">
+                <p>Current recommendation and board</p>
+                <button id="exportDecisionMarkdown" type="button" class="text-button" disabled>Export Markdown</button>
+                <button id="exportDecisionJson" type="button" class="text-button" disabled>Export JSON</button>
+              </div>
               <div id="patchDiffPanel" class="patch-diff" hidden aria-live="polite"></div>
             </section>
             <section class="tool-group" aria-labelledby="groupCompare">
@@ -878,28 +876,6 @@
                 <details id="compareDetails" class="planner-group">
                   <summary><span class="row-title">Targets and history</span><span class="row-hint">Win chance on every target, and your earlier results</span></summary>
                   <div class="tool-content">
-                    <section class="panel">
-                      <div class="section-head">
-                        <h2>Build comparison</h2>
-                        <span class="counter" id="buildComparisonLimit"></span>
-                      </div>
-                      <div class="table-wrap" tabindex="0" role="region" aria-label="Build comparison table">
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>Build</th>
-                              <th>Target</th>
-                              <th>Win</th>
-                              <th>CI</th>
-                              <th>p90</th>
-                              <th>Problem</th>
-                            </tr>
-                          </thead>
-                          <tbody id="buildComparison"></tbody>
-                        </table>
-                      </div>
-                    </section>
-
                     <section id="fullComparePanel" class="panel">
                       <div class="section-head">
                         <h2>All targets</h2>
@@ -1070,46 +1046,6 @@
                       <div id="fightTraceList" class="breakdown-list empty-state">No trace</div>
                     </section>
 
-                    <section id="uiDiagnosticsPanel" class="panel ui-diagnostics">
-                      <div class="section-head">
-                        <h2>UI diagnostics</h2>
-                        <span id="uiDiagnosticsBadge" class="counter" tabindex="0" aria-describedby="uiDiagnosticsBadgeHelp" data-tooltip="Theme, accessibility and layout audit">pending</span>
-                        <span id="uiDiagnosticsBadgeHelp" hidden>Theme, accessibility and layout audit</span>
-                      </div>
-                      <div id="uiDiagnosticsList" class="breakdown-list empty-state">No diagnostics yet</div>
-                    </section>
-                    <section id="resourceStrip" class="resource-strip" aria-label="Run resources">
-                      <div class="resource-tile accent-violet">
-                        <span>Quintessence</span>
-                        <strong id="stripQ">--</strong>
-                        <small id="stripQDelta">waiting for save</small>
-                      </div>
-                      <div class="resource-tile accent-red">
-                        <span>Target</span>
-                        <strong id="stripTarget">--</strong>
-                        <small>planning target</small>
-                      </div>
-                      <div class="resource-tile accent-green">
-                        <span>Win</span>
-                        <strong id="stripWin">--</strong>
-                        <small id="stripWinDetail">CI --</small>
-                      </div>
-                      <div class="resource-tile accent-blue">
-                        <span>Timeout</span>
-                        <strong id="stripTimeout">--</strong>
-                        <small id="stripTimeDetail">p90 --</small>
-                      </div>
-                      <div class="resource-tile accent-orange">
-                        <span>Decision</span>
-                        <strong id="stripDecision">--</strong>
-                        <small>current board</small>
-                      </div>
-                      <div class="resource-tile accent-cyan">
-                        <span>Bundle</span>
-                        <strong id="stripBundle">local</strong>
-                        <small>game data</small>
-                      </div>
-                    </section>
                   </div>
                 </details>
               </div>
