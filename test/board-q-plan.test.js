@@ -3,6 +3,8 @@ import test from "node:test";
 import { planCreativePivot } from "../src/creative-pivot-plan.js";
 import { compareBoardQ, createPivotQOutlook } from "../src/framed-q-plan.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
+import { describeNextMove } from "../web/next-move.js";
+import { createWebAnalysis } from "../src/web-core.js";
 import { comparePendingQuintessence, estimateSteamQuintessence } from "../src/steam-quintessence.js";
 
 const playerStats = { maxHp: 100, attack: 100, attackSpeed: 500, minDamage: 100, maxDamage: 100 };
@@ -478,4 +480,28 @@ test("an unknown board or unsupported synthesis state has no ranking while a kno
   assert.equal(compare([], { concepts: undefined }).reason, "missing_synthesis_state");
   assert.equal(compare([]).complete, true);
   assert.equal(compare([]).bestId, null);
+});
+
+test("the next move keeps the drawing and odds of the first fight on a switched Q route", () => {
+  const row = { id: "guillotine", name: "Guillotine", winRate: 1, trials: 100 };
+  const activeSketches = [row, { id: "artziri", name: "Artziri", winRate: 0.02, trials: 100 }];
+  const analysis = { nextMoveGoal: "board", activeSketches, recommendation: { action: "farm_for_q", targetId: "guillotine" },
+    nextAction: { type: "farm_for_q", title: "Farm Guillotine → Artziri", detail: "" } };
+  const move = describeNextMove(analysis);
+  assert.equal(move.subject, row);
+  assert.equal(move.stats[0][0], "Win chance");
+  const redraw = { ...analysis, recommendation: { action: "redraw", targetId: null }, nextAction: { type: "redraw", title: "Redraw now", detail: "" } };
+  assert.equal(describeNextMove(redraw).subject, null);
+});
+
+test("fight odds stream before the Q comparison decides the next move", () => {
+  const sketches = { farm: sketch("farm", "scrap", 1, [{ name: "Graphite", amount: 1e9 }]) };
+  const state = { ...steam, availableSketches: ["farm"] };
+  const boards = [];
+  const result = createWebAnalysis({ sketches, targetId: "farm", trials: 4, maxSeconds: 8, redrawInSeconds: 10, nextMoveGoal: "board",
+    save: { meta: { profile: "steam" }, version: 87, state } }, undefined, (board, decision) => boards.push({ board, decision }));
+  assert.equal(boards.length, 2);
+  assert.equal(boards[0].decision, undefined);
+  assert.deepEqual(boards[0].board, result.activeSketches);
+  assert.deepEqual(boards[1].decision.recommendation, result.recommendation);
 });

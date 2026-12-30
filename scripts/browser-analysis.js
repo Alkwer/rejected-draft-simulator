@@ -8,7 +8,14 @@ export async function completedAnalysis(pendingResponse) {
   const request = response.request().postDataJSON();
   const hasRoster = !request.expectedSaveHash && !request.expectedCatalogHash && !request.expectedModelVersion;
   const roster = hasRoster ? records.shift().roster : null;
+  // A Q comparison streams the fight odds once more before it has a decision.
+  const preview = records.length === 4 ? records.shift() : null;
   assert.equal(records.length, 3);
+  if (preview) {
+    assert.ok(["board", "pending_q"].includes(request.nextMoveGoal));
+    assert.equal(preview.boardDecision, undefined);
+    assert.deepEqual(preview.board, records[0].board);
+  }
   const [odds, { primary }, complete] = records;
   assert.equal(complete.ok, true, complete.error);
   if (hasRoster) assert.deepEqual(roster.map(row => row.id).sort(), odds.board.map(row => row.id).sort());

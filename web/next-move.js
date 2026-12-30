@@ -9,7 +9,9 @@ import { formatNumber, percent, seconds } from "./number-format.js";
 export function actionFight({ nextAction, recommendation, activeSketches = [] }) {
   const id = nextAction?.targetId ?? recommendation?.targetId;
   const row = activeSketches.find((/** @type {any} */ item) => item.id === id);
-  return row && nextAction?.title.endsWith(` ${row.name}`) ? row : null;
+  // A Q route is titled "Farm A → B", and its target is the fight to start with.
+  const named = recommendation?.action === "farm_for_q" || nextAction?.title.endsWith(` ${row?.name}`);
+  return row && named ? row : null;
 }
 
 /** @param {any} analysis */
