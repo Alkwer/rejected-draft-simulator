@@ -1130,9 +1130,12 @@ async function checkTimeSkipNote(browser, url) {
     const loaded = response();
     await page.locator("#saveFile").setInputFiles({ name: "q-skips.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
-    const { analysis } = await finish(loaded);
+    await finish(loaded);
     await showView(page, "now");
-    // The board goal spends the two stored charges in its Q window automatically.
+    await openDetails(page, "#redrawWindow");
+    const [compared] = await Promise.all([response(), page.getByLabel("Redraw in (minutes, optional)").fill("60")]);
+    const { analysis } = await finish(compared);
+    // The one-hour window spends the two stored charges at once.
     assert.equal(analysis.recommendation.qPlan.baselineNotes.timeSkipsUsed, 2);
     await body.getByText("Assumes you use 2 Temporal Skips, each as soon as it is ready (+1 h of production).", { exact: false }).waitFor();
     if (process.env.AUDIT_SCREENSHOTS) await body.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "q-time-skips.png") });
