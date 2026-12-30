@@ -27,6 +27,7 @@ import { formatDuration } from "./run-journal-text.js";
 import { initShortcuts } from "./shortcuts.js";
 import { loadSketchArt, sketchArt } from "./sketch-art.js";
 import { formatAmount, statLabel } from "./stat-format.js";
+import { initTargetPlan } from "./target-plan.js";
 import { initViews, revealView, showView } from "./views.js";
 import { renderUiDiagnostics as renderUiDiagnosticsPanel } from "./ui-diagnostics.js";
 
@@ -151,8 +152,7 @@ const els = {
   assumptionComparisonTable: document.querySelector("#assumptionComparisonTable"),
   fightTraceList: document.querySelector("#fightTraceList"),
   strategySummary: document.querySelector("#strategySummary"),
-  strategyDecision: document.querySelector("#strategyDecision"),
-  strategyReadiness: document.querySelector("#strategyReadiness"),
+  planMetrics: document.querySelector("#planMetrics"),
   strategySoftcap: document.querySelector("#strategySoftcap"),
   strategySoftcapReason: document.querySelector("#strategySoftcapReason"),
   strategyFarmGoal: document.querySelector("#strategyFarmGoal"),
@@ -187,6 +187,8 @@ const state = {
   routeIds: [],
   hiddenSketchIds: new Set(),
   targetOptions: [],
+  /** The latest analysis shown in Plan, which can still miss its strategy. */
+  planAnalysis: null,
   chosenPlanningTarget: null,
   restoredTargetId: null,
   forecastTargetId: null,
@@ -221,12 +223,24 @@ const emptyResultFields = [
   els.stripTimeDetail, els.stripDecision, els.nextActionBody, els.targetLabel, els.targetAvailability,
   els.winRate, els.winRateCi, els.timeoutRate, els.fightTime, els.forecastConfidenceLabel, els.forecastConfidenceReason,
   els.failureBreakdown, els.thresholds, els.confidenceBadge, document.querySelector("#forecastTitle"),
-  document.querySelector("#strategyDecisionLabel"),
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
 const redrawWatch = initRedrawWatch({ storage, api, loadedRun: () => ({ slotName: state.slotName, runKey: state.runKey }),
   reloadSteamSlot: () => analyze({ loadSlot: true }),
   planInSteamSlot: (id) => analyze({ loadSlot: !state.slotName, planningTarget: id }) });
+const targetPlan = initTargetPlan({
+  choose: (id) => { selectTarget(id); analyzeIfReady(); },
+  compareFarms: () => {
+    els.nextMoveGoal.value = "target";
+    els.nextMoveGoal.dispatchEvent(new Event("change"));
+  },
+  open: (selector) => {
+    const section = document.querySelector(selector);
+    section.open = true;
+    section.querySelector("summary").focus({ preventScroll: true });
+    section.scrollIntoView({ block: "start" });
+  },
+});
 const { renderHistory, pushHistory } = createAnalysisHistory({ storage, state, list: els.historyList, analyze, openTargetForecast, escapeHtml, percent });
 const boardPlanSettings = () => ({
   expectedCatalogHash: state.lastAnalysis?.replayIdentity?.catalogHash,
@@ -321,6 +335,10 @@ async function init() {
   initViews();
   // Drawings can arrive after the first board, so repaint the rows that already show initials.
   void loadSketchArt().then((count) => {
+    if (count) {
+      targetPlan.refreshArt();
+      renderTargetPlan();
+    }
     if (count && state.lastAnalysis && !state.isBusy) {
       renderBoard(state.boardItems, state.lastAnalysis.recommendation);
       renderActionFight(describeNextMove(state.lastAnalysis));
@@ -373,6 +391,7 @@ function bindEvents() {
   els.targetSelect.addEventListener("change", () => {
     choosePlanningTarget(els.targetSelect.value);
     analyzeIfReady();
+    renderTargetPlan();
   });
   els.targetFilterInput.addEventListener("input", renderTargetOptions);
   els.targetFilterInput.addEventListener("keydown", event => {
@@ -383,6 +402,7 @@ function bindEvents() {
     els.targetSelect.value = match.value;
     choosePlanningTarget(match.value);
     analyzeIfReady();
+    renderTargetPlan();
   });
   els.trialsSelect.addEventListener("change", () => {
     state.refineBoard = els.nextMoveGoal.value === "board";
@@ -449,6 +469,7 @@ function bindEvents() {
     els.saveInput.value = "";
     els.saveFile.value = "";
     els.saveFileLabel.textContent = "Choose save file";
+    renderTargetPlan();
   });
   els.saveFile.addEventListener("change", async () => {
     const [file] = els.saveFile.files;
@@ -521,8 +542,10 @@ function resetSaveAnalysis() {
   state.hiddenSketchIds.clear();
   state.selectedSketchId = null;
   state.lastAnalysis = null;
+  state.planAnalysis = null;
   checkpoint.update();
   els.plannerTarget.hidden = true;
+  els.planMetrics.hidden = true;
   els.saveSourceLabel.textContent = "";
   els.startSteamButton.textContent = "Use active Steam slot";
   els.nextActionPanel.hidden = true;
@@ -533,6 +556,8 @@ function resetSaveAnalysis() {
   hideMessage();
   renderCurrentSpecs();
   renderActiveSketches([]);
+  // The quick picks read the board, so they are drawn after it is empty.
+  renderTargetPlan();
   renderRoutePlanner();
   renderHistory();
   renderDiagnostics(null);
@@ -684,7 +709,20 @@ async function loadTargets(platform = "steam", refresh = false) {
   renderHistory();
 }
 
+/** Shows the chosen target with the numbers of its own analysis, never those of the previous target. */
+function renderTargetPlan() {
+  const analysis = state.planAnalysis;
+  const matches = analysis?.target?.id === state.forecastTargetId;
+  targetPlan.show({ target: state.targetOptions.find((item) => item.id === state.forecastTargetId) ?? null, analysis,
+    busy: state.isBusy, loaded: Boolean(els.saveInput.value.trim() || state.slotName) });
+  els.plannerTarget.hidden = !matches || !analysis.diagnostics?.confidence;
+  els.planMetrics.hidden = !matches || !analysis.strategicPlan;
+  targetPlan.showPicks({ targets: state.targetOptions, query: els.targetFilterInput.value, board: state.boardItems ?? [],
+    currentId: state.forecastTargetId, disabled: els.targetSelect.disabled });
+}
+
 function renderTargetOptions() {
+  renderTargetPlan();
   const current = state.forecastTargetId;
   const queryTokens = els.targetFilterInput.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const targets = state.targetOptions.filter((target) => (
@@ -1337,8 +1375,10 @@ function renderResult(analysis) {
   els.forecastConfidenceReason.textContent = confidence
     ? confidence.reasons.map(describeDecisionReason).join(" ") || "The sample, encounter mechanics and game build passed the model’s confidence checks."
     : "The target simulation is ready. Model checks are still running.";
-  els.plannerTarget.hidden = !confidence;
   if (confidence) els.plannerTargetSummary.textContent = `${els.targetAvailability.textContent} · ${confidence.level} model confidence`;
+
+  state.planAnalysis = analysis;
+  renderTargetPlan();
 
   document.querySelector("#fightTimeChart").replaceChildren(...[fightTimeChart(result)].filter(Boolean));
   renderBreakdown(analysis.report.breakdowns.failures);
@@ -1929,9 +1969,6 @@ function renderStrategyPlan(plan) {
   renderFramedQ(plan?.framedQ);
   if (!plan) {
     els.strategySummary.textContent = "none";
-    document.querySelector("#strategyDecisionLabel").textContent = "For your planning target";
-    els.strategyDecision.textContent = "--";
-    els.strategyReadiness.textContent = "--";
     els.strategySoftcap.textContent = "--";
     els.strategySoftcapReason.textContent = "--";
     renderSoftcapNotes("");
@@ -1944,18 +1981,10 @@ function renderStrategyPlan(plan) {
     return;
   }
 
-  const winRate = plan.approach?.winRate;
-  const interval = winRate?.decision === "increase_trials" && winRate.ci95Lower != null && winRate.ci95Upper != null
-    ? ` · 95% CI ${percent(winRate.ci95Lower)}–${percent(winRate.ci95Upper)}` : "";
-  const qGap = plan.approach?.resources?.quintessence;
   const farmGoal = plan.farmPlan?.goal ?? {};
   const targetName = plan.target?.name ?? sketchName(plan.target?.id);
   els.strategySummary.textContent = plan.profile?.id === "custom"
     ? (targetName ? `Custom · ${targetName}` : "Custom") : plan.profile?.label ?? targetName ?? "strategy";
-  // Name the target so this verdict is not read as the board-wide next move.
-  document.querySelector("#strategyDecisionLabel").textContent = targetName ? `For ${targetName}` : "For your planning target";
-  els.strategyDecision.textContent = describeDecision(plan.approach?.decision);
-  els.strategyReadiness.textContent = `Win chance ${percent(winRate?.current)}, goal ${percent(winRate?.target)}${interval}${qGap?.goal == null ? "" : ` · missing Q ${formatNumber(qGap.missing)}`}`;
   els.strategySoftcap.textContent = describeDecision(plan.softcap?.decision);
   const softcapReason = describeDecisionReason(plan.softcap?.reason);
   // The verdict stays short; what the forecast assumes is one click away.
@@ -2241,6 +2270,7 @@ function setBusy(isBusy) {
   els.importBundleButton.disabled = isBusy;
   document.querySelector("#gameBuildRefresh").disabled = isBusy;
   els.targetSelect.disabled = isBusy;
+  renderTargetPlan();
   els.saveInput.disabled = isBusy;
   els.saveFile.disabled = isBusy;
   if (!isBusy && state.pendingAnalysis) {

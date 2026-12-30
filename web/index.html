@@ -168,43 +168,55 @@
             <div id="boardInspector" class="board-inspector" hidden aria-live="polite"></div>
           </section>
         </div>
-        <div class="view" data-view="plan" hidden>
+        <div class="view view-wide" data-view="plan" hidden>
           <div id="farmPlanner" class="view-stack">
-            <section class="view-lead" aria-labelledby="planTitle">
-              <h2 id="planTitle">Your target</h2>
-              <div class="lead-fields">
-                <label>
-                  Target
-                  <select id="targetSelect"></select>
-                </label>
+            <div class="view-top">
+              <section id="targetSheet" class="sheet" aria-labelledby="targetHeadline">
+                <div class="target-lead">
+                  <div id="targetArt"></div>
+                  <div class="target-answer">
+                    <h2 id="targetHeadline">Choose a target</h2>
+                    <p id="targetLead" class="sheet-lead" role="status"></p>
+                    <div id="targetOdds" class="target-odds" hidden>
+                      <p><span id="targetOddsLabel">Win chance now</span> <strong id="targetOddsValue"></strong></p>
+                      <div class="odds-track" aria-hidden="true"><span id="targetOddsFill"></span><i id="targetOddsGoal"></i></div>
+                      <p id="targetGoalNote" class="sheet-note"></p>
+                    </div>
+                    <div id="plannerTarget" class="planner-target" hidden>
+                      <span id="plannerTargetSummary"></span>
+                      <button id="openTargetForecast" type="button">View target forecast</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="targetRoute" class="target-route" hidden></div>
+                <div id="planMetrics" class="plan-metrics" hidden>
+                  <div class="metric">
+                    <span>Wait or redraw</span>
+                    <strong id="strategySoftcap">--</strong>
+                    <small id="strategySoftcapReason">--</small>
+                    <details id="strategySoftcapNotes" hidden><summary>What this assumes</summary><p></p></details>
+                  </div>
+                  <div class="metric">
+                    <span>Farm</span>
+                    <strong id="strategyFarmGoal">--</strong>
+                    <small id="strategyFarmEta">--</small>
+                  </div>
+                </div>
+              </section>
+              <section class="target-picker" aria-labelledby="planTitle">
+                <h2 id="planTitle">Your target</h2>
                 <label>
                   Target filter
                   <input id="targetFilterInput" type="text" placeholder="name, rarity, reward">
                 </label>
-              </div>
-              <div id="plannerTarget" class="planner-target" hidden>
-                <button id="openTargetForecast" type="button">View target forecast</button>
-                <span id="plannerTargetSummary"></span>
-              </div>
-              <div class="panel strategy-verdict">
-                <div class="metric metric-lead">
-                  <span id="strategyDecisionLabel">For your planning target</span>
-                  <strong id="strategyDecision">--</strong>
-                  <small id="strategyReadiness">--</small>
-                </div>
-                <div class="metric">
-                  <span>Wait or redraw</span>
-                  <strong id="strategySoftcap">--</strong>
-                  <small id="strategySoftcapReason">--</small>
-                  <details id="strategySoftcapNotes" hidden><summary>What this assumes</summary><p></p></details>
-                </div>
-                <div class="metric">
-                  <span>Farm</span>
-                  <strong id="strategyFarmGoal">--</strong>
-                  <small id="strategyFarmEta">--</small>
-                </div>
-              </div>
-            </section>
+                <label>
+                  Target
+                  <select id="targetSelect"></select>
+                </label>
+                <h3 id="targetPicksTitle" hidden>On this board</h3>
+                <div id="targetPicks" class="target-picks" role="group" aria-labelledby="targetPicksTitle" hidden></div>
+              </section>
+            </div>
             <section class="tool-group" aria-labelledby="groupBeatThisTarget">
               <h2 id="groupBeatThisTarget">Beat this target</h2>
               <div class="tool-rows">
@@ -514,9 +526,9 @@
             </section>
           </div>
         </div>
-        <div class="view view-redraw" data-view="redraw" hidden>
+        <div class="view view-wide" data-view="redraw" hidden>
           <div class="view-stack">
-            <div class="redraw-lead">
+            <div class="view-top">
               <section id="redrawSheet" class="sheet" aria-labelledby="redrawHeadline">
                 <h2 id="redrawHeadline">When to redraw</h2>
                 <p id="redrawTiming" class="sheet-lead" role="status">Reading the active Steam slot…</p>

@@ -978,7 +978,7 @@ async function checkRunJournal(browser, url, dir) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       if (process.env.AUDIT_SCREENSHOTS) {
-        await page.locator("[data-view='redraw'] .redraw-lead").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "journal-" + width + ".png") });
+        await page.locator("[data-view='redraw'] .view-top").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "journal-" + width + ".png") });
         await page.locator("#alertSettings").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "alerts-" + width + ".png") });
       }
     }
@@ -1282,6 +1282,87 @@ async function checkRedrawFarmPlans(browser, dir) {
     await page.close();
     if (server.listening) await new Promise((resolve) => server.close(resolve));
   }
+}
+
+/** The Plan view on a real analysis: the verdict, quick picks, farm steps and a target outside the board. */
+async function checkTargetPlan(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const analysis = () => completedAnalysis(page.waitForResponse(r => r.url().endsWith("/api/analyze"))).then(({ analysis }) => analysis);
+  const idle = () => page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+  const shot = async name => { if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, name), fullPage: true }); };
+  try {
+    await page.goto(url);
+    await showView(page, "plan");
+    const sheet = page.locator("#targetSheet");
+    await sheet.getByText("Load a save to see your win chance.").waitFor();
+    const save = { version: 88, meta: { profile: "steam", gameVersion: "v0.9782" }, state: { sketchVictories: {}, shopLevels: {}, fundamentals: { maxVictories: 200 },
+      availableSketches: ["stygian_dweller", "poison_dart_frog", "dumb_door", "smudge", "clockwork_heart", "stick_knight"],
+      playerStats: { maxHp: 150000, attack: 4600, attackSpeed: 900, minDamage: 70, maxDamage: 130, critChance: 25, critDmg: 180, armor: 400, armorPen: 600,
+        accuracy: 20, regen: 900, lifesteal: 5, burnDamage: 40, dodge: 8, parry: 5, multiStrikeChance: 15 } } };
+    let next = analysis();
+    await page.locator("#saveFile").setInputFiles({ name: "plan.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(save)) });
+    await next;
+    await idle();
+    // Loading a save returns to Now. Farms for the target are compared once the goal asks for them.
+    await showView(page, "plan");
+    const picks = page.locator("#targetPicks button");
+    assert.equal(await picks.count(), 6);
+    next = analysis();
+    await page.locator('#targetPicks [data-target="stygian_dweller"]').press("Enter");
+    const planned = await next;
+    await idle();
+    assert.equal(planned.target.id, "stygian_dweller");
+    assert.equal(planned.nextMoveGoal, "target");
+    assert.equal(await page.locator("#targetSelect").inputValue(), "stygian_dweller");
+    assert.equal(await page.locator('#targetPicks [aria-pressed="true"]').getAttribute("data-target"), "stygian_dweller");
+    assert.match(await page.locator("#targetHeadline").innerText(), /Stygian Dweller/);
+    const best = planned.recommendation.farm.best;
+    assert.ok(best && (best.afterWinRate - planned.recommendation.farm.baseline.winRate) * planned.recommendation.farm.trials >= 5, "the fixture needs a farm that helps");
+    const steps = sheet.locator(".steps button");
+    assert.equal(await steps.count(), 2 + (best.purchasePlans.length ? 1 : 0) + (best.opening?.meditation ? 1 : 0));
+    const now = await page.locator("#targetOddsValue").innerText();
+    await steps.last().press("Enter");
+    assert.equal(await page.locator("#targetOddsValue").innerText(), `${(best.afterWinRate * 100).toFixed(1)}%`);
+    assert.equal(await page.locator("#targetOddsLabel").innerText(), "Win chance after this step");
+    await shot("plan-steps.png");
+    await steps.last().press("Enter");
+    assert.equal(await page.locator("#targetOddsValue").innerText(), now);
+    // Every text on the light sheet needs a dark color.
+    const faint = await sheet.locator("h2, h3, p, span, small, strong, summary, #openTargetForecast").evaluateAll(nodes => nodes.filter(node => {
+      const [r, g, b] = getComputedStyle(node).color.match(/\d+/g).map(Number);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b > 115;
+    }).map(node => node.textContent));
+    assert.deepEqual(faint, []);
+    // While a new target is calculated, the sheet shows no numbers of the old one.
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route("**/api/analyze", async route => { await gate; await route.continue(); }, { times: 1 });
+    await page.locator("#targetFilterInput").fill("Duct-Taped");
+    assert.equal(await page.locator("#targetPicksTitle").innerText(), "Matches");
+    next = analysis();
+    await picks.first().click();
+    await sheet.getByText("Calculating your win chance…").waitFor();
+    assert.equal(await page.locator("#targetHeadline").innerText(), "Duct-Taped Banana");
+    assert.ok(await page.locator("#targetOdds").isHidden() && await page.locator("#planMetrics").isHidden() && await page.locator("#targetRoute").isHidden());
+    release();
+    await next;
+    await idle();
+    await sheet.getByRole("button", { name: "Open boards to redraw for" }).press("Enter");
+    assert.ok(await page.locator("#plannerRedraw").evaluate(element => element.open && element.contains(document.activeElement)));
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      await shot(`plan-${width}.png`);
+    }
+    // Clearing the save also clears the opponents and odds read from it.
+    assert.equal(await picks.count(), 6);
+    await page.locator("#clearButton").evaluate(button => button.click());
+    await sheet.getByText("Load a save to see your win chance.").waitFor();
+    assert.equal(await picks.count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
 }
 
 async function checkCharts(browser, url) {
@@ -2211,6 +2292,8 @@ async function checkDefaultSteamImport(browser, url) {
 
       // Compare an exposed strip of background while a disclosure makes the document taller.
       await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+      // Both images need the same view: on a phone the shadow of a sheet reaches the strip.
+      await showView(page, "plan");
       const clip = { x: 0, y: 0, width: 4, height: 899 };
       const closedHeight = await page.evaluate(() => document.documentElement.scrollHeight);
       // Keyboard activation can leave Firefox scrolled to the disclosed section.
@@ -2955,6 +3038,7 @@ const scenarios = [
   ["RedrawFarmPlans", (browser, server, url, testDir) => checkRedrawFarmPlans(browser, testDir)],
   ["LongFarm", (browser, server, url, testDir) => checkLongFarm(browser, testDir)],
   ["MarieObservation", (browser, server, url, testDir) => checkMarieObservation(browser, testDir)],
+  ["TargetPlan", (browser, _server, url) => checkTargetPlan(browser, url)],
   ["Charts", (browser, _server, url) => checkCharts(browser, url)],
   ["Overlay", (browser, _server, url, testDir) => checkOverlay(browser, url, testDir)],
   ["SlotFollow", (browser, _server, url, testDir) => checkSlotFollow(browser, url, testDir)],

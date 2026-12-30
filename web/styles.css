@@ -1271,8 +1271,9 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .board-meter { display: block; width: min(100%, 7rem); height: 3px; margin: 5px 0 0 auto; background: var(--line); }
 .board-meter span { display: block; height: 100%; background: var(--mint); }
 .board-pick { display: block; margin: -14px 0 6px 56px; font: 500 12px/1.3 var(--font-body); color: var(--mint); }
-.planner-target { grid-column: 1 / -1; padding-top: 12px; color: var(--muted-dark); }
-.planner-target button { padding: 5px 0; margin-right: 10px; background: none; color: var(--mint); text-decoration: underline; }
+.planner-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; margin-top: 8px; color: var(--sheet-muted); font-size: 13px; }
+.planner-target[hidden] { display: none; }
+.planner-target button { padding: 5px 0; color: var(--sheet-go); background: none; border: 0; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .board-inspector { padding: 14px; color: var(--text); background: var(--surface-2); border-radius: 5px; }
 .board-inspector h3, .forecast-content h3 { font: 700 21px/1.2 var(--font-display); overflow-wrap: anywhere; }
 .board-inspector dl, .forecast-details dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; }
@@ -1453,10 +1454,6 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, #re
 .view-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
 .view-lead { min-width: 0; padding: 20px 24px; background: var(--surface); border-radius: 8px; }
 .view-lead > h2 { margin-bottom: 14px; font-size: 21px; }
-.lead-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px 16px; }
-.strategy-verdict.panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px; margin-top: 16px; padding-top: 16px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
-.metric-lead { grid-column: 1 / -1; }
-.metric-lead strong { font-size: 30px; }
 .metric details { margin-top: 4px; }
 .metric summary { padding: 4px 0; color: var(--muted-dark); font-size: 13px; }
 .metric details p { max-width: 60ch; color: var(--muted-dark); font-size: 13px; }
@@ -1504,9 +1501,9 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
 .picker-note { margin-top: 6px; color: var(--caution); font-size: 13px; }
 .view-lead > .tool-actions { margin-top: 14px; }
 .view-lead > .game-data { margin-top: 12px; color: var(--muted-dark); }
-/* Redraw & Q puts its answer on the same drawing paper as the sketches. The tools below stay on the desk. */
-.view.view-redraw { max-width: none; }
-.redraw-lead { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 32px; align-items: start; }
+/* Plan and Redraw & Q put their answer on the same drawing paper as the sketches. The tools below stay on the desk. */
+.view.view-wide { max-width: none; }
+.view-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 32px; align-items: start; }
 .sheet { min-width: 0; padding: 30px 36px 26px; color: var(--sketch-ink); color-scheme: light; background: var(--sketch-paper); border-radius: 3px; box-shadow: 0 18px 36px rgba(0, 0, 0, .45); }
 .sheet :focus-visible { outline-color: var(--sheet-focus); box-shadow: none; }
 .sheet :is(h2, h3) { color: inherit; }
@@ -1551,13 +1548,56 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
 #closedGame { color: var(--muted-dark); }
 #closedGame strong { display: block; color: var(--ink); font-size: 26px; line-height: 1.25; overflow-wrap: anywhere; }
 #closedGame strong span { display: block; color: var(--muted-dark); font-size: 14px; font-weight: 400; }
-.view-redraw .tool-group > h2 { margin-bottom: 10px; color: var(--ink); font: 700 21px/1.2 var(--font-display); }
-.view-redraw .tool-rows > .planner-group > :not(summary) { max-width: 60rem; }
+.target-lead { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: 20px 36px; align-items: center; }
+#targetArt .sketch-art { width: 100%; height: auto; aspect-ratio: 1; font-size: 96px; }
+.target-answer { min-width: 0; }
+.target-answer h2 { font-size: 38px; overflow-wrap: anywhere; }
+.target-odds { margin-top: 18px; }
+.target-odds p:first-child { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 14px; }
+.target-odds strong { font-size: 25px; font-variant-numeric: tabular-nums; }
+.odds-track { position: relative; height: 12px; margin: 6px 0 9px; background: var(--sheet-line); border-radius: 2px; }
+.odds-track span { display: block; height: 100%; background: var(--sheet-go); border-radius: 2px; transition: width .45s cubic-bezier(.16, 1, .3, 1); }
+.odds-track i { position: absolute; inset-block: -4px; width: 2px; background: var(--sketch-ink); transform: translateX(-50%); }
+.target-route, .plan-metrics { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--sheet-line); }
+.target-route > p { max-width: 65ch; margin-top: 6px; }
+.sheet-button { min-height: 40px; margin-top: 12px; padding: 0 16px; color: var(--sketch-paper); background: var(--sketch-ink); border: 0; border-radius: var(--radius); font-weight: 600; cursor: pointer; }
+.sheet-button:hover { background: var(--charcoal-2); }
+.steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 14px 0 0; padding: 0; list-style: none; }
+.steps li { position: relative; padding-right: 18px; }
+.steps li:not(:last-child)::before { content: ""; position: absolute; top: 42px; right: 0; left: 84px; border-top: 2px dashed var(--sheet-edge); }
+.steps button { display: block; width: 100%; padding: 0; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.steps .sketch-art { width: 84px; height: 84px; font-size: 38px; outline: 2px solid var(--sheet-edge); outline-offset: -2px; }
+.steps .sketch-art svg { width: 48px; height: 48px; }
+.steps button:hover .sketch-art { outline-color: var(--sketch-ink); }
+.steps button[aria-pressed="true"] .sketch-art { outline: 3px solid var(--sheet-go); }
+.steps strong { display: block; margin-top: 8px; line-height: 1.3; overflow-wrap: anywhere; }
+.steps small { display: block; margin-top: 2px; color: var(--sheet-muted); font-size: 13px; }
+.target-route > .step-note { margin-top: 14px; font-size: 14px; }
+.plan-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 28px; }
+.plan-metrics[hidden], .target-route[hidden] { display: none; }
+.sheet .metric { padding: 0; background: none; border: 0; }
+.sheet .metric :is(span, small, summary, p) { color: var(--sheet-muted); }
+.sheet .metric strong { color: var(--sketch-ink); font-size: 19px; }
+.sheet .metric summary:hover { color: var(--sketch-ink); }
+.target-picker { display: grid; gap: 12px; min-width: 0; }
+.target-picker h2 { font-size: 21px; }
+.target-picker h3 { margin-top: 6px; font: 600 14px/1.3 var(--font-body); color: var(--muted-dark); }
+.target-picks { display: grid; gap: 2px; }
+.target-picks[hidden] { display: none; }
+.target-picks button { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 6px 10px 6px 6px; color: var(--ink); text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius); cursor: pointer; }
+.target-picks button:hover { background: var(--surface-2); }
+.target-picks button[aria-pressed="true"] { background: var(--verdict); border-color: var(--paper-line); }
+.target-picks button[aria-disabled="true"] { cursor: progress; }
+.pick-name { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.target-picks small { display: block; color: var(--muted-dark); font-size: 13px; font-weight: 400; }
+.target-picks strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.view-wide .tool-group > h2 { margin-bottom: 10px; color: var(--ink); font: 700 21px/1.2 var(--font-display); }
+.view-wide .tool-rows > .planner-group > :not(summary) { max-width: 60rem; }
 @media (min-width: 1080px) {
-  .redraw-lead { grid-template-columns: minmax(0, 1fr) 21rem; }
-  .redraw-lead:has(> .closed-game[hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .view-top { grid-template-columns: minmax(0, 1fr) 21rem; }
+  .view-top:has(> .closed-game[hidden]) { grid-template-columns: minmax(0, 1fr); }
   .closed-game { padding-top: 6px; }
-  .view-redraw .planner-group > summary { display: grid; grid-template-columns: 15rem minmax(0, 1fr); align-items: baseline; gap: 16px; }
+  .view-wide .planner-group > summary { display: grid; grid-template-columns: 15rem minmax(0, 1fr); align-items: baseline; gap: 16px; }
 }
 @media (max-width: 720px) {
   .board-tools-grid { grid-template-columns: 1fr; gap: 16px; }
@@ -1579,11 +1619,20 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
   /* The ID selector keeps these touch targets above the dense-mode control height. */
   :is(.watch-action, .watch-toggle, .watch-picker button, .watch-picker select,
     #autoRedrawStart, #autoRedrawStop, #auditStart) { min-height: 44px; }
-  .lead-fields, .strategy-verdict.panel { grid-template-columns: minmax(0, 1fr); }
   .view-lead { padding: 16px; }
   .sheet { padding: 22px 18px; }
   .sheet h2 { font-size: 34px; }
   .moment { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .target-lead, .plan-metrics { grid-template-columns: minmax(0, 1fr); }
+  .target-answer h2 { font-size: 31px; }
+  #targetArt { max-width: 11rem; }
+  .steps { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .steps li { padding: 0; }
+  .steps li:not(:last-child)::before { display: none; }
+  .steps button { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 0 14px; }
+  .steps .sketch-art { grid-row: 1 / 3; }
+  .steps strong { align-self: end; margin: 0; }
+  .sheet-button { min-height: 44px; }
   .segments button, .closed-presets button { min-height: 44px; }
   #redrawMoment { height: 44px; }
   /* Every tap target on a phone reaches 44px, including the dense-mode fields. */

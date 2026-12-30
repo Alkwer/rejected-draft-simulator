@@ -3,11 +3,14 @@ const percentage = value => (value * 100).toFixed(1);
 const percent = value => `${percentage(value)}%`;
 const statLabel = stat => stat.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/\bhp\b/g, "HP").replace(/\bdmg\b/g, "damage");
 
-function approximateTime(seconds) {
+export function approximateTime(seconds) {
   if (seconds >= 3600) return `${Number((seconds / 3600).toFixed(1))} h`;
   if (seconds >= 60) return `${Math.round(seconds / 60)} min`;
   return `${Math.round(seconds)} s`;
 }
+
+export const purchaseList = purchases => purchases.map(({ stat, currency, from, to }) =>
+  `${statLabel(stat)} (${currency}), level ${from} → ${to}`).join(" · ");
 
 export function describeFarmOpening(name, opening) {
   const { meditation, winRate, seconds, afterFirstWinRate } = opening;
@@ -23,10 +26,6 @@ export function describeTargetFarm(recommendation) {
   const { farm } = recommendation;
   const { best, targetName, baseline } = farm;
   const notes = [`${farm.trials} paired target trials per build. Farm time includes failed attempts and recovery at the current fight pace.`];
-  const purchaseList = purchases => purchases.map(({ stat, currency, from, to }) => {
-    const name = statLabel(stat);
-    return `${name} (${currency}), level ${from} → ${to}`;
-  }).join(" · ");
   if (baseline.purchases.length) notes.push(`Available now: ${purchaseList(baseline.purchases)}.`);
   if (farm.shopCoverage === "cost_range") notes.push("Some higher shop levels exceeded the supported price range and could not be compared.");
   if (farm.skipped.length) notes.push(`Reward projection unavailable for ${farm.skipped.join(", ")}.`);
