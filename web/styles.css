@@ -1398,6 +1398,7 @@ body:not(.has-analysis) .universe-panel, body:is(.board-preview, .primary-result
 .closed-hours { max-width: 12rem; margin-bottom: 12px; }
 #closedGame { max-width: 68ch; font-variant-numeric: tabular-nums; }
 #closedGame p { margin: 6px 0 0; }
+#closedGame p:first-child { margin: 0; }
 #brushPlan ul { max-width: 68ch; padding-inline-start: 1.2rem; margin-block: 8px 0; font-variant-numeric: tabular-nums; }
 #brushPlan li { padding: 3px 0; }
 #brushPlanForm { align-items: end; }
