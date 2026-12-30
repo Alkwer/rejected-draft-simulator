@@ -1059,22 +1059,19 @@ async function checkPivotQ(browser, url) {
     await page.locator("#saveFile").setInputFiles({ name: "pivot-q.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
     await completedAnalysis(loaded);
-    await openDetails(page, "#farmPlanner");
-    const compared = response();
     await showView(page, "now");
-    await page.getByLabel("Goal", { exact: true }).selectOption("pending_q");
-    await completedAnalysis(compared);
     const pivotStatus = page.locator("#boardPivotHeadline");
     await page.getByText("Pivot Crate Toss → Charry Czar", { exact: true }).waitFor();
-    assert.match(await pivotBody.innerText(), /Expected Q in 1 h\. Keep: .+ pending Q · Pivot: .+ pending Q/);
+    assert.match(await pivotBody.innerText(), /Expected Q in .+\. Keep: .+ pending Q · Pivot: .+ pending Q/);
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.ok(await pivotStatus.isVisible());
     }
 
+    await openDetails(page, "#redrawWindow");
     const shortened = response();
-    await page.getByLabel("Redraw in (minutes)").fill("0.001");
+    await page.getByLabel("Redraw in (minutes, optional)").fill("0.001");
     await completedAnalysis(shortened);
     await page.getByText("Save Creative Pivot", { exact: true }).waitFor();
     await pivotBody.getByText(/Replacing Crate Toss with Charry Czar shows no Q gain/).waitFor();
@@ -1088,7 +1085,7 @@ async function checkPivotFarmNote(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const state = {
     lastOpenedGameVersion: "v0.9782", redrawCount: 1, totalQuintessenceGained: "1000", pendingQuintessence: "10",
-    concepts: { Graphite: "1" }, conceptMilestones: { Graphite: 1 }, waxGeneratorUnlocked: true,
+    waxGeneratorUnlocked: true,
     playerStats: { attack: 1e6, maxHp: 1e7, attackSpeed: 500 },
     availableSketches: ["crate_toss", "stick man"], glossaryUnlocks: ["crate_toss", "stick man"], sketchSwapperUnlocked: true,
     fundamentals: { maxVictories: 30, quintessencePinnacle: 1 }, preSelectedPivotSketches: { framed: ["charry_czar"] },
@@ -1134,9 +1131,9 @@ async function checkTimeSkipNote(browser, url) {
     await page.locator("#saveFile").setInputFiles({ name: "q-skips.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
     await finish(loaded);
-    await openDetails(page, "#farmPlanner");
     await showView(page, "now");
-    const [compared] = await Promise.all([response(), page.getByRole("combobox", { name: "Goal", exact: true }).selectOption("pending_q")]);
+    await openDetails(page, "#redrawWindow");
+    const [compared] = await Promise.all([response(), page.getByLabel("Redraw in (minutes, optional)").fill("60")]);
     const { analysis } = await finish(compared);
     // The one-hour window spends the two stored charges at once.
     assert.equal(analysis.recommendation.qPlan.baselineNotes.timeSkipsUsed, 2);
@@ -1182,7 +1179,7 @@ async function checkNextMoveQ(browser, url) {
       if (process.env.AUDIT_SCREENSHOTS) await body.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "completed-target-" + width + ".png") });
     }
     await showView(page, "now");
-    const [compared] = await Promise.all([response(), page.getByRole("combobox", { name: "Goal", exact: true }).selectOption("pending_q")]);
+    const [compared] = await Promise.all([response(), page.getByRole("combobox", { name: "Goal", exact: true }).selectOption("board")]);
     const { analysis } = await finish(compared);
     assert.equal(analysis.recommendation.targetId, "pickle_oh");
     await body.getByRole("heading", { name: "Farm Pickle-Oh" }).waitFor();
@@ -1202,39 +1199,41 @@ async function checkNextMoveQ(browser, url) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.ok(await rows.last().isVisible());
     }
+    await openDetails(page, "#redrawWindow");
     let invalidRequests = 0;
     const countAnalysis = request => { if (request.url().endsWith("/api/analyze")) invalidRequests++; };
     page.on("request", countAnalysis);
-    await page.getByLabel("Redraw in (minutes)").fill("0");
+    await page.getByLabel("Redraw in (minutes, optional)").fill("0");
     await page.getByRole("status").filter({ hasText: "Enter a redraw time greater than zero" }).waitFor();
     assert.equal(await page.locator("#redrawMinutes").getAttribute("aria-invalid"), "true");
     await page.waitForTimeout(650); // The input schedules analysis after 450 ms.
     page.off("request", countAnalysis);
     assert.equal(invalidRequests, 0);
     const shortened = response();
-    await page.getByLabel("Redraw in (minutes)").fill("0.001");
+    await page.getByLabel("Redraw in (minutes, optional)").fill("0.001");
     assert.equal((await finish(shortened)).analysis.recommendation.action, "synthesis_only");
     assert.equal(await page.locator("#redrawMinutes").getAttribute("aria-invalid"), "false");
     await body.getByRole("heading", { name: "Synthesize until redraw" }).waitFor();
     assert.equal(await page.locator("#boardRows .board-pick").count(), 0);
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("rd-sim-history"))[0].replay.settings);
-    assert.equal(saved.nextMoveGoal, "pending_q");
+    assert.equal(saved.nextMoveGoal, "board");
     assert.equal(saved.redrawInSeconds, 0.06);
     const restored = response();
     await showView(page, "now");
     await page.getByLabel("Goal", { exact: true }).selectOption("target");
     await finish(restored);
-    assert.ok(await page.getByLabel("Redraw in (minutes)").isHidden());
+    assert.ok(await page.locator("#redrawWindow").isHidden());
     await openDetails(page, "#advancedTools");
     await openDetails(page, "#compareDetails");
     const replay = response();
-    await page.locator(".history-item").filter({ hasText: "farm_for_q" }).getByRole("button", { name: "Repeat analysis" }).click();
+    await page.locator(".history-item").filter({ hasText: "farm_for_q" }).first().getByRole("button", { name: "Repeat analysis" }).click();
     await finish(replay);
     await showView(page, "now");
     await body.getByRole("heading", { name: "Farm Pickle-Oh" }).waitFor();
-    assert.equal(await page.getByLabel("Redraw in (minutes)").inputValue(), "60");
-    assert.equal(await page.getByLabel("Goal", { exact: true }).inputValue(), "pending_q");
-    await page.getByLabel("Redraw in (minutes)").fill("0");
+    assert.equal(await page.getByLabel("Goal", { exact: true }).inputValue(), "board");
+    await openDetails(page, "#redrawWindow");
+    assert.equal(await page.getByLabel("Redraw in (minutes, optional)").inputValue(), "");
+    await page.getByLabel("Redraw in (minutes, optional)").fill("0");
     await openDetails(page, "#otherSave");
     await page.locator("#clearButton").click();
     await showView(page, "now");
@@ -1243,7 +1242,8 @@ async function checkNextMoveQ(browser, url) {
     await page.locator("#saveFile").setInputFiles({ name: "next-board.json", mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
     await finish(reimport);
-    assert.equal(await page.getByLabel("Redraw in (minutes)").inputValue(), "60");
+    await openDetails(page, "#redrawWindow");
+    assert.equal(await page.getByLabel("Redraw in (minutes, optional)").inputValue(), "");
     assert.equal(await page.locator("#redrawMinutes").getAttribute("aria-invalid"), "false");
     const goal = page.locator("#pendingQGoal");
     await goal.fill("oops");

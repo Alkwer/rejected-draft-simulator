@@ -120,19 +120,21 @@
                 <select id="nextMoveGoal" aria-labelledby="nextMoveGoalLabel">
                   <option value="board">Farm the current board</option>
                   <option value="target">Beat the selected target</option>
-                  <option value="pending_q">Most Q this run</option>
                 </select>
               </label>
-              <div id="redrawWindow" hidden>
-                <label for="redrawMinutes">Redraw in (minutes)</label>
-                <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawMinutesHint redrawError" required>
-                <small id="redrawMinutesHint" class="field-hint">Minutes left in this run before you plan to redraw.</small>
-                <small id="redrawError" role="status"></small>
-                <label for="pendingQGoal">Pending Q goal (optional)</label>
-                <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQHint pendingQError">
-                <small id="pendingQHint" class="field-hint">Target Quintessence to reach before redrawing; prioritizes hitting this goal over average Q.</small>
-                <small id="pendingQError" role="status"></small>
-              </div>
+              <details id="redrawWindow" class="redraw-q-options">
+                <summary>Redraw &amp; Q options</summary>
+                <div class="redraw-window-fields">
+                  <label for="redrawMinutes">Redraw in (minutes, optional)</label>
+                  <input id="redrawMinutes" type="number" min="0" max="1440" step="any" placeholder="Auto" aria-describedby="redrawMinutesHint redrawError">
+                  <small id="redrawMinutesHint" class="field-hint">Leave blank to use the optimal redraw time, or enter minutes left before you plan to redraw.</small>
+                  <small id="redrawError" role="status"></small>
+                  <label for="pendingQGoal">Pending Q goal (optional)</label>
+                  <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQHint pendingQError">
+                  <small id="pendingQHint" class="field-hint">Target Quintessence to reach before redrawing; prioritizes hitting this goal over average Q.</small>
+                  <small id="pendingQError" role="status"></small>
+                </div>
+              </details>
             </div>
           </section>
           <section id="boardPanel" class="panel board-panel" aria-labelledby="boardTitle">
@@ -149,7 +151,7 @@
               <h2 id="firstTipsTitle" tabindex="-1">How to read this</h2>
               <dl>
                 <dt>Next move</dt>
-                <dd>What to do in the game now. <b>Goal</b> changes what it aims for: rewards from this board, one sketch you want to beat, or the most Quintessence (Q) this run.</dd>
+                <dd>What to do in the game now. <b>Goal</b> switches between farming this board (including Quintessence gains once unlocked) and beating one sketch you choose.</dd>
                 <dt>Win chance</dt>
                 <dd>The share of simulated fights you win from full health. “0% · ≤3.7%” means no wins in the sample, though the real chance could be up to 3.7%. Select an opponent to see more.</dd>
                 <dt>While you play</dt>
@@ -1006,7 +1008,7 @@
                   <div class="tool-content">
                     <dl class="glossary-list">
                       <dt><kbd>R</kbd></dt><dd>Reload active Steam slot</dd>
-                      <dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>Switch Next move goal (Board / Target / Most Q)</dd>
+                      <dt><kbd>1</kbd> / <kbd>2</kbd></dt><dd>Switch Next move goal (Board / Target)</dd>
                       <dt><kbd>/</kbd></dt><dd>Focus the target filter in Plan</dd>
                       <dt><kbd>?</kbd></dt><dd>Open or close this shortcuts and glossary panel</dd>
                       <dt>p90</dt><dd>90th-percentile fight duration — 90% of simulated attempts finish at or below this time.</dd>

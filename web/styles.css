@@ -1115,6 +1115,9 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .next-move-settings #nextMoveGoalLabel { color: var(--muted-dark); font-size: 13px; font-weight: 600; }
 .next-move-settings #nextMoveGoal { min-height: 40px; font-weight: 600; }
 #redrawWindow:not([hidden]) { display: grid; gap: 4px; }
+.redraw-q-options { align-self: end; }
+.redraw-q-options > summary { cursor: pointer; color: var(--muted-dark); font-size: 13px; font-weight: 600; min-height: 40px; display: inline-flex; align-items: center; }
+.redraw-window-fields { display: grid; gap: 6px; margin-top: 8px; }
 #redrawError, #pendingQError { max-width: 26ch; color: var(--danger); }
 #redrawError:empty, #pendingQError:empty { display: none; }
 .next-move-settings input { max-width: 10rem; }

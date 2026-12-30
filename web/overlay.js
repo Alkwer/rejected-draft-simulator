@@ -55,7 +55,7 @@ function show({ analysis, slotName, savedAt }) {
   const goal = analysis.nextMoveGoal;
   element("goal").hidden = goal === "board" && Boolean(move);
   write("goal", !move ? "No move for this board. Open the dashboard for details."
-    : goal === "target" ? `Goal: beat ${analysis.target.name}` : goal === "pending_q" ? "Goal: most Q this run" : "");
+    : goal === "target" ? `Goal: beat ${analysis.target.name}` : "");
   desktop?.showGoals({ goal, targetId: analysis.target.id,
     // The target can be off this board and still be the goal.
     targets: [...new Map([...analysis.activeSketches, ...(goal === "target" ? [analysis.target] : [])].map(({ id, name }) => [id, { id, name }])).values()]

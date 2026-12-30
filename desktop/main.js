@@ -182,12 +182,12 @@ function resetPlace() {
 }
 
 function goalMenu() {
+  const activeGoal = goals.goal === "pending_q" ? "board" : goals.goal;
   const item = (label, goal, targetId) => ({ label: label.replaceAll("&", "&&"), type: "radio",
-    checked: goals.goal === goal && (goal !== "target" || goals.targetId === targetId),
+    checked: activeGoal === goal && (goal !== "target" || goals.targetId === targetId),
     click: () => window.webContents.send("goal", { goal, targetId }) });
   return { label: "Goal", submenu: [
     item("Farm the current board", "board"),
-    item("Most Q this run", "pending_q"),
     ...goals.targets.map(({ id, name }) => item(`Beat ${name}`, "target", id)),
   ] };
 }

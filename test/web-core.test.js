@@ -232,6 +232,58 @@ test("Next move forecasts pending Q on the saved board independently of fight an
   }
 });
 
+test("board goal integrates Q projection on Steam saves and falls back to reward farming without Q synthesis", () => {
+  const state = { playerStats: { maxHp: 1000, attack: 1000, attackSpeed: 500 },
+    redrawCount: 0, pendingQuintessence: "12", fundamentals: { maxVictories: 1 },
+    conceptMilestones: {}, concepts: {}, totalEarnedCurrencies: { Graphite: 1600 },
+    availableSketches: ["farm_a", "duct_taped_banana"], glossaryUnlocks: ["farm_a"] };
+  const steamBoard = createWebAnalysis({
+    save: { state, meta: { profile: "steam", gameVersion: "v0.978" } }, sketches, trials: 2, maxSeconds: 5,
+    nextMoveGoal: "board", seed: "board-q-auto",
+  });
+  assert.equal(steamBoard.recommendation.action, "farm_for_q");
+  assert.equal(steamBoard.recommendation.targetId, "farm_a");
+  assert.ok(steamBoard.recommendation.qPlan.horizonSeconds > 0);
+
+  // Without synthesis state, board mode smoothly falls back to standard reward farming.
+  const noSynthesis = createWebAnalysis({
+    save: { state: { ...state, concepts: null }, meta: { profile: "steam", gameVersion: "v0.978" } }, sketches, trials: 20, maxSeconds: 5,
+    nextMoveGoal: "board", seed: "board-q-fallback",
+  });
+  assert.equal(noSynthesis.recommendation.action, "finish_first");
+  assert.equal(noSynthesis.recommendation.qPlan, undefined);
+
+  // With empty synthesis and zero Q from both synthesis and board fights, board mode keeps reward farming.
+  const zeroQ = createWebAnalysis({
+    save: {
+      state: { ...state, pendingQuintessence: "0", totalEarnedCurrencies: {}, concepts: {}, conceptMilestones: {} },
+      meta: { profile: "steam", gameVersion: "v0.978" },
+    },
+    sketches, trials: 20, maxSeconds: 5, nextMoveGoal: "board", seed: "board-q-zero",
+  });
+  assert.equal(zeroQ.recommendation.action, "finish_first");
+  assert.equal(zeroQ.recommendation.qPlan, undefined);
+
+  // When automatic redraw timing says "now" and the board has no Q-improving fight, recommend redrawing now.
+  const redrawNow = createWebAnalysis({
+    save: {
+      state: {
+        ...state,
+        activeTime: 7200,
+        pendingQuintessence: "1e9",
+        totalQuintessenceGained: "1e9",
+        totalEarnedCurrencies: {},
+        availableSketches: [],
+      },
+      meta: { profile: "steam", gameVersion: "v0.978" },
+    },
+    sketches, trials: 2, maxSeconds: 5, nextMoveGoal: "board", seed: "board-q-now",
+  });
+  assert.equal(redrawNow.recommendation.action, "redraw");
+  assert.equal(redrawNow.recommendation.reason, "redraw_rate_peaked");
+  assert.equal(redrawNow.nextAction.title, "Redraw now");
+});
+
 test("replay fingerprints retain array order and the catalog order used for redraw odds", () => {
   const state = { playerStats: { maxHp: 100, attack: 100, attackSpeed: 1000 },
     availableSketches: ["farm_a", "duct_taped_banana"] };
