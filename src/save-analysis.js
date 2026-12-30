@@ -2,6 +2,7 @@ import { extractStats, isSteamSave, steamSaveGameVersion, toNumber } from "./sav
 import { readAmount } from "./quintessence-amount.js";
 import { STEAM_UNIVERSES, VERIFIED_STEAM_BUILD, VERIFIED_STEAM_BUILDS } from "./combat/steam-universes.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
+import { sameGameVersion } from "./steam-versions.js";
 import { unrevealedSketchIds } from "./tool-rules.js";
 import { invalidCombatStats, validateCombatStatSources } from "../web/save-format.js";
 
@@ -196,7 +197,7 @@ export function validateDataCompatibility({ save, steamSave = isSteamSave(save),
   const saveVersion = save?.version;
   const profile = save?.meta?.profile ?? save?.state?.saveProfile;
   if (profile === "steam") {
-    if (save.meta?.gameVersion && save.state?.lastOpenedGameVersion && save.meta.gameVersion !== save.state.lastOpenedGameVersion) {
+    if (save.meta?.gameVersion && save.state?.lastOpenedGameVersion && !sameGameVersion(save.meta.gameVersion, save.state.lastOpenedGameVersion)) {
       warnings.push({ code: "conflicting_save_version", message: "The export patch " + save.meta.gameVersion + " differs from the last opened patch " + save.state.lastOpenedGameVersion + "." });
     }
     const universe = save.state?.multiverse?.currentUniverseId;
@@ -223,7 +224,7 @@ export function validateDataCompatibility({ save, steamSave = isSteamSave(save),
     });
   } else if (steamSave && dataMetadata?.platform === "web") {
     warnings.push({ code: "save_platform_mismatch", message: "This Steam save is being compared with legacy web sketch data." });
-  } else if (profile === "steam" && gameVersion && dataMetadata?.gameVersion && gameVersion !== dataMetadata.gameVersion) {
+  } else if (profile === "steam" && gameVersion && dataMetadata?.gameVersion && !sameGameVersion(gameVersion, dataMetadata.gameVersion)) {
     warnings.push({ code: "game_version_mismatch", message: `Save patch ${gameVersion} differs from catalog patch ${dataMetadata.gameVersion}. Refresh Steam data or use a matching save.` });
   }
   const dataSaveVersion = dataMetadata?.saveVersion;

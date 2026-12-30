@@ -29,7 +29,6 @@ import { loadSketchArt, sketchArt } from "./sketch-art.js";
 import { formatAmount, statLabel } from "./stat-format.js";
 import { initTargetPlan } from "./target-plan.js";
 import { initViews, revealView, showView } from "./views.js";
-import { renderUiDiagnostics as renderUiDiagnosticsPanel } from "./ui-diagnostics.js";
 
 // Preserve changes for this page when browser storage is blocked or full.
 const sessionStorageFallback = new Map();
@@ -68,15 +67,6 @@ const els = {
   startSteamButton: document.querySelector("#startSteamButton"),
   resultAssumptions: document.querySelector("#resultAssumptions"),
   bundleStatus: document.querySelector("#bundleStatus"),
-  stripQ: document.querySelector("#stripQ"),
-  stripQDelta: document.querySelector("#stripQDelta"),
-  stripTarget: document.querySelector("#stripTarget"),
-  stripWin: document.querySelector("#stripWin"),
-  stripWinDetail: document.querySelector("#stripWinDetail"),
-  stripTimeout: document.querySelector("#stripTimeout"),
-  stripTimeDetail: document.querySelector("#stripTimeDetail"),
-  stripDecision: document.querySelector("#stripDecision"),
-  stripBundle: document.querySelector("#stripBundle"),
   currentSpecsGrid: document.querySelector("#currentSpecsGrid"),
   specsSource: document.querySelector("#specsSource"),
   importBundleButton: document.querySelector("#importBundleButton"),
@@ -131,11 +121,8 @@ const els = {
   plannerTarget: document.querySelector("#plannerTarget"),
   plannerTargetSummary: document.querySelector("#plannerTargetSummary"),
   saveSourceLabel: document.querySelector("#saveSourceLabel"),
-  targetLabel: document.querySelector("#targetLabel"),
-  targetAvailability: document.querySelector("#targetAvailability"),
   forecastConfidenceLabel: document.querySelector("#forecastConfidenceLabel"),
   forecastConfidenceReason: document.querySelector("#forecastConfidenceReason"),
-  winRate: document.querySelector("#winRate"),
   winRateCi: document.querySelector("#winRateCi"),
   timeoutRate: document.querySelector("#timeoutRate"),
   fightTime: document.querySelector("#fightTime"),
@@ -174,9 +161,6 @@ const els = {
   redrawFarmPlans: document.querySelector("#redrawFarmPlans"),
   redrawFarmNote: document.querySelector("#redrawFarmNote"),
   routePreviewSummary: document.querySelector("#routePreviewSummary"),
-  buildComparison: document.querySelector("#buildComparison"),
-  uiDiagnosticsBadge: document.querySelector("#uiDiagnosticsBadge"),
-  uiDiagnosticsList: document.querySelector("#uiDiagnosticsList"),
   fullCompareTable: document.querySelector("#fullCompareTable"),
   historyList: document.querySelector("#historyList"),
   clearHistoryButton: document.querySelector("#clearHistoryButton"),
@@ -219,9 +203,7 @@ const state = {
 let runningPlans = 0;
 
 const emptyResultFields = [
-  els.stripQ, els.stripQDelta, els.stripTarget, els.stripWin, els.stripWinDetail, els.stripTimeout,
-  els.stripTimeDetail, els.stripDecision, els.nextActionBody, els.targetLabel, els.targetAvailability,
-  els.winRate, els.winRateCi, els.timeoutRate, els.fightTime, els.forecastConfidenceLabel, els.forecastConfidenceReason,
+  els.nextActionBody, els.winRateCi, els.timeoutRate, els.fightTime, els.forecastConfidenceLabel, els.forecastConfidenceReason,
   els.failureBreakdown, els.thresholds, els.confidenceBadge, document.querySelector("#forecastTitle"),
 ].map((element) => ({ element, text: element.textContent, className: element.className }));
 
@@ -347,13 +329,10 @@ async function init() {
   });
   document.querySelector("#copyDiagnostics").addEventListener("click", copyDiagnostics);
   renderHistory();
-  renderUiDiagnostics();
   await loadCatalogWithRetry("steam");
-  renderUiDiagnostics();
 }
 
 function bindEvents() {
-  document.querySelector("#diagnosticsDetails").addEventListener("toggle", renderUiDiagnostics);
   els.startSteamButton.addEventListener("click", () => analyze({ loadSlot: true }));
   els.importBundleButton.addEventListener("click", importBundle);
   els.analyzeButton.addEventListener("click", () => analyze());
@@ -367,7 +346,6 @@ function bindEvents() {
     analyze({ importing: true });
   });
   document.querySelector("#openTargetForecast").addEventListener("click", openTargetForecast);
-  document.querySelector("#changeForecastTarget").addEventListener("click", focusTargetFilter);
   els.boardRows.addEventListener("click", (event) => {
     if (event.target.closest("#boardZeroToggle")) {
       state.showZeroRows = !state.showZeroRows;
@@ -426,7 +404,6 @@ function bindEvents() {
   document.querySelector("#traceFight").addEventListener("change", drawFightTrace);
   els.densityModeSelect.addEventListener("change", () => {
     applyDensityMode(els.densityModeSelect.value);
-    renderUiDiagnostics();
   });
   for (const input of [
     els.strategyProfileSelect,
@@ -567,12 +544,10 @@ function resetSaveAnalysis() {
   renderRollWishlist(null);
   renderRedrawFarmPlans(null);
   renderTargetComparisons([]);
-  renderBuildComparison([]);
   for (const { element, text, className } of emptyResultFields) {
     element.textContent = text;
     element.className = className;
   }
-  renderUiDiagnostics();
 }
 
 function analyzeIfReady() {
@@ -973,7 +948,6 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       renderBundle(primary.bundle);
       els.saveSourceLabel.textContent = sourceLabel(source.slotName);
       renderCurrentSpecs(primary);
-      renderResourceStrip(primary);
       renderResult(primary);
       renderBoard(primary.activeSketches, primary.recommendation);
       renderNextAction(primary);
@@ -1042,6 +1016,8 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       }
       // A followed slot reports the problem beside its switch and keeps the last complete numbers.
       if (!following) showMessage(error.message);
+      // Without a slot the player continues with a file or an export, so that form opens at once.
+      if (loadSlot && error.status === 404 && !state.lastAnalysis) els.otherSave.open = true;
     }
   } finally {
     if (state.analysisController === controller) {
@@ -1074,7 +1050,6 @@ function renderAnalysis(analysis, queueWaitMs) {
   boardTools.setAnalysis(analysis);
   renderUniverse(analysis.universe);
   renderBundle(analysis.bundle);
-  renderResourceStrip(analysis);
   renderCurrentSpecs(analysis);
   renderActiveSketches(analysis.activeSketches);
   renderResult(analysis);
@@ -1088,9 +1063,7 @@ function renderAnalysis(analysis, queueWaitMs) {
   renderRedrawFarmPlans(analysis.redrawFarmPlan, analysis.target);
   renderRoutePlanner(analysis.routePreview);
   renderTargetComparisons(analysis.targetComparisons, analysis.comparisonMaxSeconds);
-  renderBuildComparison(analysis.buildComparison);
   updateDecisionExport();
-  renderUiDiagnostics();
 }
 
 function renderBundle(bundle) {
@@ -1102,24 +1075,6 @@ function renderBundle(bundle) {
     bundle.buildId ? `build ${bundle.buildId}` : null,
   ];
   els.bundleStatus.textContent = `Game data: ${parts.filter(Boolean).join(" · ")}`;
-  if (els.stripBundle) {
-    els.stripBundle.textContent = bundle.gameVersion ?? "local";
-  }
-}
-
-function renderResourceStrip(analysis) {
-  if (!analysis) return;
-  const result = analysis.result ?? {};
-  const q = analysis.strategicPlan?.approach?.resources?.quintessence;
-  els.stripQ.textContent = q?.current == null ? "--" : formatNumber(q.current);
-  els.stripQDelta.textContent = !q ? "--" : q.ready == null ? "Q goal unknown" : q.goal == null ? "No Q goal"
-    : q.ready ? "ready" : `missing ${formatNumber(q.missing)}`;
-  els.stripTarget.textContent = analysis.target?.name ?? "--";
-  els.stripWin.textContent = percent(result.winRate);
-  els.stripWinDetail.textContent = `95% CI ${confidenceRange(result.winRateCi95)}`;
-  els.stripTimeout.textContent = percent(result.timeoutRate ?? 0);
-  els.stripTimeDetail.textContent = `p90 ${seconds(result.p90Seconds, result.p90Censored)}`;
-  els.stripDecision.textContent = compactDecision(analysis.recommendation?.action ?? "--");
 }
 
 function renderCurrentSpecs(analysis) {
@@ -1356,17 +1311,15 @@ function renderResult(analysis) {
   const assumedCount = analysis.assumedVictoryIds?.length ?? 0;
   els.resultAssumptions.hidden = assumedCount === 0;
   els.resultAssumptions.textContent = `Forecast after ${assumedCount} assumed ${assumedCount === 1 ? "victory" : "victories"}.`;
-  els.targetLabel.textContent = analysis.target.name;
   const boardStatuses = {
     available: "On the current board", absent: "Outside the current board",
     completed: "On the board · victory limit reached", hidden: "On the board · hidden from available fights",
     unrevealed: "On the board · not revealed yet",
     unknown: "Board unavailable in this save",
   };
-  els.targetAvailability.textContent = boardStatuses[analysis.targetBoardStatus] ?? boardStatuses.unknown;
-  els.winRate.textContent = percent(result.winRate);
+  const availability = boardStatuses[analysis.targetBoardStatus] ?? boardStatuses.unknown;
   els.winRateCi.textContent = `${result.wins} wins in ${result.trials} attempts · 95% CI ${confidenceRange(result.winRateCi95)}`;
-  document.querySelector("#forecastTitle").textContent = `Target forecast · ${analysis.target.name} · ${boardWinChance(result)}${Number.isFinite(result.trials) ? ` · ${result.trials} fights` : ""}`;
+  document.querySelector("#forecastTitle").textContent = `Target forecast · ${analysis.target.name}`;
   els.timeoutRate.textContent = percent(result.timeoutRate ?? 0);
   els.fightTime.textContent = `median ${seconds(result.medianSeconds, result.medianCensored)} · p90 ${seconds(result.p90Seconds, result.p90Censored)}${timeLimitNote(result)}`;
   const confidence = analysis.diagnostics?.confidence;
@@ -1375,7 +1328,7 @@ function renderResult(analysis) {
   els.forecastConfidenceReason.textContent = confidence
     ? confidence.reasons.map(describeDecisionReason).join(" ") || "The sample, encounter mechanics and game build passed the model’s confidence checks."
     : "The target simulation is ready. Model checks are still running.";
-  if (confidence) els.plannerTargetSummary.textContent = `${els.targetAvailability.textContent} · ${confidence.level} model confidence`;
+  if (confidence) els.plannerTargetSummary.textContent = `${availability} · ${confidence.level} model confidence`;
 
   state.planAnalysis = analysis;
   renderTargetPlan();
@@ -1922,26 +1875,8 @@ function routeStepOutcome(step) {
     `HP ${formatNumber(step.finalStats?.maxHp)}`, ...changes].filter(Boolean).join(" · ");
 }
 
-function renderBuildComparison(items) {
-  els.buildComparison.innerHTML = "";
-  for (const item of items) {
-    const row = document.createElement("tr");
-    row.innerHTML = `
-      <td>${escapeHtml(item.label)}</td>
-      <td>${escapeHtml(item.targetName)}</td>
-      <td>${item.winRate == null ? "--" : percent(item.winRate)}</td>
-      <td>${confidenceRange(item.winRateCi95)}</td>
-      <td>${item.p90Seconds == null ? "--" : seconds(item.p90Seconds, item.p90Censored)}</td>
-      <td>${escapeHtml(item.problem ?? "none")}</td>
-    `;
-    els.buildComparison.append(row);
-  }
-}
-
 function renderTargetComparisons(items = [], maxSeconds) {
-  const limitLabel = Number.isFinite(maxSeconds) ? `Fight limit ${maxSeconds} s` : "";
-  document.querySelector("#targetComparisonLimit").textContent = limitLabel;
-  document.querySelector("#buildComparisonLimit").textContent = limitLabel;
+  document.querySelector("#targetComparisonLimit").textContent = Number.isFinite(maxSeconds) ? `Fight limit ${maxSeconds} s` : "";
   els.fullCompareTable.innerHTML = "";
   for (const item of items) {
     const row = document.createElement("tr");
@@ -1991,13 +1926,13 @@ function renderStrategyPlan(plan) {
   els.strategySoftcapReason.textContent = plan.softcap?.secondsToSoftcap > 0
     ? `${seconds(plan.softcap.secondsToSoftcap)} (${compactDecision(plan.softcap.timeSource ?? "estimate")}) · ${softcapReason}` : softcapReason;
   renderSoftcapNotes(describeForecastNotes(plan.softcap ?? {}));
-  // The metric shows the remaining gap; the caption names what is being farmed.
-  const winGap = farmGoal.type === "win_rate";
+  // A verdict without data says nothing, and the sheet above already covers the win chance goal.
+  document.querySelector("#softcapMetric").hidden = !plan.softcap || plan.softcap.decision === "unknown";
+  document.querySelector("#farmMetric").hidden = !farmGoal.type || farmGoal.type === "win_rate";
   els.strategyFarmGoal.textContent = farmGoal.type === "currency"
     ? farmGoal.currency
-    : farmGoal.basis === "pending" ? "Pending Quintessence before redraw"
-      : winGap ? (Number(farmGoal.missing) > 0 ? `${percent(farmGoal.missing)} to go` : "Goal reached") : compactDecision(farmGoal.type);
-  const missing = winGap ? (Number(farmGoal.missing) > 0 ? "Win chance still needed to reach the goal" : "No farming needed for this target") : `Missing ${formatNumber(farmGoal.missing)}`;
+    : farmGoal.basis === "pending" ? "Pending Quintessence before redraw" : compactDecision(farmGoal.type);
+  const missing = `Missing ${formatNumber(farmGoal.missing)}`;
   els.strategyFarmEta.textContent = farmGoal.estimatedSeconds == null ? missing : `${missing} · ETA ${seconds(farmGoal.estimatedSeconds)}`;
 
   renderSimpleList(
@@ -2226,13 +2161,6 @@ function applyDensityMode(mode) {
   document.body.dataset.density = normalized;
   els.densityModeSelect.value = normalized;
   storage.setItem("rd-sim-density", normalized);
-}
-
-function renderUiDiagnostics() {
-  renderUiDiagnosticsPanel({
-    uiDiagnosticsBadge: els.uiDiagnosticsBadge,
-    uiDiagnosticsList: els.uiDiagnosticsList,
-  });
 }
 
 async function api(url, options = {}) {

@@ -33,7 +33,6 @@ test("web UI visible copy is English", () => {
     "Why this result?",
     "Warnings",
     "Practice vs model",
-    "Build comparison",
     "Economy planner",
     "Buy now",
     "Bottlenecks",
@@ -170,10 +169,6 @@ test("web UI uses the Rejected Draft sketchbook design system", () => {
   const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
 
   for (const id of [
-    "resourceStrip",
-    "stripQ",
-    "stripWin",
-    "stripTarget",
     "farmPlanner",
     "advancedTools",
   ]) {
@@ -196,7 +191,6 @@ test("web UI uses the Rejected Draft sketchbook design system", () => {
 
   assert.match(css, /--font-display:\s*Georgia/);
   assert.match(css, /font-family:\s*var\(--font-display\)/);
-  assert.match(css, /\.resource-strip/);
   assert.match(css, /\.decision-workspace/);
   assert.match(css, /\.stat-matrix/);
   assert.match(css, /background-image:[\s\S]*linear-gradient/);
@@ -206,7 +200,7 @@ test("dashboard and subpages share one visual system", () => {
   const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
   const subpageCss = fs.readFileSync(path.join(projectRoot, "web", "steam-fights.css"), "utf8");
   // Selectors from the retired two-column layout must not come back as dead weight.
-  for (const retired of [".protocol-rail", ".protocol-card", ".controls-panel", ".main-stack", ".version-ticket", ".sketch-frame", ".status-line", ".result-panel", ".primary-metric"]) {
+  for (const retired of [".protocol-rail", ".protocol-card", ".controls-panel", ".main-stack", ".version-ticket", ".sketch-frame", ".status-line", ".result-panel", ".primary-metric", ".resource-strip", ".ui-diagnostics"]) {
     assert.doesNotMatch(css, new RegExp(escapeRegExp(retired) + "\\b"), `${retired} is unused`);
   }
   // Density modes act on containers that exist in the page.
@@ -257,9 +251,6 @@ test("web UI completes priority 19 polish, density controls, and diagnostics", (
 
   for (const id of [
     "densityModeSelect",
-    "uiDiagnosticsPanel",
-    "uiDiagnosticsBadge",
-    "uiDiagnosticsList",
   ]) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
@@ -277,7 +268,6 @@ test("web UI completes priority 19 polish, density controls, and diagnostics", (
     /select:invalid/,
     /body\[data-density="compact"\]/,
     /body\[data-density="dense"\]/,
-    /\.ui-diagnostics/,
     /::selection/,
     /@media \(prefers-reduced-motion: reduce\)/,
   ]) {

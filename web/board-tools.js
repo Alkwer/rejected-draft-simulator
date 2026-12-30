@@ -63,6 +63,10 @@ const meditationUnavailable = {
   no_candidates: "No visible sketch on this board is eligible for a new meditation.",
 };
 
+// Without data or anything to choose, a tool offers no decision, so it takes no space on the page.
+const nothingToDecide = new Set(["locked", "board_missing", "steam_demo", "incomplete", "no_candidates"]);
+const hasDecision = plan => Boolean(plan) && (Boolean(plan.activeBuffs?.length) || !nothingToDecide.has(plan.reason));
+
 const pivotUnavailable = {
   locked: "Creative Pivot is still locked in this run.",
   no_uses: "All Creative Pivot uses for this run are already spent.",
@@ -133,7 +137,8 @@ export function initBoardTools({ api, requestSettings }) {
 
     if (plan.status !== "ranked" || !first) {
       medHeadline.dataset.tone = "";
-      medHeadline.textContent = plan.reason === "permanent" ? "Permanent meditation active" : "No meditation action";
+      medHeadline.textContent = plan.reason === "permanent" ? "Permanent meditation active"
+        : plan.reason === "in_progress" ? "Meditation in progress" : "No new meditation";
       medBody.append(element("p", meditationUnavailable[plan.reason] ?? "No eligible meditation is available on this board."));
       if (plan.activeBuffs?.length) {
         medBody.append(element("p", `Active now: ${formatActiveBuffs(plan.activeBuffs)}${plan.activeSketch ? ` (${plan.activeSketch.name})` : ""}.${formatZeroBuffNote(plan.activeZeroStats)}`));
@@ -400,9 +405,8 @@ export function initBoardTools({ api, requestSettings }) {
       goal: analysis.nextMoveGoal,
     });
     renderCreativePivot(tools.creativePivot);
-    // A tool that is still locked in this run offers no decision, so it takes no space on the page.
-    medCard.hidden = tools.meditation?.reason === "locked";
-    pivotCard.hidden = tools.creativePivot?.reason === "locked";
+    medCard.hidden = !hasDecision(tools.meditation);
+    pivotCard.hidden = !hasDecision(tools.creativePivot);
     panel.hidden = medCard.hidden && pivotCard.hidden;
   }
 

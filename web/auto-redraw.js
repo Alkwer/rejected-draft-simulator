@@ -84,6 +84,8 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
   const start = document.querySelector("#autoRedrawStart");
   const stop = document.querySelector("#autoRedrawStop");
   const message = document.querySelector("#autoRedrawStatus");
+  const redrawHint = document.querySelector("#autoRedrawHint");
+  const auditHint = document.querySelector("#auditHint");
   const criteria = document.querySelector("#autoRedrawMinimums");
   const panel = document.querySelector("#autoRedrawSettings");
   const customMinimumsInput = document.querySelector("#autoRedrawCustomMinimums");
@@ -165,11 +167,11 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
       if (detail) text += " " + detail;
       if (state.progress?.skipped?.length) text += ` Excluded: ${state.progress.skipped.join(", ")}.`;
     }
-    if (!text && panels.some(p => p.open)) {
-      if (state?.supported === false) text = "Game automation requires the Windows Steam game.";
-      else if (panel.open && !targets().length && !hasMinQ()) text = "Add a watched sketch or enter a minimum projected Q.";
-    }
     if (message.textContent !== text) message.textContent = text;
+    // What a tool still needs is said beside its button. The status line above shows in every view.
+    const unsupported = state?.supported === false ? "Game automation requires the Windows Steam game." : "";
+    redrawHint.textContent = unsupported || (!active && !targets().length && !hasMinQ() ? "Add a watched sketch or enter a minimum projected Q." : "");
+    auditHint.textContent = unsupported;
   }
 
   async function refresh(action) {
