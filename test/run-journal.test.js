@@ -12,7 +12,8 @@ import { createRunJournal, forecastAt, rolledBoard, summarizeRuns } from "../src
 import { evaluateRedrawnBoardCurve, evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
 import { createWebServer } from "../src/web-server.js";
-import { closedGameSummary, formatDuration, formatQ, timingSummary } from "../web/run-journal-text.js";
+import { closedGameSummary, formatDuration, formatQ, redrawVerdict, timingSummary } from "../web/run-journal-text.js";
+import { rangeFor, rateShares } from "../web/redraw-timing.js";
 
 const HOUR = 3600;
 const T0 = Date.UTC(2026, 0, 1);
@@ -337,6 +338,29 @@ test("timing and amounts read clearly", () => {
   assert.deepEqual(closedGameSummary(closed).slice(0, 2), ["Closed for 5.9 days: 7.70e161 Q.",
     "Left running: 1.20e163 Q (16x). It would buy Spray 4 (in 2 h 30 min). A closed game buys no Concept milestones."]);
   assert.match(closedGameSummary({ ...closed, missed: [], gain: 1 })[1], /adds nothing/);
+});
+
+test("the redraw headline counts down from the save", () => {
+  const point = (seconds, perHour) => ({ seconds, quintessence: "1e10", perHour });
+  const timing = { status: "wait", current: point(0, "1e10"), best: point(225, "2e10"), gain: 2 };
+  const at = (seconds, plan = timing) => redrawVerdict(plan, 1000, 1000 + seconds * 1000).headline;
+  assert.deepEqual([0, 165, 225, 599].map(seconds => at(seconds)), ["Redraw in 3:45", "Redraw in 1:00", "Redraw now", "Redraw now"]);
+  // The game may be closed by now, or the clock may be wrong.
+  assert.deepEqual([600, -5].map(seconds => at(seconds)), ["Redraw in about 4 min", "Redraw in about 4 min"]);
+  assert.equal(redrawVerdict(timing, undefined, 1000).headline, "Redraw in about 4 min");
+  const long = { ...timing, best: point(7200, "2e10") };
+  assert.deepEqual([0, 3601].map(seconds => at(seconds, long)), ["Redraw in about 2 h", "Redraw in 59:59"]);
+  assert.equal(at(0, { ...timing, status: "now" }), "Redraw now");
+  assert.equal(at(0, { ...timing, status: "rising" }), "Keep this run");
+  assert.equal(redrawVerdict({ status: "no_q" }, 0, 0).lead, "This run has no Quintessence yet, so keep playing it.");
+  assert.equal(redrawVerdict(null, 0, 0).headline, "When to redraw");
+});
+
+test("rates compare as shares beyond the largest number", () => {
+  const point = (seconds, perHour) => ({ seconds, quintessence: "0", perHour });
+  const shares = rateShares([point(0, "0"), point(60, "5e400"), point(60, "5e400"), point(120, "1e401")]);
+  assert.deepEqual(shares.map(({ seconds, share }) => [seconds, Number(share.toFixed(6))]), [[0, 0], [60, 0.5], [120, 1]]);
+  assert.deepEqual([0, 225, 3000, 21600, 259200].map(rangeFor), [3600, 3600, 28800, 28800, 259200]);
 });
 
 test("webhooks need https outside the local network and a matching address", () => {

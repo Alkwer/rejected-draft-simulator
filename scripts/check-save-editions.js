@@ -22,8 +22,6 @@ async function showViewOf(page, locator) {
 async function showView(page, name) {
   const tab = page.locator(`[data-show-view="${name}"]`);
   if (await tab.getAttribute("aria-current")) return;
-  // The tab opens its main section. Checks open sections themselves and count the ones left closed.
-  const open = await page.locator("[data-view] > .view-stack > details[open]").evaluateAll((items) => items.map((item) => item.id));
   // A page that just opened ignores its tabs until the script has bound them.
   const deadline = Date.now() + 30000;
   await tab.press("Enter");
@@ -32,9 +30,6 @@ async function showView(page, name) {
     await page.waitForTimeout(50);
     await tab.press("Enter");
   }
-  await page.locator("[data-view] > .view-stack > details[open]").evaluateAll((items, kept) => {
-    for (const item of items) if (!kept.includes(item.id)) item.open = false;
-  }, open);
 }
 
 async function openDetails(page, selector) {
@@ -826,6 +821,66 @@ async function checkPresetSearch(browser, url) {
   }
 }
 
+/** Replaces the timing of the journal answer, so the chart and the countdown do not depend on the fixture's save. */
+async function checkRedrawChart(page) {
+  const point = (seconds, quintessence, perHour) => ({ seconds, quintessence, perHour });
+  const best = point(225, "7.29e400", "1.97e401");
+  const timing = { status: "wait", elapsedSeconds: 800, overheadSeconds: 300, current: point(0, "2.27e400", "7.41e400"), best, gain: 2.66,
+    points: [point(0, "2.27e400", "7.41e400"), best, point(900, "8e400", "1.44e401"), point(900, "8e400", "1.44e401"), point(3600, "9.62e400", "7.37e400"), point(28800, "2.04e401", "2.45e400"), point(259200, "6.01e401", "8.31e399")] };
+  let answer = { timing, savedAt: () => Date.now() };
+  const pattern = /api\/run-journal/;
+  const handler = async route => {
+    const response = await route.fetch();
+    const journal = await response.json();
+    await route.fulfill({ response, json: { ...journal, timing: answer.timing, current: { ...journal.current, savedAt: answer.savedAt() } } });
+  };
+  const reopen = async () => { await showView(page, "now"); await showView(page, "redraw"); };
+  await page.route(pattern, handler);
+  await reopen();
+  const headline = page.locator("#redrawHeadline");
+  await headline.getByText(/^Redraw in 3:4\d$/).waitFor();
+  const first = await headline.innerText();
+  await page.waitForFunction(text => document.querySelector("#redrawHeadline").textContent !== text, first);
+  await page.getByRole("img", { name: /^Q per hour by redraw time\. The best moment is in 4 min/ }).waitFor();
+  // The sheet is light, so every text on it needs a dark color.
+  const faint = await page.locator("#redrawSheet :is(h2, h3, p, dt, dd, .chart-y, .redraw-peak-label)").evaluateAll(nodes => nodes.filter(node => {
+    const [r, g, b] = getComputedStyle(node).color.match(/\d+/g).map(Number);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 115;
+  }).map(node => node.textContent));
+  assert.deepEqual(faint, []);
+  // Amounts beyond the largest JavaScript number still compare.
+  const slider = page.getByLabel("Redraw time to inspect");
+  await slider.press("ArrowRight");
+  assert.deepEqual(await page.locator(".moment dd").allInnerTexts(), ["in 15 min", "8.00e400", "1.44e401", "73%"]);
+  assert.match(await slider.getAttribute("aria-valuetext"), /^Redraw in 15 min: 8\.00e400 Q/);
+  const plot = page.locator("#redrawChart .chart-plot");
+  const box = await plot.boundingBox();
+  await plot.hover({ position: { x: box.width - 2, y: 20 } });
+  assert.equal(await page.locator("#momentWhen").innerText(), "in 1 h");
+  await page.getByRole("button", { name: "3 days", exact: true }).press("Enter");
+  await slider.press("End");
+  assert.equal(await page.locator("#momentWhen").innerText(), "in 3.0 days");
+  // A refresh keeps the chosen range and moment.
+  await reopen();
+  await headline.getByText(/^Redraw in 3:4\d$/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "3 days", exact: true }).getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#momentWhen").innerText(), "in 3.0 days");
+  // An old save gets the plain estimate instead of a running clock.
+  answer = { timing, savedAt: () => Date.now() - 36e5 };
+  await reopen();
+  await headline.getByText("Redraw in about 4 min", { exact: true }).waitFor();
+  answer = { timing: { status: "no_q" }, savedAt: () => Date.now() };
+  await reopen();
+  await page.locator("#redrawTiming").getByText("This run has no Quintessence yet, so keep playing it.").waitFor();
+  assert.equal(await page.locator("#redrawExplorer").isVisible(), false);
+  await page.unroute(pattern, handler);
+  await page.route(pattern, route => route.fulfill({ status: 500, json: { ok: false, error: "Slot unreadable." } }), { times: 1 });
+  await reopen();
+  await page.locator("#redrawTiming").getByText("Slot unreadable.").waitFor();
+  await reopen();
+  await headline.getByText("Redraw now", { exact: true }).waitFor();
+}
+
 async function checkRunJournal(browser, url, dir) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const { sketches, state } = synthesisFixture();
@@ -845,8 +900,9 @@ async function checkRunJournal(browser, url, dir) {
   assert.ok(sketches);
   try {
     await page.goto(url);
-    await openDetails(page, "#runJournalDetails");
-    await page.getByText("Redraw now. Waiting no longer raises Q per hour.").waitFor();
+    await showView(page, "redraw");
+    await page.getByRole("heading", { name: "Redraw now", exact: true }).waitFor();
+    await page.locator("#redrawTiming").getByText(/^Waiting no longer raises Q per hour\./).waitFor();
     await openDetails(page, "#runHistoryDetails");
     await page.getByText("3 runs recorded. Finding a board takes 8 min (median).").waitFor();
     await page.locator("#closedGame").getByText(/^Closed for 8 h: /).waitFor();
@@ -856,8 +912,8 @@ async function checkRunJournal(browser, url, dir) {
     let caught;
     const requested = new Promise(resolve => { caught = resolve; });
     await page.route(/closedHours=8$/, async route => { const response = await route.fetch(); caught(); await held; await route.fulfill({ response }); });
-    await page.locator("#runJournalDetails > summary").press("Enter");
-    await openDetails(page, "#runJournalDetails");
+    await showView(page, "now");
+    await showView(page, "redraw");
     await requested;
     await page.getByLabel("Hours closed").fill("48");
     await page.getByLabel("Hours closed").press("Tab");
@@ -868,8 +924,13 @@ async function checkRunJournal(browser, url, dir) {
     release();
     await late;
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
-    assert.match(await page.locator("#closedGame").innerText(), /^Closed for 2\.0 days: /);
-    await page.locator("#redrawTiming").getByText(/Assumes the equipped Brush effects stay on: Q 13x/).waitFor();
+    assert.match(await page.locator("#closedGame strong").textContent(), /^Closed for 2\.0 days: /);
+    assert.equal(await page.getByRole("button", { name: "48 h", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("button", { name: "24 h", exact: true }).press("Enter");
+    await page.locator("#closedGame").getByText(/^Closed for 24 h: /).waitFor();
+    assert.equal(await page.getByLabel("Hours closed").inputValue(), "24");
+    await checkRedrawChart(page);
+    await page.locator("#redrawAssumptions").getByText(/Assumes the equipped Brush effects stay on: Q 13x/).waitFor();
     await openDetails(page, "#brushDetails");
     await page.getByLabel("Minutes until redraw").fill("90");
     await page.getByRole("button", { name: "Plan swaps" }).press("Enter");
@@ -915,7 +976,7 @@ async function checkRunJournal(browser, url, dir) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       if (process.env.AUDIT_SCREENSHOTS) {
-        await page.locator("#runJournalDetails").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "journal-" + width + ".png") });
+        await page.locator("[data-view='redraw'] .redraw-lead").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "journal-" + width + ".png") });
         await page.locator("#alertSettings").screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "alerts-" + width + ".png") });
       }
     }
@@ -2864,7 +2925,6 @@ async function checkViewsAndArt(browser, url, dir) {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${tab} overflows at ${width}px`);
       }
     }
-    assert.ok(await page.locator("#runJournalDetails").evaluate((element) => element.open));
 
     // Shortcuts reach controls in other views.
     await page.keyboard.press("/");

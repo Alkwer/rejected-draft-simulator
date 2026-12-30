@@ -36,6 +36,12 @@
   --verdict-strip: #242a26;
   --sketch-paper: #ffffff;
   --sketch-ink: #2b2b2b;
+  --sheet-muted: #5b5852;
+  --sheet-line: #d9d9d4;
+  --sheet-edge: #8d8b86;
+  --sheet-go: #08774a;
+  --sheet-hover: #eef1ed;
+  --sheet-focus: #0b62c4;
   --field: #080908;
   --sunken: #090a09;
   --placeholder: #b2b7b0;
@@ -1387,12 +1393,12 @@ body:not(.has-analysis) .universe-panel, body:is(.board-preview, .primary-result
 #allPercentResult ol li { border-bottom: 1px solid var(--line); }
 #allPercentResult strong { display: inline-block; min-width: 5rem; }
 #allPercentResult span { color: var(--muted-dark); }
-:is(#redrawTiming, #closedGame, #brushPlan) strong { font-size: 17px; }
+#brushPlan strong { font-size: 17px; }
 .closed-hours { max-width: 12rem; margin-bottom: 12px; }
 #closedGame { max-width: 68ch; font-variant-numeric: tabular-nums; }
 #closedGame p { margin: 6px 0 0; }
-:is(#redrawTiming, #brushPlan) ul { max-width: 68ch; padding-inline-start: 1.2rem; margin-block: 8px 0; font-variant-numeric: tabular-nums; }
-:is(#redrawTiming, #brushPlan) li { padding: 3px 0; }
+#brushPlan ul { max-width: 68ch; padding-inline-start: 1.2rem; margin-block: 8px 0; font-variant-numeric: tabular-nums; }
+#brushPlan li { padding: 3px 0; }
 #brushPlanForm { align-items: end; }
 #brushPlanForm [hidden] { display: none; }
 #brushGoal { width: auto; max-width: 100%; }
@@ -1457,24 +1463,20 @@ body.board-preview :is(#boardToolsPanel, #saveSourceLabel, #forecastDetails, #re
 .tool-rows > * + * { border-top: 1px solid var(--line); }
 .row-title { display: block; color: var(--ink); font: 600 16px/1.35 var(--font-body); overflow-wrap: anywhere; }
 .row-hint { display: block; margin-top: 2px; color: var(--muted-dark); font: 400 13px/1.4 var(--font-body); }
-.planner-group > summary, details.view-lead > summary { position: relative; padding: 13px 48px 13px 20px; list-style: none; }
-details.view-lead { padding: 0; }
-details.view-lead > summary { padding: 18px 48px 14px 24px; }
-details.view-lead > summary .row-title { font: 700 21px/1.2 var(--font-display); }
-:is(.planner-group, details.view-lead) > summary::-webkit-details-marker { display: none; }
-:is(.planner-group, details.view-lead) > summary::after { content: ""; position: absolute; top: 50%; right: 22px; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
-:is(.planner-group, details.view-lead)[open] > summary::after { margin-top: -2px; transform: rotate(225deg); }
+.planner-group > summary { position: relative; padding: 13px 48px 13px 20px; list-style: none; }
+.planner-group > summary::-webkit-details-marker { display: none; }
+.planner-group > summary::after { content: ""; position: absolute; top: 50%; right: 22px; width: 8px; height: 8px; margin-top: -6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); }
+.planner-group[open] > summary::after { margin-top: -2px; transform: rotate(225deg); }
 :is(.planner-group > summary, .tool-links a):hover .row-title { color: var(--mint); }
 .planner-group > :not(summary) { padding-inline: 20px; }
-details.view-lead > .tool-content { padding: 0 24px 20px; }
 /* The row is the surface. Sections inside it are separated by space and one hairline, never by another box. */
-:is(.planner-group, details.view-lead) .panel { background: none; border: 0; border-radius: 0; }
-:is(.planner-group, details.view-lead) :is(.panel, .control-section, #farmCheckpoint) + :is(.panel, .control-section, #farmCheckpoint) { padding-top: 16px; border-top: 1px solid var(--line); }
+.planner-group .panel { background: none; border: 0; border-radius: 0; }
+.planner-group :is(.panel, .control-section, #farmCheckpoint) + :is(.panel, .control-section, #farmCheckpoint) { padding-top: 16px; border-top: 1px solid var(--line); }
 .planner-group :is(.section-head, .split, .table-wrap, .history-list, .long-farm-body, .ui-diagnostics .breakdown-list) { padding-inline: 0; }
 .planner-group .section-head { padding-top: 0; }
 .planner-group .section-head + .split { padding-top: 10px; }
 .planner-group :is(.redraw-summary, .redraw-note, #redrawFarmPlans, .trace-window, .trace-chart, .diagnostic-metadata) { margin-inline: 0; }
-.planner-group :is(.control-section, .section-head) h2, details.view-lead h2 { padding: 0; border: 0; font: 600 15px/1.3 var(--font-body); }
+.planner-group :is(.control-section, .section-head) h2 { padding: 0; border: 0; font: 600 15px/1.3 var(--font-body); }
 .planner-group h3 { margin-bottom: 4px; color: var(--muted-dark); font: 600 13px/1.3 var(--font-body); }
 .planner-group :is(.breakdown-list, .history-list) { gap: 0; }
 .planner-group :is(.breakdown-item, .history-item, .route-item) { padding: 8px 0; background: none; border: 0; border-top: 1px solid var(--line); }
@@ -1500,6 +1502,60 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
 .picker-note { margin-top: 6px; color: var(--caution); font-size: 13px; }
 .view-lead > .tool-actions { margin-top: 14px; }
 .view-lead > .game-data { margin-top: 12px; color: var(--muted-dark); }
+/* Redraw & Q puts its answer on the same drawing paper as the sketches. The tools below stay on the desk. */
+.view.view-redraw { max-width: none; }
+.redraw-lead { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px 32px; align-items: start; }
+.sheet { min-width: 0; padding: 30px 36px 26px; color: var(--sketch-ink); color-scheme: light; background: var(--sketch-paper); border-radius: 3px; box-shadow: 0 18px 36px rgba(0, 0, 0, .45); }
+.sheet :focus-visible { outline-color: var(--sheet-focus); box-shadow: none; }
+.sheet :is(h2, h3) { color: inherit; }
+.sheet h2 { font: 700 44px/1.1 var(--font-display); letter-spacing: -.02em; text-wrap: balance; }
+/* The digits of the display face sit at different heights and would jump while counting. */
+.sheet h2 span { font-family: var(--font-body); font-variant-numeric: tabular-nums; }
+.sheet h3 { font-size: 19px; }
+.sheet-row + .sheet-note { margin-top: 4px; }
+.sheet-lead { margin-top: 10px; max-width: 62ch; font-size: 16px; font-variant-numeric: tabular-nums; }
+.sheet-row { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 16px; margin-top: 26px; }
+.sheet-note { max-width: 75ch; color: var(--sheet-muted); font-size: 13px; }
+#redrawAssumptions:not(:empty) { margin-top: 16px; }
+.segments { display: flex; overflow: hidden; border: 1px solid var(--sheet-edge); border-radius: var(--radius); }
+.segments button { min-height: 34px; padding: 0 14px; color: inherit; background: none; border: 0; cursor: pointer; }
+.segments button + button { border-left: 1px solid var(--sheet-edge); }
+.segments button:hover { background: var(--sheet-hover); }
+.segments button[aria-pressed="true"] { color: var(--sketch-paper); background: var(--sketch-ink); }
+.segments button:focus-visible { outline-offset: -3px; }
+.segments button[aria-pressed="true"]:focus-visible { outline-color: var(--cyan); }
+.sheet .chart-frame { padding-top: 34px; }
+.sheet .chart-plot { height: 230px; cursor: crosshair; }
+.sheet .chart-plot .chart-grid { stroke: var(--sheet-line); }
+.sheet .chart-plot :is(.chart-line, .chart-dot) { stroke: var(--sketch-ink); }
+.sheet .chart-plot .chart-dot { stroke-width: 6; }
+.sheet :is(.chart-y, .chart-x span) { color: var(--sheet-muted); }
+.redraw-peak, .redraw-dot, .redraw-stem, .redraw-peak-label { position: absolute; pointer-events: none; }
+.redraw-peak { width: 24px; height: 24px; border: 2.5px solid var(--sheet-go); border-radius: 50%; transform: translate(-50%, -50%); }
+.redraw-dot { width: 12px; height: 12px; background: var(--sheet-go); border: 2px solid var(--sketch-paper); border-radius: 50%; transform: translate(-50%, -50%); }
+.redraw-stem { bottom: 0; border-left: 1.5px solid var(--sheet-go); transform: translateX(-50%); }
+.redraw-peak-label { padding-left: 18px; color: var(--sheet-go); font-size: 14px; font-weight: 700; line-height: 1; white-space: nowrap; transform: translateY(-20px); }
+.redraw-peak-label.before { padding: 0 18px 0 0; transform: translate(-100%, -20px); }
+/* The thumb is 16px wide, so the track reaches half of it past each end of the plot. */
+#redrawMoment { display: block; width: calc(100% - 46px); height: 24px; margin: 8px 0 0 36px; padding: 0; accent-color: var(--sheet-go); }
+.moment { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 10px 24px; margin: 12px 0 0; padding-top: 14px; border-top: 1px solid var(--sheet-line); font-variant-numeric: tabular-nums; }
+.moment dt { color: var(--sheet-muted); font-size: 13px; }
+.moment dd { margin: 0; font-size: 18px; font-weight: 700; }
+.closed-game h2 { margin-bottom: 12px; font-size: 21px; }
+.closed-presets { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; max-width: 26rem; margin-bottom: 18px; }
+.closed-presets button { min-height: 36px; padding: 0; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.closed-presets button:hover { background: var(--surface-3); }
+.closed-presets button[aria-pressed="true"] { color: var(--sketch-ink); background: var(--ink); border-color: var(--ink); font-weight: 700; }
+#closedGame { color: var(--muted-dark); }
+#closedGame strong { display: block; color: var(--ink); font-size: 26px; line-height: 1.25; overflow-wrap: anywhere; }
+#closedGame strong span { display: block; color: var(--muted-dark); font-size: 14px; font-weight: 400; }
+.view-redraw .tool-group > h2 { margin-bottom: 10px; color: var(--ink); font: 700 21px/1.2 var(--font-display); }
+.view-redraw .tool-rows > .planner-group > :not(summary) { max-width: 60rem; }
+@media (min-width: 1080px) {
+  .redraw-lead { grid-template-columns: minmax(0, 1fr) 21rem; }
+  .closed-game { padding-top: 6px; }
+  .view-redraw .planner-group > summary { display: grid; grid-template-columns: 15rem minmax(0, 1fr); align-items: baseline; gap: 16px; }
+}
 @media (max-width: 720px) {
   .board-tools-grid { grid-template-columns: 1fr; gap: 16px; }
   .board-tool-column + .board-tool-column { border-top: 1px solid var(--line); padding-top: 14px; }
@@ -1522,6 +1578,11 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
     #autoRedrawStart, #autoRedrawStop, #auditStart) { min-height: 44px; }
   .lead-fields, .strategy-verdict.panel { grid-template-columns: minmax(0, 1fr); }
   .view-lead { padding: 16px; }
+  .sheet { padding: 22px 18px; }
+  .sheet h2 { font-size: 34px; }
+  .moment { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .segments button, .closed-presets button { min-height: 44px; }
+  #redrawMoment { height: 44px; }
   /* Every tap target on a phone reaches 44px, including the dense-mode fields. */
   :is(#gameBuildNotice, #gameCheckNotice, #appUpdateNotice) .watch-action { min-height: 44px; }
   :is(.mini-button, .text-button, .icon-button, .forecast-link, .planner-target button, .board-table button, .tool-links a),
