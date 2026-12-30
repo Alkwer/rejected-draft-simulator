@@ -34,7 +34,7 @@ export function boardChainNote({ winRate, chained } = {}) {
 }
 
 // Rounds up, so a near miss never reads as an enemy without health.
-function healthShare(value) {
+export function healthShare(value) {
   if (value > 0 && value <= 0.001) return "<0.1%";
   const digits = value < 0.1 ? 1 : 0;
   return `${(Math.ceil(value * 100 * 10 ** digits - 1e-9) / 10 ** digits).toFixed(digits)}%`;

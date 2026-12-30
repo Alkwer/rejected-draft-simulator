@@ -101,7 +101,7 @@ test("web UI exposes strategy planner controls and output panel", () => {
     "strategySoftcapSecondsInput",
     "strategyFarmSecondsInput",
     "strategyBoosterCandidatesInput",
-    "strategyDecision",
+    "targetHeadline",
     "strategySoftcap",
     "strategyFarmGoal",
     "strategyOpusList",
