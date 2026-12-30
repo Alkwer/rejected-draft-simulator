@@ -282,6 +282,34 @@ test("board goal integrates Q projection on Steam saves and falls back to reward
   assert.equal(redrawNow.recommendation.action, "redraw");
   assert.equal(redrawNow.recommendation.reason, "redraw_rate_peaked");
   assert.equal(redrawNow.nextAction.title, "Redraw now");
+
+  // When automatic redraw timing says "now", a tiny 1-hour pending Q gain that still lowers Q/hour
+  // must keep recommending "Redraw now" instead of switching to a 1-hour farm.
+  const tinyGainState = {
+    ...state,
+    activeTime: 7200,
+    pendingQuintessence: "1e9",
+    totalQuintessenceGained: "1e9",
+    totalEarnedCurrencies: { Graphite: "1e9" },
+    availableSketches: ["farm_a"],
+    fundamentals: { maxVictories: 2, overkillMultiplier: 1, quintessencePinnacle: 1 },
+  };
+  const tinyGainSketches = {
+    ...sketches,
+    farm_a: {
+      ...sketches.farm_a,
+      rarity: "opus",
+      rewards: [{ name: "Graphite", amount: 3.2e9 }],
+    },
+  };
+  const tinyGain = createWebAnalysis({
+    save: { state: tinyGainState, meta: { profile: "steam", gameVersion: "v0.978" } },
+    sketches: tinyGainSketches, trials: 2, maxSeconds: 5, nextMoveGoal: "board", seed: "board-q-now-tiny",
+  });
+  assert.equal(tinyGain.recommendation.action, "redraw");
+  assert.equal(tinyGain.recommendation.reason, "redraw_rate_peaked");
+  assert.equal(tinyGain.nextAction.title, "Redraw now");
+  assert.match(tinyGain.nextAction.detail, /improves Q per hour/);
 });
 
 test("replay fingerprints retain array order and the catalog order used for redraw odds", () => {

@@ -89,22 +89,38 @@ export function describeBoardQ(plan) {
   };
   const best = bestBoardQRow(plan);
   const digits = boardQDigits(plan);
-  const detail = `${amount(best ? best.pendingQ : plan.baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(plan.horizonSeconds)}.`;
-  const farm = best?.switchAfter ? `${describeBoardQSwitch(best)}. The route projects ${boardWins(best)} before synthesis alone.`
-    : best && `The farm projects ${boardWins(best)} before switching to synthesis alone.`;
+  const pending = `${amount(best ? best.pendingQ : plan.baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(plan.horizonSeconds)}`;
+  const routeNote = best?.switchAfter ? `${describeBoardQSwitch(best)} · ${boardWins(best)}.`
+    : best ? `${boardWins(best)} before synthesis alone.` : "";
   const goalChance = best?.goalChance ?? plan.baselineGoalChance;
-  const comparison = plan.goalAmount != null
-    ? `Estimated ${Number((100 * goalChance).toFixed(1))}% chance to reach ${plan.goalAmount} pending Q. Equal chances favor higher average Q.${best ? " " + farm : ""}`
-    : best ? `Synthesis alone gives ${amount(plan.baseline, digits)}. ${farm}`
-    : "No evaluated farm gives more pending Q than synthesis alone.";
+  const summary = plan.goalAmount != null
+    ? `${pending}. Estimated ${Number((100 * goalChance).toFixed(1))}% chance to reach ${plan.goalAmount} pending Q.${routeNote ? " " + routeNote : ""}`
+    : best ? `${pending} (synthesis alone: ${amount(plan.baseline, digits)}). ${routeNote}`
+    : `${pending}. No evaluated farm beats synthesis alone.`;
   const sample = plan.combatSample;
-  const evidence = sample
-    ? ` ${describeCombatSample(sample)} ${best
+  const sampleNote = sample
+    ? `${describeCombatSample(sample)} ${best?.combatSample
       ? "Rare wins make the projected advantage uncertain." : "Rare wins could change which option leads."}`
     : "";
   const milestones = describeForecastNotes(best ?? plan.baselineNotes);
-  return { type: best ? "farm_for_q" : "synthesis_only", title: best ? `Farm ${best.name}` : "Synthesize until redraw",
-    detail: `${detail} ${comparison}${evidence}${plan.complete ? "" : " Some routes could not be fully evaluated."}${milestones ? " " + milestones : ""}` };
+  const evidence = [
+    ...(sampleNote ? [sampleNote] : []),
+    ...(!plan.complete && plan.routesComplete !== false ? ["Some routes could not be fully evaluated."] : []),
+  ];
+  const detail = [
+    summary,
+    sampleNote,
+    plan.complete ? "" : "Some routes could not be fully evaluated.",
+    milestones,
+  ].filter(Boolean).join(" ");
+  return {
+    type: best ? "farm_for_q" : "synthesis_only",
+    title: best ? `Farm ${best.name}` : "Synthesize until redraw",
+    summary: best?.combatSample ? `${summary} Rare wins make the projected advantage uncertain.` : summary,
+    ...(milestones && { assumptions: milestones }),
+    ...(evidence.length && { evidence }),
+    detail,
+  };
 }
 
 function describeCombatSample({ name, wins, trials, interval }) {

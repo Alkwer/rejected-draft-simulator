@@ -1616,6 +1616,7 @@ function renderNextAction(analysis) {
   els.nextActionBody.innerHTML = `
     <h2>${escapeHtml(move.title)}</h2>
     ${move.reasoning ? `<span>${escapeHtml(move.reasoning)}</span>` : ""}
+    ${move.assumptions ? `<p class="next-action-note">${escapeHtml(move.assumptions)}</p>` : ""}
   `;
   if (qPlan?.baseline != null) renderBoardQComparison(qPlan);
   if (action.batch) {
@@ -1696,6 +1697,7 @@ function renderDecisionEvidence(analysis) {
         + " With unchanged odds and independent attempts, " + (losses === 1 ? "a loss has" : "that streak has") + " at most a 5% chance at the lower confidence bound.");
     }
   }
+  if (analysis.nextAction?.evidence?.length) evidence.push(...analysis.nextAction.evidence);
   if (recommendation.qPlan?.routesComplete === false) evidence.push("Only part of the Q route search fit the calculation budget.");
   if (row?.p90Censored) evidence.push("The time limit censored the upper fight duration. Recheck the reward rate with a longer fight limit.");
   if (diagnostics.confidence?.reasons?.includes("uncertain_mechanics")) evidence.push("The selected target has uncertain combat mechanics. Recheck the forecast against an observed fight.");

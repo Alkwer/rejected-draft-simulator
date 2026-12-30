@@ -103,6 +103,37 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
     gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present) };
 }
 
+/**
+ * Whether earning `pendingQuintessence` after `horizonSeconds` improves whole-run Q per hour
+ * by at least MIN_GAIN compared to redrawing right now.
+ * @param {Record<string, any>} state
+ * @param {ReturnType<typeof planRedrawTiming> | null | undefined} timing
+ * @param {{ horizonSeconds: number, pendingQuintessence: string | number | null | undefined,
+ *   baselinePendingQuintessence?: string | number | null | undefined, fightSeconds?: number }} projection
+ */
+export function improvesRedrawRate(state, timing, {
+  horizonSeconds, pendingQuintessence, baselinePendingQuintessence = null, fightSeconds = horizonSeconds,
+}) {
+  if (!timing || timing.status !== "now" || !("current" in timing) || pendingQuintessence == null) return true;
+  const currentRate = log10(Amount.from(timing.current.perHour ?? 0));
+  if (!Number.isFinite(currentRate)) return true;
+  const projectedLogQ = collectedLog10(state, horizonSeconds, String(pendingQuintessence));
+  if (!Number.isFinite(projectedLogQ)) return false;
+  const totalHours = (timing.elapsedSeconds + horizonSeconds + timing.overheadSeconds) / HOUR;
+  if (!(totalHours > 0)) return true;
+  if (10 ** (projectedLogQ - Math.log10(totalHours) - currentRate) >= MIN_GAIN) return true;
+  // A quick fight can still improve Q/hour if you redraw once the fights finish,
+  // even when waiting the full fallback horizon would dilute the rate.
+  if (baselinePendingQuintessence != null && Number.isFinite(fightSeconds) && fightSeconds >= 0 && fightSeconds < horizonSeconds) {
+    const baselineLogQ = collectedLog10(state, horizonSeconds, String(baselinePendingQuintessence));
+    const baseSeconds = timing.elapsedSeconds + timing.overheadSeconds;
+    if (Number.isFinite(baselineLogQ) && baseSeconds > 0) {
+      return 10 ** (projectedLogQ - baselineLogQ) * (baseSeconds / (baseSeconds + fightSeconds)) >= MIN_GAIN;
+    }
+  }
+  return false;
+}
+
 /** Longest closed time the forecast accepts, in hours. */
 export const MAX_CLOSED_HOURS = 24 * 60;
 export const DEFAULT_CLOSED_HOURS = 8;

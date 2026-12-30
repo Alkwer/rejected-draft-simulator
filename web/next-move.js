@@ -36,7 +36,8 @@ export function describeNextMove(analysis) {
     title: canCheckRoute ? "Check this board before farming" : action.title,
     tone: canCheckRoute ? "neutral" : decisionTone(action),
     // The numbers beside the title already show the chance and time, so the sentence keeps only the reasoning.
-    reasoning: row ? action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "") : action.detail,
+    reasoning: action.summary ?? (row ? action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "") : action.detail),
+    assumptions: action.assumptions ?? "",
     /** The sketch to draw. */
     subject: row ?? (meditation && action.title.endsWith(` ${meditation.name}`) ? meditation : null),
     stats,

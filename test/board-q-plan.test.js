@@ -257,6 +257,8 @@ test("switch projections have a fixed route budget and report the limited covera
   assert.equal(result.routesComplete, false);
   assert.equal(result.complete, false);
   assert.equal(result.bestId, null);
+  assert.ok(new Set(result.routes.map(route => route.steps[1].id)).size >= 5,
+    "diagonal interleaving should cover several target sketches within the 32-route budget");
   assert.deepEqual(compare([...board].reverse()).routes, result.routes);
 });
 
@@ -438,7 +440,11 @@ test("a zero-win sample and missing catalog entries leave a partial comparison w
   assert.equal(result.rows[1].pendingQ, result.baseline);
   assert.equal(result.rows[2].pendingQ, null);
   assert.equal(result.combatSample.id, "hard");
-  assert.match(describeBoardQ(result).detail, /0 wins in \d+ fights/);
+  const summary = describeBoardQ(result);
+  assert.match(summary.detail, /0 wins in \d+ fights.*Rare wins could change which option leads/);
+  assert.doesNotMatch(summary.detail, /projected advantage uncertain/);
+  assert.doesNotMatch(summary.summary, /0 wins in \d+ fights|Some routes could not be fully evaluated/);
+  assert.ok(summary.evidence.some(line => /0 wins in \d+ fights.*Rare wins could change which option leads/.test(line)));
 });
 
 test("a capped route can lead with the modeled fight prefix in a partial comparison", () => {
