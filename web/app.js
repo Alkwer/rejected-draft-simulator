@@ -1024,7 +1024,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       els.saveSourceLabel.textContent = sourceLabel(source.slotName);
       renderCurrentSpecs(primary);
       renderResult(primary);
-      renderBoard(primary.activeSketches, primary.recommendation);
+      renderBoard(primary.activeSketches, primary.recommendation, false, primary.unrevealedCount);
       renderNextAction(primary);
       finishImportView();
       showMessage(["Calculating strategy and comparisons.", ...primary.warnings.map((item) => item.message)].join(" "), "ok");
@@ -1281,12 +1281,16 @@ function renderActiveSketches(items) {
   renderSketchDelta(state.lastAnalysis);
 }
 
-function renderBoard(items, recommendation, preview = false) {
+function renderBoard(items, recommendation, preview = false, unrevealedCount = preview ? 0 : state.lastAnalysis?.unrevealedCount ?? 0) {
   if (!preview) state.boardItems = items;
   const loaded = preview || document.body.classList.contains("has-analysis");
   const sampleSizes = [...new Set(items.map((item) => item.trials).filter((trials) => Number.isFinite(trials) && trials > 0))];
   // Name the sample so board intervals are not compared with the larger target forecast sample.
-  els.boardCount.textContent = loaded ? [`${items.length} available`, sampleSizes.length === 1 ? `${sampleSizes[0]} fights each` : null].filter(Boolean).join(" · ") : "";
+  els.boardCount.textContent = loaded ? [
+    `${items.length} available`,
+    unrevealedCount > 0 ? `${unrevealedCount} not revealed yet` : null,
+    sampleSizes.length === 1 ? `${sampleSizes[0]} fights each` : null,
+  ].filter(Boolean).join(" · ") : "";
   els.boardEmpty.hidden = items.length > 0;
   els.boardEmpty.textContent = loaded ? "No available opponents in this scenario." : "Load a save to see available opponents.";
   els.boardTable.hidden = !items.length;

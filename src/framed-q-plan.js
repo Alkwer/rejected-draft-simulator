@@ -461,12 +461,14 @@ function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal
     ...forecastNotes(projection) };
 }
 
-function canSwitch(path, next, horizonSeconds) {
-  return horizonSeconds - path.elapsed >= 0.033 && getSketchFightEligibility(next.sketch, path.state).eligible;
+function canSwitch(path, next, horizonSeconds, sketches) {
+  return horizonSeconds - path.elapsed >= 0.033
+    && getSketchFightEligibility(next.sketch, path.state).eligible
+    && visibleFarmSketchIds(path.state, sketches).has(next.id);
 }
 
 // What the ranking needs to know about a starter, without its fight paths.
-function describeStarter({ id, prefix, candidates, horizonSeconds, trials }) {
+function describeStarter({ id, prefix, candidates, sketches, horizonSeconds, trials }) {
   const timeAfterFirstWin = prefix.firstWins.reduce((sum, path) => sum +
     (path.lanes.length / (trials * PATHS_PER_TRIAL)) * (horizonSeconds - path.elapsed), 0);
   // Check both timings where they differ.
@@ -475,11 +477,11 @@ function describeStarter({ id, prefix, candidates, horizonSeconds, trials }) {
     timings.push(["victory_cap", prefix.cap]);
   }
   return { id, timeAfterFirstWin, timings: timings.map(([switchAfter, checkpoints]) => ({ switchAfter,
-    nextIds: candidates.filter(next => next.id !== id && checkpoints.some(path => canSwitch(path, next, horizonSeconds)))
+    nextIds: candidates.filter(next => next.id !== id && checkpoints.some(path => canSwitch(path, next, horizonSeconds, sketches)))
       .map(next => next.id) })) };
 }
 
-function switchOptions({ starters: found, rows, trials, goal }) {
+function switchOptions({ starters: found, rows, trials, goal, unrevealedIds = [] }) {
   const suggestions = [];
   const ranked = rows.filter(row => row.pendingQ != null).sort(goal ? compareGoalRows : compareBoardRows);
   const rankedIds = new Set(ranked.map(row => row.id));
@@ -487,16 +489,21 @@ function switchOptions({ starters: found, rows, trials, goal }) {
   // little Q on their own. A fight may become winnable after those rewards.
   const starters = found.filter(({ id }) => rankedIds.has(id))
     .sort((a, b) => b.timeAfterFirstWin - a.timeAfterFirstWin || a.id.localeCompare(b.id));
+  // Evaluate unrevealed targets revealed by a starter first, since they have no standalone row.
+  const revealTargets = unrevealedIds
+    .filter(id => starters.some(({ timings }) => timings.some(({ nextIds }) => nextIds.includes(id))))
+    .map(id => ({ id }));
+  const nextTargets = [...revealTargets, ...ranked];
 
   const limit = Math.min(MAX_SWITCH_ROUTES, Math.floor(MAX_COMBAT_TRIALS_FOR_SWITCHES / Math.max(1, trials)));
   // Walk diagonals of (next, starter) so a large board samples several top
   // targets and starters instead of spending the whole budget on ranked[0].
-  const maxSum = ranked.length + starters.length - 2;
+  const maxSum = nextTargets.length + starters.length - 2;
   for (let sum = 0; sum <= maxSum; sum++) {
     const firstNext = Math.max(0, sum - (starters.length - 1));
-    const lastNext = Math.min(ranked.length - 1, sum);
+    const lastNext = Math.min(nextTargets.length - 1, sum);
     for (let nextIndex = firstNext; nextIndex <= lastNext; nextIndex++) {
-      const { id: nextId } = ranked[nextIndex];
+      const { id: nextId } = nextTargets[nextIndex];
       const { id: starterId, timings } = starters[sum - nextIndex];
       for (const { switchAfter, nextIds } of timings) {
         if (!nextIds.includes(nextId)) continue;
@@ -522,7 +529,7 @@ function projectBoardSwitch({ starter, next, prefix, switchAfter, state, sketche
     path.route.push({ ...secondStep });
     path.stepIndex = 1;
     path.batch = null;
-    if (canSwitch(checkpoint, next, horizonSeconds)) starts.push(path);
+    if (canSwitch(checkpoint, next, horizonSeconds, sketches)) starts.push(path);
     else paths.push(path);
   }
   // Trials missing the switch keep the rewards of their final first-stage
@@ -648,7 +655,10 @@ export function createBoardQRun({ state, sketches = {}, baseStats = state?.playe
   result.baselineNotes = forecastNotes(baseline);
   if (state.availableSketches == null && !rows.length) return { result: { ...result, reason: "missing_board" } };
   const unrevealed = unrevealedSketchIds(state, sketches);
-  const candidates = boardCandidates(state, sketches, rows).filter(({ id }) => !unrevealed.has(id));
+  const allCandidates = boardCandidates(state, sketches, rows);
+  const candidates = allCandidates.filter(({ id }) => !unrevealed.has(id));
+  const unrevealedCandidates = allCandidates.filter(({ id }) => unrevealed.has(id));
+  const candidateById = new Map(allCandidates.map(candidate => [candidate.id, candidate]));
   if (candidates.length && (!baseStats || !Number.isFinite(toNumber(baseStats.maxHp, NaN)))) {
     return { result: { ...result, reason: "missing_player_stats" } };
   }
@@ -658,7 +668,7 @@ export function createBoardQRun({ state, sketches = {}, baseStats = state?.playe
   const simulatedCount = candidates.filter(({ sketch, rarity }) => sketch?.stats && rarity).length;
   const trialBudget = Math.floor(MAX_COMBAT_TRIALS_PER_COMPARISON / Math.max(1, simulatedCount));
   const sampleTrials = Math.min(trialBudget, Math.max(1, Math.min(24, Math.floor(toNumber(trials, 12)))));
-  const prefixes = simulatedCount > 1 ? new Map() : null;
+  const prefixes = simulatedCount > 0 && allCandidates.length > 1 ? new Map() : null;
   const activeRedrawTiming = !hasGoal && redrawTiming?.status === "now" ? redrawTiming : null;
   const projectionOptions = { state, sketches, assumptions, horizonSeconds, trials: sampleTrials, maxSeconds,
     seed: `${seed}:board-q`, baseline, goal, projectPath: createPathProjector(state, horizonSeconds),
@@ -667,15 +677,18 @@ export function createBoardQRun({ state, sketches = {}, baseStats = state?.playe
     const candidate = candidates[index];
     const row = projectBoardCandidate({ ...projectionOptions, candidate, baseStats, trialBudget, prefixes });
     const prefix = prefixes?.get(candidate.id);
-    return { row, starter: prefix ? describeStarter({ id: candidate.id, prefix, candidates, horizonSeconds, trials: sampleTrials }) : null };
+    return { row, starter: prefix ? describeStarter({ id: candidate.id, prefix, candidates: allCandidates, sketches, horizonSeconds, trials: sampleTrials }) : null };
   }
   function route({ starterId, nextId, switchAfter }, switchBudget) {
     // Another thread may have projected this starter.
     if (!prefixes.has(starterId)) project(candidates.findIndex(({ id }) => id === starterId));
-    const [starter, next] = [starterId, nextId].map(id => candidates.find(candidate => candidate.id === id));
+    const [starter, next] = [starterId, nextId].map(id => candidateById.get(id));
     return projectBoardSwitch({ ...projectionOptions, starter, next, prefix: prefixes.get(starterId), switchAfter, trialBudget: switchBudget });
   }
-  return { result, candidates, goal, trials: sampleTrials, redrawTiming: activeRedrawTiming, project, route };
+  const visibleNow = visibleFarmSketchIds(state, sketches).size;
+  const canRevealMore = projectedRows => projectedRows.some(row => row.wins > 0
+    && visibleFarmSketchIds({ ...state, sketchVictories: { ...state.sketchVictories, [row.id]: 1 } }, sketches).size > visibleNow);
+  return { result, candidates, unrevealedCandidates, canRevealMore, goal, trials: sampleTrials, redrawTiming: activeRedrawTiming, project, route };
 }
 
 const serialLanes = run => ({
@@ -687,13 +700,19 @@ const serialLanes = run => ({
 export function compareBoardQ(options, openLanes = serialLanes) {
   const run = createBoardQRun(options);
   if (!run.candidates) return run.result;
-  const { result, goal, trials } = run;
+  const { result, goal, trials, unrevealedCandidates, canRevealMore } = run;
   const hasGoal = goal != null;
   const lanes = openLanes(run, options);
   try {
     const projections = lanes.projectAll();
     result.rows = projections.map(({ row }) => row);
-    const { suggestions, exhaustive } = switchOptions({ starters: projections.flatMap(({ starter }) => starter ?? []), rows: result.rows, trials, goal });
+    const { suggestions, exhaustive } = switchOptions({
+      starters: projections.flatMap(({ starter }) => starter ?? []),
+      rows: result.rows,
+      trials,
+      goal,
+      unrevealedIds: unrevealedCandidates.map(({ id }) => id),
+    });
     const switchBudget = Math.floor(MAX_COMBAT_TRIALS_FOR_SWITCHES / Math.max(1, suggestions.length));
     result.routes = lanes.projectRoutes(suggestions, switchBudget);
     result.routesComplete = exhaustive && result.routes.every(row => row.status === "ok" || row.status === "outside_window");
@@ -702,6 +721,18 @@ export function compareBoardQ(options, openLanes = serialLanes) {
   }
   const compared = [...result.rows, ...result.routes];
   result.complete = result.routesComplete && result.rows.every(row => row.status === "ok" || row.status === "outside_window");
+  if (unrevealedCandidates.length) {
+    result.unrevealedCount = unrevealedCandidates.length;
+    const evaluatedNextIds = new Set(result.routes
+      .filter(row => row.status === "ok" || row.status === "outside_window" || row.status === "no_sampled_win")
+      .map(row => row.steps?.[1]?.id)
+      .filter(Boolean));
+    const unevaluatedUnrevealed = unrevealedCandidates.filter(({ id }) => !evaluatedNextIds.has(id));
+    if (unevaluatedUnrevealed.length && canRevealMore(result.rows)) {
+      result.unevaluatedUnrevealedCount = unevaluatedUnrevealed.length;
+      result.complete = false;
+    }
+  }
   if (hasGoal) result.goalDecisionAvailable = result.complete && compared.every(row => row.goalChance != null);
 
   // A partial mean-Q plan can recommend the explicitly modeled prefix followed by synthesis.

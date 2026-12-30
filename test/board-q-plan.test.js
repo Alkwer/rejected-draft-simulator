@@ -657,3 +657,69 @@ test("describeNextMove returns evidence so the overlay keeps incomplete-comparis
   assert.ok(move.evidence.some(line => /0 wins in \d+ fights.*Rare wins could change which option leads/.test(line)));
   assert.ok(move.evidence.some(line => /Some routes could not be fully evaluated/.test(line)));
 });
+
+test("board Q evaluates unrevealed sketches revealed by a visible starter instead of recommending redraw now", () => {
+  const baseState = {
+    ...steam,
+    activeTime: 3600,
+    redrawCount: 1,
+    pendingQuintessence: "1e9",
+    totalQuintessenceGained: "1e9",
+    concepts: { Graphite: "1", Wax: "1" },
+    conceptMilestones: { Graphite: 1, Wax: 1 },
+    fundamentals: { maxVictories: 1, lookahead: 1 },
+  };
+  assert.equal(planRedrawTiming(baseState).status, "now");
+
+  // Only starter is visible initially (lookahead = 1, no wins yet). Beating starter reveals hidden_gem.
+  const starter = sketch("starter", "scrap", 1, []);
+  const hiddenGem = sketch("hidden_gem", "masterpiece", 10, [{ name: "Wax", amount: 1e12 }]);
+  const analysis = analyzeBoard([starter, hiddenGem], baseState, { seed: "reveal-unrevealed-q" });
+
+  assert.equal(analysis.unrevealedCount, 1);
+  assert.equal(analysis.recommendation.action, "farm_for_q");
+  assert.equal(analysis.recommendation.targetId, "starter");
+  assert.equal(analysis.recommendation.qPlan.unrevealedCount, 1);
+  assert.equal(analysis.recommendation.qPlan.unevaluatedUnrevealedCount, undefined);
+  assert.equal(analysis.recommendation.qPlan.complete, true);
+  assert.match(analysis.nextAction.title, /Farm starter → hidden_gem/);
+});
+
+test("redraw-now reports unevaluated deeper unrevealed sketches when a winnable starter can reveal more", () => {
+  const baseState = {
+    ...steam,
+    activeTime: 7200,
+    redrawCount: 1,
+    pendingQuintessence: "1e9",
+    totalQuintessenceGained: "1e9",
+    concepts: { Graphite: "1" },
+    conceptMilestones: { Graphite: 1 },
+    fundamentals: { maxVictories: 1, lookahead: 1 },
+  };
+  assert.equal(planRedrawTiming(baseState).status, "now");
+
+  // starter reveals mid (1-hop, evaluated), while deep requires 2 hops and cannot be evaluated in one switch.
+  const starter = sketch("starter", "scrap", 1, []);
+  const mid = sketch("mid", "scrap", 1, []);
+  const deep = sketch("deep", "masterpiece", 1, [{ name: "Graphite", amount: 1e15 }]);
+  const analysis = analyzeBoard([starter, mid, deep], baseState, { seed: "deeper-unrevealed-redraw" });
+
+  assert.equal(analysis.unrevealedCount, 2);
+  assert.equal(analysis.recommendation.action, "redraw");
+  assert.equal(analysis.recommendation.reason, "redraw_rate_peaked");
+  assert.equal(analysis.recommendation.unevaluatedUnrevealedCount, 1);
+  assert.equal(analysis.recommendation.qPlanComplete, false);
+  assert.deepEqual(analysis.nextAction.evidence, ["1 unrevealed sketch on this board was not evaluated."]);
+  assert.deepEqual(describeNextMove(analysis).evidence, ["1 unrevealed sketch on this board was not evaluated."]);
+});
+
+test("unrevealed sketches behind an unbeatable visible opponent do not mark the board Q comparison incomplete", () => {
+  const wall = sketch("wall", "scrap", 1e9, []);
+  const behind = sketch("behind", "masterpiece", 1, [{ name: "Graphite", amount: 1e12 }]);
+  const plan = compare([wall, behind], { fundamentals: { maxVictories: 1, lookahead: 1 } }, { maxSeconds: 1 });
+
+  assert.equal(plan.unrevealedCount, 1);
+  assert.equal(plan.unevaluatedUnrevealedCount, undefined);
+  assert.equal(plan.routes.length, 0);
+  assert.equal(plan.bestId, null);
+});

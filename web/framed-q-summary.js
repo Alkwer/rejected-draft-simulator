@@ -1,6 +1,13 @@
 export const RARE_WINS_UNCERTAIN = "Rare wins make the projected advantage uncertain.";
 export const ROUTES_INCOMPLETE = "Some routes could not be fully evaluated.";
 
+export function describeUnevaluatedUnrevealed(count) {
+  if (!(count > 0)) return "";
+  return count === 1
+    ? "1 unrevealed sketch on this board was not evaluated."
+    : `${count} unrevealed sketches on this board were not evaluated.`;
+}
+
 const decisions = {
   no_framed: "No eligible Framed sketches on this board.",
   incomplete: "The projection could not cover the full comparison.",
@@ -109,14 +116,19 @@ export function describeBoardQ(plan) {
       ? RARE_WINS_UNCERTAIN : "Rare wins could change which option leads."}`
     : "";
   const milestones = describeForecastNotes(notes);
+  const unrevealedNote = describeUnevaluatedUnrevealed(plan.unevaluatedUnrevealedCount);
+  const incompleteRoutes = !plan.complete && (!unrevealedNote || plan.routesComplete === false
+    || plan.rows.some(row => row.status !== "ok" && row.status !== "outside_window"));
   const evidence = [
     ...(sampleNote ? [sampleNote] : []),
-    ...(!plan.complete && plan.routesComplete !== false ? [ROUTES_INCOMPLETE] : []),
+    ...(unrevealedNote ? [unrevealedNote] : []),
+    ...(incompleteRoutes && plan.routesComplete !== false ? [ROUTES_INCOMPLETE] : []),
   ];
   const detail = [
     summary,
     sampleNote,
-    plan.complete ? "" : ROUTES_INCOMPLETE,
+    unrevealedNote,
+    incompleteRoutes ? ROUTES_INCOMPLETE : "",
     milestones,
   ].filter(Boolean).join(" ");
   return {
