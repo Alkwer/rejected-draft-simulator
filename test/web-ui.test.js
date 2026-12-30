@@ -25,7 +25,8 @@ test("web UI visible copy is English", () => {
     "Load export",
     "Compare",
     "Target filter",
-    "Attempts",
+    "Fight trials",
+    "Interface density",
     "Decisions by goal",
     "No data",
     "Current board",
@@ -360,4 +361,30 @@ test("sketch pickers find a sketch by name, ID or a unique part of its name", as
   assert.equal(findChoice(choices, "blot"), undefined);
   assert.equal(findChoice(choices, "blot", true).id, "ink_blot");
   assert.equal(findChoice(choices, "in", true), undefined);
+});
+
+test("complex form fields provide linked helper descriptions", () => {
+  const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
+  const expectedHints = [
+    ["redrawMinutes", "redrawMinutesHint"],
+    ["pendingQGoal", "pendingQHint"],
+    ["strategySoftcapSecondsInput", "strategySoftcapHint"],
+    ["strategyGoalCurrencyInput", "strategyGoalCurrencyHint"],
+    ["strategyBoosterCandidatesInput", "strategyBoosterHint"],
+    ["strategyCompareProfilesInput", "strategyCompareProfilesHint"],
+    ["autoRedrawCustomMinimums", "autoRedrawCustomMinimumsHint"],
+    ["autoRedrawMinMatches", "autoRedrawMinMatchesHint"],
+    ["qPresetCandidates", "qPresetCandidatesHint"],
+    ["optimizeMinimums", "optimizeMinimumsHint"],
+    ["densityModeSelect", "densityModeHint"],
+    ["batchSweepConfig", "batchSweepConfigHint"],
+  ];
+  for (const [inputId, hintId] of expectedHints) {
+    assert.match(html, new RegExp(`id="${inputId}"[^>]*aria-describedby="[^"]*\\b${hintId}\\b`));
+    assert.match(html, new RegExp(`<small id="${hintId}" class="field-hint">[^<]+</small>`));
+  }
+  assert.match(html, /id="autoRedrawCustomMinimumsHint"[^>]*>Rough\/Framed\/Opus\/Masterpiece/);
+  assert.match(html, /id="qPresetCandidatesHint"[^>]*>Rough\/Framed\/Opus\/Masterpiece/);
+  assert.match(html, /id="optimizeMinimumsHint"[^>]*>Rough\/Framed\/Opus\/Masterpiece/);
+  assert.match(html, /id="strategySoftcapHint"[^>]*>Manual estimate of seconds remaining/);
 });

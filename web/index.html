@@ -125,10 +125,12 @@
               </label>
               <div id="redrawWindow" hidden>
                 <label for="redrawMinutes">Redraw in (minutes)</label>
-                <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawError" required>
+                <input id="redrawMinutes" type="number" min="0" max="1440" step="any" value="60" aria-describedby="redrawMinutesHint redrawError" required>
+                <small id="redrawMinutesHint" class="field-hint">Minutes left in this run before you plan to redraw.</small>
                 <small id="redrawError" role="status"></small>
                 <label for="pendingQGoal">Pending Q goal (optional)</label>
-                <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQError">
+                <input id="pendingQGoal" type="text" maxlength="256" placeholder="e.g. 1e400" aria-describedby="pendingQHint pendingQError">
+                <small id="pendingQHint" class="field-hint">Target Quintessence to reach before redrawing; prioritizes hitting this goal over average Q.</small>
                 <small id="pendingQError" role="status"></small>
               </div>
             </div>
@@ -300,8 +302,15 @@
                       <div class="section-head"><h2 id="firstWinTitle">First win this session</h2><span id="firstWinTarget" class="counter"></span></div>
                       <div class="long-farm-body">
                         <form id="firstWinForm" hidden>
-                          <label>Session length (min)<input id="firstWinMinutes" type="number" min="1" max="1440" step="1" value="20" required></label>
-                          <label>Farm for one win first<select id="firstWinHelper"></select></label>
+                          <div class="field">
+                            <label for="firstWinMinutes">Session length (minutes)</label>
+                            <input id="firstWinMinutes" type="number" min="1" max="1440" step="1" value="20" required>
+                          </div>
+                          <div class="field">
+                            <label for="firstWinHelper">Helper sketch to farm first</label>
+                            <select id="firstWinHelper" aria-describedby="firstWinHelperHint"></select>
+                            <small id="firstWinHelperHint" class="field-hint">Optional board sketch to win once before fighting your target.</small>
+                          </div>
                           <button class="mini-button" type="submit">Compare chances</button>
                         </form>
                         <p id="firstWinStatus" role="status">Load a Steam save and choose a target on its board.</p>
@@ -315,12 +324,16 @@
                       </div>
                       <div class="long-farm-body">
                         <form id="longFarmForm" hidden>
-                          <label>Generator time after farming (min)
-                            <input id="longFarmMinutes" type="number" min="0" max="1440" step="1" value="60" required>
-                          </label>
-                          <label>Additional Reward Booster
-                            <select id="longFarmBooster"><option value="">Use saved boosters</option></select>
-                          </label>
+                          <div class="field">
+                            <label for="longFarmMinutes">Generator time after farming (minutes)</label>
+                            <input id="longFarmMinutes" type="number" min="0" max="1440" step="1" value="60" aria-describedby="longFarmMinutesHint" required>
+                            <small id="longFarmMinutesHint" class="field-hint">Minutes of passive income after finishing the farm route.</small>
+                          </div>
+                          <div class="field">
+                            <label for="longFarmBooster">Additional Reward Booster</label>
+                            <select id="longFarmBooster" aria-describedby="longFarmBoosterHint"><option value="">Use saved boosters</option></select>
+                            <small id="longFarmBoosterHint" class="field-hint">Test assigning a Reward Booster to one more sketch on this board.</small>
+                          </div>
                           <button class="mini-button" type="submit">Find farm route</button>
                         </form>
                         <p id="longFarmStatus" role="status">Load a Steam save and choose a target on its board.</p>
@@ -428,26 +441,31 @@
                               <option value="redraw-fishing">redraw fishing</option>
                             </select>
                           </label>
-                          <label>
-                            Risk preference
-                            <select id="riskTolerance"><option value="">Profile default</option><option value="0">Cautious</option><option value="0.5">Balanced</option><option value="1">Point estimate</option></select>
-                          </label>
-                          <label>
-                            Q goal
-                            <input id="strategyGoalQInput" type="text" inputmode="decimal" placeholder="e.g. 1e230">
-                          </label>
-                          <label>
-                            Softcap (s)
-                            <input id="strategySoftcapSecondsInput" type="number" min="0" step="60" placeholder="e.g. 600">
-                          </label>
-                          <label>
-                            Currency goal
-                            <input id="strategyGoalCurrencyInput" type="text" placeholder="Photon=1e230">
-                          </label>
-                          <label>
-                            Farm window (s)
-                            <input id="strategyFarmSecondsInput" type="number" min="0" max="86400" step="1" value="3600">
-                          </label>
+                          <div class="field">
+                            <label for="riskTolerance">Risk preference</label>
+                            <select id="riskTolerance" aria-describedby="riskToleranceHint"><option value="">Profile default</option><option value="0">Cautious</option><option value="0.5">Balanced</option><option value="1">Average (point estimate)</option></select>
+                            <small id="riskToleranceHint" class="field-hint">Cautious uses the lower 95% confidence bound; Average uses the raw simulated mean.</small>
+                          </div>
+                          <div class="field">
+                            <label for="strategyGoalQInput">Quintessence goal</label>
+                            <input id="strategyGoalQInput" type="text" inputmode="decimal" placeholder="e.g. 1e230" aria-describedby="strategyGoalQHint">
+                            <small id="strategyGoalQHint" class="field-hint">Target Q amount to reach in this run.</small>
+                          </div>
+                          <div class="field">
+                            <label for="strategySoftcapSecondsInput">Time to softcap override (seconds)</label>
+                            <input id="strategySoftcapSecondsInput" type="number" min="0" step="60" placeholder="e.g. 600" aria-describedby="strategySoftcapHint">
+                            <small id="strategySoftcapHint" class="field-hint">Manual estimate of seconds remaining until the next Q softcap; overrides the automatic Steam projection.</small>
+                          </div>
+                          <div class="field">
+                            <label for="strategyGoalCurrencyInput">Currency goal</label>
+                            <input id="strategyGoalCurrencyInput" type="text" placeholder="Photon=1e230" aria-describedby="strategyGoalCurrencyHint">
+                            <small id="strategyGoalCurrencyHint" class="field-hint">Comma-separated Currency=amount pairs, e.g. Photon=1e230, Acrylic=1e50.</small>
+                          </div>
+                          <div class="field">
+                            <label for="strategyFarmSecondsInput">Farm window (seconds)</label>
+                            <input id="strategyFarmSecondsInput" type="number" min="0" max="86400" step="1" value="3600" aria-describedby="strategyFarmSecondsHint">
+                            <small id="strategyFarmSecondsHint" class="field-hint">Seconds of active farming evaluated for this goal.</small>
+                          </div>
                           <label>
                             Target win chance
                             <select id="strategyWinGoal">
@@ -461,14 +479,16 @@
                             </select>
                           </label>
                         </div>
-                        <label>
-                          Booster candidates
-                          <input id="strategyBoosterCandidatesInput" type="text" placeholder="old:franklyn,vinchy~new:new_tone,mariline">
-                        </label>
-                        <label>
-                          Compare profiles
-                          <input id="strategyCompareProfilesInput" type="text" placeholder="farm-q,3-masterpiece,transcendent-paragon">
-                        </label>
+                        <div class="field">
+                          <label for="strategyBoosterCandidatesInput">Booster candidates</label>
+                          <input id="strategyBoosterCandidatesInput" type="text" placeholder="old:franklyn,vinchy~new:new_tone,mariline" aria-describedby="strategyBoosterHint">
+                          <small id="strategyBoosterHint" class="field-hint">Compare named booster sets separated by ~ using sketch IDs: name:id1,id2~other:id3.</small>
+                        </div>
+                        <div class="field">
+                          <label for="strategyCompareProfilesInput">Compare profiles</label>
+                          <input id="strategyCompareProfilesInput" type="text" placeholder="farm-q,3-masterpiece,transcendent-paragon" aria-describedby="strategyCompareProfilesHint">
+                          <small id="strategyCompareProfilesHint" class="field-hint">Comma-separated profile IDs: farm-q, farm-photon, farm-gold-leaf, farm-acrylic, 3-masterpiece, 4-masterpiece, transcendent-paragon.</small>
+                        </div>
                       </details>
                       <section id="framedQPlan" aria-labelledby="framedQTitle" hidden>
                         <h3 id="framedQTitle">Framed farming and the next Q softcap</h3>
@@ -621,15 +641,21 @@
                   <div class="auto-redraw-controls">
                     <p>Keeps redrawing until a board shows your watched sketches.</p>
                     <div class="compact-grid auto-redraw-grid">
-                      <label for="autoRedrawCustomMinimums">Require minimums (optional)
-                        <input id="autoRedrawCustomMinimums" type="text" placeholder="e.g. 23/12/1/0">
-                      </label>
-                      <label for="autoRedrawMinMatches">Min target matches
-                        <input id="autoRedrawMinMatches" type="number" min="1" max="32" step="1" value="1">
-                      </label>
-                      <label for="autoRedrawMinQ">Min projected Q (optional)
-                        <input id="autoRedrawMinQ" type="text" placeholder="e.g. 1e400">
-                      </label>
+                      <div class="field">
+                        <label for="autoRedrawCustomMinimums">Required rarity minimums (optional)</label>
+                        <input id="autoRedrawCustomMinimums" type="text" placeholder="e.g. 23/12/1/0" aria-describedby="autoRedrawCustomMinimumsHint">
+                        <small id="autoRedrawCustomMinimumsHint" class="field-hint">Rough/Framed/Opus/Masterpiece (4 counts) or Scrap/Rough/Framed/Opus/Masterpiece (5 counts).</small>
+                      </div>
+                      <div class="field">
+                        <label for="autoRedrawMinMatches">Minimum watched sketches on board</label>
+                        <input id="autoRedrawMinMatches" type="number" min="1" max="32" step="1" value="1" aria-describedby="autoRedrawMinMatchesHint">
+                        <small id="autoRedrawMinMatchesHint" class="field-hint">How many sketches from your Watch list must appear together on the same board.</small>
+                      </div>
+                      <div class="field">
+                        <label for="autoRedrawMinQ">Minimum projected Q (optional)</label>
+                        <input id="autoRedrawMinQ" type="text" placeholder="e.g. 1e400" aria-describedby="autoRedrawMinQHint">
+                        <small id="autoRedrawMinQHint" class="field-hint">Stop redrawing only when the board’s projected Q reaches at least this amount.</small>
+                      </div>
                     </div>
                     <label class="watch-toggle"><input id="auditAfterMatch" type="checkbox"> Run Adaptive Audit Threshold after a match</label>
                     <label class="watch-toggle"><input id="autoRedrawNotify" type="checkbox"> Sound and desktop alerts for matches, audit completion and errors</label>
@@ -648,15 +674,21 @@
                         <label>Preset JSON files (optional, up to 12)
                           <input id="qPresetFiles" type="file" accept=".json,application/json" multiple>
                         </label>
-                        <label>Boards per setting
-                          <input id="qPresetBoards" type="number" min="1" max="64" step="1" value="8">
-                        </label>
-                        <label>Q horizon (hours)
-                          <input id="qPresetHorizonHours" type="number" min="0.5" max="168" step="0.5" value="24">
-                        </label>
-                        <label>Candidate minimums (optional)
-                          <input id="qPresetCandidates" type="text" placeholder="e.g. 23/12/1/0~25/11/1/0">
-                        </label>
+                        <div class="field">
+                          <label for="qPresetBoards">Simulated boards per setting</label>
+                          <input id="qPresetBoards" type="number" min="1" max="64" step="1" value="8" aria-describedby="qPresetBoardsHint">
+                          <small id="qPresetBoardsHint" class="field-hint">More boards give steadier estimates but take longer.</small>
+                        </div>
+                        <div class="field">
+                          <label for="qPresetHorizonHours">Run horizon (hours)</label>
+                          <input id="qPresetHorizonHours" type="number" min="0.5" max="168" step="0.5" value="24" aria-describedby="qPresetHorizonHint">
+                          <small id="qPresetHorizonHint" class="field-hint">Run length used to project Quintessence gains.</small>
+                        </div>
+                        <div class="field">
+                          <label for="qPresetCandidates">Candidate rarity minimums (optional)</label>
+                          <input id="qPresetCandidates" type="text" placeholder="e.g. 23/12/1/0~25/11/1/0" aria-describedby="qPresetCandidatesHint">
+                          <small id="qPresetCandidatesHint" class="field-hint">Rough/Framed/Opus/Masterpiece (or 5 counts starting with Scrap); separate multiple settings with ~.</small>
+                        </div>
                       </div>
                       <div class="tool-actions">
                         <button id="runQPresetsButton" type="button" class="mini-button">Compare Q presets</button>
@@ -678,9 +710,11 @@
                         <label>Search time (minutes)
                           <input id="optimizeMinutes" type="number" min="1" max="60" step="1" value="5">
                         </label>
-                        <label>Starting minimums (optional)
-                          <input id="optimizeMinimums" type="text" placeholder="Best allowed setting">
-                        </label>
+                        <div class="field">
+                          <label for="optimizeMinimums">Starting rarity minimums (optional)</label>
+                          <input id="optimizeMinimums" type="text" placeholder="Best allowed setting" aria-describedby="optimizeMinimumsHint">
+                          <small id="optimizeMinimumsHint" class="field-hint">Rough/Framed/Opus/Masterpiece (or 5 counts starting with Scrap), or leave blank for the best allowed setting.</small>
+                        </div>
                       </div>
                       <div class="tool-actions">
                         <button id="optimizePresetButton" type="button" class="mini-button">Search for a better preset</button>
@@ -771,10 +805,10 @@
                   <div class="auto-redraw-controls">
                     <p>Changes the in-game slider on Windows. Enable Auto-Challenge and Portfolio Review, keep Audit Threshold visible and turn Randomizer off.</p>
                     <div class="compact-grid audit-grid">
-                      <label>Opening threshold
+                      <label>Opening threshold (victories)
                         <input id="auditOpening" type="number" min="10" step="5" value="150" required>
                       </label>
-                      <label>First Opus round
+                      <label>First Opus threshold (victories)
                         <input id="auditOpus" type="number" min="5" step="5" value="5" required>
                       </label>
                     </div>
@@ -837,28 +871,31 @@
             <section class="view-lead" aria-labelledby="settingsTitle">
               <h2 id="settingsTitle">Simulation settings</h2>
               <section class="control-section compact-grid analysis-settings">
-                <label>
-                  Attempts
-                  <select id="trialsSelect">
+                <div class="field">
+                  <label for="trialsSelect">Fight trials</label>
+                  <select id="trialsSelect" aria-describedby="trialsSelectHint">
                     <option value="auto" selected>auto</option>
                     <option value="100">100</option>
                     <option value="500">500</option>
                     <option value="2000">2000</option>
                     <option value="4000">4000</option>
                   </select>
-                </label>
-                <label>
-                  Fight limit (s)
-                  <input id="maxSecondsInput" type="number" min="5" max="1800" step="5" value="300" required>
-                </label>
-                <label>
-                  Density
-                  <select id="densityModeSelect">
+                  <small id="trialsSelectHint" class="field-hint">Simulated fights per opponent. Auto adapts to uncertainty.</small>
+                </div>
+                <div class="field">
+                  <label for="maxSecondsInput">Fight time limit (seconds)</label>
+                  <input id="maxSecondsInput" type="number" min="5" max="1800" step="5" value="300" aria-describedby="maxSecondsHint" required>
+                  <small id="maxSecondsHint" class="field-hint">Cutoff before an unfinished fight counts as a timeout.</small>
+                </div>
+                <div class="field">
+                  <label for="densityModeSelect">Interface density</label>
+                  <select id="densityModeSelect" aria-describedby="densityModeHint">
                     <option value="comfortable">comfortable</option>
                     <option value="compact">compact</option>
                     <option value="dense">dense</option>
                   </select>
-                </label>
+                  <small id="densityModeHint" class="field-hint">Adjusts spacing across panels; does not change simulation results.</small>
+                </div>
               </section>
               <div class="tool-actions">
                 <button id="analyzeButton" class="mini-button" type="button">Run simulation</button>
@@ -885,19 +922,25 @@
                     <summary>Batch loadout sweep (multi-worker)</summary>
                     <div id="batchSweepContent" class="tool-content">
                       <div class="compact-grid">
-                        <label>Time budget (s)
+                        <div class="field">
+                          <label for="batchSweepSeconds">Time budget (seconds)</label>
                           <input id="batchSweepSeconds" type="number" min="1" max="120" step="1" value="15">
-                        </label>
-                        <label>Replicates
-                          <input id="batchSweepReplicates" type="number" min="2" max="10" step="1" value="2">
-                        </label>
-                        <label>Fight trials
+                        </div>
+                        <div class="field">
+                          <label for="batchSweepReplicates">Ranking replicates</label>
+                          <input id="batchSweepReplicates" type="number" min="2" max="10" step="1" value="2" aria-describedby="batchSweepReplicatesHint">
+                          <small id="batchSweepReplicatesHint" class="field-hint">Independent passes used to check whether the loadout ranking is stable.</small>
+                        </div>
+                        <div class="field">
+                          <label for="batchSweepTrials">Fight trials per replicate</label>
                           <input id="batchSweepTrials" type="number" min="1" max="512" step="1" value="128">
-                        </label>
+                        </div>
                       </div>
-                      <label>Matrix or loadout array JSON
-                        <textarea id="batchSweepConfig" spellcheck="false" rows="5" placeholder='{"base":{},"matrix":{"boostedIds":[[],["ominous_sphere"]]}}'></textarea>
-                      </label>
+                      <div class="field">
+                        <label for="batchSweepConfig">Loadout matrix or list (JSON)</label>
+                        <textarea id="batchSweepConfig" spellcheck="false" rows="5" placeholder='{"base":{},"matrix":{"boostedIds":[[],["ominous_sphere"]]}}' aria-describedby="batchSweepConfigHint"></textarea>
+                        <small id="batchSweepConfigHint" class="field-hint">Use {"base": {}, "matrix": {...}} to combine options, or a JSON array of loadouts. Click Fill example for a template.</small>
+                      </div>
                       <div class="tool-actions">
                         <button id="runBatchSweepButton" type="button" class="mini-button">Run batch sweep</button>
                         <button id="fillBatchSweepExample" type="button" class="text-button">Fill example</button>
@@ -926,7 +969,7 @@
                               <th>Win</th>
                               <th>CI</th>
                               <th>p90</th>
-                              <th>Problem</th>
+                              <th>Main blocker</th>
                             </tr>
                           </thead>
                           <tbody id="fullCompareTable"></tbody>
@@ -1018,7 +1061,7 @@
                           <div id="whyResultList" class="breakdown-list empty-state">No data</div>
                         </div>
                         <div>
-                          <h3>Sanity</h3>
+                          <h3>Sanity checks</h3>
                           <div id="sanityChecksList" class="breakdown-list empty-state">No data</div>
                         </div>
                       </div>
@@ -1034,7 +1077,7 @@
                               <option value="">none</option>
                               <option value="win">I win</option>
                               <option value="loss">I lose</option>
-                              <option value="timeout">timeout/stall</option>
+                              <option value="timeout">Timeout (still fighting)</option>
                             </select>
                           </label>
                           <div id="observationMismatch" class="breakdown-list empty-state">No observation</div>
@@ -1059,7 +1102,7 @@
                               <th>Delta</th>
                               <th>Timeout</th>
                               <th>p90</th>
-                              <th>Problem</th>
+                              <th>Main blocker</th>
                             </tr>
                           </thead>
                           <tbody id="assumptionComparisonTable"></tbody>
@@ -1075,7 +1118,7 @@
                       <label id="traceFightField" class="diagnostic-control trace-window" hidden>Fight
                         <select id="traceFight"></select>
                       </label>
-                      <label class="diagnostic-control trace-window">Trace (s)
+                      <label class="diagnostic-control trace-window">Trace length (seconds)
                         <input id="traceSecondsInput" type="number" min="5" max="120" step="5" value="60">
                       </label>
                       <div id="fightHealthChart" class="trace-chart"></div>

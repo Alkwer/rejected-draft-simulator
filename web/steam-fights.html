@@ -56,8 +56,16 @@
               <details>
                 <summary>Forecast settings</summary>
                 <div class="log-pair">
-                  <label>Trials<input id="logTrials" type="number" min="1" max="5000" step="1" value="1000" required></label>
-                  <label>Fight limit (s)<input id="logLimit" type="number" min="1" max="1800" step="1" value="300" required></label>
+                  <div class="field">
+                    <label for="logTrials">Trials</label>
+                    <input id="logTrials" type="number" min="1" max="5000" step="1" value="1000" aria-describedby="logTrialsHint" required>
+                    <small id="logTrialsHint" class="field-hint">Simulated fights used to build the pre-fight forecast.</small>
+                  </div>
+                  <div class="field">
+                    <label for="logLimit">Fight limit (s)</label>
+                    <input id="logLimit" type="number" min="1" max="1800" step="1" value="300" aria-describedby="logLimitHint" required>
+                    <small id="logLimitHint" class="field-hint">Cutoff in seconds before an unfinished fight counts as a timeout.</small>
+                  </div>
                 </div>
               </details>
               <button class="icon-button primary" type="submit">Save pre-fight state</button>
@@ -106,14 +114,14 @@
             <p id="watchStatus" role="status"></p>
             <details id="manualResult"><summary>Enter or correct a result manually</summary>
               <form id="resultForm">
-              <p id="timingHelp">Enter the elapsed seconds shown in Steam’s Combat Log. Use “Still fighting” if you stopped timing before the fight ended.</p>
+              <p id="timingHelp">Enter the elapsed seconds shown in Steam’s Combat Log. Use “Timeout (still fighting)” if you stopped timing before the fight ended.</p>
               <fieldset class="log-fields" id="resultFields">
                 <div class="log-pair">
                   <label>Observed outcome<select id="resultOutcome" required>
                     <option value="">Choose outcome</option>
                     <option value="win">Victory</option>
                     <option value="loss">Defeat</option>
-                    <option value="timeout">Still fighting at cutoff</option>
+                    <option value="timeout">Timeout (still fighting)</option>
                   </select></label>
                   <label>Elapsed seconds<input id="resultElapsed" type="number" inputmode="decimal" min="0" step="any" aria-describedby="timingHelp" required></label>
                 </div>

@@ -270,8 +270,23 @@ label {
   font-weight: 600;
 }
 
+.field {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+}
+
+.field-hint {
+  display: block;
+  color: var(--muted-dark);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
 /* A field's value is content: keep it at reading size and weight under its caption. */
-label :is(select, input:not([type="checkbox"], [type="radio"]), textarea) {
+:is(label, .field) :is(select, input:not([type="checkbox"], [type="radio"]), textarea) {
   color: var(--text);
   font-size: 14px;
   font-weight: 500;
@@ -403,11 +418,11 @@ body:is(.primary-result-only, .board-preview) :is(#farmPlanner .panel, #framedQP
   gap: 10px;
 }
 
-.compact-grid label:last-child {
+.compact-grid > :is(label, .field):last-child {
   grid-column: 1 / -1;
 }
 
-.strategy-controls .compact-grid label:last-child {
+.strategy-controls .compact-grid > :is(label, .field):last-child {
   grid-column: auto;
 }
 
@@ -1017,7 +1032,7 @@ body[data-density="dense"] td {
     grid-template-columns: 1fr;
   }
 
-  .strategy-controls .compact-grid label:last-child {
+  .strategy-controls .compact-grid > :is(label, .field):last-child {
     grid-column: 1;
   }
 
