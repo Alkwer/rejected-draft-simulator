@@ -6,6 +6,7 @@ import { readAnalysisResponse } from "./analysis-response.js";
 import { describeDecision, describeDecisionReason } from "./decision-reasons.js";
 import { boardQDigits, boardQReason, boardWins, describeBoardQSwitch, describeFramedQ, describeForecastNotes, formatPendingQ } from "./framed-q-summary.js";
 import { initRedrawWatch } from "./redraw-watch.js";
+import { initFirstRun } from "./first-run.js";
 import { initFarmCheckpoint } from "./farm-checkpoint.js";
 import { initLongFarm } from "./long-farm.js";
 import { initMeditation } from "./meditation.js";
@@ -65,6 +66,8 @@ const storage = {
 
 const els = {
   startSteamButton: document.querySelector("#startSteamButton"),
+  tryExample: document.querySelector("#tryExample"),
+  exampleNotice: document.querySelector("#exampleNotice"),
   resultAssumptions: document.querySelector("#resultAssumptions"),
   bundleStatus: document.querySelector("#bundleStatus"),
   currentSpecsGrid: document.querySelector("#currentSpecsGrid"),
@@ -177,6 +180,8 @@ const state = {
   restoredTargetId: null,
   forecastTargetId: null,
   manuallySelectedGoal: false,
+  /** The goal and target to return to after the example save, or null when another save is used. */
+  example: null,
   refineBoard: false,
   assumedWinLimit: null,
   routeStepLimit: null,
@@ -288,6 +293,13 @@ initBatchSweep({
   getSavePayload: savePayloadForTools,
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,
 });
+const firstRun = initFirstRun({ storage, showNow: () => showView("now"), openGlossary: () => {
+  const help = document.querySelector("#helpGlossary");
+  help.open = true;
+  revealView(help);
+  help.scrollIntoView({ block: "nearest" });
+  help.querySelector("summary").focus({ preventScroll: true });
+} });
 initShortcuts({
   reloadSteam: () => { if (!state.isBusy) void analyze({ loadSlot: true }); },
   setGoal: (goal) => {
@@ -319,6 +331,7 @@ async function init() {
   void loadSketchArt().then((count) => {
     if (count) {
       targetPlan.refreshArt();
+      firstRun.refreshArt();
       renderTargetPlan();
     }
     if (count && state.lastAnalysis && !state.isBusy) {
@@ -334,6 +347,8 @@ async function init() {
 
 function bindEvents() {
   els.startSteamButton.addEventListener("click", () => analyze({ loadSlot: true }));
+  els.tryExample.addEventListener("click", loadExample);
+  document.querySelector("#leaveExample").addEventListener("click", () => analyze({ loadSlot: true }));
   els.importBundleButton.addEventListener("click", importBundle);
   els.analyzeButton.addEventListener("click", () => analyze());
   els.newSampleButton.addEventListener("click", () => analyze({ newSeed: true }));
@@ -487,7 +502,52 @@ function resetInvalidRedrawWindow() {
   }
 }
 
+/** Shows a made-up save. Goals and targets chosen for it stay out of the player's own plans. */
+async function loadExample() {
+  if (state.isBusy) return;
+  const generation = state.analysisGeneration;
+  let text;
+  try {
+    const response = await fetch("/example-save.json");
+    if (!response.ok) throw new Error();
+    text = await response.text();
+  } catch {
+    showMessage("Could not load the example. Check that the simulator is still running and try again.");
+    return;
+  }
+  if (state.isBusy || generation !== state.analysisGeneration) return;
+  resetSaveAnalysis();
+  leaveSteamSlot();
+  state.example = { goal: els.nextMoveGoal.value, manual: state.manuallySelectedGoal, chosen: state.chosenPlanningTarget,
+    restored: state.restoredTargetId, target: state.forecastTargetId };
+  state.chosenPlanningTarget = state.restoredTargetId = null;
+  setGoal("board");
+  els.exampleNotice.hidden = false;
+  els.saveFile.value = "";
+  els.saveFileLabel.textContent = "Choose save file";
+  els.saveInput.value = text;
+  await analyze({ importing: true });
+}
+
+function leaveExample() {
+  const before = state.example;
+  if (!before) return;
+  state.example = null;
+  els.exampleNotice.hidden = true;
+  if (before.target) selectTarget(before.target, { explicit: false });
+  state.chosenPlanningTarget = before.chosen;
+  state.restoredTargetId = before.restored;
+  state.manuallySelectedGoal = before.manual;
+  setGoal(before.goal);
+}
+
+function setGoal(goal) {
+  els.nextMoveGoal.value = goal;
+  els.redrawWindow.hidden = goal !== "pending_q";
+}
+
 function leaveSteamSlot() {
+  leaveExample();
   state.slotName = null;
   state.savedAt = null;
   slotFollow.update();
@@ -794,6 +854,11 @@ function followSettings() {
 async function analyze({ loadSlot = false, replay = null, newSeed = false, importing = false, planningTarget = null, followed = null } = {}) {
   if (state.isBusy) return;
   const following = Boolean(followed);
+  if (state.example && (loadSlot || replay?.saveSource === "steam")) {
+    resetSaveAnalysis();
+    leaveSteamSlot();
+    els.saveInput.value = "";
+  }
   if (loadSlot || replay) clearSavePlans();
   if (!replay && !planningTarget && !validRedrawWindow()) {
     // Loading a save must not stall on an unfinished goal field: restore its defaults instead.
@@ -836,7 +901,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     if (!showImportedBoard) return;
     showImportedBoard = false;
     const focus = document.activeElement;
-    if (focus !== document.body && focus !== els.startSteamButton && !els.otherSave.contains(focus)
+    if (focus !== document.body && focus !== els.startSteamButton && focus !== els.tryExample && !els.otherSave.contains(focus)
       && !focus.closest(".watch-plan, #watchReload")) return;
     showView("now");
     els.otherSave.open = false;
@@ -930,7 +995,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     });
     const isCurrent = () => !controller.signal.aborted && generation === state.analysisGeneration &&
       !state.pendingAnalysis && els.saveInput.value === expectedInput;
-    const sourceLabel = name => fromSlot ? `Steam · ${name}` : (els.saveFile.files[0]?.name || "Pasted export");
+    const sourceLabel = name => fromSlot ? `Steam · ${name}` : state.example ? "Example save" : (els.saveFile.files[0]?.name || "Pasted export");
     const data = followed ?? await readAnalysisResponse(await requestAnalysis(), (primary, source) => {
       if (!isCurrent()) return;
       // Older servers identify the active slot only in the completed response.
@@ -975,7 +1040,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       settings.targetId = data.analysis.target.id;
     }
     state.seed = settings.seed;
-    els.saveSourceLabel.textContent = data.slotName ? `Steam · ${data.slotName}` : (els.saveFile.files[0]?.name || "Pasted export");
+    els.saveSourceLabel.textContent = data.slotName ? `Steam · ${data.slotName}` : sourceLabel();
     rememberRowFocus();
     document.body.classList.remove("primary-result-only", "board-preview");
     if (!following) hideMessage();
@@ -1003,7 +1068,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     if (!replay) {
       const historySettings = { ...settings };
       delete historySettings.autoTarget;
-      pushHistory(data.analysis, { ...data.analysis.replayIdentity, settings: historySettings, saveSource });
+      if (!state.example) pushHistory(data.analysis, { ...data.analysis.replayIdentity, settings: historySettings, saveSource });
     }
     else if (!messages.length) showMessage("Repeated the saved analysis with its original settings.", "ok");
     renderHistory(replay);
@@ -1031,6 +1096,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       els.startSteamButton.textContent = state.slotName ? "Reload Steam slot" : "Use active Steam slot";
       setBusy(false);
       slotFollow.update();
+      firstRun.update();
       if (previousFocus && document.activeElement === document.body) restoreFocus(previousFocus);
     }
   }
@@ -2096,7 +2162,7 @@ function choosePlanningTarget(id) {
   state.forecastTargetId = id;
   state.chosenPlanningTarget = id;
   state.restoredTargetId = null;
-  if (state.platform && id) storage.setItem(`rd-sim-target:${state.platform}`, id);
+  if (state.platform && id && !state.example) storage.setItem(`rd-sim-target:${state.platform}`, id);
   if (els.nextMoveGoal.value === "board") els.nextMoveGoal.value = "target";
 }
 
@@ -2195,6 +2261,7 @@ function setBusy(isBusy) {
   els.newSampleButton.disabled = isBusy;
   els.runAnalyzeButton.disabled = isBusy;
   els.startSteamButton.disabled = isBusy;
+  els.tryExample.disabled = isBusy;
   els.importBundleButton.disabled = isBusy;
   document.querySelector("#gameBuildRefresh").disabled = isBusy;
   els.targetSelect.disabled = isBusy;

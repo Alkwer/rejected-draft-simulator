@@ -1066,7 +1066,7 @@ body[data-density="dense"] td {
 .watch-remove { color: var(--muted-dark); }
 .watch-action:hover:not(:disabled) { color: var(--ink); }
 #watchStale:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-top: 6px; color: var(--muted-dark); }
-:is(#gameBuildNotice, #gameCheckNotice, #appUpdateNotice):not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+:is(#exampleNotice, #gameBuildNotice, #gameCheckNotice, #appUpdateNotice):not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 :is(#gameBuildNotice, #gameCheckNotice) { color: var(--gold); }
 a.watch-action { display: inline-flex; align-items: center; }
 #redrawWatchSettings > summary { width: fit-content; padding: 9px 0; color: var(--muted-dark); }
@@ -1204,7 +1204,7 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .view-nav button:focus-visible { outline-offset: -3px; }
 .view:not(.view-now) { max-width: 60rem; }
 .view[hidden] { display: none; }
-.live-status:has(> :is(#gameBuildNotice, #gameCheckNotice, #appUpdateNotice):not([hidden]), > #watchStatus:not([hidden]), > #watchStale:not([hidden]), #autoRedrawStatus:not(:empty), #autoRedrawStop:not([hidden])) { margin-bottom: 20px; padding: 10px 16px; background: var(--surface); border-radius: 8px; overflow-wrap: anywhere; }
+.live-status:has(> :is(#exampleNotice, #gameBuildNotice, #gameCheckNotice, #appUpdateNotice):not([hidden]), > #watchStatus:not([hidden]), > #watchStale:not([hidden]), #autoRedrawStatus:not(:empty), #autoRedrawStop:not([hidden])) { margin-bottom: 20px; padding: 10px 16px; background: var(--surface); border-radius: 8px; overflow-wrap: anywhere; }
 .view-now { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
 .now-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; min-width: 0; }
 @media (min-width: 981px) {
@@ -1263,6 +1263,43 @@ body:not(.has-analysis) .universe-panel, body:is(.board-preview, .primary-result
 .decision-workspace { margin: 0 auto; }
 .start-import { flex-basis: 100%; padding: clamp(24px, 5vw, 48px) 0 20px; }
 .start-import h2 { margin-bottom: 8px; font: 700 clamp(26px, 4vw, 36px)/1.15 var(--font-display); }
+body:not(.has-analysis, .board-preview) #startSteamButton { margin-right: 12px; }
+#tryExample { min-height: 44px; font-size: 15px; }
+.start-preview { margin: 32px 0 0; padding: 18px 20px 12px; max-width: 30rem; background: var(--verdict); border-radius: 8px; }
+.start-preview figcaption { margin-bottom: 14px; color: var(--muted-dark); font-size: 13px; }
+.preview-move { display: flex; align-items: center; gap: 18px; }
+.preview-move .sketch-art { width: 88px; height: 88px; padding: 4px; font-size: 40px; }
+.preview-move p { margin: 0; color: var(--muted-dark); }
+.preview-move strong { display: block; color: var(--go); font: 700 24px/1.2 var(--font-display); }
+.preview-odds { margin: 14px 0 6px; color: var(--muted-dark); font-size: 13px; text-align: right; }
+.start-preview ul { margin: 0; padding: 0; list-style: none; }
+.start-preview li { display: grid; grid-template-columns: auto minmax(0, 1fr) 7rem; align-items: center; gap: 14px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.start-preview li strong { text-align: right; font-variant-numeric: tabular-nums; }
+/* The preview belongs to the first screen, so other tabs start with their own content. */
+body:is(.has-analysis, .board-preview) :is(#tryExample, .start-preview), .dashboard-shell:has(.view-now[hidden]) .start-preview { display: none; }
+@media (min-width: 981px) {
+  body:not(.has-analysis, .board-preview) .dashboard-shell:has(.view-now:not([hidden])) .start-import { position: relative; min-height: 440px; padding-right: 34rem; }
+  .start-preview { position: absolute; top: 48px; right: 0; width: 30rem; margin: 0; }
+}
+.first-tips { padding: 18px 32px 16px; background: var(--surface); border-radius: 8px; }
+.first-tips[hidden], body:not(.has-analysis) .first-tips, body.board-preview .first-tips { display: none; }
+.first-tips h2 { margin-bottom: 12px; font-size: 21px; }
+.first-tips dl { display: grid; grid-template-columns: max-content minmax(0, 65ch); gap: 10px 24px; margin: 0 0 14px; font-size: 15px; }
+.first-tips dt { color: var(--ink); font-weight: 600; }
+.first-tips dd { margin: 0; color: var(--muted-dark); }
+.first-tips b { color: var(--ink); font-weight: 600; }
+@media (max-width: 560px) {
+  /* The tabs follow the start screen on a phone, so the preview stays short. */
+  .start-preview { margin-top: 16px; padding-bottom: 18px; }
+  .start-preview :is(ul, .preview-odds) { display: none; }
+  .first-tips { padding-inline: 18px; }
+  .first-tips dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .first-tips dt:not(:first-child) { margin-top: 10px; }
+}
+.plan-empty { max-width: 65ch; margin: 0; color: var(--muted-dark); font-size: 15px; }
+/* A pasted save already works with these tools before its first analysis, so only an empty field hides them. */
+body:is(.has-analysis, .board-preview, :has(#saveInput:not(:placeholder-shown))) .plan-empty,
+body:not(.has-analysis, .board-preview):has(#saveInput:placeholder-shown) [data-view="plan"] .tool-group { display: none; }
 .import-note { margin-bottom: 18px; max-width: 60ch; color: var(--muted-dark); }
 #startSteamButton { width: auto; min-height: 44px; padding-inline: 18px; font-size: 15px; }
 #otherSave { margin-top: 6px; }
@@ -1531,7 +1568,7 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
   .segments button, .closed-presets button { min-height: 44px; }
   #redrawMoment { height: 44px; }
   /* Every tap target on a phone reaches 44px, including the dense-mode fields. */
-  :is(#gameBuildNotice, #gameCheckNotice, #appUpdateNotice) .watch-action { min-height: 44px; }
+  :is(#exampleNotice, #gameBuildNotice, #gameCheckNotice, #appUpdateNotice) .watch-action { min-height: 44px; }
   :is(.mini-button, .text-button, .icon-button, .forecast-link, .planner-target button, .board-table button, .tool-links a),
   body :is(select, input[type="text"], input[type="number"], input[type="search"], .file-picker span) { min-height: 44px; }
   body #startSteamButton.icon-button, .next-move-settings #nextMoveGoal { min-height: 44px; }

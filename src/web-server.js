@@ -571,7 +571,7 @@ export function createWebServer({
         if (body.saveSource === "steam") {
           if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to read a Steam slot." }, 403);
           const file = findActiveSteamSave(steamSaveDir);
-          if (!file) return sendJson(res, { ok: false, error: "No Steam save slot found. Choose a save file or paste an export." }, 404);
+          if (!file) return sendJson(res, { ok: false, error: NO_SLOT_MESSAGE }, 404);
           save = readSaveFile(file);
         }
         save ??= decodeRequestSave(body.saveText);
@@ -762,7 +762,7 @@ export function createWebServer({
         if (body.saveSource === "steam") {
           if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to read a Steam slot." }, 403);
           const slot = steamSlotFile();
-          if (!slot) return sendJson(res, { ok: false, error: "No Steam save slot found. Choose a save file or paste an export." }, 404);
+          if (!slot) return sendJson(res, { ok: false, error: NO_SLOT_MESSAGE }, 404);
           ({ slotName, savedAt } = slot);
           save = readSaveFile(slot.file);
         }
@@ -1019,6 +1019,11 @@ function isLocalRequest(req) {
   return loopback && /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) &&
     (!req.headers.origin || req.headers.origin === `http://${host}`);
 }
+
+/** Names the folder without the account name, because players paste this text into bug reports. */
+const NO_SLOT_MESSAGE = "No Steam save slot found. Start Rejected Draft once so it writes a save, then try again."
+  + (process.platform === "win32" ? " The simulator looks in %APPDATA%\\Rejected Draft\\saves\\steam." : "")
+  + " You can also choose a save file or paste an export.";
 
 // Other websites must not start simulations here. A host name other than
 // localhost or an IP literal points to DNS rebinding, and a foreign Origin to a

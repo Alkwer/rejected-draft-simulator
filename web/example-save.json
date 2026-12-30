@@ -1,0 +1,14 @@
+{
+  "version": 88,
+  "meta": { "profile": "steam", "gameVersion": "v0.9782" },
+  "state": {
+    "availableSketches": ["stygian_dweller", "poison_dart_frog", "dumb_door", "smudge", "clockwork_heart", "deep_diver", "mobius_strip"],
+    "sketchVictories": {},
+    "shopLevels": {},
+    "fundamentals": { "maxVictories": 200 },
+    "playerStats": {
+      "maxHp": 180000, "attack": 5200, "attackSpeed": 900, "minDamage": 70, "maxDamage": 130, "critChance": 25, "critDmg": 180,
+      "armor": 400, "armorPen": 600, "accuracy": 20, "regen": 900, "lifesteal": 5, "burnDamage": 40, "dodge": 8, "parry": 5, "multiStrikeChance": 15
+    }
+  }
+}
