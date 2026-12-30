@@ -3193,42 +3193,80 @@ const scenarios = [
   ["AutomaticRedraw", (browser, server, url) => checkAutomaticRedraw(browser, url)],
 ];
 const selected = scenarios.filter(([name]) => !process.env.RD_TEST_SCENARIO || name === process.env.RD_TEST_SCENARIO);
+const parsedConcurrency = Number.parseInt(process.env.RD_TEST_CONCURRENCY ?? "", 10);
+const concurrency = Math.max(1, Math.min(selected.length || 1,
+  Number.isFinite(parsedConcurrency) && parsedConcurrency > 0
+    ? parsedConcurrency
+    : Math.min(4, Math.max(1, os.availableParallelism()))));
+
+async function runScenario([name, run]) {
+  const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
+  const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, steamDir: testDir,
+    fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, slotFeedTiming: { pollMs: 100, gapMs: 0 },
+    journalDir: path.join(testDir, "journal"), fightJournalDir: path.join(testDir, "fight-journal"), notificationsPath: path.join(testDir, "notifications.json"), libraryDir: path.join(testDir, "research-library") });
+  let lastScreen = "";
+  const ownedContexts = new Set();
+  const ownedPages = [];
+  const trackPage = (page, ownContext = null) => {
+    ownedPages.push(page);
+    const close = page.close.bind(page);
+    page.close = async (...options) => {
+      if (!page.isClosed()) {
+        lastScreen = page.url() + "\n" + await page.locator("body").ariaSnapshot({ timeout: 2000 }).catch(() => "");
+      }
+      await close(...options);
+      if (ownContext) {
+        ownedContexts.delete(ownContext);
+        await ownContext.close().catch(() => {});
+      }
+    };
+    return page;
+  };
+  const scenarioBrowser = {
+    async newPage(...args) {
+      const context = await browser.newContext(...args);
+      ownedContexts.add(context);
+      return trackPage(await context.newPage(), context);
+    },
+    async newContext(...args) {
+      const context = await browser.newContext(...args);
+      ownedContexts.add(context);
+      const rawNewPage = context.newPage.bind(context);
+      context.newPage = async (...pageArgs) => trackPage(await rawNewPage(...pageArgs));
+      const rawClose = context.close.bind(context);
+      context.close = async (...closeArgs) => {
+        ownedContexts.delete(context);
+        return rawClose(...closeArgs);
+      };
+      return context;
+    },
+  };
+  try {
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    await run(scenarioBrowser, server, "http://127.0.0.1:" + server.address().port + "/", testDir);
+    console.log("PASS " + name);
+  } catch (error) {
+    process.exitCode = 1;
+    const folder = path.resolve("tmp/browser-failures", process.env.RD_TEST_BROWSER || "chrome", name);
+    await mkdir(folder, { recursive: true });
+    const page = ownedPages.findLast(item => !item.isClosed());
+    if (page) await page.screenshot({ path: path.join(folder, "screen.png"), timeout: 3000 }).catch(() => {});
+    await writeFile(path.join(folder, "failure.txt"), error.stack + "\n" + lastScreen);
+    console.error("FAIL " + name, error, folder);
+  } finally {
+    for (const context of [...ownedContexts]) await context.close().catch(() => {});
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    await rm(testDir, { recursive: true, force: true });
+  }
+}
+
 try {
   assert.ok(selected.length, "Unknown browser scenario: " + process.env.RD_TEST_SCENARIO);
-  for (const [name, run] of selected) {
-    const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
-    const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, steamDir: testDir,
-      fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, slotFeedTiming: { pollMs: 100, gapMs: 0 },
-      journalDir: path.join(testDir, "journal"), fightJournalDir: path.join(testDir, "fight-journal"), notificationsPath: path.join(testDir, "notifications.json"), libraryDir: path.join(testDir, "research-library") });
-    let lastScreen = "";
-    const scenarioBrowser = {
-      async newPage(...args) {
-        const page = await browser.newPage(...args);
-        const close = page.close.bind(page);
-        page.close = async (...options) => {
-          lastScreen = page.url() + "\n" + await page.locator("body").ariaSnapshot({ timeout: 2000 }).catch(() => "");
-          await close(...options);
-        };
-        return page;
-      },
-      newContext: (...args) => browser.newContext(...args),
-    };
-    try {
-      await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-      await run(scenarioBrowser, server, "http://127.0.0.1:" + server.address().port + "/", testDir);
-      console.log("PASS " + name);
-    } catch (error) {
-      process.exitCode = 1;
-      const folder = path.resolve("tmp/browser-failures", process.env.RD_TEST_BROWSER || "chrome", name);
-      await mkdir(folder, { recursive: true });
-      const page = browser.contexts().flatMap(c => c.pages()).at(-1);
-      if (page) await page.screenshot({path: path.join(folder, "screen.png"), timeout: 3000}).catch(() => {});
-      await writeFile(path.join(folder, "failure.txt"), error.stack + "\n" + lastScreen);
-      console.error("FAIL " + name, error, folder);
-    } finally {
-      for (const context of browser.contexts()) await context.close();
-      if (server.listening) await new Promise(resolve => server.close(resolve));
-      await rm(testDir, { recursive: true, force: true });
+  let nextIndex = 0;
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (nextIndex < selected.length) {
+      const scenario = selected[nextIndex++];
+      await runScenario(scenario);
     }
-  }
+  }));
 } finally { await browser.close(); }

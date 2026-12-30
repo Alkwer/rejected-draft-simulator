@@ -24,29 +24,84 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-          package-manager-cache: false
+          cache: npm
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+
+  browser-linux-chrome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:browser
+
+  browser-linux-firefox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps firefox
+      - run: npm run test:browser
+        env:
+          RD_TEST_BROWSER: firefox
+
+  browser-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
       - name: Exercise Windows redraw controls in an isolated Chromium window
-        if: matrix.node == 24 && runner.os == 'Windows'
         shell: powershell
         run: ./scripts/test-targeted-redraw-input.ps1
+      - run: npm run test:browser
+
+  native-series:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
       - name: Verify the archived native Steam series
-        if: matrix.node == 24 && runner.os == 'Linux'
         run: node scripts/check-native-series.js
       - name: Replay all historical and current Steam forecasts
-        if: github.event_name == 'schedule' && matrix.node == 24 && runner.os == 'Linux'
+        if: github.event_name == 'schedule'
         run: node scripts/check-native-series.js --replay
+
+  desktop-and-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
       - name: Build and verify the portable package without system Node
-        if: matrix.node == 24 && runner.os == 'Windows'
         shell: pwsh
         run: |
           ./scripts/package-windows.ps1 -OutputPath "$env:RUNNER_TEMP/Rejected-Draft-Simulator-win-x64.zip"
           ./scripts/test-windows-package.ps1 -Archive "$env:RUNNER_TEMP/Rejected-Draft-Simulator-win-x64.zip"
       - name: Upload the tested Windows package
-        if: matrix.node == 24 && runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Rejected-Draft-Simulator-win-x64
@@ -54,18 +109,9 @@ jobs:
           archive: false
           if-no-files-found: error
       - name: Open the desktop window
-        if: matrix.node == 24 && runner.os == 'Windows'
         run: |
           npm ci --prefix desktop
           npm run test:desktop
-      - run: npx playwright-core install --with-deps firefox
-        if: matrix.node == 24 && runner.os == 'Linux'
-      - run: npm run test:browser
-        env:
-          RD_TEST_BROWSER: firefox
-        if: matrix.node == 24 && runner.os == 'Linux'
-      - run: npm run test:browser
-        if: matrix.node == 24
 
   # Installs one build and lets it update itself to a newer one, as on a player's computer.
   installer:
@@ -75,7 +121,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
       - run: npm ci
       - run: npm ci --prefix desktop
       - name: Build the installer and an older one
