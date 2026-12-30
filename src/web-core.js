@@ -33,6 +33,7 @@ import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
+import { planRedrawTiming } from "./redraw-timing.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
@@ -179,7 +180,7 @@ export function createWebAnalysis({
   strategyOptions = {},
   nextMoveGoal = "target",
   refineBoard = false,
-  redrawInSeconds = 3600,
+  redrawInSeconds = null,
   pendingQGoal,
   routeIds = [],
   hiddenSketchIds = [],
@@ -266,16 +267,26 @@ export function createWebAnalysis({
     configuredTargetBaseline: sharedBaseline,
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
-  const boardRecommendation = nextMoveGoal === "board" ? createRunRecommendation(runOptions) : null;
+  const boardChecksQ = nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null);
+  const qHorizonSeconds = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
+  const rawQPlan = (nextMoveGoal === "pending_q" || boardChecksQ) && compareBoardQ({
+    state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: qHorizonSeconds, pendingQGoal,
+    trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
+  });
+  // In board mode, fall back smoothly to reward farming when Q synthesis is not unlocked or supported,
+  // unless the user explicitly requested a pending Q goal.
+  const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || rawQPlan.status === "ok" || pendingQGoal != null)
+    ? rawQPlan : null;
+  const qRecommendation = qPlan ? {
+    action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
+    targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
+  } : null;
+  const boardRecommendation = nextMoveGoal === "board" ? (qRecommendation ?? createRunRecommendation(runOptions)) : null;
   // A redraw can still become a wait-for-softcap decision in the completed plan.
   const boardDecision = boardRecommendation && boardRecommendation.action !== "redraw" ? {
     nextMoveGoal, recommendation: boardRecommendation, nextAction: describeNextAction(boardRecommendation, activeSketches, target),
   } : undefined;
   onBoard?.(activeSketches, boardDecision);
-  const qPlan = nextMoveGoal === "pending_q" && compareBoardQ({
-    state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: redrawInSeconds, pendingQGoal,
-    trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
-  });
   const targetRecommendationOptions = {
     ...runOptions, targetId: resolvedTargetId,
     targetFarmOptions: { forecastWinRate, trials: trialsSetting.trials ?? trialsSetting.initialTrials,
@@ -283,10 +294,7 @@ export function createWebAnalysis({
       maxSeconds: currentSimulation?.effectiveMaxSeconds, helperMaxSeconds: boardLimit,
       seed: `${seed}:${resolvedTargetId}`, boardSeed: seed, assumptions: combatAssumptions },
   };
-  let recommendation = qPlan ? {
-    action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
-    targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
-  } : boardRecommendation ?? createRunRecommendation({ ...targetRecommendationOptions, deferFavorableTargetFarm: true });
+  let recommendation = qRecommendation ?? boardRecommendation ?? createRunRecommendation({ ...targetRecommendationOptions, deferFavorableTargetFarm: true });
   const targetSimulation = earlyForecast ?? simulateTargetWithAdaptiveLimit(forecastOptions, sharedBaseline);
   const result = targetSimulation.result;
   const targetMaxSeconds = targetSimulation.effectiveMaxSeconds;
@@ -491,7 +499,7 @@ export function createWebAnalysis({
     recommendation,
     meditationPlan: boardToolsMeditation,
     farmOutlook: pivotFarmOutlook,
-    ...(qPlan && { qOutlook: createPivotQOutlook({
+    ...(qPlan && qPlan.status === "ok" && { qOutlook: createPivotQOutlook({
       state, sketches, baseStats, assumptions: combatAssumptions, qPlan,
       maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
     }) }),
@@ -1147,6 +1155,17 @@ function describeBoardStatus(target, board) {
   if (target.hidden) return "hidden";
   if (target.unrevealed) return "unrevealed";
   return "available";
+}
+
+function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {
+  if (redrawInSeconds != null) return redrawInSeconds;
+  if (nextMoveGoal === "board" && isFullSteamSave(state)) {
+    const timing = planRedrawTiming(state);
+    if ((timing.status === "wait" || timing.status === "rising") && timing.best?.seconds > 0) {
+      return Math.min(86400, Math.max(60, Math.round(timing.best.seconds)));
+    }
+  }
+  return 3600;
 }
 
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {

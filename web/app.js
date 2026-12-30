@@ -402,7 +402,7 @@ function bindEvents() {
     scheduleAnalyze();
   });
   // The browser can restore a selected goal after a reload without a change event.
-  const syncRedrawWindow = () => { els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q"; };
+  const syncRedrawWindow = () => { els.redrawWindow.hidden = els.nextMoveGoal.value !== "board"; };
   syncRedrawWindow();
   window.addEventListener("pageshow", syncRedrawWindow);
   els.nextMoveGoal.addEventListener("change", () => {
@@ -496,7 +496,7 @@ function resetInvalidRedrawWindow() {
     els.pendingQGoal.value = "";
     validRedrawWindow();
   }
-  if (!els.redrawMinutes.validity.valid || !(els.redrawMinutes.valueAsNumber > 0)) {
+  if (!els.redrawMinutes.validity.valid || (els.redrawMinutes.value.trim() !== "" && !(els.redrawMinutes.valueAsNumber > 0))) {
     els.redrawMinutes.value = els.redrawMinutes.defaultValue;
     validRedrawWindow();
   }
@@ -541,9 +541,14 @@ function leaveExample() {
   setGoal(before.goal);
 }
 
+function normalizeGoal(goal) {
+  return goal === "pending_q" ? "board" : goal;
+}
+
 function setGoal(goal) {
-  els.nextMoveGoal.value = goal;
-  els.redrawWindow.hidden = goal !== "pending_q";
+  const normalized = normalizeGoal(goal);
+  els.nextMoveGoal.value = normalized;
+  els.redrawWindow.hidden = normalized !== "board";
 }
 
 function leaveSteamSlot() {
@@ -651,11 +656,13 @@ function scheduleAnalyze() {
 }
 
 function validRedrawWindow() {
+  const rawMinutes = els.redrawMinutes.value.trim();
   const minutes = els.redrawMinutes.valueAsNumber;
-  const invalid = els.nextMoveGoal.value === "pending_q" && !(minutes > 0 && minutes <= 1440);
+  const isBoard = els.nextMoveGoal.value === "board";
+  const invalid = isBoard && rawMinutes !== "" && !(minutes > 0 && minutes <= 1440);
   const goal = els.pendingQGoal.value.trim();
   const match = goal.match(/^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i);
-  const invalidGoal = els.nextMoveGoal.value === "pending_q" && goal !== "" &&
+  const invalidGoal = isBoard && goal !== "" &&
     (!match || !/[1-9]/.test(match[1]) || !Number.isSafeInteger(Number(match[2] ?? 0)));
   const goalError = invalidGoal ? "Enter a positive pending Q goal, such as 1e400." : "";
   els.pendingQGoal.setCustomValidity(goalError);
@@ -825,17 +832,20 @@ function choosesTargetItself(edition) {
 }
 
 function forecastSettings({ loadSlot = false, autoTarget = false } = {}) {
+  const isBoard = els.nextMoveGoal.value === "board";
+  const rawMinutes = els.redrawMinutes.value.trim();
+  const redrawInSeconds = isBoard && rawMinutes !== "" ? els.redrawMinutes.valueAsNumber * 60 : null;
   return {
     targetId: analysisTargetId(),
     ...(autoTarget && { autoTarget: true }),
     nextMoveGoal: els.nextMoveGoal.value,
-    redrawInSeconds: els.nextMoveGoal.value === "pending_q" ? els.redrawMinutes.valueAsNumber * 60 : 3600,
-    ...(els.nextMoveGoal.value === "pending_q" && els.pendingQGoal.value.trim() && { pendingQGoal: els.pendingQGoal.value.trim() }),
+    ...(redrawInSeconds != null && { redrawInSeconds }),
+    ...(isBoard && els.pendingQGoal.value.trim() && { pendingQGoal: els.pendingQGoal.value.trim() }),
     assumedVictories: loadSlot ? [] : assumedVictoriesPayload(),
     routeIds: loadSlot ? [] : state.routeIds.filter((id) => !state.hiddenSketchIds.has(id)),
     hiddenSketchIds: loadSlot ? [] : [...state.hiddenSketchIds],
     trials: els.trialsSelect.value,
-    ...(els.nextMoveGoal.value === "board" && state.refineBoard && { refineBoard: true }),
+    ...(isBoard && state.refineBoard && { refineBoard: true }),
     maxSeconds: els.maxSecondsInput.valueAsNumber,
     observedOutcome: els.observedOutcomeSelect.value,
     traceSeconds: Number(els.traceSecondsInput.value || 60),
@@ -2401,10 +2411,12 @@ function restoreAnalysisSettings(settings) {
   state.refineBoard = settings.refineBoard === true;
   selectTarget(settings.targetId);
   state.manuallySelectedGoal = true;
-  els.nextMoveGoal.value = settings.nextMoveGoal ?? "target";
-  els.redrawWindow.hidden = els.nextMoveGoal.value !== "pending_q";
+  const restoredGoal = normalizeGoal(settings.nextMoveGoal ?? "target");
+  els.nextMoveGoal.value = restoredGoal;
+  els.redrawWindow.hidden = restoredGoal !== "board";
   els.pendingQGoal.value = settings.pendingQGoal ?? "";
-  els.redrawMinutes.value = settings.redrawInSeconds === null ? "" : (settings.redrawInSeconds ?? 3600) / 60;
+  els.redrawMinutes.value = settings.redrawInSeconds == null ? "" : settings.redrawInSeconds / 60;
+  if (restoredGoal === "board" && (els.pendingQGoal.value || els.redrawMinutes.value)) els.redrawWindow.open = true;
   validRedrawWindow();
   els.trialsSelect.value = settings.trials;
   els.maxSecondsInput.value = settings.maxSeconds;

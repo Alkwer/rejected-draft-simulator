@@ -51,7 +51,7 @@ export function validateAnalysisSettings(body, { assumedWins, routeSteps }) {
   if (body.redrawInSeconds != null && (!Number.isFinite(body.redrawInSeconds) || body.redrawInSeconds < 0 || body.redrawInSeconds > 86400)) {
     throw requestError("Choose a redraw window from 0 to 86,400 seconds.");
   }
-  if (body.nextMoveGoal === "pending_q" && body.redrawInSeconds !== undefined && !(body.redrawInSeconds > 0)) {
+  if ((body.nextMoveGoal === "pending_q" || body.nextMoveGoal === "board") && body.redrawInSeconds != null && !(body.redrawInSeconds > 0)) {
     throw requestError("Choose a positive redraw time to compare pending Q.");
   }
   if (body.pendingQGoal != null && body.pendingQGoal !== "" &&

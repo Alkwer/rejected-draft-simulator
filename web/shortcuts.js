@@ -18,9 +18,6 @@ export function initShortcuts({ reloadSteam, setGoal, focusTargetFilter, openHel
     } else if (event.key === "2") {
       event.preventDefault();
       setGoal?.("target");
-    } else if (event.key === "3") {
-      event.preventDefault();
-      setGoal?.("pending_q");
     } else if (event.key === "/") {
       event.preventDefault();
       focusTargetFilter?.();

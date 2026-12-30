@@ -298,6 +298,7 @@ export function planCreativePivot({
     let verified = false;
     // Victory rewards need a win; meditation only needs the sketch on the board.
     let meditationHelpful = false;
+    const optimizeQ = nextMoveGoal === "pending_q" || Boolean(qOutlook);
     if (isDirectTarget) {
       score = 1000;
       helpful = true;
@@ -314,7 +315,7 @@ export function planCreativePivot({
         meditationHelpful = med >= 2;
         helpful = reward >= 1.5 || meditationHelpful;
       }
-    } else if (nextMoveGoal === "pending_q") {
+    } else if (optimizeQ) {
       score = qSketchScore(sketch);
       helpful = score >= 3;
     } else {
@@ -513,7 +514,8 @@ export function planCreativePivot({
       keepCost += Math.min(50, 12 + winRateDelta * 100);
       keepReasons.push(`improves target odds (+${(winRateDelta * 100).toFixed(1)} pp)`);
     }
-    if (nextMoveGoal === "pending_q" && qValue >= 4 && (winRate == null || winRate > 0.05)) {
+    const optimizeQ = nextMoveGoal === "pending_q" || Boolean(qOutlook);
+    if (optimizeQ && qValue >= 4 && (winRate == null || winRate > 0.05)) {
       keepCost += 45;
       keepReasons.push("high Q value");
     }
@@ -539,7 +541,7 @@ export function planCreativePivot({
     else if (detrimental) replaceReasons.push("has negative stat rewards");
     else if (nextMoveGoal === "target" && delta && winRateDelta === 0 && !isBestMeditation) {
       replaceReasons.push("no target gain");
-    } else if (nextMoveGoal === "pending_q" && qValue === 0) {
+    } else if (optimizeQ && qValue === 0) {
       replaceReasons.push("low Q value");
     }
     if (upgradesRarity) replaceReasons.push(`upgrades slot to ${destRarity}`);
@@ -570,8 +572,8 @@ export function planCreativePivot({
     const lowCost = keepCost < 20;
     const lowValueForGoal = lostCause || detrimental
       || (nextMoveGoal === "target" && Boolean(delta) && winRateDelta <= 0)
-      || (nextMoveGoal === "pending_q" && qValue === 0)
-      || (nextMoveGoal === "board" && boardRewardScore(sketch) <= 0);
+      || (optimizeQ && qValue === 0)
+      || (nextMoveGoal === "board" && !optimizeQ && boardRewardScore(sketch) <= 0);
     const compareQ = qOutlook && poolInfo.rollSource === "preselected";
     const qComparison = compareQ ? qOutlook.evaluate(id, poolInfo.nextRoll.id, qSlots) : null;
     const worthPivoting = compareQ ? Boolean(qComparison?.improves && !isRecommendedFight && !isBestMeditation)
