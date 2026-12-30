@@ -78,10 +78,11 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
     if (!sample(seconds)) return { ...base, status: "unsupported" };
   }
   const now = points[0];
+  const horizon = points[points.length - 1];
   const readyTimeSkips = now.forecast.timeSkipsUsed ?? 0;
   const skipAt = nextTimeSkipSeconds(state);
   if (skipAt != null) sample(skipAt);
-  for (const milestone of points[points.length - 1].forecast.automaticMilestones ?? []) {
+  for (const milestone of horizon.forecast.automaticMilestones ?? []) {
     const at = Math.ceil(milestone.seconds);
     if (at > 0 && at < MAX_HORIZON) sample(at);
   }

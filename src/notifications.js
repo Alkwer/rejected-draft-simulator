@@ -61,9 +61,12 @@ export function alertFor(event, nameFor = id => id) {
   if (event.type === "audit-complete") return { event: "audit", title: "Audit complete", message: event.message || "Audit complete." };
   if (event.type === "error") return { event: "error", title: event.auditing ? "Audit stopped" : "Redraw stopped", message: event.message };
   if (event.type === "redraw-due") {
-    const { current, elapsedSeconds } = event.timing;
-    return { event: "redrawDue", title: "Time to redraw",
-      message: `Redraw #${event.number} has peaked: ${formatQ(current.quintessence)} Q after ${formatDuration(elapsedSeconds)}, ${formatQ(current.perHour)} Q per hour.` };
+    const { current, elapsedSeconds, readyTimeSkips = 0 } = event.timing;
+    const action = readyTimeSkips > 0
+      ? `Use ${readyTimeSkips === 1 ? "your Temporal Skip" : `${readyTimeSkips} Temporal Skips`} before redrawing. `
+      : "";
+    return { event: "redrawDue", title: readyTimeSkips > 0 ? "Use Temporal Skip, then redraw" : "Time to redraw",
+      message: `${action}Redraw #${event.number} has peaked: ${formatQ(current.quintessence)} Q after ${formatDuration(elapsedSeconds)}, ${formatQ(current.perHour)} Q per hour.` };
   }
   return null;
 }

@@ -211,6 +211,11 @@ test("ready Temporal Skips count at now instead of inventing a wait, and a soon 
   assert.match(timingSummary(ready)[0], /^Use Temporal Skip, then redraw\./);
   assert.match(timingAssumptions(ready).join(" "), /Includes 1 ready Temporal Skip\./);
   assert.equal(redrawVerdict({ ...ready, readyTimeSkips: 2 }, T0, T0).headline, "Use 2 Temporal Skips, then redraw");
+  assert.deepEqual(
+    alertFor({ type: "redraw-due", number: 5, timing: ready }),
+    { event: "redrawDue", title: "Use Temporal Skip, then redraw",
+      message: `Use your Temporal Skip before redrawing. Redraw #5 has peaked: ${formatQ(ready.current.quintessence)} Q after 1 h, ${formatQ(ready.current.perHour)} Q per hour.` },
+  );
 
   // A charge finishing in 45 seconds is hit at 45 s rather than clamped to a coarse 3:45 grid step.
   const soon = planRedrawTiming({ ...state, timeSkipCharges: 1 - 45 / (6 * HOUR) }, { overheadSeconds: 0 });
@@ -218,6 +223,17 @@ test("ready Temporal Skips count at now instead of inventing a wait, and a soon 
   assert.equal(soon.status, "wait");
   assert.equal(soon.best.seconds, 45);
   assert.equal(redrawVerdict(soon, T0, T0).headline, "Redraw in 0:45");
+
+  // Automatic milestones after a non-grid Temporal Skip refill are still sampled from the full-horizon forecast.
+  const withBridge = saveAt({ redraw: 5, start: 0, saved: 60, pending: "1e6", conceptualBridgeUnlocked: true,
+    maxReachedConceptMilestones: { Graphite: 3, Wax: 3, Charcoal: 3 },
+    fundamentals: { ...fixtureState.fundamentals, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 6, maxTimeSkips: 4 },
+    timeSkipCharges: 0.99 }).state;
+  const full = estimateSteamQuintessence(withBridge, { horizonSeconds: 72 * HOUR, timeSkips: true, milestonePolicy: "bridge" });
+  const milestoneSeconds = full.automaticMilestones.map(m => Math.ceil(m.seconds)).filter(s => s > 0 && s < 72 * HOUR);
+  assert.ok(milestoneSeconds.length > 0);
+  const sampledSeconds = new Set(planRedrawTiming(withBridge).points.map(p => p.seconds));
+  for (const at of milestoneSeconds) assert.ok(sampledSeconds.has(at), `missing milestone sample at ${at}s`);
 });
 
 test("redraw timing maximizes Q per hour of the whole run including the next search", () => {
