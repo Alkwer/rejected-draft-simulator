@@ -1356,6 +1356,11 @@ async function checkTargetPlan(browser, url) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       await shot(`plan-${width}.png`);
     }
+    // Clearing the save also clears the opponents and odds read from it.
+    assert.equal(await picks.count(), 6);
+    await page.locator("#clearButton").evaluate(button => button.click());
+    await sheet.getByText("Load a save to see your win chance.").waitFor();
+    assert.equal(await picks.count(), 0);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }

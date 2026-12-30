@@ -44,8 +44,16 @@ test("a measured farm becomes steps with the chance after each", () => {
   assert.deepEqual(full.steps.map(({ title, hint, winRate }) => [title, hint, winRate]), [
     ["Beat Wolf twice", "About 12 s", 0.6], ["Buy an upgrade", "With Charcoal", 0.8], ["Fight Boss", "80.0% win chance", 0.8]]);
   assert.equal(full.steps[1].detail, "Buy max HP (Charcoal), level 8 → 9.");
-  assert.equal(route({ action: "fight_target", farm: farm({ best }) }).title, "Optional farm first");
-  assert.equal(route({ action: "fight_target", farm: farm({ best: { ...best, afterWinRate: 0.42 } }) }), null);
+  // The next move fights at 50%. Only the player's own goal makes a farm optional, or too small to show.
+  const fightTarget = (decision, afterWinRate) => describeTargetRoute(analysis({ recommendation: { action: "fight_target", farm: farm({ best: { ...best, afterWinRate } }) },
+    strategicPlan: { approach: { winRate: { decision } } } }));
+  assert.equal(fightTarget("ready", 0.8).title, "Optional farm first");
+  assert.equal(fightTarget("ready", 0.42), null);
+  assert.equal(fightTarget("below_target", 0.42).title, "Farm first");
+  // Upgrades the player can already afford come before a farm that would help further.
+  const buy = route({ action: "buy_upgrades", farm: farm({ best, baseline: { winRate: 0.7, purchases: [purchase] } }) });
+  assert.deepEqual([buy.title, ...buy.steps.map(({ title }) => title)], ["Buy upgrades first", "Buy an upgrade", "Fight Boss"]);
+  assert.match(buy.steps[1].detail, /Beating Wolf twice first could raise it to 80\.0%\.$/);
   const varied = route({ action: "finish_first", farm: farm({ best: { ...best, wins: 5, upTo: true,
     purchasePlans: [{ weight: 0.6, purchases: [purchase] }, { weight: 0.3, purchases: [{ ...purchase, to: 10 }] }] } }) });
   assert.equal(varied.steps[0].title, "Beat Wolf up to 5 times");

@@ -28,7 +28,7 @@ function describePurchases(plans) {
 }
 
 /** The farm the simulator measured for this target, as steps in order. @param {any} analysis @returns {Route | null} */
-export function describeTargetRoute({ target, targetBoardStatus, recommendation, result, nextMoveGoal }) {
+export function describeTargetRoute({ target, targetBoardStatus, recommendation, result, nextMoveGoal, strategicPlan }) {
   if (targetBoardStatus === "completed") return null;
   const farm = recommendation?.farm?.targetId === target.id ? recommendation.farm : null;
   const onBoard = isOnBoard(targetBoardStatus);
@@ -41,9 +41,11 @@ export function describeTargetRoute({ target, targetBoardStatus, recommendation,
   /** @param {number} winRate @returns {Step} */
   const fight = winRate => ({ sketch: target, title: `Fight ${target.name}`, hint: `${percent(winRate)} win chance`, winRate,
     detail: `Sampled in ${farm.trials} fights with the build after this route.` });
+  // The next move fights at 50%, but the player's own goal can be higher.
+  const goalMet = strategicPlan?.approach?.winRate?.decision === "ready";
   // Once the goal is met, a gain of a few fights in the sample is not worth a detour.
-  if (best && recommendation.action === "fight_target" && (best.afterWinRate - baseline.winRate) * farm.trials < 5) return null;
-  if (best) {
+  if (best && goalMet && (best.afterWinRate - baseline.winRate) * farm.trials < 5) return null;
+  if (best && recommendation.action !== "buy_upgrades") {
     const meditation = best.opening?.meditation;
     /** @type {Step[]} */
     const steps = [];
@@ -53,10 +55,14 @@ export function describeTargetRoute({ target, targetBoardStatus, recommendation,
       detail: !meditation && best.opening ? describeFarmOpening(best.name, best.opening) : `The chance to beat ${best.name} is ${percent(best.winRate)} per fight. The time includes failed attempts.` });
     if (best.purchasePlans.length) steps.push({ sketch: null, ...describePurchases(best.purchasePlans), winRate: best.afterWinRate });
     steps.push(fight(best.afterWinRate));
-    return { title: recommendation.action === "fight_target" ? "Optional farm first" : "Farm first", steps };
+    return { title: goalMet ? "Optional farm first" : "Farm first", steps };
   }
-  if (baseline.purchases.length) return { title: "Buy upgrades first", steps: [
-    { sketch: null, ...describePurchases([{ purchases: baseline.purchases, weight: 1 }]), winRate: baseline.winRate }, fight(baseline.winRate)] };
+  if (baseline.purchases.length) {
+    const last = fight(baseline.winRate);
+    if (best) last.detail += ` Beating ${best.name} ${times(best.wins, best.upTo)} first could raise it to ${percent(best.afterWinRate)}.`;
+    return { title: "Buy upgrades first", steps: [
+      { sketch: null, ...describePurchases([{ purchases: baseline.purchases, weight: 1 }]), winRate: baseline.winRate }, last] };
+  }
   if (recommendation.action !== "no_target_farm") return null;
   const tried = `Up to ${farm.maxBatchWins} wins against one opponent showed no gain.`;
   return onBoard

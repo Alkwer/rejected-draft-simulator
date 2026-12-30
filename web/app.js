@@ -469,6 +469,7 @@ function bindEvents() {
     els.saveInput.value = "";
     els.saveFile.value = "";
     els.saveFileLabel.textContent = "Choose save file";
+    renderTargetPlan();
   });
   els.saveFile.addEventListener("change", async () => {
     const [file] = els.saveFile.files;
@@ -545,7 +546,6 @@ function resetSaveAnalysis() {
   checkpoint.update();
   els.plannerTarget.hidden = true;
   els.planMetrics.hidden = true;
-  renderTargetPlan();
   els.saveSourceLabel.textContent = "";
   els.startSteamButton.textContent = "Use active Steam slot";
   els.nextActionPanel.hidden = true;
@@ -556,6 +556,8 @@ function resetSaveAnalysis() {
   hideMessage();
   renderCurrentSpecs();
   renderActiveSketches([]);
+  // The quick picks read the board, so they are drawn after it is empty.
+  renderTargetPlan();
   renderRoutePlanner();
   renderHistory();
   renderDiagnostics(null);
