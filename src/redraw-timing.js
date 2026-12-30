@@ -1,5 +1,5 @@
 // @ts-check
-import { Amount, TIME_SKIP_DEFAULTS, estimateSteamQuintessence } from "./steam-quintessence.js";
+import { Amount, TIME_SKIP_DEFAULTS, averageSteamQuintessence, estimateSteamQuintessence } from "./steam-quintessence.js";
 import { brushAssumption } from "./brush-plan.js";
 import { toNumber } from "./save.js";
 import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
@@ -106,39 +106,163 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
 const POST_FIGHT_HORIZONS = [2 * HOUR, 6 * HOUR, 24 * HOUR, MAX_HORIZON];
 
 /**
- * Whether a fight route earning `pendingQuintessence` at `horizonSeconds` (and modeled by
- * `phases` over `fightSeconds`) improves whole-run Q per hour by at least MIN_GAIN compared
- * to redrawing right now — at fight completion, at `horizonSeconds`, or at a later horizon.
+ * Project weighted per-path integer phases (or a single phase list) at `horizonSeconds`.
+ * @param {Record<string, any>} state
+ * @param {number} horizonSeconds
+ * @param {Record<string, any>[] | null | undefined} phases
+ * @param {{ weight: number, preparationSeconds?: number, phases: Record<string, any>[] }[] | null | undefined} pathPhases
+ * @param {Record<string, any>} baseline
+ */
+function projectPhasesAtHorizon(state, horizonSeconds, phases, pathPhases, baseline) {
+  if (pathPhases?.length) {
+    const projections = pathPhases.map(path => ({
+      weight: path.weight,
+      result: path.phases.length
+        ? estimateSteamQuintessence(state, { horizonSeconds, timeSkips: true, phases: path.phases })
+        : baseline,
+    }));
+    if (projections.some(({ result }) => result.status === "unsupported" || result.projectedPendingQuintessence == null)) {
+      return { status: "unsupported" };
+    }
+    return averageSteamQuintessence(projections);
+  }
+  if (phases) {
+    return estimateSteamQuintessence(state, { horizonSeconds, timeSkips: true, phases });
+  }
+  return null;
+}
+
+/**
+ * Whether a fight route improves whole-run Q per hour by at least MIN_GAIN compared to redrawing
+ * right now and compared to synthesis alone at the same horizon under the same milestone policy —
+ * at fight completion, at `horizonSeconds`, or at a later horizon.
+ * Returns the winning `{ horizonSeconds, pendingQuintessence, baselinePendingQuintessence, logRate, forecast }`,
+ * `{ horizonSeconds, pendingQuintessence, baselinePendingQuintessence, unsupported: true }` if a forecast
+ * was unsupported, or `null` when no horizon beats redrawing now.
  * @param {Record<string, any>} state
  * @param {ReturnType<typeof planRedrawTiming> | null | undefined} timing
  * @param {{ horizonSeconds: number, pendingQuintessence: string | number | null | undefined,
- *   fightSeconds?: number, phases?: Record<string, any>[] | null }} projection
+ *   baselinePendingQuintessence?: string | number | null, fightSeconds?: number,
+ *   phases?: Record<string, any>[] | null,
+ *   pathPhases?: { weight: number, preparationSeconds?: number, phases: Record<string, any>[] }[] | null,
+ *   baselineCache?: Map<number, Record<string, any>> | null }} projection
  */
 export function improvesRedrawRate(state, timing, {
-  horizonSeconds, pendingQuintessence, fightSeconds = horizonSeconds, phases = null,
+  horizonSeconds, pendingQuintessence, baselinePendingQuintessence = null,
+  fightSeconds = horizonSeconds, phases = null, pathPhases = null, baselineCache = null,
 }) {
-  if (!timing || timing.status !== "now" || !("current" in timing) || pendingQuintessence == null) return true;
+  if (!timing || timing.status !== "now" || !("current" in timing)) {
+    return pendingQuintessence != null
+      ? { horizonSeconds, pendingQuintessence: String(pendingQuintessence),
+        baselinePendingQuintessence: baselinePendingQuintessence == null ? null : String(baselinePendingQuintessence) }
+      : null;
+  }
+  if (pendingQuintessence == null) return null;
   const currentRate = log10(Amount.from(timing.current.perHour ?? 0));
-  if (!Number.isFinite(currentRate)) return true;
-  /** @param {number} seconds @param {string | number | null | undefined} pending */
-  const beats = (seconds, pending) => {
-    if (pending == null || !Number.isFinite(seconds) || seconds < 0) return false;
+  if (!Number.isFinite(currentRate)) {
+    return { horizonSeconds, pendingQuintessence: String(pendingQuintessence),
+      baselinePendingQuintessence: baselinePendingQuintessence == null ? null : String(baselinePendingQuintessence) };
+  }
+
+  const baselines = baselineCache ?? new Map();
+  /** @param {number} seconds */
+  const getBaseline = seconds => {
+    if (seconds === horizonSeconds && baselinePendingQuintessence != null) {
+      return { status: "not_reached", projectedPendingQuintessence: String(baselinePendingQuintessence) };
+    }
+    if (!baselines.has(seconds)) {
+      baselines.set(seconds, estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: true }));
+    }
+    return baselines.get(seconds);
+  };
+
+  /** @type {{ horizonSeconds: number, pendingQuintessence: string, baselinePendingQuintessence: string, logRate: number, forecast?: Record<string, any> } | null} */
+  let best = null;
+  let sawUnsupported = false;
+
+  /**
+   * @param {number} seconds
+   * @param {string | number | null | undefined} pending
+   * @param {Record<string, any> | null} [forecast]
+   * @param {Record<string, any> | null} [baseline]
+   */
+  const check = (seconds, pending, forecast = null, baseline = null) => {
+    if (!Number.isFinite(seconds) || seconds < 0) return;
+    if (forecast?.status === "unsupported" || pending == null) {
+      sawUnsupported = true;
+      return;
+    }
+    const base = baseline ?? getBaseline(seconds);
+    if (base?.status === "unsupported" || base?.projectedPendingQuintessence == null) {
+      sawUnsupported = true;
+      return;
+    }
     const projectedLogQ = collectedLog10(state, seconds, String(pending));
     const totalHours = (timing.elapsedSeconds + seconds + timing.overheadSeconds) / HOUR;
-    return Number.isFinite(projectedLogQ) && totalHours > 0
-      && 10 ** (projectedLogQ - Math.log10(totalHours) - currentRate) >= MIN_GAIN;
+    if (!Number.isFinite(projectedLogQ) || !(totalHours > 0)) return;
+    const logRate = projectedLogQ - Math.log10(totalHours);
+    const baseLogQ = collectedLog10(state, seconds, String(base.projectedPendingQuintessence));
+    const baseLogRate = Number.isFinite(baseLogQ) ? baseLogQ - Math.log10(totalHours) : -Infinity;
+    const requiredRate = Math.max(currentRate, baseLogRate);
+    if (!(10 ** (logRate - requiredRate) >= MIN_GAIN)) return;
+    if (!best || logRate > best.logRate) {
+      best = {
+        horizonSeconds: seconds,
+        pendingQuintessence: String(pending),
+        baselinePendingQuintessence: String(base.projectedPendingQuintessence),
+        logRate,
+        ...(forecast && { forecast }),
+      };
+    }
   };
-  if (beats(horizonSeconds, pendingQuintessence)) return true;
-  if (!phases) return false;
-  const horizons = [
-    ...(Number.isFinite(fightSeconds) && fightSeconds >= 0 && fightSeconds < horizonSeconds ? [fightSeconds] : []),
-    ...POST_FIGHT_HORIZONS.filter(seconds => seconds > horizonSeconds),
-  ];
-  for (const seconds of horizons) {
-    const forecast = estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: true, phases });
-    if (beats(seconds, forecast.projectedPendingQuintessence)) return true;
+
+  check(horizonSeconds, pendingQuintessence);
+
+  const hasPhases = Boolean(pathPhases?.some(path => path.phases.length) || phases?.length);
+  if (hasPhases) {
+    /** @type {number[]} */
+    const completionCandidates = [];
+    if (Number.isFinite(fightSeconds) && fightSeconds >= 0 && fightSeconds < horizonSeconds) {
+      completionCandidates.push(fightSeconds);
+    }
+    if (pathPhases?.length) {
+      const maxPrep = pathPhases.reduce((max, path) =>
+        path.phases.length && Number.isFinite(path.preparationSeconds)
+          ? Math.max(max, /** @type {number} */ (path.preparationSeconds))
+          : max, -1);
+      if (maxPrep >= 0 && maxPrep < horizonSeconds && !completionCandidates.includes(maxPrep)) {
+        completionCandidates.push(maxPrep);
+      }
+    }
+    const horizons = [
+      ...completionCandidates,
+      ...POST_FIGHT_HORIZONS.filter(seconds => seconds > horizonSeconds),
+    ];
+    for (const seconds of horizons) {
+      const base = getBaseline(seconds);
+      if (base.status === "unsupported" || base.projectedPendingQuintessence == null) {
+        sawUnsupported = true;
+        continue;
+      }
+      const forecast = projectPhasesAtHorizon(state, seconds, phases, pathPhases, base);
+      if (!forecast || forecast.status === "unsupported" || forecast.projectedPendingQuintessence == null) {
+        sawUnsupported = true;
+        continue;
+      }
+      check(seconds, forecast.projectedPendingQuintessence, forecast, base);
+    }
   }
-  return false;
+
+  if (best) return best;
+  if (sawUnsupported) {
+    return {
+      horizonSeconds,
+      pendingQuintessence: String(pendingQuintessence),
+      baselinePendingQuintessence: baselinePendingQuintessence == null ? null : String(baselinePendingQuintessence),
+      unsupported: true,
+    };
+  }
+  return null;
 }
 
 /** Longest closed time the forecast accepts, in hours. */

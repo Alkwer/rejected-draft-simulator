@@ -7,6 +7,7 @@ import { createRng } from "./rng.js";
 import { projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { averageSteamQuintessence, comparePendingQuintessence, estimateSteamQuintessence } from "./steam-quintessence.js";
+import { improvesRedrawRate } from "./redraw-timing.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility, unrevealedSketchIds, visibleFarmSketchIds } from "./tool-rules.js";
 import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
@@ -385,7 +386,7 @@ function boardRow(id, name, rarity) {
 }
 
 function projectBoardCandidate({ candidate, state, sketches, baseStats, assumptions, horizonSeconds, trials, maxSeconds, seed,
-  trialBudget, baseline, goal, prefixes, projectPath }) {
+  trialBudget, baseline, goal, prefixes, projectPath, redrawTiming, redrawBaselines }) {
   const { id, name, rarity, sketch } = candidate;
   const row = boardRow(id, name, rarity);
   if (!sketch?.stats || !rarity) return { ...row, status: "unavailable", reason: "missing_sketch_data" };
@@ -403,7 +404,7 @@ function projectBoardCandidate({ candidate, state, sketches, baseStats, assumpti
     const cap = paths.filter(path => path.route[0].victories === path.route[0].goal);
     prefixes.set(id, { paths, firstWins, cap });
   }
-  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 0, projectPath });
+  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 0, projectPath, redrawTiming, redrawBaselines });
 }
 
 function forecastNotes(projection) {
@@ -411,7 +412,7 @@ function forecastNotes(projection) {
     timeSkipsUsed: projection.timeSkipsUsed ?? 0, timeSkipSeconds: projection.timeSkipSeconds ?? 0 };
 }
 
-function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex, projectPath }) {
+function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex, projectPath, redrawTiming, redrawBaselines }) {
   const { average, resources, forecast: projection, sampledPaths, combatSample, goalChance } =
     summarizeFightPaths({ paths, state, baseline, horizonSeconds, goal, projectPath });
   if (projection.projectedPendingQuintessence == null) {
@@ -428,12 +429,39 @@ function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal
   else if (paths.some(path => path.route.some(step => step.reason === "no_sampled_win"))) {
     Object.assign(row, { status: "no_sampled_win", reason: "no_sampled_win" });
   } else if (!steps[stepIndex].wins) row.status = "outside_window";
+  const fightSeconds = average(path => path.preparationSeconds);
+  let redrawRate = null;
+  if (redrawTiming?.status === "now" && paths.some(path => path.phases.length)) {
+    const rate = improvesRedrawRate(state, redrawTiming, {
+      horizonSeconds,
+      pendingQuintessence: projection.projectedPendingQuintessence,
+      baselinePendingQuintessence: baseline.projectedPendingQuintessence,
+      fightSeconds,
+      pathPhases: paths.map(path => ({
+        weight: path.lanes.length,
+        preparationSeconds: path.preparationSeconds,
+        phases: path.phases,
+      })),
+      baselineCache: redrawBaselines,
+    });
+    if (rate) {
+      redrawRate = {
+        horizonSeconds: rate.horizonSeconds,
+        pendingQuintessence: rate.pendingQuintessence,
+        baselinePendingQuintessence: rate.baselinePendingQuintessence,
+        ...("logRate" in rate && { logRate: rate.logRate }),
+        ...("unsupported" in rate && { unsupported: rate.unsupported }),
+        ...("forecast" in rate && rate.forecast && { notes: forecastNotes(rate.forecast) }),
+      };
+    }
+  }
   const { softcapProbability } = projection;
   return { ...row, pendingQ: projection.projectedPendingQuintessence, goalChance, secondsToSoftcap: projection.secondsToSoftcap,
     wins, credits: steps.reduce((sum, step) => sum + step.credits, 0),
-    fightSeconds: average(path => path.preparationSeconds), resources, ...(stepIndex > 0 && { steps }),
+    fightSeconds, resources, ...(stepIndex > 0 && { steps }),
     ...(sampledPaths && { sampledPaths }), ...(combatSample && { combatSample }),
     ...(softcapProbability != null && { softcapProbability }),
+    ...(redrawRate && { _redrawRate: redrawRate }),
     ...forecastNotes(projection) };
 }
 
@@ -485,7 +513,7 @@ function switchOptions({ starters: found, rows, trials, goal }) {
 }
 
 function projectBoardSwitch({ starter, next, prefix, switchAfter, state, sketches, assumptions, horizonSeconds, trials, maxSeconds, seed,
-  trialBudget, baseline, goal, projectPath }) {
+  trialBudget, baseline, goal, projectPath, redrawTiming, redrawBaselines }) {
   const checkpoints = switchAfter === "victory_cap" ? prefix.cap : prefix.firstWins;
   const row = { ...boardRow(JSON.stringify([switchAfter, starter.id, next.id]), `${starter.name} → ${next.name}`), switchAfter,
     steps: [starter, next].map(({ id, name, rarity }) => ({ id, name, rarity, wins: 0, credits: 0 })) };
@@ -513,7 +541,7 @@ function projectBoardSwitch({ starter, next, prefix, switchAfter, state, sketche
     if (!(error instanceof RewardProjectionError)) throw error;
     return { ...row, status: "unavailable", reason: "reward_range" };
   }
-  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 1, projectPath });
+  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 1, projectPath, redrawTiming, redrawBaselines });
 }
 
 function compareBoardRows(a, b) {
@@ -604,7 +632,7 @@ export function createPivotQOutlook({ state, sketches, baseStats, qPlan,
 // and on any thread. Without candidates, the result is already final.
 export function createBoardQRun({ state, sketches = {}, baseStats = state?.playerStats, rows = [],
   assumptions = combatAssumptionsFromSave(state), farmSeconds, trials = 12, maxSeconds = 300, seed = "board-q",
-  pendingQGoal = null }) {
+  pendingQGoal = null, redrawTiming = null }) {
   const horizonSeconds = Number(farmSeconds);
   const hasGoal = pendingQGoal != null;
   const parsedGoal = hasGoal ? readAmount(pendingQGoal) : null;
@@ -635,8 +663,11 @@ export function createBoardQRun({ state, sketches = {}, baseStats = state?.playe
   const trialBudget = Math.floor(MAX_COMBAT_TRIALS_PER_COMPARISON / Math.max(1, simulatedCount));
   const sampleTrials = Math.min(trialBudget, Math.max(1, Math.min(24, Math.floor(toNumber(trials, 12)))));
   const prefixes = simulatedCount > 1 ? new Map() : null;
+  const activeRedrawTiming = !hasGoal && redrawTiming?.status === "now" ? redrawTiming : null;
+  const redrawBaselines = activeRedrawTiming ? new Map() : null;
   const projectionOptions = { state, sketches, assumptions, horizonSeconds, trials: sampleTrials, maxSeconds,
-    seed: `${seed}:board-q`, baseline, goal, projectPath: createPathProjector(state, horizonSeconds) };
+    seed: `${seed}:board-q`, baseline, goal, projectPath: createPathProjector(state, horizonSeconds),
+    redrawTiming: activeRedrawTiming, redrawBaselines };
   function project(index) {
     const candidate = candidates[index];
     const row = projectBoardCandidate({ ...projectionOptions, candidate, baseStats, trialBudget, prefixes });
@@ -690,7 +721,31 @@ export function compareBoardQ(options, openLanes = serialLanes) {
   const ties = improvesBaseline ? ranked.filter(row =>
     (!hasGoal || leading.goalChance === row.goalChance) &&
     comparePendingQuintessence(maximum, row.pendingQ, Q_RELATIVE_TOLERANCE) === 0) : [];
-  const best = ties.sort(preferBoardRow)[0];
+  let best = ties.sort(preferBoardRow)[0];
+  if (!hasGoal && options.redrawTiming?.status === "now") {
+    const eligible = compared.filter(row => (row.steps?.[1].wins ?? row.wins) > 0 && row.pendingQ != null);
+    const passing = eligible.filter(row => row._redrawRate && !row._redrawRate.unsupported)
+      .sort((a, b) => {
+        const diff = (b._redrawRate.logRate ?? -Infinity) - (a._redrawRate.logRate ?? -Infinity);
+        return Math.abs(diff) > 1e-12 ? diff : preferBoardRow(a, b);
+      });
+    const rateWinner = passing[0];
+    if (rateWinner) {
+      best = rateWinner;
+      result.improvesRedrawRate = true;
+      if (rateWinner._redrawRate.horizonSeconds !== result.horizonSeconds) {
+        result.recommendedHorizonSeconds = rateWinner._redrawRate.horizonSeconds;
+        result.recommendedPendingQ = rateWinner._redrawRate.pendingQuintessence;
+        result.recommendedBaseline = rateWinner._redrawRate.baselinePendingQuintessence;
+        if (rateWinner._redrawRate.notes) result.recommendedNotes = rateWinner._redrawRate.notes;
+      }
+    } else {
+      const anyUnsupported = eligible.some(row => row._redrawRate?.unsupported);
+      if (anyUnsupported) result.complete = false;
+      result.improvesRedrawRate = Boolean(best?._redrawRate?.unsupported);
+    }
+  }
+  for (const row of compared) delete row._redrawRate;
   result.bestId = best?.id ?? null;
   const decisionSample = best?.combatSample ?? [...result.rows, ...result.routes]
     .filter(row => row.combatSample && row.pendingQ != null).sort(compareBoardRows)[0]?.combatSample;
