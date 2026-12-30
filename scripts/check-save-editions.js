@@ -872,6 +872,11 @@ async function checkRedrawChart(page) {
   await headline.getByText(/^Redraw in 3:4\d$/).waitFor();
   assert.equal(await page.getByRole("button", { name: "3 days", exact: true }).getAttribute("aria-pressed"), "true");
   assert.equal(await page.locator("#momentWhen").innerText(), "in 3.0 days");
+  // Ready Temporal Skips tell the player to use them before redrawing instead of inventing a wait.
+  answer = { timing: { ...timing, status: "now", readyTimeSkips: 1, best: timing.current, gain: 1 }, savedAt: () => Date.now() };
+  await reopen();
+  await headline.getByText("Use Temporal Skip, then redraw", { exact: true }).waitFor();
+  await page.locator("#redrawAssumptions").getByText(/Includes 1 ready Temporal Skip\./).waitFor();
   // An old save gets the plain estimate instead of a running clock.
   answer = { timing, savedAt: () => Date.now() - 36e5 };
   await reopen();

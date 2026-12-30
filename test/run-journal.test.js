@@ -12,7 +12,7 @@ import { createRunJournal, forecastAt, rolledBoard, summarizeRuns } from "../src
 import { evaluateRedrawnBoardCurve, evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
 import { createWebServer } from "../src/web-server.js";
-import { closedGameSummary, formatDuration, formatQ, redrawVerdict, timingSummary } from "../web/run-journal-text.js";
+import { closedGameSummary, formatDuration, formatQ, redrawVerdict, timingAssumptions, timingSummary } from "../web/run-journal-text.js";
 import { rangeFor, rateShares } from "../web/redraw-timing.js";
 
 const HOUR = 3600;
@@ -196,6 +196,46 @@ test("the board curve agrees with the single forecast at its horizon", () => {
   assert.ok(curve[0].log10Q <= curve[1].log10Q);
 });
 
+test("ready Temporal Skips count at now instead of inventing a wait, and a soon refill is sampled directly", () => {
+  const { state } = saveAt({ redraw: 5, start: 0, saved: 60, pending: "1e6", lifetime: "1e6", conceptualBridgeUnlocked: false,
+    conceptMilestones: { ...fixtureState.conceptMilestones, Graphite: 2 },
+    concepts: { ...fixtureState.concepts, Graphite: "1e3" },
+    fundamentals: { ...fixtureState.fundamentals, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 60, timeSkipChargeHours: 6, maxTimeSkips: 4 } });
+  // With a whole charge already ready, using it now raises Q immediately and beats waiting for a later sample.
+  const ready = planRedrawTiming({ ...state, timeSkipCharges: 1 }, { overheadSeconds: 0 });
+  assert.equal(ready.readyTimeSkips, 1);
+  assert.ok(Number(ready.current.quintessence) > 2e6, ready.current.quintessence);
+  assert.equal(ready.status, "now");
+  assert.equal(ready.best.seconds, 0);
+  assert.equal(redrawVerdict(ready, T0, T0).headline, "Use Temporal Skip, then redraw");
+  assert.match(timingSummary(ready)[0], /^Use Temporal Skip, then redraw\./);
+  assert.match(timingAssumptions(ready).join(" "), /Includes 1 ready Temporal Skip\./);
+  assert.equal(redrawVerdict({ ...ready, readyTimeSkips: 2 }, T0, T0).headline, "Use 2 Temporal Skips, then redraw");
+  assert.deepEqual(
+    alertFor({ type: "redraw-due", number: 5, timing: ready }),
+    { event: "redrawDue", title: "Use Temporal Skip, then redraw",
+      message: `Use your Temporal Skip before redrawing. Redraw #5 has peaked: ${formatQ(ready.current.quintessence)} Q after 1 h, ${formatQ(ready.current.perHour)} Q per hour.` },
+  );
+
+  // A charge finishing in 45 seconds is hit at 45 s rather than clamped to a coarse 3:45 grid step.
+  const soon = planRedrawTiming({ ...state, timeSkipCharges: 1 - 45 / (6 * HOUR) }, { overheadSeconds: 0 });
+  assert.equal(soon.readyTimeSkips, 0);
+  assert.equal(soon.status, "wait");
+  assert.equal(soon.best.seconds, 45);
+  assert.equal(redrawVerdict(soon, T0, T0).headline, "Redraw in 0:45");
+
+  // Automatic milestones after a non-grid Temporal Skip refill are still sampled from the full-horizon forecast.
+  const withBridge = saveAt({ redraw: 5, start: 0, saved: 60, pending: "1e6", conceptualBridgeUnlocked: true,
+    maxReachedConceptMilestones: { Graphite: 3, Wax: 3, Charcoal: 3 },
+    fundamentals: { ...fixtureState.fundamentals, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 6, maxTimeSkips: 4 },
+    timeSkipCharges: 0.99 }).state;
+  const full = estimateSteamQuintessence(withBridge, { horizonSeconds: 72 * HOUR, timeSkips: true, milestonePolicy: "bridge" });
+  const milestoneSeconds = full.automaticMilestones.map(m => Math.ceil(m.seconds)).filter(s => s > 0 && s < 72 * HOUR);
+  assert.ok(milestoneSeconds.length > 0);
+  const sampledSeconds = new Set(planRedrawTiming(withBridge).points.map(p => p.seconds));
+  for (const at of milestoneSeconds) assert.ok(sampledSeconds.has(at), `missing milestone sample at ${at}s`);
+});
+
 test("redraw timing maximizes Q per hour of the whole run including the next search", () => {
   const { state } = saveAt({ redraw: 5, start: 0, saved: 60, pending: "1e6" });
   const plan = planRedrawTiming(state, { overheadSeconds: 600 });
@@ -327,7 +367,7 @@ test("the CLI prints the redraw timing of a full Steam save", t => {
 });
 
 test("timing and amounts read clearly", () => {
-  assert.deepEqual([90, 3600, 5400, 200_000].map(formatDuration), ["2 min", "1 h", "1 h 30 min", "2.3 days"]);
+  assert.deepEqual([0, 20, 59.6, 90, 3600, 5400, 200_000].map(formatDuration), ["0 min", "20 s", "1 min", "2 min", "1 h", "1 h 30 min", "2.3 days"]);
   assert.deepEqual(["1.23456e154", "9.999e10", "1234", "0", null].map(formatQ), ["1.23e154", "1.00e11", "1234", "0", "—"]);
   const point = { seconds: 7200, quintessence: "2e10", perHour: "1e10" };
   const plan = { status: "wait", elapsedSeconds: 3600, overheadSeconds: 300, current: point, best: point, gain: 1.5 };
