@@ -282,6 +282,18 @@ function createPathProjector(state, horizonSeconds) {
   };
 }
 
+// Forecast fight histories, or synthesis alone without phases, at several horizons.
+function createHorizonProjector(state) {
+  const horizons = new Map();
+  return (horizonSeconds, phases) => {
+    if (!horizons.has(horizonSeconds)) {
+      horizons.set(horizonSeconds, { projectPath: createPathProjector(state, horizonSeconds), baseline: null });
+    }
+    const horizon = horizons.get(horizonSeconds);
+    return phases.length ? horizon.projectPath(phases) : horizon.baseline ??= projectQ(state, { horizonSeconds });
+  };
+}
+
 function summarizeFightPaths({ paths, state, baseline, horizonSeconds, goal, projectPath = createPathProjector(state, horizonSeconds) }) {
   const total = paths.reduce((sum, path) => sum + path.lanes.length, 0);
   const average = metric => {
@@ -386,7 +398,7 @@ function boardRow(id, name, rarity) {
 }
 
 function projectBoardCandidate({ candidate, state, sketches, baseStats, assumptions, horizonSeconds, trials, maxSeconds, seed,
-  trialBudget, baseline, goal, prefixes, projectPath, redrawTiming, redrawBaselines }) {
+  trialBudget, baseline, goal, prefixes, projectPath, redrawTiming, projectPhases }) {
   const { id, name, rarity, sketch } = candidate;
   const row = boardRow(id, name, rarity);
   if (!sketch?.stats || !rarity) return { ...row, status: "unavailable", reason: "missing_sketch_data" };
@@ -404,7 +416,7 @@ function projectBoardCandidate({ candidate, state, sketches, baseStats, assumpti
     const cap = paths.filter(path => path.route[0].victories === path.route[0].goal);
     prefixes.set(id, { paths, firstWins, cap });
   }
-  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 0, projectPath, redrawTiming, redrawBaselines });
+  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 0, projectPath, redrawTiming, projectPhases });
 }
 
 function forecastNotes(projection) {
@@ -412,7 +424,7 @@ function forecastNotes(projection) {
     timeSkipsUsed: projection.timeSkipsUsed ?? 0, timeSkipSeconds: projection.timeSkipSeconds ?? 0 };
 }
 
-function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex, projectPath, redrawTiming, redrawBaselines }) {
+function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex, projectPath, redrawTiming, projectPhases }) {
   const { average, resources, forecast: projection, sampledPaths, combatSample, goalChance } =
     summarizeFightPaths({ paths, state, baseline, horizonSeconds, goal, projectPath });
   if (projection.projectedPendingQuintessence == null) {
@@ -430,38 +442,22 @@ function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal
     Object.assign(row, { status: "no_sampled_win", reason: "no_sampled_win" });
   } else if (!steps[stepIndex].wins) row.status = "outside_window";
   const fightSeconds = average(path => path.preparationSeconds);
-  let redrawRate = null;
-  if (redrawTiming?.status === "now" && paths.some(path => path.phases.length)) {
-    const rate = improvesRedrawRate(state, redrawTiming, {
-      horizonSeconds,
-      pendingQuintessence: projection.projectedPendingQuintessence,
-      baselinePendingQuintessence: baseline.projectedPendingQuintessence,
-      fightSeconds,
-      pathPhases: paths.map(path => ({
-        weight: path.lanes.length,
-        preparationSeconds: path.preparationSeconds,
-        phases: path.phases,
-      })),
-      baselineCache: redrawBaselines,
-    });
-    if (rate) {
-      redrawRate = {
-        horizonSeconds: rate.horizonSeconds,
-        pendingQuintessence: rate.pendingQuintessence,
-        baselinePendingQuintessence: rate.baselinePendingQuintessence,
-        ...("logRate" in rate && { logRate: rate.logRate }),
-        ...("unsupported" in rate && { unsupported: rate.unsupported }),
-        ...("forecast" in rate && rate.forecast && { notes: forecastNotes(rate.forecast) }),
-      };
-    }
-  }
+  // Only a route whose final target can be beaten is eligible for the recommendation.
+  const rate = redrawTiming && steps[stepIndex].wins > 0 ? improvesRedrawRate(state, redrawTiming, {
+    horizonSeconds,
+    pendingQuintessence: projection.projectedPendingQuintessence,
+    baselinePendingQuintessence: baseline.projectedPendingQuintessence,
+    fightSeconds,
+    pathPhases: paths.map(({ lanes, preparationSeconds, phases }) => ({ weight: lanes.length, preparationSeconds, phases })),
+    projectPhases,
+  }) : null;
   const { softcapProbability } = projection;
   return { ...row, pendingQ: projection.projectedPendingQuintessence, goalChance, secondsToSoftcap: projection.secondsToSoftcap,
     wins, credits: steps.reduce((sum, step) => sum + step.credits, 0),
     fightSeconds, resources, ...(stepIndex > 0 && { steps }),
     ...(sampledPaths && { sampledPaths }), ...(combatSample && { combatSample }),
     ...(softcapProbability != null && { softcapProbability }),
-    ...(redrawRate && { _redrawRate: redrawRate }),
+    ...(rate && { _redrawRate: rate }),
     ...forecastNotes(projection) };
 }
 
@@ -513,7 +509,7 @@ function switchOptions({ starters: found, rows, trials, goal }) {
 }
 
 function projectBoardSwitch({ starter, next, prefix, switchAfter, state, sketches, assumptions, horizonSeconds, trials, maxSeconds, seed,
-  trialBudget, baseline, goal, projectPath, redrawTiming, redrawBaselines }) {
+  trialBudget, baseline, goal, projectPath, redrawTiming, projectPhases }) {
   const checkpoints = switchAfter === "victory_cap" ? prefix.cap : prefix.firstWins;
   const row = { ...boardRow(JSON.stringify([switchAfter, starter.id, next.id]), `${starter.name} → ${next.name}`), switchAfter,
     steps: [starter, next].map(({ id, name, rarity }) => ({ id, name, rarity, wins: 0, credits: 0 })) };
@@ -541,7 +537,7 @@ function projectBoardSwitch({ starter, next, prefix, switchAfter, state, sketche
     if (!(error instanceof RewardProjectionError)) throw error;
     return { ...row, status: "unavailable", reason: "reward_range" };
   }
-  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 1, projectPath, redrawTiming, redrawBaselines });
+  return summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal, stepIndex: 1, projectPath, redrawTiming, projectPhases });
 }
 
 function compareBoardRows(a, b) {
@@ -664,10 +660,9 @@ export function createBoardQRun({ state, sketches = {}, baseStats = state?.playe
   const sampleTrials = Math.min(trialBudget, Math.max(1, Math.min(24, Math.floor(toNumber(trials, 12)))));
   const prefixes = simulatedCount > 1 ? new Map() : null;
   const activeRedrawTiming = !hasGoal && redrawTiming?.status === "now" ? redrawTiming : null;
-  const redrawBaselines = activeRedrawTiming ? new Map() : null;
   const projectionOptions = { state, sketches, assumptions, horizonSeconds, trials: sampleTrials, maxSeconds,
     seed: `${seed}:board-q`, baseline, goal, projectPath: createPathProjector(state, horizonSeconds),
-    redrawTiming: activeRedrawTiming, redrawBaselines };
+    redrawTiming: activeRedrawTiming, projectPhases: createHorizonProjector(state) };
   function project(index) {
     const candidate = candidates[index];
     const row = projectBoardCandidate({ ...projectionOptions, candidate, baseStats, trialBudget, prefixes });
@@ -680,7 +675,7 @@ export function createBoardQRun({ state, sketches = {}, baseStats = state?.playe
     const [starter, next] = [starterId, nextId].map(id => candidates.find(candidate => candidate.id === id));
     return projectBoardSwitch({ ...projectionOptions, starter, next, prefix: prefixes.get(starterId), switchAfter, trialBudget: switchBudget });
   }
-  return { result, candidates, goal, trials: sampleTrials, project, route };
+  return { result, candidates, goal, trials: sampleTrials, redrawTiming: activeRedrawTiming, project, route };
 }
 
 const serialLanes = run => ({
@@ -722,26 +717,22 @@ export function compareBoardQ(options, openLanes = serialLanes) {
     (!hasGoal || leading.goalChance === row.goalChance) &&
     comparePendingQuintessence(maximum, row.pendingQ, Q_RELATIVE_TOLERANCE) === 0) : [];
   let best = ties.sort(preferBoardRow)[0];
-  if (!hasGoal && options.redrawTiming?.status === "now") {
-    const eligible = compared.filter(row => (row.steps?.[1].wins ?? row.wins) > 0 && row.pendingQ != null);
-    const passing = eligible.filter(row => row._redrawRate && !row._redrawRate.unsupported)
+  if (run.redrawTiming) {
+    const [rateWinner] = ranked.filter(row => row._redrawRate && !row._redrawRate.unsupported)
       .sort((a, b) => {
         const diff = (b._redrawRate.logRate ?? -Infinity) - (a._redrawRate.logRate ?? -Infinity);
         return Math.abs(diff) > 1e-12 ? diff : preferBoardRow(a, b);
       });
-    const rateWinner = passing[0];
     if (rateWinner) {
       best = rateWinner;
       result.improvesRedrawRate = true;
-      if (rateWinner._redrawRate.horizonSeconds !== result.horizonSeconds) {
-        result.recommendedHorizonSeconds = rateWinner._redrawRate.horizonSeconds;
-        result.recommendedPendingQ = rateWinner._redrawRate.pendingQuintessence;
-        result.recommendedBaseline = rateWinner._redrawRate.baselinePendingQuintessence;
-        if (rateWinner._redrawRate.notes) result.recommendedNotes = rateWinner._redrawRate.notes;
+      const { horizonSeconds, pendingQuintessence, baselinePendingQuintessence, forecast } = rateWinner._redrawRate;
+      if (horizonSeconds !== result.horizonSeconds) {
+        result.recommended = { horizonSeconds, pendingQ: pendingQuintessence, baseline: baselinePendingQuintessence,
+          notes: forecastNotes(forecast) };
       }
     } else {
-      const anyUnsupported = eligible.some(row => row._redrawRate?.unsupported);
-      if (anyUnsupported) result.complete = false;
+      if (ranked.some(row => row._redrawRate?.unsupported)) result.complete = false;
       result.improvesRedrawRate = Boolean(best?._redrawRate?.unsupported);
     }
   }

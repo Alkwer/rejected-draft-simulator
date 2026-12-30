@@ -23,6 +23,12 @@ function compare(board, overrides = {}, options = {}) {
   return compareBoardQ({ state, sketches, farmSeconds: 10, trials: 4, maxSeconds: 8, seed: "test", ...options });
 }
 
+function analyzeBoard(board, state, options = {}) {
+  return createWebAnalysis({ save: { state: { ...state, availableSketches: board.map(({ id }) => id) }, meta: { profile: "steam" } },
+    sketches: Object.fromEntries(board.map(entry => [entry.id, entry])), targetId: board[0].id,
+    trials: 4, maxSeconds: 5, nextMoveGoal: "board", ...options });
+}
+
 function pivotForecast({ farmSeconds = 10, pendingQGoal = null, keepHp = 1e9, pivotHidden = false,
   protectCurrent = false } = {}) {
   const crateToss = { ...sketch("crate_toss", "framed", keepHp, [
@@ -551,7 +557,7 @@ test("redraw-now rate check averages per-path integer phases and does not treat 
     pendingQuintessence: "1e9",
     baselinePendingQuintessence: "1e9",
     fightSeconds: 5,
-    phases: [{ seconds: 5, victoryRarity: "rough", victories: 1.5 }],
+    pathPhases: [{ weight: 1, preparationSeconds: 5, phases: [{ seconds: 5, victoryRarity: "rough", victories: 1.5 }] }],
   });
   assert.ok(unsupported);
   assert.equal(unsupported.unsupported, true);
@@ -576,18 +582,10 @@ test("redraw-now rate check preserves Pinnacle maxedSketches across post-fight h
   assert.equal(timing.status, "now");
 
   const boss = sketch("pinnacle_boss", "scrap", 1, []);
-  const analysis = createWebAnalysis({
-    save: { state: { ...baseState, availableSketches: ["pinnacle_boss"] }, meta: { profile: "steam" } },
-    sketches: { pinnacle_boss: boss },
-    targetId: "pinnacle_boss",
-    trials: 4,
-    maxSeconds: 5,
-    nextMoveGoal: "board",
-    seed: "pinnacle-redraw-now",
-  });
+  const analysis = analyzeBoard([boss], baseState, { seed: "pinnacle-redraw-now" });
   assert.equal(analysis.recommendation.action, "farm_for_q");
   assert.equal(analysis.recommendation.targetId, "pinnacle_boss");
-  assert.ok(analysis.recommendation.qPlan.recommendedHorizonSeconds > 3600);
+  assert.ok(analysis.recommendation.qPlan.recommended.horizonSeconds > 3600);
   assert.doesNotMatch(analysis.nextAction.summary, /at redraw in 1 h/);
   assert.match(analysis.nextAction.summary, /at redraw in \d+(\.\d+)? h/);
 });
@@ -612,18 +610,10 @@ test("redraw-now rate check tests every projected board fight and reports the wi
   // Fast fight (1s) gives Wax that compounds into higher Q/h at a later horizon (>1h).
   const fastDelayed = sketch("fast_b", "masterpiece", 10, [{ name: "Wax", amount: 1e12 }]);
 
-  const analysis = createWebAnalysis({
-    save: { state: stateWithWax, meta: { profile: "steam" } },
-    sketches: { slow_a: slow, fast_b: fastDelayed },
-    targetId: "slow_a",
-    trials: 4,
-    maxSeconds: 2500,
-    nextMoveGoal: "board",
-    seed: "every-row-redraw-now",
-  });
+  const analysis = analyzeBoard([slow, fastDelayed], stateWithWax, { maxSeconds: 2500, seed: "every-row-redraw-now" });
   assert.equal(analysis.recommendation.action, "farm_for_q");
   assert.equal(analysis.recommendation.targetId, "fast_b");
-  assert.ok(analysis.recommendation.qPlan.recommendedHorizonSeconds > 3600);
+  assert.ok(analysis.recommendation.qPlan.recommended.horizonSeconds > 3600);
   assert.match(analysis.nextAction.summary, /at redraw in \d+(\.\d+)? h/);
 });
 
@@ -647,15 +637,7 @@ test("redraw-now rate check does not credit already-affordable manual milestones
   assert.equal(planRedrawTiming(stateWithManualMilestone).status, "now");
 
   const tiny = sketch("tiny_fight", "scrap", 1, [{ name: "Graphite", amount: 1 }]);
-  const analysis = createWebAnalysis({
-    save: { state: stateWithManualMilestone, meta: { profile: "steam" } },
-    sketches: { tiny_fight: tiny },
-    targetId: "tiny_fight",
-    trials: 4,
-    maxSeconds: 5,
-    nextMoveGoal: "board",
-    seed: "manual-milestone-mismatch",
-  });
+  const analysis = analyzeBoard([tiny], stateWithManualMilestone, { seed: "manual-milestone-mismatch" });
   assert.equal(analysis.recommendation.action, "redraw");
   assert.equal(analysis.recommendation.reason, "redraw_rate_peaked");
 });

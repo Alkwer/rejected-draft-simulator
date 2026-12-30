@@ -44,11 +44,7 @@ function show({ analysis, slotName, savedAt }) {
     write("title", move.title);
     element("title").dataset.tone = move.tone;
     write("batch", move.batch);
-    const extraEvidence = move.evidence.map(line =>
-      move.reasoning.endsWith("Rare wins make the projected advantage uncertain.")
-        ? line.replace(/\s*Rare wins make the projected advantage uncertain\.$/, "")
-        : line);
-    write("reasoning", [move.reasoning, ...extraEvidence, move.assumptions].filter(Boolean).join(" "));
+    write("reasoning", [move.reasoning, ...move.evidence, move.assumptions].filter(Boolean).join(" "));
     element("art").replaceChildren(...(move.subject?.id ? [sketchArt(move.subject, { eager: true })] : []));
     element("stats").replaceChildren(...move.stats.map(([label, value]) => {
       const pair = document.createElement("div");

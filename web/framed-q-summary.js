@@ -1,3 +1,6 @@
+export const RARE_WINS_UNCERTAIN = "Rare wins make the projected advantage uncertain.";
+export const ROUTES_INCOMPLETE = "Some routes could not be fully evaluated.";
+
 const decisions = {
   no_framed: "No eligible Framed sketches on this board.",
   incomplete: "The projection could not cover the full comparison.",
@@ -88,11 +91,11 @@ export function describeBoardQ(plan) {
     detail: "Some routes could not be estimated for the selected goal. Compare the available chances below.",
   };
   const best = bestBoardQRow(plan);
-  const horizonSeconds = plan.recommendedHorizonSeconds ?? plan.horizonSeconds;
-  const bestPendingQ = plan.recommendedPendingQ ?? best?.pendingQ;
-  const baseline = plan.recommendedBaseline ?? plan.baseline;
-  const digits = boardQDigits(plan, bestPendingQ, baseline);
-  const pending = `${amount(best ? bestPendingQ : baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(horizonSeconds)}`;
+  // The recommended route may pay off at another horizon than the compared one.
+  const { horizonSeconds, pendingQ, baseline, notes } = plan.recommended ?? {
+    horizonSeconds: plan.horizonSeconds, pendingQ: best?.pendingQ, baseline: plan.baseline, notes: best ?? plan.baselineNotes };
+  const digits = boardQDigits(plan, pendingQ, baseline);
+  const pending = `${amount(best ? pendingQ : baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(horizonSeconds)}`;
   const routeNote = best?.switchAfter ? `${describeBoardQSwitch(best)} · ${boardWins(best)}.`
     : best ? `${boardWins(best)} before synthesis alone.` : "";
   const goalChance = best?.goalChance ?? plan.baselineGoalChance;
@@ -103,23 +106,23 @@ export function describeBoardQ(plan) {
   const sample = plan.combatSample;
   const sampleNote = sample
     ? `${describeCombatSample(sample)} ${best?.combatSample
-      ? "Rare wins make the projected advantage uncertain." : "Rare wins could change which option leads."}`
+      ? RARE_WINS_UNCERTAIN : "Rare wins could change which option leads."}`
     : "";
-  const milestones = describeForecastNotes(plan.recommendedNotes ?? best ?? plan.baselineNotes);
+  const milestones = describeForecastNotes(notes);
   const evidence = [
     ...(sampleNote ? [sampleNote] : []),
-    ...(!plan.complete && plan.routesComplete !== false ? ["Some routes could not be fully evaluated."] : []),
+    ...(!plan.complete && plan.routesComplete !== false ? [ROUTES_INCOMPLETE] : []),
   ];
   const detail = [
     summary,
     sampleNote,
-    plan.complete ? "" : "Some routes could not be fully evaluated.",
+    plan.complete ? "" : ROUTES_INCOMPLETE,
     milestones,
   ].filter(Boolean).join(" ");
   return {
     type: best ? "farm_for_q" : "synthesis_only",
     title: best ? `Farm ${best.name}` : "Synthesize until redraw",
-    summary: best?.combatSample ? `${summary} Rare wins make the projected advantage uncertain.` : summary,
+    summary: best?.combatSample ? `${summary} ${RARE_WINS_UNCERTAIN}` : summary,
     ...(milestones && { assumptions: milestones }),
     ...(evidence.length && { evidence }),
     detail,
