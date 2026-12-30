@@ -103,6 +103,44 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
     gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present) };
 }
 
+const POST_FIGHT_HORIZONS = [2 * HOUR, 6 * HOUR, 24 * HOUR, MAX_HORIZON];
+
+/**
+ * Whether a fight route earning `pendingQuintessence` at `horizonSeconds` (and modeled by
+ * `phases` over `fightSeconds`) improves whole-run Q per hour by at least MIN_GAIN compared
+ * to redrawing right now — at fight completion, at `horizonSeconds`, or at a later horizon.
+ * @param {Record<string, any>} state
+ * @param {ReturnType<typeof planRedrawTiming> | null | undefined} timing
+ * @param {{ horizonSeconds: number, pendingQuintessence: string | number | null | undefined,
+ *   fightSeconds?: number, phases?: Record<string, any>[] | null }} projection
+ */
+export function improvesRedrawRate(state, timing, {
+  horizonSeconds, pendingQuintessence, fightSeconds = horizonSeconds, phases = null,
+}) {
+  if (!timing || timing.status !== "now" || !("current" in timing) || pendingQuintessence == null) return true;
+  const currentRate = log10(Amount.from(timing.current.perHour ?? 0));
+  if (!Number.isFinite(currentRate)) return true;
+  /** @param {number} seconds @param {string | number | null | undefined} pending */
+  const beats = (seconds, pending) => {
+    if (pending == null || !Number.isFinite(seconds) || seconds < 0) return false;
+    const projectedLogQ = collectedLog10(state, seconds, String(pending));
+    const totalHours = (timing.elapsedSeconds + seconds + timing.overheadSeconds) / HOUR;
+    return Number.isFinite(projectedLogQ) && totalHours > 0
+      && 10 ** (projectedLogQ - Math.log10(totalHours) - currentRate) >= MIN_GAIN;
+  };
+  if (beats(horizonSeconds, pendingQuintessence)) return true;
+  if (!phases) return false;
+  const horizons = [
+    ...(Number.isFinite(fightSeconds) && fightSeconds >= 0 && fightSeconds < horizonSeconds ? [fightSeconds] : []),
+    ...POST_FIGHT_HORIZONS.filter(seconds => seconds > horizonSeconds),
+  ];
+  for (const seconds of horizons) {
+    const forecast = estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: true, phases });
+    if (beats(seconds, forecast.projectedPendingQuintessence)) return true;
+  }
+  return false;
+}
+
 /** Longest closed time the forecast accepts, in hours. */
 export const MAX_CLOSED_HOURS = 24 * 60;
 export const DEFAULT_CLOSED_HOURS = 8;

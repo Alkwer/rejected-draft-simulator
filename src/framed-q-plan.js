@@ -465,10 +465,15 @@ function switchOptions({ starters: found, rows, trials, goal }) {
     .sort((a, b) => b.timeAfterFirstWin - a.timeAfterFirstWin || a.id.localeCompare(b.id));
 
   const limit = Math.min(MAX_SWITCH_ROUTES, Math.floor(MAX_COMBAT_TRIALS_FOR_SWITCHES / Math.max(1, trials)));
-  // Give different starters a chance before spending the allowance on later
-  // opponents for the same starter.
-  for (const { id: nextId } of ranked) {
-    for (const { id: starterId, timings } of starters) {
+  // Walk diagonals of (next, starter) so a large board samples several top
+  // targets and starters instead of spending the whole budget on ranked[0].
+  const maxSum = ranked.length + starters.length - 2;
+  for (let sum = 0; sum <= maxSum; sum++) {
+    const firstNext = Math.max(0, sum - (starters.length - 1));
+    const lastNext = Math.min(ranked.length - 1, sum);
+    for (let nextIndex = firstNext; nextIndex <= lastNext; nextIndex++) {
+      const { id: nextId } = ranked[nextIndex];
+      const { id: starterId, timings } = starters[sum - nextIndex];
       for (const { switchAfter, nextIds } of timings) {
         if (!nextIds.includes(nextId)) continue;
         if (suggestions.length === limit) return { suggestions, exhaustive: false };

@@ -1148,7 +1148,7 @@ async function checkTimeSkipNote(browser, url) {
 
 async function checkNextMoveQ(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const state = { lastOpenedGameVersion: "v0.978", redrawCount: 0, pendingQuintessence: "10", totalEarnedCurrencies: { Graphite: 1500 },
+  const state = { lastOpenedGameVersion: "v0.978", redrawCount: 1, totalQuintessenceGained: "1000", pendingQuintessence: "10", totalEarnedCurrencies: { Graphite: 1500 },
     concepts: {}, conceptMilestones: {}, playerStats: { attack: 1e12, maxHp: 1e12, attackSpeed: 500 },
     availableSketches: ["stick man", "pickle_oh", "hyena_hulk"], glossaryUnlocks: ["stick man", "pickle_oh"],
     sketchVictories: { hyena_hulk: 2 }, sketchRunVictories: { hyena_hulk: 1 },
