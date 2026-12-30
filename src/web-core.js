@@ -34,7 +34,7 @@ import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
 import { planRedrawTiming } from "./redraw-timing.js";
-import { describeBoardQ } from "../web/framed-q-summary.js";
+import { describeBoardQ, ROUTES_INCOMPLETE } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { catalogFingerprint, matchesCatalogFingerprint } from "./catalog-identity.js";
@@ -268,21 +268,19 @@ export function createWebAnalysis({
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
   const boardChecksQ = nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null);
-  const { horizonSeconds: qHorizonSeconds, redrawNow, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
+  const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
   // Comparing Q routes takes seconds, so show the fight odds first.
   if (nextMoveGoal === "pending_q" || boardChecksQ) onBoard?.(activeSketches);
   const rawQPlan = (nextMoveGoal === "pending_q" || boardChecksQ) && compareQ({
     state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: qHorizonSeconds, pendingQGoal,
-    trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
-    ...(nextMoveGoal === "board" && redrawNow && pendingQGoal == null && { redrawTiming }),
+    trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed, redrawTiming,
   });
   // In board mode, fall back smoothly to reward farming when Q synthesis is unsupported or produces no Q,
   // unless the user explicitly requested a pending Q goal.
   const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
     ? rawQPlan : null;
-  const beatsRedrawNow = !redrawNow || qPlan?.improvesRedrawRate !== false;
   const qRecommendation = qPlan
-    ? (nextMoveGoal === "board" && redrawNow && !beatsRedrawNow && pendingQGoal == null
+    ? (qPlan.improvesRedrawRate === false
       ? { action: "redraw", targetId: null, reason: "redraw_rate_peaked", qPlanComplete: qPlan.complete }
       : {
         action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
@@ -1173,15 +1171,15 @@ function hasProductiveQ(qPlan) {
 }
 
 function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {
-  if (redrawInSeconds != null) return { horizonSeconds: redrawInSeconds, redrawNow: false, redrawTiming: null };
+  if (redrawInSeconds != null) return { horizonSeconds: redrawInSeconds, redrawTiming: null };
   if (nextMoveGoal === "board" && isFullSteamSave(state)) {
     const timing = planRedrawTiming(state);
     if ((timing.status === "wait" || timing.status === "rising") && timing.best?.seconds > 0) {
-      return { horizonSeconds: Math.min(86400, Math.max(60, Math.round(timing.best.seconds))), redrawNow: false, redrawTiming: timing };
+      return { horizonSeconds: Math.min(86400, Math.max(60, Math.round(timing.best.seconds))), redrawTiming: timing };
     }
-    if (timing.status === "now") return { horizonSeconds: 3600, redrawNow: true, redrawTiming: timing };
+    if (timing.status === "now") return { horizonSeconds: 3600, redrawTiming: timing };
   }
-  return { horizonSeconds: 3600, redrawNow: false, redrawTiming: null };
+  return { horizonSeconds: 3600, redrawTiming: null };
 }
 
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
@@ -1191,7 +1189,7 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
       type: "redraw",
       title: "Redraw now",
       detail: "Q per hour has already peaked and no evaluated fight on this board improves Q per hour.",
-      ...(recommendation.qPlanComplete === false && { evidence: ["Some routes could not be fully evaluated."] }),
+      ...(recommendation.qPlanComplete === false && { evidence: [ROUTES_INCOMPLETE] }),
     };
   }
   if (recommendation.action === "target_complete") {

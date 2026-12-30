@@ -3,6 +3,7 @@
 import { boardWinChance } from "./board-odds.js";
 import { isOnBoard } from "./board-status.js";
 import { decisionTone } from "./decision-tone.js";
+import { RARE_WINS_UNCERTAIN, ROUTES_INCOMPLETE } from "./framed-q-summary.js";
 import { formatNumber, percent, seconds } from "./number-format.js";
 
 /** The board row of the opponent named by the recommended action, if there is one. @param {any} analysis */
@@ -31,16 +32,19 @@ export function describeNextMove(analysis) {
     if (row.p90Seconds != null) stats.push(["90% of fights end within", seconds(row.p90Seconds, row.p90Censored)]);
     if (Number(row.maxVictories) > 0) stats.push(["Victories so far", `${formatNumber(row.totalVictories)}/${formatNumber(row.maxVictories)}`]);
   }
+  // The numbers beside the title already show the chance and time, so the sentence keeps only the reasoning.
+  const reasoning = action.summary ?? (row ? action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "") : action.detail);
   return {
     label: analysis.nextMoveGoal === "target" ? `Next move for ${analysis.target.name}` : "Next move",
     title: canCheckRoute ? "Check this board before farming" : action.title,
     tone: canCheckRoute ? "neutral" : decisionTone(action),
-    // The numbers beside the title already show the chance and time, so the sentence keeps only the reasoning.
-    reasoning: action.summary ?? (row ? action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "") : action.detail),
+    reasoning,
     assumptions: action.assumptions ?? "",
+    /** Caveats the reasoning does not already state. */
     evidence: [
-      ...(action.evidence ?? []),
-      ...(analysis.recommendation?.qPlan?.routesComplete === false ? ["Some routes could not be fully evaluated."] : []),
+      ...(action.evidence ?? []).map((/** @type {string} */ line) => reasoning.endsWith(RARE_WINS_UNCERTAIN)
+        ? line.replace(RARE_WINS_UNCERTAIN, "").trimEnd() : line),
+      ...(analysis.recommendation?.qPlan?.routesComplete === false ? [ROUTES_INCOMPLETE] : []),
     ],
     /** The sketch to draw. */
     subject: row ?? (meditation && action.title.endsWith(` ${meditation.name}`) ? meditation : null),
