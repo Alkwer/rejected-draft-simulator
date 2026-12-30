@@ -103,16 +103,19 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
     gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present) };
 }
 
+const POST_FIGHT_HORIZONS = [2 * HOUR, 6 * HOUR, 24 * HOUR, MAX_HORIZON];
+
 /**
- * Whether earning `pendingQuintessence` after `horizonSeconds` (or `completionPendingQuintessence`
- * at `fightSeconds`) improves whole-run Q per hour by at least MIN_GAIN compared to redrawing now.
+ * Whether a fight route earning `pendingQuintessence` at `horizonSeconds` (and modeled by
+ * `phases` over `fightSeconds`) improves whole-run Q per hour by at least MIN_GAIN compared
+ * to redrawing right now — at fight completion, at `horizonSeconds`, or at a later horizon.
  * @param {Record<string, any>} state
  * @param {ReturnType<typeof planRedrawTiming> | null | undefined} timing
  * @param {{ horizonSeconds: number, pendingQuintessence: string | number | null | undefined,
- *   fightSeconds?: number, completionPendingQuintessence?: string | number | null | undefined }} projection
+ *   fightSeconds?: number, phases?: Record<string, any>[] | null }} projection
  */
 export function improvesRedrawRate(state, timing, {
-  horizonSeconds, pendingQuintessence, fightSeconds = horizonSeconds, completionPendingQuintessence = null,
+  horizonSeconds, pendingQuintessence, fightSeconds = horizonSeconds, phases = null,
 }) {
   if (!timing || timing.status !== "now" || !("current" in timing) || pendingQuintessence == null) return true;
   const currentRate = log10(Amount.from(timing.current.perHour ?? 0));
@@ -126,8 +129,14 @@ export function improvesRedrawRate(state, timing, {
       && 10 ** (projectedLogQ - Math.log10(totalHours) - currentRate) >= MIN_GAIN;
   };
   if (beats(horizonSeconds, pendingQuintessence)) return true;
-  if (fightSeconds < horizonSeconds && completionPendingQuintessence != null) {
-    return beats(fightSeconds, completionPendingQuintessence);
+  if (!phases) return false;
+  const horizons = [
+    ...(Number.isFinite(fightSeconds) && fightSeconds >= 0 && fightSeconds < horizonSeconds ? [fightSeconds] : []),
+    ...POST_FIGHT_HORIZONS.filter(seconds => seconds > horizonSeconds),
+  ];
+  for (const seconds of horizons) {
+    const forecast = estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: true, phases });
+    if (beats(seconds, forecast.projectedPendingQuintessence)) return true;
   }
   return false;
 }

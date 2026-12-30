@@ -33,7 +33,6 @@ import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
-import { estimateSteamQuintessence } from "./steam-quintessence.js";
 import { improvesRedrawRate, planRedrawTiming } from "./redraw-timing.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
@@ -283,13 +282,11 @@ export function createWebAnalysis({
   const bestQRow = qPlan?.bestId
     ? (qPlan.rows?.find(row => row.id === qPlan.bestId) ?? qPlan.routes?.find(route => route.id === qPlan.bestId))
     : null;
-  const completionPendingQuintessence = redrawNow && bestQRow != null && bestQRow.fightSeconds < qHorizonSeconds
-    ? projectCompletionPendingQ(state, bestQRow) : null;
   const beatsRedrawNow = !redrawNow || (bestQRow != null && improvesRedrawRate(state, redrawTiming, {
     horizonSeconds: qHorizonSeconds,
     pendingQuintessence: bestQRow.pendingQ,
     fightSeconds: bestQRow.fightSeconds,
-    completionPendingQuintessence,
+    phases: qRowPhases(bestQRow),
   }));
   const qRecommendation = qPlan
     ? (nextMoveGoal === "board" && redrawNow && !beatsRedrawNow && pendingQGoal == null
@@ -1182,7 +1179,7 @@ function hasProductiveQ(qPlan) {
   return [...(qPlan.rows ?? []), ...(qPlan.routes ?? [])].some(item => readAmount(item.pendingQ)?.m);
 }
 
-function projectCompletionPendingQ(state, row) {
+function qRowPhases(row) {
   const fightSeconds = Number(row?.fightSeconds);
   if (!Number.isFinite(fightSeconds) || fightSeconds < 0) return null;
   const rawSteps = row.steps?.length
@@ -1197,8 +1194,7 @@ function projectCompletionPendingQ(state, row) {
   if (!phases.length && row.resources && Object.keys(row.resources).length) {
     phases.push({ seconds: fightSeconds, currencyGains: row.resources });
   }
-  const forecast = estimateSteamQuintessence(state, { horizonSeconds: fightSeconds, timeSkips: true, phases });
-  return forecast.projectedPendingQuintessence ?? null;
+  return phases;
 }
 
 function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {
