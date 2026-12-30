@@ -234,7 +234,7 @@ test("Next move forecasts pending Q on the saved board independently of fight an
 
 test("board goal integrates Q projection on Steam saves and falls back to reward farming without Q synthesis", () => {
   const state = { playerStats: { maxHp: 1000, attack: 1000, attackSpeed: 500 },
-    redrawCount: 0, pendingQuintessence: "12", fundamentals: { maxVictories: 1 },
+    redrawCount: 0, pendingQuintessence: "0", fundamentals: { maxVictories: 1 },
     conceptMilestones: {}, concepts: {}, totalEarnedCurrencies: { Graphite: 1600 },
     availableSketches: ["farm_a", "duct_taped_banana"], glossaryUnlocks: ["farm_a"] };
   const steamBoard = createWebAnalysis({
@@ -310,6 +310,25 @@ test("board goal integrates Q projection on Steam saves and falls back to reward
   assert.equal(tinyGain.recommendation.reason, "redraw_rate_peaked");
   assert.equal(tinyGain.nextAction.title, "Redraw now");
   assert.match(tinyGain.nextAction.detail, /improves Q per hour/);
+
+  // A quick fight that only unlocks synthesis over the fallback hour without raising Q/h at
+  // completion or at the 1-hour horizon must also keep recommending "Redraw now".
+  const slowUnlock = createWebAnalysis({
+    save: {
+      state: {
+        ...state,
+        activeTime: 7200,
+        pendingQuintessence: "1e9",
+        totalQuintessenceGained: "1e9",
+        totalEarnedCurrencies: { Graphite: 1600 },
+        availableSketches: ["farm_a"],
+      },
+      meta: { profile: "steam", gameVersion: "v0.978" },
+    },
+    sketches, trials: 2, maxSeconds: 5, nextMoveGoal: "board", seed: "board-q-now-unlock",
+  });
+  assert.equal(slowUnlock.recommendation.action, "redraw");
+  assert.equal(slowUnlock.recommendation.reason, "redraw_rate_peaked");
 });
 
 test("replay fingerprints retain array order and the catalog order used for redraw odds", () => {

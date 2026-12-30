@@ -104,32 +104,30 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
 }
 
 /**
- * Whether earning `pendingQuintessence` after `horizonSeconds` improves whole-run Q per hour
- * by at least MIN_GAIN compared to redrawing right now.
+ * Whether earning `pendingQuintessence` after `horizonSeconds` (or `completionPendingQuintessence`
+ * at `fightSeconds`) improves whole-run Q per hour by at least MIN_GAIN compared to redrawing now.
  * @param {Record<string, any>} state
  * @param {ReturnType<typeof planRedrawTiming> | null | undefined} timing
  * @param {{ horizonSeconds: number, pendingQuintessence: string | number | null | undefined,
- *   baselinePendingQuintessence?: string | number | null | undefined, fightSeconds?: number }} projection
+ *   fightSeconds?: number, completionPendingQuintessence?: string | number | null | undefined }} projection
  */
 export function improvesRedrawRate(state, timing, {
-  horizonSeconds, pendingQuintessence, baselinePendingQuintessence = null, fightSeconds = horizonSeconds,
+  horizonSeconds, pendingQuintessence, fightSeconds = horizonSeconds, completionPendingQuintessence = null,
 }) {
   if (!timing || timing.status !== "now" || !("current" in timing) || pendingQuintessence == null) return true;
   const currentRate = log10(Amount.from(timing.current.perHour ?? 0));
   if (!Number.isFinite(currentRate)) return true;
-  const projectedLogQ = collectedLog10(state, horizonSeconds, String(pendingQuintessence));
-  if (!Number.isFinite(projectedLogQ)) return false;
-  const totalHours = (timing.elapsedSeconds + horizonSeconds + timing.overheadSeconds) / HOUR;
-  if (!(totalHours > 0)) return true;
-  if (10 ** (projectedLogQ - Math.log10(totalHours) - currentRate) >= MIN_GAIN) return true;
-  // A quick fight can still improve Q/hour if you redraw once the fights finish,
-  // even when waiting the full fallback horizon would dilute the rate.
-  if (baselinePendingQuintessence != null && Number.isFinite(fightSeconds) && fightSeconds >= 0 && fightSeconds < horizonSeconds) {
-    const baselineLogQ = collectedLog10(state, horizonSeconds, String(baselinePendingQuintessence));
-    const baseSeconds = timing.elapsedSeconds + timing.overheadSeconds;
-    if (Number.isFinite(baselineLogQ) && baseSeconds > 0) {
-      return 10 ** (projectedLogQ - baselineLogQ) * (baseSeconds / (baseSeconds + fightSeconds)) >= MIN_GAIN;
-    }
+  /** @param {number} seconds @param {string | number | null | undefined} pending */
+  const beats = (seconds, pending) => {
+    if (pending == null || !Number.isFinite(seconds) || seconds < 0) return false;
+    const projectedLogQ = collectedLog10(state, seconds, String(pending));
+    const totalHours = (timing.elapsedSeconds + seconds + timing.overheadSeconds) / HOUR;
+    return Number.isFinite(projectedLogQ) && totalHours > 0
+      && 10 ** (projectedLogQ - Math.log10(totalHours) - currentRate) >= MIN_GAIN;
+  };
+  if (beats(horizonSeconds, pendingQuintessence)) return true;
+  if (fightSeconds < horizonSeconds && completionPendingQuintessence != null) {
+    return beats(fightSeconds, completionPendingQuintessence);
   }
   return false;
 }
