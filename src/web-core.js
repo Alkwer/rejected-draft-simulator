@@ -33,7 +33,7 @@ import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
-import { improvesRedrawRate, planRedrawTiming } from "./redraw-timing.js";
+import { planRedrawTiming } from "./redraw-timing.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
@@ -274,20 +274,13 @@ export function createWebAnalysis({
   const rawQPlan = (nextMoveGoal === "pending_q" || boardChecksQ) && compareQ({
     state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: qHorizonSeconds, pendingQGoal,
     trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
+    ...(nextMoveGoal === "board" && redrawNow && pendingQGoal == null && { redrawTiming }),
   });
   // In board mode, fall back smoothly to reward farming when Q synthesis is unsupported or produces no Q,
   // unless the user explicitly requested a pending Q goal.
   const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
     ? rawQPlan : null;
-  const bestQRow = qPlan?.bestId
-    ? (qPlan.rows?.find(row => row.id === qPlan.bestId) ?? qPlan.routes?.find(route => route.id === qPlan.bestId))
-    : null;
-  const beatsRedrawNow = !redrawNow || (bestQRow != null && improvesRedrawRate(state, redrawTiming, {
-    horizonSeconds: qHorizonSeconds,
-    pendingQuintessence: bestQRow.pendingQ,
-    fightSeconds: bestQRow.fightSeconds,
-    phases: qRowPhases(bestQRow),
-  }));
+  const beatsRedrawNow = !redrawNow || qPlan?.improvesRedrawRate !== false;
   const qRecommendation = qPlan
     ? (nextMoveGoal === "board" && redrawNow && !beatsRedrawNow && pendingQGoal == null
       ? { action: "redraw", targetId: null, reason: "redraw_rate_peaked", qPlanComplete: qPlan.complete }
@@ -1177,24 +1170,6 @@ function hasProductiveQ(qPlan) {
   if (qPlan.bestId) return true;
   if (readAmount(qPlan.baseline)?.m) return true;
   return [...(qPlan.rows ?? []), ...(qPlan.routes ?? [])].some(item => readAmount(item.pendingQ)?.m);
-}
-
-function qRowPhases(row) {
-  const fightSeconds = Number(row?.fightSeconds);
-  if (!Number.isFinite(fightSeconds) || fightSeconds < 0) return null;
-  const rawSteps = row.steps?.length
-    ? row.steps.filter(step => step.credits > 0)
-    : row.credits > 0 ? [{ rarity: row.rarity, credits: row.credits }] : [];
-  const phases = rawSteps.map((step, index) => ({
-    seconds: index === 0 ? fightSeconds : 0,
-    victoryRarity: step.rarity,
-    victories: step.credits,
-    ...(index === rawSteps.length - 1 && row.resources ? { currencyGains: row.resources } : {}),
-  }));
-  if (!phases.length && row.resources && Object.keys(row.resources).length) {
-    phases.push({ seconds: fightSeconds, currencyGains: row.resources });
-  }
-  return phases;
 }
 
 function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {

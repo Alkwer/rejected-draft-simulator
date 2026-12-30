@@ -88,21 +88,24 @@ export function describeBoardQ(plan) {
     detail: "Some routes could not be estimated for the selected goal. Compare the available chances below.",
   };
   const best = bestBoardQRow(plan);
-  const digits = boardQDigits(plan);
-  const pending = `${amount(best ? best.pendingQ : plan.baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(plan.horizonSeconds)}`;
+  const horizonSeconds = plan.recommendedHorizonSeconds ?? plan.horizonSeconds;
+  const bestPendingQ = plan.recommendedPendingQ ?? best?.pendingQ;
+  const baseline = plan.recommendedBaseline ?? plan.baseline;
+  const digits = boardQDigits(plan, bestPendingQ, baseline);
+  const pending = `${amount(best ? bestPendingQ : baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(horizonSeconds)}`;
   const routeNote = best?.switchAfter ? `${describeBoardQSwitch(best)} · ${boardWins(best)}.`
     : best ? `${boardWins(best)} before synthesis alone.` : "";
   const goalChance = best?.goalChance ?? plan.baselineGoalChance;
   const summary = plan.goalAmount != null
     ? `${pending}. Estimated ${Number((100 * goalChance).toFixed(1))}% chance to reach ${plan.goalAmount} pending Q.${routeNote ? " " + routeNote : ""}`
-    : best ? `${pending} (synthesis alone: ${amount(plan.baseline, digits)}). ${routeNote}`
+    : best ? `${pending} (synthesis alone: ${amount(baseline, digits)}). ${routeNote}`
     : `${pending}. No evaluated farm beats synthesis alone.`;
   const sample = plan.combatSample;
   const sampleNote = sample
     ? `${describeCombatSample(sample)} ${best?.combatSample
       ? "Rare wins make the projected advantage uncertain." : "Rare wins could change which option leads."}`
     : "";
-  const milestones = describeForecastNotes(best ?? plan.baselineNotes);
+  const milestones = describeForecastNotes(plan.recommendedNotes ?? best ?? plan.baselineNotes);
   const evidence = [
     ...(sampleNote ? [sampleNote] : []),
     ...(!plan.complete && plan.routesComplete !== false ? ["Some routes could not be fully evaluated."] : []),
@@ -142,10 +145,10 @@ function bestBoardQRow(plan) {
   return plan.rows.find(row => row.id === plan.bestId) ?? plan.routes?.find(row => row.id === plan.bestId);
 }
 
-export function boardQDigits(plan) {
-  const best = bestBoardQRow(plan);
+export function boardQDigits(plan, bestPendingQ, baseline = plan.baseline) {
+  const best = bestPendingQ ?? bestBoardQRow(plan)?.pendingQ;
   let digits = 4;
-  while (best && digits < 13 && amount(best.pendingQ, digits) === amount(plan.baseline, digits)) digits++;
+  while (best != null && digits < 13 && amount(best, digits) === amount(baseline, digits)) digits++;
   return digits;
 }
 

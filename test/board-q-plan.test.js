@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { planCreativePivot } from "../src/creative-pivot-plan.js";
 import { compareBoardQ, createPivotQOutlook } from "../src/framed-q-plan.js";
+import { improvesRedrawRate, planRedrawTiming } from "../src/redraw-timing.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { describeNextMove } from "../web/next-move.js";
 import { createWebAnalysis } from "../src/web-core.js";
@@ -510,4 +511,167 @@ test("fight odds stream before the Q comparison decides the next move", () => {
   assert.equal(boards[0].decision, undefined);
   assert.deepEqual(boards[0].board, result.activeSketches);
   assert.deepEqual(boards[1].decision.recommendation, result.recommendation);
+});
+
+test("redraw-now rate check averages per-path integer phases and does not treat unsupported forecasts as a loss", () => {
+  const baseState = {
+    ...steam,
+    activeTime: 7200,
+    redrawCount: 1,
+    pendingQuintessence: "1e9",
+    totalQuintessenceGained: "1e9",
+    concepts: { Graphite: "1" },
+    conceptMilestones: { Graphite: 1 },
+    playerStats: overkillStats,
+    fundamentals: { maxVictories: 3, overkillMultiplier: 1 },
+  };
+  const timing = planRedrawTiming(baseState);
+  assert.equal(timing.status, "now");
+
+  // Half the paths win 3 credits (hitting a high Graphite milestone), half win 1 credit -> fractional average credits (2.0 or 1.5).
+  const mixedPaths = [
+    { weight: 1, preparationSeconds: 5, phases: [{ seconds: 5, victoryRarity: "rough", victories: 3, maxedSketches: 1, currencyGains: { Graphite: 1e15 } }] },
+    { weight: 1, preparationSeconds: 5, phases: [{ seconds: 5, victoryRarity: "rough", victories: 1, maxedSketches: 0, currencyGains: { Graphite: 100 } }] },
+  ];
+  // Supply a tiny 1h pendingQ so the check must succeed via a later horizon (2h-72h) using per-path integer phases.
+  const win = improvesRedrawRate(baseState, timing, {
+    horizonSeconds: 3600,
+    pendingQuintessence: "1e9",
+    baselinePendingQuintessence: "1e9",
+    fightSeconds: 5,
+    pathPhases: mixedPaths,
+  });
+  assert.ok(win && !win.unsupported);
+  assert.ok(win.horizonSeconds > 3600);
+  assert.ok(comparePendingQuintessence(win.pendingQuintessence, win.baselinePendingQuintessence) > 0);
+
+  // An unsupported forecast at a later horizon must not be treated as a loss.
+  const unsupported = improvesRedrawRate(baseState, timing, {
+    horizonSeconds: 3600,
+    pendingQuintessence: "1e9",
+    baselinePendingQuintessence: "1e9",
+    fightSeconds: 5,
+    phases: [{ seconds: 5, victoryRarity: "rough", victories: 1.5 }],
+  });
+  assert.ok(unsupported);
+  assert.equal(unsupported.unsupported, true);
+});
+
+test("redraw-now rate check preserves Pinnacle maxedSketches across post-fight horizons", () => {
+  // Without maxedSketches, synthesis (1.8e8 Q/h) is below current Q/h (1.97e8 Q/h), so timing.status === "now".
+  // With maxedSketches (1.21x Pinnacle), 1h rate is only +1.5% (below MIN_GAIN), while 72h beats redrawing now
+  // ONLY because maxedSketches is preserved in the per-path phases.
+  const baseState = {
+    ...steam,
+    activeTime: 18000,
+    redrawCount: 1,
+    pendingQuintessence: "1e9",
+    totalQuintessenceGained: "1e12",
+    concepts: { Graphite: "5e4" },
+    conceptMilestones: { Graphite: 1 },
+    sketchVictories: { pinnacle_boss: 1999 },
+    fundamentals: { maxVictories: 2000, quintessencePinnacle: 1 },
+  };
+  const timing = planRedrawTiming(baseState);
+  assert.equal(timing.status, "now");
+
+  const boss = sketch("pinnacle_boss", "scrap", 1, []);
+  const analysis = createWebAnalysis({
+    save: { state: { ...baseState, availableSketches: ["pinnacle_boss"] }, meta: { profile: "steam" } },
+    sketches: { pinnacle_boss: boss },
+    targetId: "pinnacle_boss",
+    trials: 4,
+    maxSeconds: 5,
+    nextMoveGoal: "board",
+    seed: "pinnacle-redraw-now",
+  });
+  assert.equal(analysis.recommendation.action, "farm_for_q");
+  assert.equal(analysis.recommendation.targetId, "pinnacle_boss");
+  assert.ok(analysis.recommendation.qPlan.recommendedHorizonSeconds > 3600);
+  assert.doesNotMatch(analysis.nextAction.summary, /at redraw in 1 h/);
+  assert.match(analysis.nextAction.summary, /at redraw in \d+(\.\d+)? h/);
+});
+
+test("redraw-now rate check tests every projected board fight and reports the winning horizon", () => {
+  const baseState = {
+    ...steam,
+    activeTime: 3600,
+    redrawCount: 1,
+    pendingQuintessence: "1e9",
+    totalQuintessenceGained: "1e9",
+    concepts: { Graphite: "1", Wax: "1" },
+    conceptMilestones: { Graphite: 1, Wax: 1 },
+    playerStats: { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, accuracy: 100 },
+    fundamentals: { maxVictories: 1 },
+  };
+  const stateWithWax = { ...baseState, availableSketches: ["slow_a", "fast_b"] };
+  assert.equal(planRedrawTiming(stateWithWax).status, "now");
+
+  // Slow fight (~2000s) gives a Graphite reward that leads at 1h, but does not beat current Q/h at any horizon.
+  const slow = sketch("slow_a", "rough", 20000, [{ name: "Graphite", amount: 1e6 }]);
+  // Fast fight (1s) gives Wax that compounds into higher Q/h at a later horizon (>1h).
+  const fastDelayed = sketch("fast_b", "masterpiece", 10, [{ name: "Wax", amount: 1e12 }]);
+
+  const analysis = createWebAnalysis({
+    save: { state: stateWithWax, meta: { profile: "steam" } },
+    sketches: { slow_a: slow, fast_b: fastDelayed },
+    targetId: "slow_a",
+    trials: 4,
+    maxSeconds: 2500,
+    nextMoveGoal: "board",
+    seed: "every-row-redraw-now",
+  });
+  assert.equal(analysis.recommendation.action, "farm_for_q");
+  assert.equal(analysis.recommendation.targetId, "fast_b");
+  assert.ok(analysis.recommendation.qPlan.recommendedHorizonSeconds > 3600);
+  assert.match(analysis.nextAction.summary, /at redraw in \d+(\.\d+)? h/);
+});
+
+test("redraw-now rate check does not credit already-affordable manual milestones to a tiny fight", () => {
+  // Without Conceptual Bridge, Graphite 1e12 can already buy manual milestones by hand.
+  // planRedrawTiming uses milestonePolicy "bridge" and returns "now".
+  // A fight adding a tiny reward must NOT cancel "Redraw now" by taking credit for the manual milestone jump.
+  const stateWithManualMilestone = {
+    ...steam,
+    activeTime: 7200,
+    redrawCount: 1,
+    pendingQuintessence: "1e9",
+    totalQuintessenceGained: "1e9",
+    conceptualBridgeUnlocked: false,
+    concepts: { Graphite: "1" },
+    conceptMilestones: { Graphite: 1 },
+    totalEarnedCurrencies: { Graphite: "1e12" },
+    availableSketches: ["tiny_fight"],
+    fundamentals: { maxVictories: 1 },
+  };
+  assert.equal(planRedrawTiming(stateWithManualMilestone).status, "now");
+
+  const tiny = sketch("tiny_fight", "scrap", 1, [{ name: "Graphite", amount: 1 }]);
+  const analysis = createWebAnalysis({
+    save: { state: stateWithManualMilestone, meta: { profile: "steam" } },
+    sketches: { tiny_fight: tiny },
+    targetId: "tiny_fight",
+    trials: 4,
+    maxSeconds: 5,
+    nextMoveGoal: "board",
+    seed: "manual-milestone-mismatch",
+  });
+  assert.equal(analysis.recommendation.action, "redraw");
+  assert.equal(analysis.recommendation.reason, "redraw_rate_peaked");
+});
+
+test("describeNextMove returns evidence so the overlay keeps incomplete-comparison caveats", () => {
+  const easy = sketch("easy", "opus", 1, [{ name: "Graphite", amount: 3.2e9 }]);
+  const impossible = sketch("hard", "masterpiece", 1e10);
+  const plan = compare([easy, impossible], { availableSketches: ["easy", "hard", "missing"] }, { maxSeconds: 1 });
+  const action = describeBoardQ(plan);
+  const move = describeNextMove({
+    nextMoveGoal: "board",
+    activeSketches: [],
+    recommendation: { action: "farm_for_q", targetId: "easy", qPlan: plan },
+    nextAction: action,
+  });
+  assert.ok(Array.isArray(move.evidence) && move.evidence.length > 0);
+  assert.ok(move.evidence.some(line => /0 wins in \d+ fights.*Rare wins could change which option leads/.test(line)));
+  assert.ok(move.evidence.some(line => /Some routes could not be fully evaluated/.test(line)));
 });

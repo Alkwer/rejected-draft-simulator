@@ -38,6 +38,10 @@ export function describeNextMove(analysis) {
     // The numbers beside the title already show the chance and time, so the sentence keeps only the reasoning.
     reasoning: action.summary ?? (row ? action.detail.replace(/^Win chance .+? · p90 .+?\.(?=\s|$)\s*/, "") : action.detail),
     assumptions: action.assumptions ?? "",
+    evidence: [
+      ...(action.evidence ?? []),
+      ...(analysis.recommendation?.qPlan?.routesComplete === false ? ["Some routes could not be fully evaluated."] : []),
+    ],
     /** The sketch to draw. */
     subject: row ?? (meditation && action.title.endsWith(` ${meditation.name}`) ? meditation : null),
     stats,
