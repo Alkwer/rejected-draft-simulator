@@ -1555,6 +1555,7 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
 .view-redraw .tool-rows > .planner-group > :not(summary) { max-width: 60rem; }
 @media (min-width: 1080px) {
   .redraw-lead { grid-template-columns: minmax(0, 1fr) 21rem; }
+  .redraw-lead:has(> .closed-game[hidden]) { grid-template-columns: minmax(0, 1fr); }
   .closed-game { padding-top: 6px; }
   .view-redraw .planner-group > summary { display: grid; grid-template-columns: 15rem minmax(0, 1fr); align-items: baseline; gap: 16px; }
 }

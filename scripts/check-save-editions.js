@@ -428,8 +428,8 @@ async function checkRedrawWatch(browser, url, dir) {
     await page.addInitScript(() => { if (!localStorage.getItem("rd-sim-redraw-watch")) localStorage.setItem("rd-sim-redraw-watch", JSON.stringify({ targets: ["removed_from_catalog"] })); });
     await page.goto(url);
     await showView(page, "redraw");
-    // The message about the slot can take more lines than the loading text above the settings.
-    await page.waitForFunction(() => !/^Reading/.test(document.querySelector("#closedGame").textContent));
+    // Without a readable slot the closed-game forecast gives its room to the settings below it.
+    await page.locator(".closed-game").waitFor({ state: "hidden" });
     const settingsSummary = page.locator(".redraw-watch #redrawWatchSettings > summary");
     const bounds = await settingsSummary.boundingBox();
     assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 844);
