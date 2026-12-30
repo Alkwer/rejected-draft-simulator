@@ -13,12 +13,21 @@ function element(tag, text, className) {
   return node;
 }
 
-function field(labelText, { name, type = "text", value = "", ...attributes } = {}) {
+let hintCounter = 0;
+
+function field(labelText, { name, type = "text", value = "", hint = "", ...attributes } = {}) {
   const label = element("label", labelText);
   const input = element("input");
   Object.assign(input, { name, type, value, ...attributes });
   label.append(input);
-  return { label, input };
+  if (!hint) return { root: label, label, input };
+  const wrapper = element("div", "", "field");
+  const hintId = `whatIfHint-${++hintCounter}`;
+  const note = element("small", hint, "field-hint");
+  note.id = hintId;
+  input.setAttribute("aria-describedby", hintId);
+  wrapper.append(label, note);
+  return { root: wrapper, label, input };
 }
 
 function button(text, type = "button") {
@@ -70,9 +79,14 @@ function loadoutEditor(index, initial, catalog, remove, save) {
   });
   const zone = choice("Meditation zone", [["gold", "Gold"], ["teal", "Teal"], ["normal", "Normal"]]);
   zone.select.value = initial?.meditation?.zone ?? "gold";
-  const minimums = field("Rarity minimums", { name: "minimums", placeholder: "scrap=1, rough=3", maxLength: 100,
-    value: Object.entries(initial?.minimums ?? {}).map(([rarity, amount]) => `${rarity}=${amount}`).join(", ") });
-  extras.append(erased.root, guarantees.root, sketch.root, stats.root, zone.label, minimums.label);
+  const minimums = field("Rarity minimums", {
+    name: "minimums",
+    placeholder: "scrap=1, rough=3",
+    maxLength: 100,
+    hint: "Comma-separated rarity=count pairs (scrap, rough, framed, opus, masterpiece).",
+    value: Object.entries(initial?.minimums ?? {}).map(([rarity, amount]) => `${rarity}=${amount}`).join(", "),
+  });
+  extras.append(erased.root, guarantees.root, sketch.root, stats.root, zone.label, minimums.root);
   options.append(element("summary", "Erasers, guarantees, meditation and minimums"), extras);
   options.open = Boolean(initial?.erasedIds.length || initial?.guaranteedIds.length || initial?.meditation || initial?.minimums);
   const removeButton = button("Remove loadout");

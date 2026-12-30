@@ -7,13 +7,14 @@
 <div class="log-columns">
 <section class="panel log-panel"><h2>Import snapshots</h2>
 <form id="snapshotForm" class="log-fields"><label class="file-picker">Save exports<input id="files" type="file" accept=".txt,.json" multiple required><span data-file-empty="Choose save exports">Choose save exports</span></label>
-<label>Name<input id="label" maxlength="80"></label><label>Slot or run label<input id="snapshotGroup" maxlength="120"></label>
-<label>Tags<input id="tags" maxlength="120" placeholder="farm, before redraw"></label>
+<label>Name<input id="label" maxlength="80"></label>
+<div class="field"><label for="snapshotGroup">Slot or run label</label><input id="snapshotGroup" maxlength="120" aria-describedby="snapshotGroupHint"><small id="snapshotGroupHint" class="field-hint">Groups related saves in Progress history (e.g. Slot 1 or Run 12).</small></div>
+<div class="field"><label for="tags">Tags</label><input id="tags" maxlength="120" placeholder="farm, before redraw" aria-describedby="tagsHint"><small id="tagsHint" class="field-hint">Comma-separated keywords for quick filtering.</small></div>
 <label>Decision taken<input id="decision" maxlength="500"></label><label>Notes<input id="note" maxlength="1000"></label>
 <button class="mini-button" type="submit">Save snapshots</button></form>
 <h2>Import observations</h2><form id="observationForm" class="log-fields">
 <label class="file-picker">Fight records (JSON, JSONL or CSV)<input id="observations" type="file" accept=".csv,.json,.jsonl" required><span data-file-empty="Choose a fight record file">Choose a fight record file</span></label>
-<label>Associated snapshot<select id="associated"></select></label>
+<div class="field"><label for="associated">Associated snapshot</label><select id="associated" aria-describedby="associatedHint"></select><small id="associatedHint" class="field-hint">Optional save snapshot taken right before these fights.</small></div>
 <button class="mini-button" type="submit">Import fights</button></form>
 <details><summary>Observation fields</summary><p>Include targetId, outcome (win, loss or timeout) and seconds. Use encounterId to identify repeats. For profiles, include buildId, modelVersion, maxSeconds, forecastWinRate (0–1), playerStats, targetStats and combatAssumptions. Include each side’s immunities and vulnerability when known. CSV accepts JSON values for stats, assumptions and modifiers.</p></details>
 <p id="message" role="status" class="log-status"></p>

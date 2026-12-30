@@ -1816,7 +1816,7 @@ async function checkLongFarm(browser, dir) {
     await session.getByText(/Win once against First Draft.*by the deadline/).waitFor();
     await session.getByText(/Win once against Second Draft.*by the deadline/).waitFor();
     assert.equal(await session.locator("li").count(), 4);
-    await session.getByLabel("Farm for one win first").selectOption("first");
+    await session.getByLabel("Helper sketch to farm first").selectOption("first");
     await session.getByRole("button", { name: "Compare chances" }).click();
     await session.getByText(/Win once against First Draft.*by the deadline/).waitFor();
     await session.getByText(/The chance is uncertain because some fight samples had too few wins/).waitFor();
