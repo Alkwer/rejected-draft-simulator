@@ -452,9 +452,9 @@
                             <small id="strategyGoalQHint" class="field-hint">Target Q amount to reach in this run.</small>
                           </div>
                           <div class="field">
-                            <label for="strategySoftcapSecondsInput">Time to softcap (seconds)</label>
+                            <label for="strategySoftcapSecondsInput">Time to softcap override (seconds)</label>
                             <input id="strategySoftcapSecondsInput" type="number" min="0" step="60" placeholder="e.g. 600" aria-describedby="strategySoftcapHint">
-                            <small id="strategySoftcapHint" class="field-hint">Maximum seconds willing to wait for the next Q softcap before redrawing.</small>
+                            <small id="strategySoftcapHint" class="field-hint">Manual estimate of seconds remaining until the next Q softcap; overrides the automatic Steam projection.</small>
                           </div>
                           <div class="field">
                             <label for="strategyGoalCurrencyInput">Currency goal</label>
@@ -644,7 +644,7 @@
                       <div class="field">
                         <label for="autoRedrawCustomMinimums">Required rarity minimums (optional)</label>
                         <input id="autoRedrawCustomMinimums" type="text" placeholder="e.g. 23/12/1/0" aria-describedby="autoRedrawCustomMinimumsHint">
-                        <small id="autoRedrawCustomMinimumsHint" class="field-hint">Slash-separated counts in order: Scrap/Rough/Framed/Opus (optional /Masterpiece).</small>
+                        <small id="autoRedrawCustomMinimumsHint" class="field-hint">Rough/Framed/Opus/Masterpiece (4 counts) or Scrap/Rough/Framed/Opus/Masterpiece (5 counts).</small>
                       </div>
                       <div class="field">
                         <label for="autoRedrawMinMatches">Minimum watched sketches on board</label>
@@ -687,7 +687,7 @@
                         <div class="field">
                           <label for="qPresetCandidates">Candidate rarity minimums (optional)</label>
                           <input id="qPresetCandidates" type="text" placeholder="e.g. 23/12/1/0~25/11/1/0" aria-describedby="qPresetCandidatesHint">
-                          <small id="qPresetCandidatesHint" class="field-hint">Scrap/Rough/Framed/Opus counts; separate multiple settings with ~.</small>
+                          <small id="qPresetCandidatesHint" class="field-hint">Rough/Framed/Opus/Masterpiece (or 5 counts starting with Scrap); separate multiple settings with ~.</small>
                         </div>
                       </div>
                       <div class="tool-actions">
@@ -713,7 +713,7 @@
                         <div class="field">
                           <label for="optimizeMinimums">Starting rarity minimums (optional)</label>
                           <input id="optimizeMinimums" type="text" placeholder="Best allowed setting" aria-describedby="optimizeMinimumsHint">
-                          <small id="optimizeMinimumsHint" class="field-hint">Scrap/Rough/Framed/Opus counts, or leave blank for the best allowed setting.</small>
+                          <small id="optimizeMinimumsHint" class="field-hint">Rough/Framed/Opus/Masterpiece (or 5 counts starting with Scrap), or leave blank for the best allowed setting.</small>
                         </div>
                       </div>
                       <div class="tool-actions">

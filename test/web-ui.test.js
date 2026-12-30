@@ -383,4 +383,8 @@ test("complex form fields provide linked helper descriptions", () => {
     assert.match(html, new RegExp(`id="${inputId}"[^>]*aria-describedby="[^"]*\\b${hintId}\\b`));
     assert.match(html, new RegExp(`<small id="${hintId}" class="field-hint">[^<]+</small>`));
   }
+  assert.match(html, /id="autoRedrawCustomMinimumsHint"[^>]*>Rough\/Framed\/Opus\/Masterpiece/);
+  assert.match(html, /id="qPresetCandidatesHint"[^>]*>Rough\/Framed\/Opus\/Masterpiece/);
+  assert.match(html, /id="optimizeMinimumsHint"[^>]*>Rough\/Framed\/Opus\/Masterpiece/);
+  assert.match(html, /id="strategySoftcapHint"[^>]*>Manual estimate of seconds remaining/);
 });
