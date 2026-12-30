@@ -4,7 +4,7 @@ import { linePlot } from "./charts.js";
 import { formatDuration, formatQ, redrawVerdict, timingAssumptions } from "./run-journal-text.js";
 
 /** @typedef {{ seconds: number, quintessence: string, perHour: string }} RatePoint */
-/** @typedef {{ status: string, elapsedSeconds: number, overheadSeconds: number, brushes: any, current: RatePoint, best: RatePoint, gain: number | null, points: RatePoint[] }} Timing */
+/** @typedef {{ status: string, elapsedSeconds: number, overheadSeconds: number, readyTimeSkips?: number, brushes: any, current: RatePoint, best: RatePoint, gain: number | null, points: RatePoint[] }} Timing */
 
 const HOUR = 3600;
 /** @type {{ seconds: number, ticks: [number, string][] }[]} */

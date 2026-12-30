@@ -3,6 +3,7 @@
 
 export function formatDuration(seconds) {
   if (!Number.isFinite(seconds)) return "—";
+  if (seconds > 0 && Math.round(seconds) < 60) return `${Math.max(1, Math.round(seconds))} s`;
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
   if (minutes < 48 * 60) return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
@@ -33,9 +34,12 @@ function brushNote(brushes) {
     ? "Your presets switch by themselves, so the real Q will differ." : "Switching a preset, by hand or by timer, changes this forecast."}`];
 }
 
+const readySkipHeadline = count => (count === 1 ? "Use Temporal Skip, then redraw" : `Use ${count} Temporal Skips, then redraw`);
+
 /** What the redraw forecast counts and leaves out. */
-export const timingAssumptions = ({ overheadSeconds, brushes }) => [
+export const timingAssumptions = ({ overheadSeconds, brushes, readyTimeSkips = 0 }) => [
   `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins, upgrades or manual Concept milestones in this run.`,
+  ...(readyTimeSkips > 0 ? [`Includes ${readyTimeSkips === 1 ? "1 ready Temporal Skip" : `${readyTimeSkips} ready Temporal Skips`}.`] : []),
   ...brushNote(brushes),
 ];
 
@@ -48,15 +52,20 @@ const LIVE_SAVE_MS = 10 * 60_000;
  */
 export function redrawVerdict(timing, savedAt, now) {
   if (!timing?.best) return { headline: "When to redraw", lead: timingSummary(timing)[0] };
-  const { status, current, best, gain } = timing;
+  const { status, current, best, gain, readyTimeSkips = 0 } = timing;
   const rate = `${formatQ(current.perHour)} to ${formatQ(best.perHour)} Q per hour, ${times(gain)} the current rate`;
-  if (status === "now") return { headline: "Redraw now", lead: `Waiting no longer raises Q per hour. This run earns ${formatQ(current.perHour)} Q per hour.` };
+  if (status === "now") {
+    return readyTimeSkips > 0
+      ? { headline: readySkipHeadline(readyTimeSkips),
+        lead: `Waiting after using ${readyTimeSkips === 1 ? "it" : "them"} no longer raises Q per hour. This run earns ${formatQ(current.perHour)} Q per hour.` }
+      : { headline: "Redraw now", lead: `Waiting no longer raises Q per hour. This run earns ${formatQ(current.perHour)} Q per hour.` };
+  }
   if (status === "rising") return { headline: "Keep this run", lead: `Q per hour still rises ${formatDuration(best.seconds)} from now, from ${rate}.` };
   const age = now - savedAt;
   const lead = `Waiting raises this run from ${rate}. After that, the rate falls.`;
   if (!(age >= 0 && age < Math.max(LIVE_SAVE_MS, best.seconds * 1000))) return { headline: `Redraw in about ${formatDuration(best.seconds)}`, lead: `${lead} Counted from the last save.` };
   const left = Math.ceil(best.seconds - age / 1000);
-  if (left <= 0) return { headline: "Redraw now", lead: "The best moment forecast from the last save has come." };
+  if (left <= 0) return { headline: readyTimeSkips > 0 ? readySkipHeadline(readyTimeSkips) : "Redraw now", lead: "The best moment forecast from the last save has come." };
   return { headline: left < 3600 ? `Redraw in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : `Redraw in about ${formatDuration(left)}`, lead };
 }
 
@@ -65,9 +74,11 @@ export function timingSummary(timing) {
   if (!timing) return ["Open the game once so its active Steam slot can be read."];
   if (timing.status === "unsupported") return ["Redraw timing is not available for this save."];
   if (timing.status === "no_q") return ["This run has no Quintessence yet, so keep playing it."];
-  const { current, best, elapsedSeconds } = timing;
+  const { current, best, elapsedSeconds, readyTimeSkips = 0 } = timing;
   const headline = {
-    now: "Redraw now. Waiting no longer raises Q per hour.",
+    now: readyTimeSkips > 0
+      ? `${readySkipHeadline(readyTimeSkips)}. Waiting no longer raises Q per hour.`
+      : "Redraw now. Waiting no longer raises Q per hour.",
     wait: `Redraw in about ${formatDuration(best.seconds)}.`,
     rising: `Keep this run. Q per hour still rises ${formatDuration(best.seconds)} from now.`,
   }[timing.status];

@@ -1,11 +1,12 @@
 // @ts-check
-import { Amount, estimateSteamQuintessence } from "./steam-quintessence.js";
+import { Amount, TIME_SKIP_DEFAULTS, estimateSteamQuintessence } from "./steam-quintessence.js";
 import { brushAssumption } from "./brush-plan.js";
 import { toNumber } from "./save.js";
 import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
 
 const HOUR = 3600;
-const HORIZONS = [0, 0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24, 36, 48, 72].map(hours => hours * HOUR);
+const HORIZONS = [0, 60, 180, 300, 600, 900, 1800, HOUR, 2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR, 8 * HOUR, 12 * HOUR, 18 * HOUR, 24 * HOUR, 36 * HOUR, 48 * HOUR, 72 * HOUR];
+const MAX_HORIZON = HORIZONS[HORIZONS.length - 1];
 /** Waiting for less than this relative gain is not worth a recommendation. */
 const MIN_GAIN = 1.02;
 export const DEFAULT_REDRAW_OVERHEAD_SECONDS = 300;
@@ -25,6 +26,21 @@ const collectedLog10 = (state, seconds, pending) => log10(redrawCollectedQuintes
   { ...state, offlineTime: toNumber(state.offlineTime) + seconds }, { extraPendingQuintessence: /** @type {any} */ (pending) }).collectedQuintessence);
 
 /**
+ * Seconds until the next whole Temporal Skip charge finishes refilling, after any ready charges are used.
+ * @param {Record<string, any>} state
+ */
+function nextTimeSkipSeconds(state) {
+  const fundamentals = state?.fundamentals;
+  if (!(toNumber(fundamentals?.timeSkipsUnlocked) > 0)) return null;
+  const charges = Math.max(0, toNumber(state?.timeSkipCharges));
+  const cap = toNumber(fundamentals?.maxTimeSkips) || TIME_SKIP_DEFAULTS.cap;
+  if (!(cap >= 1)) return null;
+  const recharge = (toNumber(fundamentals?.timeSkipChargeHours) || TIME_SKIP_DEFAULTS.chargeHours) * HOUR;
+  const seconds = Math.ceil((1 - (charges - Math.floor(charges))) * recharge);
+  return seconds > 0 && seconds < MAX_HORIZON ? seconds : null;
+}
+
+/**
  * When to redraw for the most Quintessence per hour of the whole run, including the time spent
  * finding the next board. The forecast covers synthesis, the milestones Steam buys by itself,
  * Temporal Skips and softcap, and applies the redraw payout rules of the mode and universe.
@@ -36,36 +52,53 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   const elapsedSeconds = toNumber(state.activeTime) + toNumber(state.offlineTime);
   /** @param {number} seconds */
   const point = seconds => {
-    const forecast = estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: seconds > 0, milestonePolicy: "bridge" });
+    const forecast = estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: true, milestonePolicy: "bridge" });
     if (forecast.status === "unsupported") return null;
-    const pending = seconds > 0 ? forecast.projectedPendingQuintessence : forecast.pendingQuintessence;
+    const pending = forecast.projectedPendingQuintessence;
     const logQ = collectedLog10(state, seconds, pending);
-    return { seconds, empty: log10(Amount.from(pending)) === -Infinity, logQ, logRate: logQ - Math.log10((elapsedSeconds + seconds + overheadSeconds) / HOUR) };
+    return { seconds, empty: log10(Amount.from(pending)) === -Infinity, logQ, logRate: logQ - Math.log10((elapsedSeconds + seconds + overheadSeconds) / HOUR), forecast };
   };
   /** @param {{ seconds: number, logQ: number, logRate: number }} item */
   const present = ({ seconds, logQ, logRate }) => ({ seconds, quintessence: fromLog10(logQ), perHour: fromLog10(logRate) });
   const base = { elapsedSeconds, overheadSeconds, brushes: brushAssumption(state) };
 
-  const sampled = HORIZONS.map(point);
-  const points = sampled.flatMap(item => (item ? [item] : []));
-  if (points.length !== sampled.length) return { ...base, status: "unsupported" };
-  if (points.every(item => item.empty)) return { ...base, status: "no_q" };
+  const seen = new Set();
+  /** @type {NonNullable<ReturnType<typeof point>>[]} */
+  const points = [];
+  /** @param {number} seconds */
+  const sample = seconds => {
+    if (seen.has(seconds)) return true;
+    seen.add(seconds);
+    const item = point(seconds);
+    if (!item) return false;
+    points.push(item);
+    return true;
+  };
+  for (const seconds of HORIZONS) {
+    if (!sample(seconds)) return { ...base, status: "unsupported" };
+  }
   const now = points[0];
+  const readyTimeSkips = now.forecast.timeSkipsUsed ?? 0;
+  const skipAt = nextTimeSkipSeconds(state);
+  if (skipAt != null) sample(skipAt);
+  for (const milestone of points[points.length - 1].forecast.automaticMilestones ?? []) {
+    const at = Math.ceil(milestone.seconds);
+    if (at > 0 && at < MAX_HORIZON) sample(at);
+  }
+  points.sort((a, b) => a.seconds - b.seconds);
+  if (points.every(item => item.empty)) return { ...base, readyTimeSkips, status: "no_q" };
   const best = () => points.reduce((top, item) => (item.logRate > top.logRate ? item : top));
   // Sample the interval around the coarse peak once more, so the advice is not tied to the grid.
   const peak = points.indexOf(best());
-  if (peak > 0 && peak < points.length - 1) {
-    const [from, to] = [points[peak - 1].seconds, points[peak + 1].seconds];
-    for (let step = 1; step < 8; step++) {
-      const extra = point(Math.round(from + (to - from) * step / 8));
-      if (extra) points.push(extra);
-    }
+  if (peak < points.length - 1) {
+    const [from, to] = [points[Math.max(0, peak - 1)].seconds, points[peak + 1].seconds];
+    for (let step = 1; step < 8; step++) sample(Math.round(from + (to - from) * step / 8));
     points.sort((a, b) => a.seconds - b.seconds);
   }
   const top = best();
   const gain = 10 ** (top.logRate - now.logRate);
-  const status = !(gain >= MIN_GAIN) ? "now" : top.seconds >= HORIZONS[HORIZONS.length - 1] ? "rising" : "wait";
-  return { ...base, status, current: present(now), best: present(status === "now" ? now : top),
+  const status = !(gain >= MIN_GAIN) ? "now" : top.seconds >= MAX_HORIZON ? "rising" : "wait";
+  return { ...base, readyTimeSkips, status, current: present(now), best: present(status === "now" ? now : top),
     gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present) };
 }
 
