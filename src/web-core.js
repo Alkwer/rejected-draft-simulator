@@ -194,7 +194,7 @@ export function createWebAnalysis({
   expectedCatalogHash,
   expectedModelVersion,
   catalogRevision,
-} = {}, onPrimary, onBoard, forecastWinRate) {
+} = {}, onPrimary, onBoard, forecastWinRate, compareQ = compareBoardQ) {
   const strategy = normalizeStrategyOptions(strategyOptions);
   let replayIdentity;
   if (identifyInputs) {
@@ -269,7 +269,9 @@ export function createWebAnalysis({
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
   const boardChecksQ = nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null);
   const { horizonSeconds: qHorizonSeconds, redrawNow } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
-  const rawQPlan = (nextMoveGoal === "pending_q" || boardChecksQ) && compareBoardQ({
+  // Comparing Q routes takes seconds, so show the fight odds first.
+  if (nextMoveGoal === "pending_q" || boardChecksQ) onBoard?.(activeSketches);
+  const rawQPlan = (nextMoveGoal === "pending_q" || boardChecksQ) && compareQ({
     state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: qHorizonSeconds, pendingQGoal,
     trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
   });

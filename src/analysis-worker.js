@@ -6,6 +6,7 @@ import { compareFarmCheckpoint } from "./farm-checkpoint.js";
 import { createCompanionFightFixture } from "./companion-fight-fixture.js";
 import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { findReplayCatalog } from "./catalog-history.js";
+import { createBoardQPool } from "./board-q-worker.js";
 import { createFarmForecastPool } from "./farm-forecast-worker.js";
 import { planStatCurve, rankStats } from "./stat-curve.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
@@ -15,12 +16,14 @@ const workerName = "simulator-analysis";
 
 if (workerData === workerName && parentPort) {
   const farmWinRates = new Map();
+  // Closing this worker also ends the helpers the pool keeps ready.
+  const boardQ = createBoardQPool();
   const catalogAnalyses = {
     snapshots: compareSnapshots, whatIf: compareWhatIf, checkpoint: compareFarmCheckpoint, companion: createCompanionAnalysis, companionFixture: createCompanionFightFixture,
     dashboard(options, onPrimary, onBoard) {
       const pool = createFarmForecastPool({ cache: farmWinRates });
       try {
-        return createWebAnalysis(options, onPrimary, onBoard, pool.forecast);
+        return createWebAnalysis(options, onPrimary, onBoard, pool.forecast, boardQ.compare);
       } finally {
         pool.close();
       }

@@ -1014,9 +1014,23 @@ function addCurrency({ bag, name, amount }) {
   }
 }
 
+// Every projected victory copies all balances, but changes only a few of them.
+const MAX_CACHED_BALANCES = 4096;
+const balances = new Map();
+
+function reportBalance(value) {
+  if (typeof value !== "number" && typeof value !== "string") return reportAmount(readAmount(value)) ?? toNumber(value, null);
+  let balance = balances.get(value);
+  if (balance === undefined) {
+    balance = reportAmount(readAmount(value)) ?? toNumber(value, null);
+    if (balances.size >= MAX_CACHED_BALANCES) balances.clear();
+    balances.set(value, balance);
+  }
+  return balance;
+}
+
 function currencyBag(raw = {}) {
-  return Object.fromEntries(Object.entries(raw ?? {}).map(([name, value]) =>
-    [name, reportAmount(readAmount(value)) ?? toNumber(value, null)]));
+  return Object.fromEntries(Object.entries(raw ?? {}).map(([name, value]) => [name, reportBalance(value)]));
 }
 
 function numericObject(raw = {}) {
