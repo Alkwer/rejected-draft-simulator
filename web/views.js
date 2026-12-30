@@ -10,10 +10,6 @@ export function initViews({ onChange } = {}) {
     button.addEventListener("click", () => {
       const name = button.dataset.showView;
       showView(name);
-      // A view made of collapsed sections opens its main one, so a tab never lands on a bare list of headings.
-      const view = views.find((item) => item.dataset.view === name);
-      const main = view?.dataset.opens && view.querySelector(view.dataset.opens);
-      if (main && !view.querySelector(":scope > details[open]")) main.open = true;
       window.scrollTo(0, 0);
       onChange?.(name);
     });
@@ -27,6 +23,7 @@ export function showView(name) {
     if (button.dataset.showView === name) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
+  document.dispatchEvent(new Event("viewchange"));
 }
 
 /** Shows the view around an element before code scrolls to it or moves focus there. */

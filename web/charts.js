@@ -47,10 +47,10 @@ export function endedBy(seconds, share, end) {
 }
 
 /**
- * @param {{ summary: string, x: { min?: number, max: number, log?: boolean, title: string, ticks: [number, string][] }, y: string, lines: Line[],
- *   marker?: { x: number, label: string }, readout?: (x: number) => string }} options
+ * The plot and its axes, without a title or a readout.
+ * @param {{ summary: string, x: { min?: number, max: number, log?: boolean, ticks: [number, string][] }, lines: Line[], marker?: { x: number, label: string } }} options
  */
-export function shareChart({ summary, x, y, lines, marker, readout }) {
+export function linePlot({ summary, x, lines, marker }) {
   const min = x.min ?? 0;
   const scale = (/** @type {number} */ value) => (x.log ? Math.log(value) : value);
   const [from, to] = [scale(min), scale(x.max)];
@@ -58,13 +58,6 @@ export function shareChart({ summary, x, y, lines, marker, readout }) {
   const px = (/** @type {number} */ value) => (left(value) * SIZE).toFixed(1);
   const py = (/** @type {number} */ value) => ((1 - value) * SIZE).toFixed(1);
 
-  const figure = element("figure", "chart");
-  const legend = element("ul", "chart-legend");
-  for (const { label, tone } of lines) {
-    const item = element("li", "", label);
-    item.dataset.tone = tone;
-    legend.append(item);
-  }
   const frame = element("div", "chart-frame");
   const plot = element("div", "chart-plot");
   const svg = shape("svg", { viewBox: `0 0 ${SIZE} ${SIZE}`, preserveAspectRatio: "none", role: "img", "aria-label": summary });
@@ -96,8 +89,6 @@ export function shareChart({ summary, x, y, lines, marker, readout }) {
     // A line of no length with round caps stays a circle however the drawing stretches.
     if (dots) svg.append(shape("path", { class: "chart-dot", "data-tone": tone, d: points.map(([at, value]) => `M${px(at)} ${py(value)}h0`).join("") }));
   }
-  const cursor = shape("path", { class: "chart-cursor", d: "" });
-  svg.append(cursor);
   plot.prepend(svg);
   const axis = element("div", "chart-x");
   for (const [value, text] of x.ticks) {
@@ -106,15 +97,40 @@ export function shareChart({ summary, x, y, lines, marker, readout }) {
     axis.append(label);
   }
   frame.append(plot, axis);
+  /** Where the pointer is across the plot, from 0 to 1. @param {PointerEvent} event */
+  const shareAt = event => {
+    const box = plot.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
+  };
+  /** @param {PointerEvent} event */
+  const valueAt = event => {
+    const value = from + shareAt(event) * (to - from);
+    return x.log ? Math.exp(value) : value;
+  };
+  return { frame, plot, svg, position: left, shareAt, valueAt };
+}
+
+/**
+ * @param {{ summary: string, x: { min?: number, max: number, log?: boolean, title: string, ticks: [number, string][] }, y: string, lines: Line[],
+ *   marker?: { x: number, label: string }, readout?: (x: number) => string }} options
+ */
+export function shareChart({ summary, x, y, lines, marker, readout }) {
+  const { frame, plot, svg, shareAt, valueAt } = linePlot({ summary, x, lines, marker });
+  const figure = element("figure", "chart");
+  const legend = element("ul", "chart-legend");
+  for (const { label, tone } of lines) {
+    const item = element("li", "", label);
+    item.dataset.tone = tone;
+    legend.append(item);
+  }
   figure.append(element("p", "chart-title", y), legend, frame, element("p", "chart-x-title", x.title));
   if (readout) {
+    const cursor = shape("path", { class: "chart-cursor", d: "" });
+    svg.append(cursor);
     const output = element("p", "chart-readout", summary);
     const show = (/** @type {PointerEvent} */ event) => {
-      const box = plot.getBoundingClientRect();
-      const share = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
-      const value = from + share * (to - from);
-      cursor.setAttribute("d", `M${(share * SIZE).toFixed(1)} 0V${SIZE}`);
-      output.textContent = readout(x.log ? Math.exp(value) : value);
+      cursor.setAttribute("d", `M${(shareAt(event) * SIZE).toFixed(1)} 0V${SIZE}`);
+      output.textContent = readout(valueAt(event));
     };
     plot.addEventListener("pointermove", show);
     plot.addEventListener("pointerdown", show);

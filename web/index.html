@@ -514,23 +514,49 @@
             </section>
           </div>
         </div>
-        <div class="view" data-view="redraw" data-opens="#runJournalDetails" hidden>
+        <div class="view view-redraw" data-view="redraw" hidden>
           <div class="view-stack">
-            <details id="runJournalDetails" class="view-lead">
-              <summary><span class="row-title">When to redraw</span><span class="row-hint">The moment with the most Q per hour</span></summary>
-              <div class="tool-content">
-                <section class="control-section">
-                  <div id="redrawTiming" role="status">Reading the active Steam slot…</div>
-                </section>
-                <section class="control-section">
-                  <h2>Q if you close the game</h2>
-                  <label class="closed-hours">Hours closed
-                    <input id="closedHours" type="number" min="0.5" max="1440" step="any" value="8" required>
-                  </label>
-                  <div id="closedGame" role="status">Reading the active Steam slot…</div>
-                </section>
-              </div>
-            </details>
+            <div class="redraw-lead">
+              <section id="redrawSheet" class="sheet" aria-labelledby="redrawHeadline">
+                <h2 id="redrawHeadline">When to redraw</h2>
+                <p id="redrawTiming" class="sheet-lead" role="status">Reading the active Steam slot…</p>
+                <div id="redrawExplorer" hidden>
+                  <div class="sheet-row">
+                    <h3>Q per hour if you redraw later</h3>
+                    <div class="segments" role="group" aria-label="Time shown">
+                      <button type="button" data-redraw-range="3600" aria-pressed="false">1 h</button>
+                      <button type="button" data-redraw-range="28800" aria-pressed="false">8 h</button>
+                      <button type="button" data-redraw-range="259200" aria-pressed="false">3 days</button>
+                    </div>
+                  </div>
+                  <p class="sheet-note">100% is the best rate.</p>
+                  <div id="redrawChart"></div>
+                  <input id="redrawMoment" type="range" min="0" step="1" aria-label="Redraw time to inspect">
+                  <dl class="moment">
+                    <div><dt>Redraw</dt><dd id="momentWhen"></dd></div>
+                    <div><dt>Q collected</dt><dd id="momentQ"></dd></div>
+                    <div><dt>Q per hour</dt><dd id="momentRate"></dd></div>
+                    <div><dt>Compared with the best</dt><dd id="momentShare"></dd></div>
+                  </dl>
+                </div>
+                <p id="redrawAssumptions" class="sheet-note"></p>
+              </section>
+              <section class="closed-game" aria-labelledby="closedGameTitle">
+                <h2 id="closedGameTitle">Q if you close the game</h2>
+                <label class="closed-hours">Hours closed
+                  <input id="closedHours" type="number" min="0.5" max="1440" step="any" value="8" required>
+                </label>
+                <div class="closed-presets" role="group" aria-label="Common times">
+                  <button type="button" data-closed-hours="1">1 h</button>
+                  <button type="button" data-closed-hours="4">4 h</button>
+                  <button type="button" data-closed-hours="8">8 h</button>
+                  <button type="button" data-closed-hours="12">12 h</button>
+                  <button type="button" data-closed-hours="24">24 h</button>
+                  <button type="button" data-closed-hours="48">48 h</button>
+                </div>
+                <div id="closedGame" role="status">Reading the active Steam slot…</div>
+              </section>
+            </div>
             <section class="tool-group" aria-labelledby="groupFindTheNextBoard">
               <h2 id="groupFindTheNextBoard">Find the next board</h2>
               <div class="tool-rows">

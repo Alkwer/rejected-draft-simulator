@@ -33,12 +33,39 @@ function brushNote(brushes) {
     ? "Your presets switch by themselves, so the real Q will differ." : "Switching a preset, by hand or by timer, changes this forecast."}`];
 }
 
+/** What the redraw forecast counts and leaves out. */
+export const timingAssumptions = ({ overheadSeconds, brushes }) => [
+  `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins, upgrades or manual Concept milestones in this run.`,
+  ...brushNote(brushes),
+];
+
+/** The game saves more often than this while it runs. An older save no longer tells how the run is doing now. */
+const LIVE_SAVE_MS = 10 * 60_000;
+
+/**
+ * The dashboard's headline and the sentence under it. The forecast starts at the save, so the countdown does too.
+ * An old save gets the plain estimate, because the game may have been closed since.
+ */
+export function redrawVerdict(timing, savedAt, now) {
+  if (!timing?.best) return { headline: "When to redraw", lead: timingSummary(timing)[0] };
+  const { status, current, best, gain } = timing;
+  const rate = `${formatQ(current.perHour)} to ${formatQ(best.perHour)} Q per hour, ${times(gain)} the current rate`;
+  if (status === "now") return { headline: "Redraw now", lead: `Waiting no longer raises Q per hour. This run earns ${formatQ(current.perHour)} Q per hour.` };
+  if (status === "rising") return { headline: "Keep this run", lead: `Q per hour still rises ${formatDuration(best.seconds)} from now, from ${rate}.` };
+  const age = now - savedAt;
+  const lead = `Waiting raises this run from ${rate}. After that, the rate falls.`;
+  if (!(age >= 0 && age < Math.max(LIVE_SAVE_MS, best.seconds * 1000))) return { headline: `Redraw in about ${formatDuration(best.seconds)}`, lead: `${lead} Counted from the last save.` };
+  const left = Math.ceil(best.seconds - age / 1000);
+  if (left <= 0) return { headline: "Redraw now", lead: "The best moment forecast from the last save has come." };
+  return { headline: left < 3600 ? `Redraw in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : `Redraw in about ${formatDuration(left)}`, lead };
+}
+
 /** The verdict first, then the numbers behind it. */
 export function timingSummary(timing) {
   if (!timing) return ["Open the game once so its active Steam slot can be read."];
   if (timing.status === "unsupported") return ["Redraw timing is not available for this save."];
   if (timing.status === "no_q") return ["This run has no Quintessence yet, so keep playing it."];
-  const { current, best, elapsedSeconds, overheadSeconds } = timing;
+  const { current, best, elapsedSeconds } = timing;
   const headline = {
     now: "Redraw now. Waiting no longer raises Q per hour.",
     wait: `Redraw in about ${formatDuration(best.seconds)}.`,
@@ -48,8 +75,7 @@ export function timingSummary(timing) {
     headline,
     `Now: ${formatQ(current.quintessence)} Q after ${formatDuration(elapsedSeconds)}, ${formatQ(current.perHour)} Q per hour.`,
     ...(timing.status === "now" ? [] : [`Then: ${formatQ(best.quintessence)} Q, ${formatQ(best.perHour)} Q per hour (${times(timing.gain)} the current rate).`]),
-    `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins, upgrades or manual Concept milestones in this run.`,
-    ...brushNote(timing.brushes),
+    ...timingAssumptions(timing),
   ];
 }
 
