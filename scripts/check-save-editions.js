@@ -314,7 +314,9 @@ async function checkLoadoutsAndRouteLimit(browser, base) {
     assert.equal(await add.isDisabled(), true);
     const rows = page.locator("#routePlannerList button");
     assert.equal(await rows.count(), 32);
+    await rows.last().focus();
     await rows.last().press("Enter");
+    await page.waitForFunction(() => document.querySelectorAll("#routePlannerList button").length === 31);
     assert.equal(await rows.count(), 31);
     assert.ok(await rows.last().evaluate(button => button === document.activeElement));
     await rows.evaluateAll(() => {
@@ -3194,10 +3196,11 @@ const scenarios = [
 ];
 const selected = scenarios.filter(([name]) => !process.env.RD_TEST_SCENARIO || name === process.env.RD_TEST_SCENARIO);
 const parsedConcurrency = Number.parseInt(process.env.RD_TEST_CONCURRENCY ?? "", 10);
+const defaultMaxConcurrency = process.env.RD_TEST_BROWSER === "firefox" ? 2 : 4;
 const concurrency = Math.max(1, Math.min(selected.length || 1,
   Number.isFinite(parsedConcurrency) && parsedConcurrency > 0
     ? parsedConcurrency
-    : Math.min(4, Math.max(1, os.availableParallelism()))));
+    : Math.min(defaultMaxConcurrency, Math.max(1, os.availableParallelism()))));
 
 async function runScenario([name, run]) {
   const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
