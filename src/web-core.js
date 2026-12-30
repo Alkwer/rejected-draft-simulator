@@ -268,19 +268,23 @@ export function createWebAnalysis({
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
   const boardChecksQ = nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null);
-  const qHorizonSeconds = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
+  const { horizonSeconds: qHorizonSeconds, redrawNow } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
   const rawQPlan = (nextMoveGoal === "pending_q" || boardChecksQ) && compareBoardQ({
     state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: qHorizonSeconds, pendingQGoal,
     trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
   });
-  // In board mode, fall back smoothly to reward farming when Q synthesis is not unlocked or supported,
+  // In board mode, fall back smoothly to reward farming when Q synthesis is unsupported or produces no Q,
   // unless the user explicitly requested a pending Q goal.
-  const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || rawQPlan.status === "ok" || pendingQGoal != null)
+  const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
     ? rawQPlan : null;
-  const qRecommendation = qPlan ? {
-    action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
-    targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
-  } : null;
+  const qRecommendation = qPlan
+    ? (nextMoveGoal === "board" && redrawNow && !qPlan.bestId && pendingQGoal == null
+      ? { action: "redraw", targetId: null, reason: "redraw_rate_peaked" }
+      : {
+        action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
+        targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
+      })
+    : null;
   const boardRecommendation = nextMoveGoal === "board" ? (qRecommendation ?? createRunRecommendation(runOptions)) : null;
   // A redraw can still become a wait-for-softcap decision in the completed plan.
   const boardDecision = boardRecommendation && boardRecommendation.action !== "redraw" ? {
@@ -1157,19 +1161,34 @@ function describeBoardStatus(target, board) {
   return "available";
 }
 
+function hasProductiveQ(qPlan) {
+  if (!qPlan || qPlan.status !== "ok") return false;
+  if (qPlan.bestId) return true;
+  if (readAmount(qPlan.baseline)?.m) return true;
+  return [...(qPlan.rows ?? []), ...(qPlan.routes ?? [])].some(item => readAmount(item.pendingQ)?.m);
+}
+
 function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {
-  if (redrawInSeconds != null) return redrawInSeconds;
+  if (redrawInSeconds != null) return { horizonSeconds: redrawInSeconds, redrawNow: false };
   if (nextMoveGoal === "board" && isFullSteamSave(state)) {
     const timing = planRedrawTiming(state);
     if ((timing.status === "wait" || timing.status === "rising") && timing.best?.seconds > 0) {
-      return Math.min(86400, Math.max(60, Math.round(timing.best.seconds)));
+      return { horizonSeconds: Math.min(86400, Math.max(60, Math.round(timing.best.seconds))), redrawNow: false };
     }
+    if (timing.status === "now") return { horizonSeconds: 3600, redrawNow: true };
   }
-  return 3600;
+  return { horizonSeconds: 3600, redrawNow: false };
 }
 
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
   if (recommendation.qPlan) return describeBoardQ(recommendation.qPlan);
+  if (recommendation.action === "redraw" && recommendation.reason === "redraw_rate_peaked") {
+    return {
+      type: "redraw",
+      title: "Redraw now",
+      detail: "Q per hour has already peaked and no fight on this board improves pending Q.",
+    };
+  }
   if (recommendation.action === "target_complete") {
     const limit = recommendation.victoryLimit;
     return { type: "target_complete", title: `${planningTarget.name ?? planningTarget.id} reached the victory limit`,

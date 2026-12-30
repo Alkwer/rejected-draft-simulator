@@ -252,6 +252,36 @@ test("board goal integrates Q projection on Steam saves and falls back to reward
   });
   assert.equal(noSynthesis.recommendation.action, "finish_first");
   assert.equal(noSynthesis.recommendation.qPlan, undefined);
+
+  // With empty synthesis and zero Q from both synthesis and board fights, board mode keeps reward farming.
+  const zeroQ = createWebAnalysis({
+    save: {
+      state: { ...state, pendingQuintessence: "0", totalEarnedCurrencies: {}, concepts: {}, conceptMilestones: {} },
+      meta: { profile: "steam", gameVersion: "v0.978" },
+    },
+    sketches, trials: 20, maxSeconds: 5, nextMoveGoal: "board", seed: "board-q-zero",
+  });
+  assert.equal(zeroQ.recommendation.action, "finish_first");
+  assert.equal(zeroQ.recommendation.qPlan, undefined);
+
+  // When automatic redraw timing says "now" and the board has no Q-improving fight, recommend redrawing now.
+  const redrawNow = createWebAnalysis({
+    save: {
+      state: {
+        ...state,
+        activeTime: 7200,
+        pendingQuintessence: "1e9",
+        totalQuintessenceGained: "1e9",
+        totalEarnedCurrencies: {},
+        availableSketches: [],
+      },
+      meta: { profile: "steam", gameVersion: "v0.978" },
+    },
+    sketches, trials: 2, maxSeconds: 5, nextMoveGoal: "board", seed: "board-q-now",
+  });
+  assert.equal(redrawNow.recommendation.action, "redraw");
+  assert.equal(redrawNow.recommendation.reason, "redraw_rate_peaked");
+  assert.equal(redrawNow.nextAction.title, "Redraw now");
 });
 
 test("replay fingerprints retain array order and the catalog order used for redraw odds", () => {
