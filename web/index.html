@@ -28,9 +28,10 @@
           <button type="button" data-show-view="tools">Tools</button>
         </nav>
         <section class="start-import" aria-labelledby="importTitle">
-          <h2 id="importTitle">Start with your save</h2>
-          <p class="import-note">The simulator reads your save on this computer and never writes to it.</p>
+          <h2 id="importTitle">See which sketch to fight next</h2>
+          <p class="import-note">Load your save to get the next move and your win chance against every opponent on your board. The simulator reads the save on this computer and never writes to it.</p>
           <button id="startSteamButton" class="icon-button primary" type="button">Use active Steam slot</button>
+          <button id="tryExample" class="text-button" type="button">Try an example</button>
           <div id="slotFollow" class="slot-follow" hidden>
             <label class="watch-toggle"><input id="slotFollowEnabled" type="checkbox" aria-describedby="slotFollowStatus"> Update after each Steam save</label>
             <a id="openOverlay" class="text-button" href="/overlay" target="rd-overlay">Open small window</a>
@@ -53,11 +54,28 @@
             </div>
           </details>
           <div id="messageBar" class="message-bar hidden" role="status" aria-live="polite"></div>
+          <figure id="startPreview" class="start-preview">
+            <figcaption>An example result, with made-up stats</figcaption>
+            <div class="preview-move">
+              <span data-art="clockwork_heart" data-name="Clockwork Heart"><span class="sketch-art" aria-hidden="true">C</span></span>
+              <p>Next move <strong>Farm Clockwork Heart</strong></p>
+            </div>
+            <p id="previewOdds" class="preview-odds">Win chance</p>
+            <ul aria-labelledby="previewOdds">
+                <li><span data-art="dumb_door" data-name="Dumb Door"><span class="sketch-art" aria-hidden="true">D</span></span><span>Dumb Door</span><strong>78%<span class="board-meter" aria-hidden="true"><span style="width: 78%"></span></span></strong></li>
+                <li><span data-art="stygian_dweller" data-name="Stygian Dweller"><span class="sketch-art" aria-hidden="true">S</span></span><span>Stygian Dweller</span><strong>67%<span class="board-meter" aria-hidden="true"><span style="width: 67%"></span></span></strong></li>
+                <li><span data-art="mobius_strip" data-name="Mobius Strip"><span class="sketch-art" aria-hidden="true">M</span></span><span>Mobius Strip</span><strong>0%<span class="board-meter" aria-hidden="true"><span style="width: 0%"></span></span></strong></li>
+            </ul>
+          </figure>
         </section>
       </header>
 
       <main class="decision-workspace">
         <div id="liveStatus" class="live-status">
+          <div id="exampleNotice" hidden>
+            <span>This is an example with made-up stats, not your game.</span>
+            <button type="button" class="watch-action" id="leaveExample">Use my Steam slot</button>
+          </div>
           <div id="gameBuildNotice" role="status" hidden>
             <span id="gameBuildMessage"></span>
             <button type="button" class="watch-action" id="gameBuildRefresh">Refresh Steam data</button>
@@ -125,6 +143,22 @@
             <div id="boardInspector" class="board-inspector" hidden aria-live="polite"></div>
           </section>
           <div class="now-more">
+            <section id="firstTips" class="first-tips" aria-labelledby="firstTipsTitle" hidden>
+              <h2 id="firstTipsTitle" tabindex="-1">How to read this</h2>
+              <dl>
+                <dt>Next move</dt>
+                <dd>What to do in the game now. <b>Goal</b> changes what it aims for: rewards from this board, one sketch you want to beat, or the most Quintessence (Q) this run.</dd>
+                <dt>Win chance</dt>
+                <dd>The share of simulated fights you win from full health. “0% · ≤3.7%” means no wins in the sample, though the real chance could be up to 3.7%. Select an opponent to see more.</dd>
+                <dt>While you play</dt>
+                <dd>With your Steam slot loaded, turn on <b>Update after each Steam save</b> and the numbers follow your game. <b>Open small window</b> keeps the next move beside it.</dd>
+              </dl>
+              <div class="tool-actions">
+                <button id="tipsHide" type="button" class="mini-button">Hide tips</button>
+                <button id="tipsFollow" type="button" class="mini-button" hidden>Turn on updates</button>
+                <button id="tipsGlossary" type="button" class="text-button">Open the glossary</button>
+              </div>
+            </section>
             <section id="reliableFights" class="reliable-fights" aria-labelledby="reliableFightsTitle" hidden>
               <h2 id="reliableFightsTitle">Other reliable fights</h2>
               <table class="reliable-table">
@@ -214,6 +248,7 @@
                 <div id="targetPicks" class="target-picks" role="group" aria-labelledby="targetPicksTitle" hidden></div>
               </section>
             </div>
+            <p id="planEmpty" class="plan-empty">With a save loaded, this page also shows which fights to farm before this target, which boards to redraw for and what to buy next.</p>
             <section class="tool-group" aria-labelledby="groupBeatThisTarget">
               <h2 id="groupBeatThisTarget">Beat this target</h2>
               <div class="tool-rows">
@@ -937,6 +972,7 @@
                       <dt>Pinnacle</dt><dd>Run-scoped Quintessence multiplier earned for each sketch maxed during the current redraw.</dd>
                       <dt>Concept milestone</dt><dd>Threshold in a currency Concept that multiplies Quintessence synthesis rates.</dd>
                     </dl>
+                    <div class="tool-actions"><button id="tipsShow" type="button" class="mini-button">Show the tips in Now</button></div>
                   </div>
                 </details>
                 <details id="diagnosticsDetails" class="planner-group">

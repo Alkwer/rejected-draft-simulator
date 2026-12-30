@@ -41,7 +41,10 @@ async function openDetails(page, selector) {
   }
   // The planner groups its tools; these checks exercise every group.
   if (selector === "#farmPlanner") {
-    for (const group of ["#plannerRoute", "#plannerManual", "#plannerRedraw", "#plannerStrategy", "#plannerEconomy"]) await openDetails(page, group);
+    for (const group of ["#plannerRoute", "#plannerManual", "#plannerRedraw", "#plannerStrategy", "#plannerEconomy"]) {
+      // Without a save, Plan offers only the target.
+      if (await page.locator(group).isVisible()) await openDetails(page, group);
+    }
   }
 }
 
@@ -600,10 +603,11 @@ async function checkArtist(browser, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   try {
     await page.goto(url);
-    await openDetails(page, "#artistDetails");
     const check = page.getByRole("button", { name: "Check the Artist" });
-    await check.click();
-    await page.locator("#artistResult").getByText("Load a full Steam save first.").waitFor();
+    // Without a save the tool is out of sight, and it still explains itself if something reaches it.
+    assert.ok(await page.locator("#artistDetails").isHidden());
+    await page.locator("#artistDetails button", { hasText: "Check the Artist" }).evaluate(button => button.click());
+    await page.locator("#artistResult").getByText("Load a full Steam save first.").waitFor({ state: "attached" });
     await openDetails(page, "#otherSave");
     const state = {
       playerStats: { maxHp: 1e8, attack: 1.4e7, attackSpeed: 1500, accuracy: 60 }, skillLevels: { "fund-time-accel": 5 }, currencies: { Graphite: "1e15" },
@@ -611,6 +615,7 @@ async function checkArtist(browser, url) {
       multiverse: { currentUniverseId: "mv-original", completedUniverseIds: [], homeArtistDifficulty: 0, currentUniverseArtistUnlocked: false },
     };
     await page.locator("#saveInput").fill(JSON.stringify({ meta: { profile: "steam" }, state }));
+    await openDetails(page, "#artistDetails");
     await check.press("Enter");
     await page.locator("#artistResult strong").getByText(/^Not ready: 0 wins in 1000 trials/).waitFor();
     const text = await page.locator("#artistResult").innerText();
@@ -2051,6 +2056,115 @@ async function checkFirstRunAndStorage(browser, url) {
   }
 }
 
+/** A new player: the example, the tips, and the way back to their own save, goal and target. */
+async function checkStartScreen(browser, url, testDir) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const analyzed = () => completedAnalysis(page.waitForResponse(r => r.url().endsWith("/api/analyze")));
+  const idle = () => page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+  const fits = async name => {
+    for (const width of [320, 390, 768, 981, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${name} overflows at ${width}px`);
+      if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, `${name}-${width}.png`) });
+    }
+  };
+  const stored = key => page.evaluate(name => localStorage.getItem(name), key);
+  try {
+    // The player already planned for a target in an earlier visit.
+    await page.addInitScript(() => { if (!localStorage.getItem("rd-sim-target:steam")) localStorage.setItem("rd-sim-target:steam", "smudge"); });
+    await page.goto(url);
+    await page.waitForFunction(() => document.querySelector("#targetSelect").value === "smudge");
+    const example = page.getByRole("button", { name: "Try an example" });
+    const notice = page.locator("#exampleNotice");
+    const tips = page.locator("#firstTips");
+    assert.ok(await page.locator("#startPreview").isVisible());
+    assert.ok(await tips.isHidden());
+    await fits("start");
+    await showView(page, "plan");
+    assert.ok(await page.locator("#planEmpty").isVisible());
+    assert.ok(await page.locator("#plannerRoute").isHidden());
+    assert.ok(await page.locator("#startPreview").isHidden());
+    await fits("start-plan");
+    await showView(page, "now");
+
+    let next = analyzed();
+    await example.press("Enter");
+    const { analysis } = await next;
+    await idle();
+    // The start screen promises these numbers, so they must match the example.
+    assert.equal(await page.locator("#nextActionBody h2").innerText(), "Farm Clockwork Heart");
+    for (const [id, chance] of [["dumb_door", 78], ["stygian_dweller", 67], ["mobius_strip", 0]]) {
+      assert.equal(Math.round(analysis.activeSketches.find(row => row.id === id).winRate * 100), chance, id);
+      assert.equal(await page.locator(`#startPreview li:has([data-art="${id}"]) strong`).textContent(), `${chance}%`);
+    }
+    assert.equal(await page.locator("#saveSourceLabel").textContent(), "Example save");
+    assert.ok(await notice.isVisible());
+    assert.ok(await example.isHidden());
+    assert.ok(await tips.isVisible());
+    assert.ok(await page.locator("#tipsFollow").isHidden());
+    assert.ok(await page.locator("#nextActionBody").evaluate(element => element === document.activeElement));
+    await fits("example");
+    // Nothing chosen for the example reaches the player's own plans or history.
+    assert.equal(await stored("rd-sim-history"), null);
+    await showView(page, "plan");
+    next = analyzed();
+    await page.locator('#targetPicks [data-target="dumb_door"]').click();
+    await next;
+    await idle();
+    assert.equal(await page.locator("#nextMoveGoal").inputValue(), "target");
+    assert.equal(await stored("rd-sim-target:steam"), "smudge");
+
+    // Without a slot, the way out of the example is the start screen with the reason and the import form.
+    await notice.getByRole("button", { name: "Use my Steam slot" }).press("Enter");
+    await page.getByText("Start Rejected Draft once").waitFor();
+    await idle();
+    assert.ok(await notice.isHidden());
+    assert.ok(await page.locator("#otherSave #saveInput").isVisible());
+    assert.equal(await page.locator("#saveInput").inputValue(), "");
+    assert.equal(await page.locator("#targetSelect").inputValue(), "smudge");
+    assert.equal(await page.locator("#nextMoveGoal").inputValue(), "board");
+    await showView(page, "now");
+    await fits("no-slot");
+
+    next = analyzed();
+    await example.press("Enter");
+    await next;
+    await idle();
+    const slot = await readFile(new URL("../web/example-save.json", import.meta.url), "utf8");
+    await writeFile(path.join(testDir, "slot-1.json"), slot);
+    await writeFile(path.join(testDir, "last-slot.txt"), "1");
+    next = analyzed();
+    await notice.getByRole("button", { name: "Use my Steam slot" }).press("Enter");
+    await next;
+    await idle();
+    assert.equal(await page.locator("#saveSourceLabel").textContent(), "Steam · slot-1.json");
+    assert.ok(await notice.isHidden());
+    assert.notEqual(await stored("rd-sim-history"), null);
+    await page.getByRole("button", { name: "Turn on updates" }).press("Enter");
+    assert.ok(await page.locator("#slotFollowEnabled").isChecked());
+    assert.ok(await page.locator("#tipsFollow").isHidden());
+
+    await tips.getByRole("button", { name: "Open the glossary" }).press("Enter");
+    assert.ok(await page.locator("#helpGlossary dl").isVisible());
+    await showView(page, "now");
+    await tips.getByRole("button", { name: "Hide tips" }).press("Enter");
+    assert.ok(await tips.isHidden());
+    await page.reload();
+    next = analyzed();
+    await page.locator("#startSteamButton").click();
+    await next;
+    await idle();
+    assert.ok(await tips.isHidden());
+    await openDetails(page, "#helpGlossary");
+    await page.getByRole("button", { name: "Show the tips in Now" }).press("Enter");
+    assert.ok(await tips.isVisible());
+    assert.ok(await page.locator("#firstTipsTitle").evaluate(element => element === document.activeElement));
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
 async function checkMobileImport(browser, server, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   let releaseCompletion;
@@ -2418,12 +2532,14 @@ async function checkAnalysisInputs(browser, server, url) {
     await page.waitForFunction(() => document.activeElement.id === "maxSecondsInput" && document.querySelector("#saveInput").value);
     assert.equal(requests, 0);
     assert.ok(await limit.evaluate(el => el.validity.rangeOverflow));
-    await openDetails(page, "#otherSave");
-    await page.locator("#clearButton").click();
-    await limit.fill("5");
+    // Plan hides its tools without a save, so the goal is set while this one is still in the field.
     await openDetails(page, "#farmPlanner");
     await openDetails(page, "#farmOptions");
     await page.locator("#strategyGoalQInput").fill("1000");
+    await openDetails(page, "#otherSave");
+    await page.locator("#clearButton").click();
+    await showView(page, "tools");
+    await limit.fill("5");
 
     for (const phase of ["before", "after"]) {
       hold = phase;
@@ -3043,6 +3159,7 @@ const browser = process.env.RD_TEST_BROWSER === "firefox" ? await firefox.launch
 const scenarios = [
   ["AnalysisInputs", (browser, server, url) => checkAnalysisInputs(browser, server, url)],
   ["FirstRunAndStorage", (browser, _server, url) => checkFirstRunAndStorage(browser, url)],
+  ["StartScreen", (browser, _server, url, testDir) => checkStartScreen(browser, url, testDir)],
   ["ViewsAndArt", (browser, _server, url, testDir) => checkViewsAndArt(browser, url, testDir)],
   ["Dashboard", (browser, server, url, testDir) => checkDashboard(browser, server, url, testDir)],
   ["CompanionAndLibrary", (browser, _server, url) => checkCompanionAndLibrary(browser, url.slice(0, -1))],

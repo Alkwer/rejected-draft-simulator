@@ -10,6 +10,14 @@ On the board, opponents without a sampled win fold into one row when there are a
 
 The simulator reads the sketch drawings from your installed Steam game while it runs. It keeps them in memory and does not copy them into the project. Without an installed game, or for a sketch without a matching file, a blank card with the initial appears instead. Set `REJECTED_DRAFT_STEAM_DIR` when the game is in an unusual place.
 
+## First visit
+
+**Try an example** on the start screen loads a made-up save, so you can look around without the game. A notice above every view marks it, and **Use my Steam slot** in that notice switches to your own save. The example is not added to the history. Goals and targets you choose in it are dropped when you leave it.
+
+After the first analysis, **How to read this** in **Now** explains the next move, the win chance and how to keep the numbers up to date while you play. **Hide tips** closes it for good. To bring it back, open **Tools → Shortcuts and glossary** and select **Show the tips in Now**.
+
+Until a save is loaded, **Plan** shows only the target.
+
 ## Next move and board odds
 
 The dashboard shows the opponents as soon as it reads the save. It lists only those the game has revealed. Sketches past your lookahead join the list after you beat the ones before them. In board farming mode, actionable recommendations arrive with the board odds, before the detailed target forecast. **Why this result?** shows how long the analysis waited for the simulation worker.
