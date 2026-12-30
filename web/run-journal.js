@@ -99,8 +99,9 @@ export function initRunJournal({ api }) {
     // An answer requested before the hours changed must not replace the newer forecast.
     if (forecast && forecast.seconds !== Number(hours) * 3600) return;
     const [headline, ...details] = closedGameSummary(forecast);
-    const lead = document.createElement("strong");
     const [span, amount] = headline.split(/(?<=: )/);
+    // Only an amount gets the large type. A reason for having none reads as a normal sentence.
+    const lead = document.createElement(amount ? "strong" : "p");
     // The amount is the answer, so the hours above it stay small.
     if (amount) lead.append(Object.assign(document.createElement("span"), { textContent: span }), amount.replace(/\.$/, ""));
     else lead.textContent = headline;
