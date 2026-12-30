@@ -45,6 +45,7 @@ export function initRunJournal({ api }) {
   const timing = initRedrawTiming();
   const closedHours = view.querySelector("#closedHours");
   const closedResult = view.querySelector("#closedGame");
+  const closedSection = closedResult.closest("section");
   const closedPresets = [...view.querySelectorAll("[data-closed-hours]")];
   const brushForm = document.querySelector("#brushPlanForm");
   const brushMinutes = brushForm.querySelector("#brushMinutes");
@@ -98,6 +99,8 @@ export function initRunJournal({ api }) {
   function showClosed(forecast) {
     // An answer requested before the hours changed must not replace the newer forecast.
     if (forecast && forecast.seconds !== Number(hours) * 3600) return;
+    // Without a readable slot there is nothing to forecast, and the sheet above already says why.
+    closedSection.hidden = !forecast;
     const [headline, ...details] = closedGameSummary(forecast);
     const [span, amount] = headline.split(/(?<=: )/);
     // Only an amount gets the large type. A reason for having none reads as a normal sentence.
