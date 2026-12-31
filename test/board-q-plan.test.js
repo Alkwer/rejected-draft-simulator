@@ -723,3 +723,30 @@ test("unrevealed sketches behind an unbeatable visible opponent do not mark the 
   assert.equal(plan.routes.length, 0);
   assert.equal(plan.bestId, null);
 });
+
+test("unrevealed switch targets without sketch stats fail validation instead of simulating default stats", () => {
+  const starter = sketch("starter", "scrap", 1, []);
+  const statlessGem = { id: "gem", name: "gem", rarity: "masterpiece", rewards: [], currencyRewards: [{ name: "Graphite", amount: 1e12 }] };
+  const plan = compare([starter, statlessGem], { fundamentals: { maxVictories: 1, lookahead: 1 } }, { farmSeconds: 10, maxSeconds: 8 });
+
+  assert.equal(plan.bestId, null);
+  assert.equal(plan.complete, false);
+  assert.equal(plan.routesComplete, false);
+  assert.equal(plan.unevaluatedUnrevealedCount, 1);
+  assert.equal(plan.routes.length, 1);
+  assert.equal(plan.routes[0].status, "unavailable");
+  assert.equal(plan.routes[0].reason, "missing_sketch_data");
+});
+
+test("board Q preserves switch routes when the board is supplied only through rows", () => {
+  const board = unlockedBoss();
+  const sketches = Object.fromEntries(board.map(entry => [entry.id, entry]));
+  const state = { ...steam, fundamentals: { maxVictories: 3 } };
+  const rows = board.map(({ id, name, rarity }) => ({ id, name, rarity }));
+  const plan = compareBoardQ({ state, sketches, rows, farmSeconds: 4, trials: 4, maxSeconds: 2, seed: "rows-only-switch" });
+
+  assert.ok(plan.routes.length > 0);
+  const best = plan.routes.find(route => route.id === plan.bestId);
+  assert.ok(best);
+  assert.deepEqual(best.steps.map(step => step.id), ["helper", "boss"]);
+});

@@ -464,7 +464,7 @@ function summarizeBoardRoute({ row, paths, state, baseline, horizonSeconds, goal
 function canSwitch(path, next, horizonSeconds, sketches) {
   return horizonSeconds - path.elapsed >= 0.033
     && getSketchFightEligibility(next.sketch, path.state).eligible
-    && visibleFarmSketchIds(path.state, sketches).has(next.id);
+    && (path.state.availableSketches == null || visibleFarmSketchIds(path.state, sketches).has(next.id));
 }
 
 // What the ranking needs to know about a starter, without its fight paths.
@@ -520,6 +520,7 @@ function projectBoardSwitch({ starter, next, prefix, switchAfter, state, sketche
   const checkpoints = switchAfter === "victory_cap" ? prefix.cap : prefix.firstWins;
   const row = { ...boardRow(JSON.stringify([switchAfter, starter.id, next.id]), `${starter.name} → ${next.name}`), switchAfter,
     steps: [starter, next].map(({ id, name, rarity }) => ({ id, name, rarity, wins: 0, credits: 0 })) };
+  if (!next?.sketch?.stats || !next.rarity) return { ...row, status: "unavailable", reason: "missing_sketch_data" };
   const secondStep = boardStep(next, state);
   const checkedLanes = new Set(checkpoints.flatMap(path => path.lanes));
   const starts = [];
