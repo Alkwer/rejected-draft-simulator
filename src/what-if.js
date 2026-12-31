@@ -187,9 +187,7 @@ function guaranteesError(guarantees, state, sketches) {
     const sketch = sketches[id];
     if (!GUARANTEE_RARITIES.includes(sketch.rarity) || id.startsWith("training_dummy_") || retired.has(id) ||
         !isRedrawRarityEnabled(state, sketch.rarity)) return `${sketch.name ?? id} cannot be guaranteed in this universe.`;
-    const extraSlotUnlocked = unscrambled.has(id) && !PARAGON_IDS.has(id) &&
-      toNumber(state.fundamentals?.[`${sketch.rarity}UnscrambledGuarantee`]) > 0;
-    if (!known?.has(id) && !extraSlotUnlocked) return `The save does not unlock a guarantee for ${sketch.name ?? id}.`;
+    if (!known?.has(id) && !(unscrambled.has(id) && !PARAGON_IDS.has(id))) return `The save does not unlock a guarantee for ${sketch.name ?? id}.`;
   }
   return null;
 }

@@ -167,7 +167,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
   let best = null;
   const builds = new WeakMap();
   const projections = new WeakMap();
-  function project(previous, count) {
+  function project(previous, count, fight) {
     let payouts = projections.get(previous);
     if (!payouts) {
       payouts = new Map();
@@ -175,7 +175,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
     }
     if (!payouts.has(count)) {
       payouts.set(count, projectVictories({ state: previous.state, baseStats: previous.stats, sketches, ids: [id],
-        steamVictoriesPerFight: count, requireAvailability: true }));
+        steamVictoriesPerFight: count, requireAvailability: true, fights: { [id]: fight } }));
     }
     return payouts.get(count);
   }
@@ -217,7 +217,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
     return result.lastReward?.status === "defeated" && !result.lastReward.availabilityChanges?.some(change => change.id === targetId);
   }
   for (const [count, frequency] of credits) {
-    const result = project(opening, count);
+    const result = project(opening, count, row);
     if (!usable(result)) return null;
     first.set(count, { result, weight: frequency / samples, fights: 1, seconds: openingSeconds, winRate: row.winRate });
   }
@@ -268,7 +268,7 @@ function bestBatch({ row, state, sketches, baseStats, targetId, shop, forecast, 
         ticket -= frequency;
         if (ticket < 0) break;
       }
-      path.result = wins === 1 ? first.get(payout).result : project(path.result, payout);
+      path.result = wins === 1 ? first.get(payout).result : project(path.result, payout, fight);
       if (!usable(path.result)) return withOpening();
       path.fights++;
       path.seconds += duration;

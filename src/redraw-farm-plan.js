@@ -4,7 +4,9 @@ import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { findRedrawFarmRoutes } from "./redraw-farm-routes.js";
 import { createRng } from "./rng.js";
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
-import { STEAM_PLAYER_BASE_STATS, STEAM_PLAYER_STAT_GROUPS } from "./steam-economy-data.js";
+import {
+  STEAM_PLAYER_BASE_STATS, STEAM_PLAYER_STAT_GROUPS, steamCarriedCurrencies, steamKeptGeneratorFlags,
+} from "./steam-economy-data.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { projectPostRedrawSkillPurchases } from "./steam-skill-tree.js";
@@ -43,7 +45,8 @@ export function nextRedrawStart(saved, fallbackStats, {
     currentUniverseConceptVictoryBoostCounts: source.currentUniverseConceptVictoryBoostCounts,
     redrawCount: toNumber(source.redrawCount) + (alreadyRedrawn ? 0 : 1), streamlinedSearchRetries: source.streamlinedSearchRetries,
     sketchVictories: {}, sketchRunVictories: {}, activeMeditationBuffs: [],
-    currencies: {}, shopLevels: {},
+    currencies: steamCarriedCurrencies(source), shopLevels: {},
+    ...Object.fromEntries([...steamKeptGeneratorFlags(source)].map(flag => [flag, true])),
     ...(source[STEAM_SHOP_CATALOG] && { [STEAM_SHOP_CATALOG]: source[STEAM_SHOP_CATALOG] }),
     ...(source[STEAM_SKILL_CATALOG] && { [STEAM_SKILL_CATALOG]: source[STEAM_SKILL_CATALOG] }),
     // The drawn board's guaranteed and bonus sketches still apply to it, e.g. for Creative Pivot.

@@ -111,6 +111,23 @@ export const STEAM_TOOL_ORDER = [
   "underdogCommissionUnlocked", "medalXRayUnlocked",
 ];
 
+/** Generator tools a redraw keeps with the preserve-generator-tools perk. The Photon Generator always locks again. */
+export function steamKeptGeneratorFlags(state) {
+  // Only mv-hard-2 limits tool purchases, which turns the perk off there.
+  if (!state?.multiverse?.firstClearPerkIds?.includes("preserve-generator-tools")
+    || state.multiverse.currentUniverseId === "mv-hard-2") return new Set();
+  return new Set(STEAM_GENERATORS.map(([flag]) => flag)
+    .filter(flag => flag !== "photonGeneratorUnlocked" && state[flag] === true));
+}
+
+/** The balance a redraw keeps with the preserve-redraw-currency perk: the chosen currency, or Graphite before any choice. */
+export function steamCarriedCurrencies(state) {
+  if (!state?.multiverse?.firstClearPerkIds?.includes("preserve-redraw-currency")) return {};
+  const currency = state.hasChosenRedrawCarryCurrency ? state.redrawCarryCurrency : "Graphite";
+  const balance = currency ? state.currencies?.[currency] : null;
+  return balance == null ? {} : { [currency]: balance };
+}
+
 export function steamFreeToolFlags(fundamentals = {}) {
   const count = Math.max(0, Math.floor(Number(fundamentals?.freeTools) || 0));
   return new Set(STEAM_TOOL_ORDER.slice(0, count));

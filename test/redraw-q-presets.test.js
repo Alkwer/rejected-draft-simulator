@@ -387,7 +387,8 @@ test("synthesis forecasts include pending redraw Q in the next run's lifetime so
   const farm = farmFreshBoard({ sketches, start, saved: firstRun, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
   const forecast = estimateFarmQuintessence(firstRun, farm, { sketches, horizonSeconds: 3600 });
   assert.ok(forecast, "first-run redraw with pending Q should produce a valid synthesis forecast");
-  assert.equal(forecast.threshold, "1e3");
+  // The first redraw pays 1000 Q on top of the 1000 pending.
+  assert.equal(forecast.threshold, "2e3");
 });
 
 test("auto-redraw board Q treats the save as already redrawn and applies its auto tools", async () => {

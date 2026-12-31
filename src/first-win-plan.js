@@ -1,8 +1,9 @@
 import { createSeededFight } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { freshFarmAssumptions, sketchAvailabilityReason, unavailableReason, visibleFarmSketchIds } from "./long-farm-plan.js";
+import { FLEE_LOSS_SHARE } from "./reward-amounts.js";
 import { createRng } from "./rng.js";
-import { projectRouteEconomy, projectVictories } from "./route.js";
+import { projectFightLoss, projectRouteEconomy, projectVictories } from "./route.js";
 import { sketchIds, toNumber } from "./save.js";
 import { RewardProjectionError } from "./rewards.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
@@ -23,11 +24,13 @@ function firstWins(pool, seconds, fundamentals, seed) {
     if (!hasWin) return null;
     const rng = createRng(seed + ":" + index);
     let elapsed = 0;
+    let losses = 0;
     while (elapsed < seconds) {
       const attempt = pool[Math.floor(rng() * pool.length)];
       elapsed += Math.max(0.001, attempt.seconds);
       if (elapsed > seconds) break;
-      if (attempt.winner === "player") return { elapsed, credits: attempt.credits };
+      if (attempt.winner === "player") return { elapsed, credits: attempt.credits, losses };
+      losses += attempt.winner === "timeout" ? FLEE_LOSS_SHARE : 1;
       elapsed += Math.max(0, attempt.winner === "timeout" ? toNumber(fundamentals.fleePenalty, 5) : toNumber(fundamentals.deathRecovery, 10));
     }
     return null;
@@ -126,18 +129,29 @@ export function planFirstWin({ state, baseStats = state.playerStats, sketches, t
     const { wins, trials, sessions: helperWins } = sample(baseStats, helper);
     const fightSamples = [{ kind: "helper", wins, trials }];
     const remaining = remainingSketchVictories(state, helperId);
+    // Each payout is projected once, after the average number of defeats before a sampled win.
+    const won = helperWins.filter(Boolean);
+    const losses = won.reduce((sum, win) => sum + win.losses, 0) / Math.max(1, won.length);
     const payouts = new Set(helperWins.filter(Boolean).map(win => Math.min(remaining, win.credits)));
     // An extreme Overkill build may need a separate target sample and thousands
     // of individual reward applications for every distinct payout.
     if (payouts.size > 32 || [...payouts].reduce((total, count) => total + count, 0) > 32000) {
       return { id: "farm", reason: "payout_budget" };
     }
+    let afterLosses;
+    const beaten = () => {
+      if (!afterLosses) {
+        const { state: lost, stats } = projectFightLoss({ state, baseStats, sketches, id: helperId, count: losses });
+        afterLosses = { state: lost, baseStats: stats };
+      }
+      return afterLosses;
+    };
     try {
       const times = helperWins.map((win, index) => {
         if (!win) return null;
         const credits = Math.min(remaining, win.credits);
         if (!variants.has(credits)) {
-          const projected = projectVictories({ state, baseStats, sketches, ids: [helperId], steamVictoriesPerFight: credits, requireAvailability: true });
+          const projected = projectVictories({ ...beaten(), sketches, ids: [helperId], steamVictoriesPerFight: credits, requireAvailability: true });
           const usable = projected.lastReward?.status === "defeated" && !sketchAvailabilityReason(target, projected.state)
             && visibleFarmSketchIds(projected.state, sketches).has(targetId);
           variants.set(credits, usable ? sample(projected.stats, target) : null);

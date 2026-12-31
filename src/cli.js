@@ -542,7 +542,7 @@ if (args["redraw-farm"]) {
     for (const plan of redrawFarmPlan.plans) {
       const { hits, draws, rate } = plan.boardOdds;
       console.log(`  ${plan.required.map((s) => s.name).join(" + ")} | ${(100 * rate).toFixed(3)}% per redraw (${hits}/${draws})`);
-      for (const purchase of plan.purchases ?? []) console.log("    After fight " + purchase.afterFight + ": " +
+      for (const purchase of plan.purchases ?? []) console.log("    " + (purchase.afterFight ? "After fight " + purchase.afterFight : "Before the first fight") + ": " +
         purchase.upgrades.map(upgrade => upgrade.id + " (" + upgrade.spent + " " + upgrade.currency + ")").join(", "));
       const certain = plan.required.filter((s) => s.alwaysDrawn);
       if (plan.payoutRequirements?.length) console.log("    Required payouts on wins: " + plan.payoutRequirements.map(r =>

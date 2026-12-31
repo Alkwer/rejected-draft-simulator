@@ -1835,7 +1835,7 @@ function renderRedrawFarmPlans(result, target) {
     if (result.hasMinimums) facts.push(plan.minimumOdds
       ? `Among draws meeting your saved rarity minimums: ${boardChance(plan.minimumOdds)} (${plan.minimumOdds.hits}/${plan.minimumOdds.draws}).`
       : "No sampled draws met your saved rarity minimums.");
-    for (const purchase of plan.purchases ?? []) facts.push("After fight " + purchase.afterFight + ", buy " +
+    for (const purchase of plan.purchases ?? []) facts.push((purchase.afterFight ? "After fight " + purchase.afterFight : "Before the first fight") + ", buy " +
       purchase.upgrades.map(upgrade => upgrade.id + " (" + upgrade.spent + " " + upgrade.currency + ")").join(", ") + ".");
     if (plan.purchases?.length && result.searchLimits) facts.push("Search budget: " + result.searchLimits.shopProjections +
       " shop projections, up to " + result.searchLimits.levelsPerCheckout + " levels per checkout.");

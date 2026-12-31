@@ -21,7 +21,7 @@ const MIN_CUT = 0.03;
 const PRECISION = 1.01;
 const CEILING_STEPS = 8;
 
-/** @typedef {{ id: string, name: string, kind: "farm" | "meditation", stats: Record<string, any>, wins?: number, seconds?: number, cooldownSeconds?: number, credits?: number }} Candidate */
+/** @typedef {{ id: string, name: string, kind: "farm" | "meditation", stats: Record<string, any>, wins?: number, seconds?: number, cooldownSeconds?: number, credits?: number, row?: any }} Candidate */
 
 /**
  * What brings this universe's Artist closest: maxing one opponent of the current board, or a gold Meditation whose
@@ -66,13 +66,13 @@ export function rankArtistGains({ state, baseStats, sketches, assumptions, neede
   const evenRate = winRate(baseStats, even);
   const shortlist = candidates.map(candidate => ({ candidate, rate: winRate(candidate.stats, even) }))
     .filter(({ rate }) => rate > evenRate).sort((a, b) => b.rate - a.rate).slice(0, COMPARED);
-  const options = shortlist.map(({ candidate: { stats, credits, ...option } }) => ({ ...option, needed: boostNeeded(stats, from) }))
+  const options = shortlist.map(({ candidate: { stats, credits, row, ...option } }) => ({ ...option, needed: boostNeeded(stats, from) }))
     .filter(option => option.needed <= from * (1 - MIN_CUT)).sort((a, b) => a.needed - b.needed).slice(0, SHOWN);
 
   /** @type {{ count: number, seconds: number, needed: number } | null} */
   let board = null;
   if (farms.length > 1) {
-    const { stats } = farms.reduce((farmed, { id, credits }) => projectFarm({ ...farmed, sketches, id, credits }), { state, stats: baseStats });
+    const { stats } = farms.reduce((farmed, { id, credits, row }) => projectFarm({ ...farmed, sketches, id, credits, row }), { state, stats: baseStats });
     // Win chances grow along the way, so the time is an upper estimate.
     if (winRate(stats, from) >= goal) board = { count: farms.length, seconds: farms.reduce((sum, { seconds }) => sum + seconds, 0), needed: boostNeeded(stats, from) };
   }
@@ -81,11 +81,12 @@ export function rankArtistGains({ state, baseStats, sketches, assumptions, neede
 
 /**
  * State and stats after every remaining victory over one opponent, fight by fight: some universes pay less after the first win.
- * @param {{ state: any, stats: Record<string, any>, sketches: Record<string, any>, id: string, credits: number }} options credits: victories per won fight
+ * @param {{ state: any, stats: Record<string, any>, sketches: Record<string, any>, id: string, credits: number, row: any }} options credits: victories per won fight
  */
-function projectFarm({ state, stats, sketches, id, credits }) {
+function projectFarm({ state, stats, sketches, id, credits, row }) {
   const fights = Math.ceil(remainingSketchVictories(state, id) / credits);
-  return projectVictories({ state, baseStats: stats, sketches, ids: Array(fights).fill(id), requireAvailability: true, steamVictoriesPerFight: credits });
+  return projectVictories({ state, baseStats: stats, sketches, ids: Array(fights).fill(id), requireAvailability: true, steamVictoriesPerFight: credits,
+    fights: { [id]: row } });
 }
 
 /** Visible opponents the current build beats often enough, with their stats after the last rewarded win. */
@@ -101,9 +102,9 @@ function reliableFarms({ state, baseStats, sketches, assumptions }) {
     const payouts = Object.entries(row.winCreditCounts ?? { 1: 1 });
     const perWin = payouts.reduce((sum, [amount, count]) => sum + Number(amount) * count, 0) / payouts.reduce((sum, [, count]) => sum + count, 0);
     const perFight = Math.max(1, Math.round(perWin));
-    const { stats, appliedIds } = projectFarm({ state, stats: baseStats, sketches, id, credits: perFight });
+    const { stats, appliedIds } = projectFarm({ state, stats: baseStats, sketches, id, credits: perFight, row });
     if (!appliedIds.length) return [];
     const wins = Math.max(1, Math.ceil(remaining / perWin));
-    return [{ id, name: sketch.name ?? id, kind: /** @type {const} */ ("farm"), stats, credits: perFight, wins: remaining, seconds: wins * expectedSecondsPerWin(row, state) }];
+    return [{ id, name: sketch.name ?? id, kind: /** @type {const} */ ("farm"), stats, row, credits: perFight, wins: remaining, seconds: wins * expectedSecondsPerWin(row, state) }];
   });
 }

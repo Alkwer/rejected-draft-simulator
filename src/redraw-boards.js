@@ -44,8 +44,7 @@ export function createRedrawBoardSampler(sketches, state, {
   const selectedIds = selections ? Object.values(selections).flatMap(normalizeList)
     : normalizeList(state.guaranteedSketchIds).filter((id) => state.sketchGuaranteeSources?.[id] !== "progression");
   const unlocked = (id) => !steam || !savedGlossary || glossary.has(id)
-    || (unscrambled.has(id) && !PARAGON_IDS.has(id)
-      && toNumber(state.fundamentals?.[`${sketches[id]?.rarity}UnscrambledGuarantee`]) > 0);
+    || (unscrambled.has(id) && !PARAGON_IDS.has(id));
   const savedGuarantees = new Set(selectedIds.filter(unlocked));
   const declaredGuarantees = new Set([...selectedIds, ...guaranteedIds]);
   const guaranteed = new Set([...savedGuarantees, ...guaranteedIds].filter((id) => eligible(sketches[id])));

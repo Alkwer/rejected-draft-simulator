@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
+import { redrawQPresetsFixture, synthesisFixture } from "../fixtures/redraw-q-presets.js";
 import { startSimulator } from "../desktop/simulator.js";
 import { monitorAudit } from "../src/adaptive-audit.js";
 import { renameFileWithRetry, writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
@@ -21,17 +21,23 @@ import { compareBoardQ } from "../src/framed-q-plan.js";
 import { checkInstalledProduction } from "../src/game-check.js";
 import { updateGameData } from "../src/game-data-update.js";
 import { createHeavyJobLimiter } from "../src/heavy-job-limiter.js";
+import { planLongFarm } from "../src/long-farm-plan.js";
 import { createNotifier } from "../src/notifications.js";
 import { createRedrawBoardSampler } from "../src/redraw-boards.js";
-import { allowedMinimumFrontier } from "../src/redraw-q-presets.js";
+import { nextRedrawStart } from "../src/redraw-farm-plan.js";
+import { findRedrawFarmRoutes } from "../src/redraw-farm-routes.js";
+import { allowedMinimumFrontier, estimateFarmQuintessence, farmFreshBoard } from "../src/redraw-q-presets.js";
 import { parseObservationCsv } from "../src/research-library-csv.js";
 import { createObservationImporter } from "../src/research-library-import-worker.js";
+import { lossPenaltiesPerWin } from "../src/reward-amounts.js";
+import { projectFightLoss, projectVictories } from "../src/route.js";
 import { createRunJournal, observeRun } from "../src/run-journal.js";
 import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { rankSkillRows } from "../src/skill-ranking.js";
 import { withAsarFile } from "../src/steam-install.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
+import { redrawCollectedQuintessence } from "../src/steam-skill-tree.js";
 import { createSteamStatProjection, steamStartingPlayerStats } from "../src/steam-stat-projection.js";
 import { createWebServer } from "../src/web-server.js";
 import { readAnalysisResponse } from "../web/analysis-response.js";
@@ -574,28 +580,27 @@ test("withAsarFile rejects prototype keys and non-numeric offsets instead of rea
   });
 });
 
-test("steam stat projection respects speedCap below 500 and attackSpeed meditation buffs", () => {
+test("steam stat projection keeps the 500 ms attack interval floor through rewards and meditation", () => {
   const state = {
     meta: { profile: "steam", gameVersion: "0.9782" },
-    battleStats: { attackSpeed: -2600 },
-    playerStats: { attackSpeed: 400 },
+    battleStats: { attackSpeed: -2450 },
+    playerStats: { attackSpeed: 550 },
     shopLevels: {},
-    fundamentals: { speedCap: 200 },
+    fundamentals: {},
     glossaryMultiplier: 1,
     activeMeditationBuffs: [],
   };
-  assert.equal(steamStartingPlayerStats(state).attackSpeed, 400);
-
+  assert.equal(steamStartingPlayerStats({ ...state, activeMeditationBuffs: [{ stat: "attackSpeed", multiplier: 2 }] }).attackSpeed, 500);
   const stats = { ...state.playerStats };
   const projection = createSteamStatProjection(state, stats);
   projection.applyReward("attackSpeed", -100);
-  assert.equal(stats.attackSpeed, 300);
-
+  assert.equal(stats.attackSpeed, 500);
   projection.addMeditation("attackSpeed", 2);
-  assert.equal(stats.attackSpeed, 150);
+  assert.equal(stats.attackSpeed, 500);
 
-  projection.clearMeditation();
-  assert.equal(stats.attackSpeed, 300);
+  const imported = { attackSpeed: 400 };
+  createSteamStatProjection({ ...state, playerStats: imported }, imported).applyReward("attackSpeed", -100);
+  assert.equal(imported.attackSpeed, 400);
 });
 
 test("predictedOutcome accounts for timeoutRate instead of classifying low lossRate as a loss", () => {
@@ -640,21 +645,126 @@ test("allowedMinimumFrontier finds rough=1 when higher rarities are unavailable 
   );
 });
 
-test("createRedrawBoardSampler requires the rarityUnscrambledGuarantee fundamental for non-glossary guarantees", () => {
-  const sketches = {
-    r1: { id: "r1", name: "Rough 1", rarity: "rough" },
-  };
-  const baseState = {
+test("unscrambled sketches can be guaranteed without a skill", () => {
+  const sketches = { r1: { id: "r1", name: "Rough 1", rarity: "rough" } };
+  const state = {
     meta: { profile: "steam", gameVersion: "0.9782" },
     rarityChances: { rough: 10, framed: 0, opus: 0, masterpiece: 0 },
     glossaryUnlocks: [],
     unscrambledGlossaryItems: ["r1"],
     guaranteedSketchSelections: { rough: ["r1"] },
+    fundamentals: {},
   };
+  assert.equal(createRedrawBoardSampler(sketches, state).sample(() => 0.999999).includes("r1"), true);
+  assert.equal(createRedrawBoardSampler(sketches, { ...state, unscrambledGlossaryItems: [] }).sample(() => 0.999999).includes("r1"), false);
+});
 
-  const locked = createRedrawBoardSampler(sketches, { ...baseState, fundamentals: { roughUnscrambledGuarantee: 0 } });
-  assert.equal(locked.sample(() => 0.999999).includes("r1"), false);
+test("a Madman redraw pays Q per minute of the run", () => {
+  const run = gameMode => redrawCollectedQuintessence({ gameMode, pendingQuintessence: "6e6", activeTime: 3000, offlineTime: 600,
+    redrawCount: 3, totalQuintessenceGained: "1e3" });
+  assert.equal(run("standard").collectedQuintessence.toString(), "6e6");
+  assert.equal(run("madman").collectedQuintessence.toString(), "1e5");
+  assert.equal(run("madman").nextLifetimeQuintessence.toString(), "1.01e5");
+});
 
-  const unlocked = createRedrawBoardSampler(sketches, { ...baseState, fundamentals: { roughUnscrambledGuarantee: 1 } });
-  assert.equal(unlocked.sample(() => 0.999999).includes("r1"), true);
+test("the next run's Q threshold follows the Q the redraw actually pays", () => {
+  const { sketches, state } = synthesisFixture();
+  const threshold = extra => {
+    const saved = { ...state, redrawCount: 3, totalQuintessenceGained: "0", pendingQuintessence: "1e9",
+      activeTime: 60_000, offlineTime: 0, ...extra };
+    return Number(estimateFarmQuintessence(saved, { maxed: [], phases: [], board: ["r1"] }, { sketches, horizonSeconds: 60 }).threshold);
+  };
+  assert.ok(threshold({ gameMode: "speedrun" }) < threshold({ gameMode: "standard" }));
+  assert.equal(threshold({ gameMode: "speedrun" }),
+    threshold({ gameMode: "standard", pendingQuintessence: "1e6" }));
+});
+
+test("redraw perks carry the chosen currency and the generators into the next run", () => {
+  const saved = {
+    saveProfile: "steam", lastOpenedGameVersion: "0.9782", fundamentals: {}, battleStats: {}, glossaryMultiplier: 1, redrawCount: 2,
+    currencies: { Graphite: 7, Ink: 9 }, inkGeneratorUnlocked: true, photonGeneratorUnlocked: true, waxGeneratorUnlocked: false,
+    multiverse: { currentUniverseId: "mv-original", firstClearPerkIds: ["preserve-redraw-currency", "preserve-generator-tools"] },
+  };
+  const next = extra => nextRedrawStart({ ...saved, ...extra }, {}).state;
+  assert.deepEqual(next().currencies, { Graphite: 7 });
+  assert.deepEqual(next({ hasChosenRedrawCarryCurrency: true, redrawCarryCurrency: "Ink" }).currencies, { Ink: 9 });
+  assert.deepEqual(next({ hasChosenRedrawCarryCurrency: true, redrawCarryCurrency: null }).currencies, {});
+  assert.equal(next().inkGeneratorUnlocked, true);
+  assert.equal(next().photonGeneratorUnlocked, undefined);
+  assert.equal(next().waxGeneratorUnlocked, undefined);
+  assert.equal(next({ multiverse: { ...saved.multiverse, currentUniverseId: "mv-hard-2" } }).inkGeneratorUnlocked, undefined);
+  const plain = next({ multiverse: { currentUniverseId: "mv-original", firstClearPerkIds: [] } });
+  assert.deepEqual(plain.currencies, {});
+  assert.equal(plain.inkGeneratorUnlocked, undefined);
+});
+
+test("redraw routes can spend a carried currency before the first fight", () => {
+  const stats = (maxHp, attack) => ({ maxHp, attack, attackSpeed: 1000, minDamage: 100, maxDamage: 100 });
+  const result = findRedrawFarmRoutes({
+    sketches: { target: { id: "target", rarity: "masterpiece", stats: stats(11, 0), rewards: [] } },
+    state: { fundamentals: { maxVictories: 1 }, currencies: { Graphite: 1e6 }, shopLevels: {} },
+    baseStats: stats(100, 10), targetId: "target", targetWinRate: 0.5, trials: 64, maxSeconds: 1.5, seed: "carried", boards: [["target"]],
+  });
+  assert.equal(result.status, "found");
+  assert.equal(result.plans[0].purchases[0].afterFight, 0);
+  assert.deepEqual(result.plans[0].routeIds, []);
+});
+
+test("farm projections pay for the defeats expected before each win in Madman and mv-brutal-2", () => {
+  const sketches = { r1: { id: "r1", rarity: "rough", stats: { maxHp: 5 }, rewards: [{ statName: "attack", amount: 8 }],
+    currencyRewards: [{ name: "Graphite", amount: 10 }] } };
+  const state = extra => ({ saveProfile: "steam", lastOpenedGameVersion: "0.9782", fundamentals: { rewardDecay: 1, maxVictories: 10 },
+    battleStats: { attack: 100 }, playerStats: { attack: 101 }, shopLevels: {}, glossaryMultiplier: 1, activeMeditationBuffs: [],
+    glossaryUnlocks: ["r1"], currencies: { Graphite: 100 }, totalEarnedCurrencies: { Graphite: 100 }, sketchVictories: { r1: 1 },
+    multiverse: { currentUniverseId: "mv-original" }, ...extra });
+  const farm = (saved, fight) => projectVictories({ state: saved, baseStats: saved.playerStats, sketches, ids: ["r1"],
+    fights: fight ? { r1: fight } : {} });
+  const row = { winRate: 0.5, timeoutRate: 0.25 };
+  assert.equal(lossPenaltiesPerWin(row), 0.75);
+  assert.equal(lossPenaltiesPerWin({ winRate: 0.5, chained: { winRate: 1, timeoutRate: 0 } }), 0);
+
+  // Second win: half of the listed rewards, less three quarters of the same as the penalty.
+  const madman = farm(state({ gameMode: "madman" }), row);
+  assert.equal(madman.stats.attack, 102);
+  assert.equal(madman.state.currencies.Graphite, 101.25);
+  assert.equal(madman.state.totalEarnedCurrencies.Graphite, 105);
+  assert.equal(farm(state({ gameMode: "madman" })).stats.attack, 105);
+  assert.equal(farm(state(), row).stats.attack, 105);
+
+  const brutal = state({ multiverse: { currentUniverseId: "mv-brutal-2" } });
+  assert.ok(Math.abs(farm(brutal).stats.attack - farm(brutal, row).stats.attack - 0.9) < 1e-9);
+
+  const poor = projectFightLoss({ state: state({ gameMode: "madman", battleStats: { attack: 1 }, playerStats: { attack: 2 },
+    currencies: { Graphite: 2 } }), baseStats: { attack: 2 }, sketches, id: "r1" });
+  assert.equal(poor.stats.attack, 1);
+  assert.equal(poor.state.currencies.Graphite, 0);
+});
+
+test("a fresh farm spends the carried currency and starts with the kept generators", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const farm = firstClearPerkIds => {
+    const saved = { ...state, currencies: { Graphite: 1e30 }, graphiteGeneratorUnlocked: true,
+      multiverse: { currentUniverseId: "mv-original", firstClearPerkIds } };
+    return farmFreshBoard({ sketches, start: nextRedrawStart(saved, saved.playerStats), saved, board: ["r1"], maxSeconds: 5, waitSeconds: 0 });
+  };
+  const plain = farm([]);
+  const carried = farm(["preserve-redraw-currency", "preserve-generator-tools"]);
+  assert.ok(carried.stats.attack > plain.stats.attack);
+  assert.ok(carried.seconds < plain.seconds);
+  assert.equal(carried.phases.some(phase => phase.generatorUnlocks?.graphiteGeneratorUnlocked), false);
+});
+
+test("a long farm in Madman needs more wins once defeats take rewards back", () => {
+  const playerStats = { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 50, maxDamage: 150, accuracy: 100 };
+  const enemy = (id, maxHp, attack, rewards = []) => ({ id, name: id, rarity: "rough", rewards, currencyRewards: [],
+    stats: { ...playerStats, maxHp, attack } });
+  const sketches = { boss: enemy("boss", 200, 25), helper: enemy("helper", 95, 10, [{ statName: "attack", amount: 1 }]) };
+  const plan = gameMode => planLongFarm({ sketches, targetId: "boss", maxSeconds: 30, waitSeconds: 0, seed: "x", state: {
+    saveProfile: "steam", lastOpenedGameVersion: "0.9782", gameMode, playerStats, battleStats: { attack: 9, maxHp: 90 },
+    glossaryMultiplier: 1, glossaryUnlocks: ["boss", "helper"], availableSketches: ["boss", "helper"], sketchVictories: {},
+    sketchRunVictories: {}, activeMeditationBuffs: [], fundamentals: { maxVictories: 60, rewardDecay: 0 },
+  } });
+  const [standard, madman] = [plan("standard"), plan("madman")];
+  assert.deepEqual([standard.status, madman.status], ["found", "found"]);
+  assert.ok(madman.totalWins > standard.totalWins);
 });

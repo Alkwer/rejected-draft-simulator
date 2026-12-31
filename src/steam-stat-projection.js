@@ -6,6 +6,8 @@ import {
 
 export class RewardProjectionError extends RangeError {}
 
+// The game applies this floor last, after fundamentals, universe effects and meditation.
+const MIN_ATTACK_INTERVAL = 500;
 const HARD_CAPPED = new Set("absorb accuracy blockChance counter critChance dodge elementalManipulationChance glancingBlow goldenLuckChance grappleChance interceptChance isolation opacity parry surrealism varnish".split(" "));
 export const GLOSSARY_GAINS = { scrap: 0.01, rough: 0.03, framed: 0.1, opus: 0.33, masterpiece: 1 };
 // An effective-only stat can hit a cap during a projection. Carry its modeled
@@ -14,7 +16,7 @@ const PARTIAL_REWARDS = Symbol("Projected Steam rewards for effective-only stats
 
 function capStat(state, stat, value) {
   if (!Number.isFinite(value)) throw new RewardProjectionError(`Projected ${stat} exceeds the numeric range.`);
-  if (stat === "attackSpeed") return Math.max(0, value);
+  if (stat === "attackSpeed") return Math.max(MIN_ATTACK_INTERVAL, value);
   if (stat === "lifesteal") return Math.min(200, value);
   if (!HARD_CAPPED.has(stat)) return value;
   const bonus = Math.min(9, Math.max(0, toNumber(state.multiverse?.resolvedEffects?.playerStatHardCapBonus)));
@@ -112,8 +114,8 @@ export function createSteamStatProjection(state, stats, { raw = false, trackGlos
       stats[stat] = next;
     }
     if (!raw) {
-      const minSpeed = Math.min(current, nextFactors.speedCap * nextFactors.post);
-      stats[stat] = speed ? Math.max(minSpeed, stats[stat]) : capStat(state, stat, Math.max(0, stats[stat]));
+      // An imported interval below the floor stays as it is.
+      stats[stat] = speed ? Math.max(Math.min(current, MIN_ATTACK_INTERVAL), stats[stat]) : capStat(state, stat, Math.max(0, stats[stat]));
     }
     if (!Number.isFinite(stats[stat])) throw new RewardProjectionError(`Projected ${stat} exceeds the numeric range.`);
     return stats[stat] - current;
@@ -129,6 +131,18 @@ export function createSteamStatProjection(state, stats, { raw = false, trackGlos
         battleStats[stat] = rawKeys.has(stat) || raw
           ? (stat === "attackSpeed" ? Math.min(0, next) : Math.max(0, next))
           : next;
+      });
+    },
+    /** Takes away part of a stat's rewards after a lost fight. */
+    applyLoss(stat, amount) {
+      return change(stat, () => {
+        if (!Number.isFinite(amount)) throw new RewardProjectionError(`Projected ${stat} exceeds the numeric range.`);
+        const known = rawKeys.has(stat) || raw;
+        const old = toNumber(battleStats[stat], raw ? toNumber(stats[stat]) : 0);
+        if (stat === "attackSpeed") {
+          const start = state.multiverse?.firstClearPerkIds?.includes("starting-speed") ? -200 : 0;
+          battleStats[stat] = known ? Math.min(start, old + amount) : old + amount;
+        } else battleStats[stat] = known ? Math.max(0, old - amount) : old - amount;
       });
     },
     resetReward(stat) {

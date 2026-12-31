@@ -3,7 +3,9 @@ import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { buildSteamEnemy } from "./combat/steam-encounter.js";
 import { currencyFundamentalKey, generatorRates } from "./currency-generators.js";
 import { addAmounts, readAmount, reportAmount, scaleAmount, subtractAmounts } from "./quintessence-amount.js";
-import { applyStatReward, steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./reward-amounts.js";
+import {
+  applyStatReward, hasSteamLossPenalty, lossPenaltiesPerWin, steamCurrencyPerkWinsRemaining, steamLossPenalty, steamSketchRewards,
+} from "./reward-amounts.js";
 import { createRng } from "./rng.js";
 import { COMBAT_DURATIONS, routeOutcome, summarizeRouteOutcomes } from "./route-payout-forecast.js";
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
@@ -183,7 +185,38 @@ function allowsHypotheticalVictory({ ledger, id, initialAvailability, requireAva
     && !initialAvailability.eligible && initialAvailability.reason !== "retired_sketch";
 }
 
-function creditVictory({ ledger, state, sketches, id, boosted, availability, hypothetical, victoryCount = 1 }) {
+/** Applies `count` lost fights, which may be an expected fraction. Returns the currency they took. */
+function applyLossPenalty({ ledger, state, sketch, id, boosted, count }) {
+  const penalty = count > 0 && ledger.projection
+    ? steamLossPenalty({ state, sketch, victories: toNumber(ledger.victories[id]), boosted }) : null;
+  if (!penalty) return [];
+  for (const reward of sketch.rewards ?? []) {
+    if (reward.statName === "immunities" || reward.statName === "vulnerability") continue;
+    const amount = penalty.stat(reward) * count;
+    if (amount !== 0) ledger.projection.applyLoss(reward.statName, amount);
+  }
+  const losses = [];
+  for (const reward of sketch.currencyRewards ?? []) {
+    const loss = readAmount(penalty.currency(reward) * count);
+    const balance = readAmount(ledger.currencies[reward.name] ?? 0);
+    if (!loss || !balance) throw new RewardProjectionError(`Projected ${reward.name} exceeds the numeric range.`);
+    if (!loss.m || !balance.m) continue;
+    ledger.currencies[reward.name] = reportAmount(subtractAmounts(balance, loss));
+    losses.push({ name: reward.name, amount: reportAmount(loss.compare(balance) > 0 ? balance : loss) });
+  }
+  return losses;
+}
+
+/** State and stats after losing to a sketch. `count` is 1 for a defeat and 0.5 for fleeing. */
+export function projectFightLoss({ state, baseStats, sketches, id, count = 1 }) {
+  if (!hasSteamLossPenalty(state)) return { state, stats: baseStats };
+  const ledger = createRewardLedger(state, baseStats);
+  applyLossPenalty({ ledger, state, sketch: sketches[id], id, count,
+    boosted: normalizeList(state.boostedSketchIds).includes(id) });
+  return { state: rewardLedgerState(ledger), stats: ledger.stats };
+}
+
+function creditVictory({ ledger, state, sketches, id, boosted, availability, hypothetical, victoryCount = 1, losses = 0 }) {
   const sketch = sketches[id];
   const victoriesBefore = toNumber(ledger.victories[id]);
   const runVictoriesBefore = toNumber(ledger.runVictories[id]);
@@ -193,6 +226,7 @@ function creditVictory({ ledger, state, sketches, id, boosted, availability, hyp
   if (!availability.eligible && !hypothetical) {
     return { status: "skipped_unavailable", victoriesBefore, runVictoriesBefore };
   }
+  const currencyLosses = applyLossPenalty({ ledger, state, sketch, id, boosted, count: losses });
   const fundamentals = state.fundamentals ?? {};
   const steamRewards = steamSketchRewards({ state, id, sketch, victoriesBefore, boosted, newWins: ledger.newWins, victoryCount });
   const rewardMultiplier = createRewardMultiplier({ victoriesBefore, boosted, fundamentals, steamRewards });
@@ -211,10 +245,16 @@ function creditVictory({ ledger, state, sketches, id, boosted, availability, hyp
   for (const change of availabilityChanges) ledger.removedIds.add(change.id);
   return { status: "defeated", rarity: sketch.rarity ?? "unknown", victoriesBefore, runVictoriesBefore,
     rewardMultiplier: roundObject(rewardMultiplier), statRewards, currencyRewards,
+    ...(currencyLosses.length && { currencyLosses }),
     ...(availabilityChanges.length && { availabilityChanges }) };
 }
 
-export function projectVictories({ state, baseStats, sketches, ids, boostedIds = [], requireAvailability = false, afterRedraw = false, steamVictoriesPerFight = 1 }) {
+/**
+ * `fights` maps sketch ids to their sampled fights. Where losing costs rewards, each win then also pays for
+ * the defeats expected before it. Without it every fight is won.
+ */
+export function projectVictories({ state, baseStats, sketches, ids, boostedIds = [], requireAvailability = false, afterRedraw = false,
+  steamVictoriesPerFight = 1, fights = {} }) {
   const tools = { boostedApplied: [], boostedSkipped: [] };
   const appliedIds = [];
   const skippedUnavailableIds = [];
@@ -234,7 +274,8 @@ export function projectVictories({ state, baseStats, sketches, ids, boostedIds =
       requireAvailability, afterRedraw });
     const victoryCount = Math.min(remainingSketchVictories(state, id, ledger.victories[id]),
       steamVictoriesPerFight > 1 && ledger.projection ? Math.floor(steamVictoriesPerFight) : 1);
-    lastReward = creditVictory({ ledger, state, sketches, id, boosted: boosters.has(id), availability, hypothetical, victoryCount });
+    lastReward = creditVictory({ ledger, state, sketches, id, boosted: boosters.has(id), availability, hypothetical, victoryCount,
+      losses: Object.hasOwn(fights, id) ? lossPenaltiesPerWin(fights[id]) : 0 });
     if (lastReward.status === "defeated") appliedIds.push(id);
     else skippedVictories.push({ id, reason: availability.reason });
     if (lastReward.status === "skipped_unavailable") skippedUnavailableIds.push(id);

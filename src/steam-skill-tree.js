@@ -569,7 +569,7 @@ function applyPurchasedSkillDeltas(state, skillTree, beforeLevels, afterLevels) 
 
 /**
  * Compute the Q collected when redrawing from `state`, following Steam's redraw payout
- * rules (first-redraw bonus, speedrun / mv-easy-5 minutes divisor, and expected 50.5%
+ * rules (first-redraw bonus, speedrun / madman / mv-easy-5 minutes divisor, and expected 50.5%
  * payout for mv-brutal-3).
  */
 export function redrawCollectedQuintessence(state, { extraPendingQuintessence = null } = {}) {
@@ -577,7 +577,7 @@ export function redrawCollectedQuintessence(state, { extraPendingQuintessence = 
   let collected = safeAmount(extraPendingQuintessence ?? state?.pendingQuintessence);
   const constraints = universeConstraints(state ?? {});
   const runSeconds = Math.max(0, toNumber(state?.activeTime) + toNumber(state?.offlineTime));
-  if (constraints.quintessenceRedrawMinutesDivisor || state?.gameMode === "speedrun") {
+  if (constraints.quintessenceRedrawMinutesDivisor || ["speedrun", "madman"].includes(state?.gameMode)) {
     collected = collected.div(Amount.from(Math.max(1, runSeconds / 60)));
   }
   if (constraints.randomPendingQuintessencePayout) {
