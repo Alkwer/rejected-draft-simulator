@@ -14,7 +14,7 @@ const PARTIAL_REWARDS = Symbol("Projected Steam rewards for effective-only stats
 
 function capStat(state, stat, value) {
   if (!Number.isFinite(value)) throw new RewardProjectionError(`Projected ${stat} exceeds the numeric range.`);
-  if (stat === "attackSpeed") return Math.max(500, value);
+  if (stat === "attackSpeed") return Math.max(0, value);
   if (stat === "lifesteal") return Math.min(200, value);
   if (!HARD_CAPPED.has(stat)) return value;
   const bonus = Math.min(9, Math.max(0, toNumber(state.multiverse?.resolvedEffects?.playerStatHardCapBonus)));
@@ -112,7 +112,8 @@ export function createSteamStatProjection(state, stats, { raw = false, trackGlos
       stats[stat] = next;
     }
     if (!raw) {
-      stats[stat] = speed ? Math.max(Math.min(current, 500), stats[stat]) : capStat(state, stat, Math.max(0, stats[stat]));
+      const minSpeed = Math.min(current, nextFactors.speedCap * nextFactors.post);
+      stats[stat] = speed ? Math.max(minSpeed, stats[stat]) : capStat(state, stat, Math.max(0, stats[stat]));
     }
     if (!Number.isFinite(stats[stat])) throw new RewardProjectionError(`Projected ${stat} exceeds the numeric range.`);
     return stats[stat] - current;

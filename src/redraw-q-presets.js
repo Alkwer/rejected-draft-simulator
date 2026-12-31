@@ -139,14 +139,15 @@ export function allowedMinimumFrontier({ sketches, state }) {
       if (opus > 0 && !allowed({ rough: 0, framed: 0, opus, masterpiece })) break;
       for (let framed = 0; framed <= max.framed; framed++) {
         if (framed > 0 && !allowed({ rough: 0, framed, opus, masterpiece })) break;
-        let low = -1;
+        const minRough = framed === 0 && opus === 0 && masterpiece === 0 ? 1 : 0;
+        let low = minRough - 1;
         let high = max.rough;
         while (low < high) {
           const middle = Math.floor((low + high + 1) / 2);
           if (allowed({ rough: middle, framed, opus, masterpiece })) low = middle;
           else high = middle - 1;
         }
-        if (low >= 0) points.push({ rough: low, framed, opus, masterpiece });
+        if (low >= minRough) points.push({ rough: low, framed, opus, masterpiece });
       }
     }
   }

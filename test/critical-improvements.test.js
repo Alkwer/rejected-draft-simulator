@@ -10,6 +10,7 @@ import { monitorAudit } from "../src/adaptive-audit.js";
 import { renameFileWithRetry, writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
 import { runBatchLoadouts } from "../src/batch-loadouts.js";
 import { createBoardQPool } from "../src/board-q-worker.js";
+import { predictedOutcome } from "../src/calibration.js";
 import { confidenceInterval95, rollStacks } from "../src/combat/math.js";
 import { stat } from "../src/combat/stats.js";
 import { addStatus } from "../src/combat/statuses.js";
@@ -21,13 +22,17 @@ import { checkInstalledProduction } from "../src/game-check.js";
 import { updateGameData } from "../src/game-data-update.js";
 import { createHeavyJobLimiter } from "../src/heavy-job-limiter.js";
 import { createNotifier } from "../src/notifications.js";
+import { createRedrawBoardSampler } from "../src/redraw-boards.js";
+import { allowedMinimumFrontier } from "../src/redraw-q-presets.js";
 import { parseObservationCsv } from "../src/research-library-csv.js";
 import { createObservationImporter } from "../src/research-library-import-worker.js";
 import { createRunJournal, observeRun } from "../src/run-journal.js";
 import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
+import { rankSkillRows } from "../src/skill-ranking.js";
 import { withAsarFile } from "../src/steam-install.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
+import { createSteamStatProjection, steamStartingPlayerStats } from "../src/steam-stat-projection.js";
 import { createWebServer } from "../src/web-server.js";
 import { readAnalysisResponse } from "../web/analysis-response.js";
 import { readJsonResponse } from "../web/http-json.js";
@@ -233,17 +238,22 @@ test("web server rejects overflowing heavy-job requests with 503 and aborts acti
 
 test("checkInstalledProduction signals coordinator shutdown via IPC disconnect so it can clean up", async t => {
   const dir = tempDir(t);
+  const ready = path.join(dir, "ready.txt");
   const marker = path.join(dir, "cleaned.txt");
   const coordinator = path.join(dir, "coordinator.mjs");
   fs.writeFileSync(coordinator, [
     "import fs from 'node:fs';",
     `process.once('disconnect', () => { fs.writeFileSync(${JSON.stringify(marker)}, 'cleaned'); process.exit(1); });`,
+    `fs.writeFileSync(${JSON.stringify(ready)}, 'ready');`,
     "setTimeout(() => {}, 60000);",
   ].join("\n"));
   const controller = new AbortController();
-  const started = performance.now();
   const promise = checkInstalledProduction({ dataPath: "d", save: "s", script: coordinator, signal: controller.signal });
-  setTimeout(() => controller.abort(new Error("stopped")), 150);
+  const readyDeadline = performance.now() + 5000;
+  while (!fs.existsSync(ready) && performance.now() < readyDeadline) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(fs.existsSync(ready), true);
+  const started = performance.now();
+  controller.abort(new Error("stopped"));
   await assert.rejects(() => promise, /stopped/);
   assert.ok(performance.now() - started < 5000);
   // Wait briefly for the coordinator's disconnect handler to finish writing the cleanup marker.
@@ -562,4 +572,89 @@ test("withAsarFile rejects prototype keys and non-numeric offsets instead of rea
     assert.throws(() => readAsset("bad-size.txt"), /Missing packed Steam asset/);
     assert.deepEqual(listDir("toString"), []);
   });
+});
+
+test("steam stat projection respects speedCap below 500 and attackSpeed meditation buffs", () => {
+  const state = {
+    meta: { profile: "steam", gameVersion: "0.9782" },
+    battleStats: { attackSpeed: -2600 },
+    playerStats: { attackSpeed: 400 },
+    shopLevels: {},
+    fundamentals: { speedCap: 200 },
+    glossaryMultiplier: 1,
+    activeMeditationBuffs: [],
+  };
+  assert.equal(steamStartingPlayerStats(state).attackSpeed, 400);
+
+  const stats = { ...state.playerStats };
+  const projection = createSteamStatProjection(state, stats);
+  projection.applyReward("attackSpeed", -100);
+  assert.equal(stats.attackSpeed, 300);
+
+  projection.addMeditation("attackSpeed", 2);
+  assert.equal(stats.attackSpeed, 150);
+
+  projection.clearMeditation();
+  assert.equal(stats.attackSpeed, 300);
+});
+
+test("predictedOutcome accounts for timeoutRate instead of classifying low lossRate as a loss", () => {
+  assert.equal(predictedOutcome({ winRate: 0.35, timeoutRate: 0.49, lossRate: 0.16 }), "uncertain");
+  assert.equal(predictedOutcome({ winRate: 0.35, timeoutRate: 0.49 }), "uncertain");
+  assert.equal(predictedOutcome({ winRate: 0.30, timeoutRate: 0, lossRate: 0.70 }), "loss");
+  assert.equal(predictedOutcome({ winRate: 0.20, timeoutRate: 0.55, lossRate: 0.25 }), "timeout");
+  assert.equal(predictedOutcome({ winRate: 0.70, timeoutRate: 0.10, lossRate: 0.20 }), "win");
+});
+
+test("rankSkillRows keeps ordering by value when budgetQ is zero or costShare overflows Infinity", () => {
+  const skills = [
+    { id: "expensive", cost: "1e405" },
+    { id: "cheap", cost: "1e400" },
+  ];
+  const base = { q: [1, 1, 1, 1, 1, 1], gaps: [] };
+  const results = [
+    { q: [2, 2, 2, 2, 2, 2], gaps: [] },
+    { q: [2, 2, 2, 2, 2, 2], gaps: [] },
+  ];
+
+  const zeroBudget = rankSkillRows({ skills, budgetQ: "0" }, [base, ...results]);
+  assert.deepEqual(zeroBudget.forQ, ["cheap", "expensive"]);
+
+  const hugeGap = rankSkillRows({ skills, budgetQ: "1e10" }, [base, ...results]);
+  assert.deepEqual(hugeGap.forQ, ["cheap", "expensive"]);
+});
+
+test("allowedMinimumFrontier finds rough=1 when higher rarities are unavailable and 0/0/0/0 is disabled", () => {
+  const sketches = {
+    r1: { id: "r1", name: "Rough 1", rarity: "rough" },
+  };
+  const state = {
+    meta: { profile: "steam", gameVersion: "0.9782" },
+    rarityChances: { rough: 50, framed: 0, opus: 0, masterpiece: 0 },
+    fundamentals: { targetedRedraw: 1 },
+    targetedRedrawMinChance: 40,
+  };
+  assert.deepEqual(
+    allowedMinimumFrontier({ sketches, state }),
+    [{ rough: 1, framed: 0, opus: 0, masterpiece: 0 }],
+  );
+});
+
+test("createRedrawBoardSampler requires the rarityUnscrambledGuarantee fundamental for non-glossary guarantees", () => {
+  const sketches = {
+    r1: { id: "r1", name: "Rough 1", rarity: "rough" },
+  };
+  const baseState = {
+    meta: { profile: "steam", gameVersion: "0.9782" },
+    rarityChances: { rough: 10, framed: 0, opus: 0, masterpiece: 0 },
+    glossaryUnlocks: [],
+    unscrambledGlossaryItems: ["r1"],
+    guaranteedSketchSelections: { rough: ["r1"] },
+  };
+
+  const locked = createRedrawBoardSampler(sketches, { ...baseState, fundamentals: { roughUnscrambledGuarantee: 0 } });
+  assert.equal(locked.sample(() => 0.999999).includes("r1"), false);
+
+  const unlocked = createRedrawBoardSampler(sketches, { ...baseState, fundamentals: { roughUnscrambledGuarantee: 1 } });
+  assert.equal(unlocked.sample(() => 0.999999).includes("r1"), true);
 });

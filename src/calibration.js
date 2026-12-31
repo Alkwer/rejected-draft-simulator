@@ -1096,10 +1096,13 @@ function actualSummary(log) {
   };
 }
 
-function predictedOutcome(summary) {
+export function predictedOutcome(summary) {
   if (summary.winRate >= 0.65) return "win";
   if (summary.timeoutRate >= 0.5) return "timeout";
-  if (summary.winRate <= 0.35) return "loss";
+  const lossRate = Number.isFinite(summary.lossRate)
+    ? summary.lossRate
+    : Math.max(0, 1 - summary.winRate - (summary.timeoutRate ?? 0));
+  if (lossRate >= 0.65) return "loss";
   return "uncertain";
 }
 
