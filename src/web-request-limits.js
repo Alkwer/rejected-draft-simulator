@@ -1,3 +1,4 @@
+// @ts-check
 import { readAmount } from "./quintessence-amount.js";
 import { parseRouteSpecs } from "./route-options.js";
 import { validateStrategyInputs } from "./strategy-inputs.js";
@@ -65,7 +66,7 @@ export function validateIdList(value, name, max = 512) {
   if (value == null) return;
   const ids = typeof value === "string" ? value.split(",", max + 1)
     : Array.isArray(value) ? value : typeof value === "object" ? Object.values(value) : null;
-  if (ids?.length > max) throw requestError(`${name} supports up to ${max} entries.`);
+  if (ids && ids.length > max) throw requestError(`${name} supports up to ${max} entries.`);
   if (!ids || !ids.every(isShortText)) throw requestError(`${name} must contain sketch or profile IDs.`);
 }
 
@@ -125,7 +126,7 @@ function validateStrategyOptions(options, routeSteps) {
   validateIdList(options.masterpieceTargetIds ?? options.masterpieceTargets, "masterpieceTargetIds", 32);
   try {
     validateStrategyInputs(options);
-  } catch (error) {
-    throw requestError(error.message);
+  } catch (/** @type {any} */ error) {
+    throw requestError(error?.message ?? String(error));
   }
 }

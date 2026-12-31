@@ -1,4 +1,3 @@
-// @ts-check
 // The small window as an app: always above the game, with a tray icon and shortcuts that work while playing.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -182,10 +181,8 @@ function resetPlace() {
   setVisible(true);
 }
 
-/** @param {NonNullable<typeof goals>} current @returns {import("electron").MenuItemConstructorOptions} */
 function goalMenu(current) {
   const activeGoal = current.goal === "pending_q" ? "board" : current.goal;
-  /** @param {string} label @param {string} goal @param {string} [targetId] @returns {import("electron").MenuItemConstructorOptions} */
   const item = (label, goal, targetId) => ({ label: label.replaceAll("&", "&&"), type: "radio",
     checked: activeGoal === goal && (goal !== "target" || current.targetId === targetId),
     click: () => window.webContents.send("goal", { goal, targetId }) });
@@ -199,14 +196,13 @@ function updateMenu() {
   if (!tray) return;
   const shortcut = accelerator => (taken.has(accelerator) ? {} : { accelerator });
   const update = updates?.ready();
-  /** @type {import("electron").MenuItemConstructorOptions[]} */
   const template = [
-    ...(update ? [{ label: `Restart and update to ${update}`, click: () => updates.install() }, { type: /** @type {const} */ ("separator") }] : []),
-    ...(goals ? [goalMenu(goals), { type: /** @type {const} */ ("separator") }] : []),
+    ...(update ? [{ label: `Restart and update to ${update}`, click: () => updates.install() }, { type: "separator" }] : []),
+    ...(goals ? [goalMenu(goals), { type: "separator" }] : []),
     { label: "Show the window", type: "checkbox", checked: window.isVisible(), ...shortcut(SHOW_KEY), click: ({ checked }) => setVisible(checked) },
     { label: "Let clicks through to the game", type: "checkbox", checked: settings.clickThrough, ...shortcut(CLICK_KEY),
       click: ({ checked }) => setClickThrough(checked) },
-    { label: "Opacity", submenu: OPACITIES.map(opacity => ({ label: `${opacity * 100}%`, type: /** @type {const} */ ("radio"), checked: opacity === settings.opacity,
+    { label: "Opacity", submenu: OPACITIES.map(opacity => ({ label: `${opacity * 100}%`, type: "radio", checked: opacity === settings.opacity,
       click: () => setOpacity(opacity) })) },
     { label: "Move to the top right corner", click: resetPlace },
     { type: "separator" },
