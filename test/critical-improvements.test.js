@@ -238,17 +238,22 @@ test("web server rejects overflowing heavy-job requests with 503 and aborts acti
 
 test("checkInstalledProduction signals coordinator shutdown via IPC disconnect so it can clean up", async t => {
   const dir = tempDir(t);
+  const ready = path.join(dir, "ready.txt");
   const marker = path.join(dir, "cleaned.txt");
   const coordinator = path.join(dir, "coordinator.mjs");
   fs.writeFileSync(coordinator, [
     "import fs from 'node:fs';",
     `process.once('disconnect', () => { fs.writeFileSync(${JSON.stringify(marker)}, 'cleaned'); process.exit(1); });`,
+    `fs.writeFileSync(${JSON.stringify(ready)}, 'ready');`,
     "setTimeout(() => {}, 60000);",
   ].join("\n"));
   const controller = new AbortController();
-  const started = performance.now();
   const promise = checkInstalledProduction({ dataPath: "d", save: "s", script: coordinator, signal: controller.signal });
-  setTimeout(() => controller.abort(new Error("stopped")), 150);
+  const readyDeadline = performance.now() + 5000;
+  while (!fs.existsSync(ready) && performance.now() < readyDeadline) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(fs.existsSync(ready), true);
+  const started = performance.now();
+  controller.abort(new Error("stopped"));
   await assert.rejects(() => promise, /stopped/);
   assert.ok(performance.now() - started < 5000);
   // Wait briefly for the coordinator's disconnect handler to finish writing the cleanup marker.
