@@ -1,7 +1,7 @@
 // @ts-check
 // Keeps the settings of the followed slot between starts, and changes only their goal.
 import fs from "node:fs";
-import path from "node:path";
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { requestError } from "./web-request-limits.js";
 
 /**
@@ -21,9 +21,7 @@ export function readSlotSettings(file, validate) {
 
 /** @param {string} file @param {Record<string, any>} settings */
 export function writeSlotSettings(file, settings) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(settings));
-  fs.renameSync(`${file}.tmp`, file);
+  writeJsonFileAtomic(file, settings);
 }
 
 /**

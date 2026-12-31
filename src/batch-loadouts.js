@@ -1,6 +1,6 @@
-import { availableParallelism } from "node:os";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { catalogFingerprint } from "./catalog-identity.js";
+import { forecastThreads } from "./farm-forecast-worker.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { isFullSteamSave } from "./save.js";
 import { compareWhatIf } from "./what-if.js";
@@ -165,7 +165,7 @@ export async function runBatchLoadouts({
   targetId,
   config,
   seconds = 60,
-  workers = Math.min(4, availableParallelism()),
+  workers = forecastThreads(),
   replicates = 3,
   trials = 256,
   redrawTrials = 500,
@@ -179,7 +179,7 @@ export async function runBatchLoadouts({
   if (!Object.hasOwn(bundle.sketches ?? {}, targetId)) throw new Error(`Unknown target: ${targetId}`);
   signal?.throwIfAborted();
   const candidates = loadBatchCandidates(config, maxCombinations);
-  const settings = { save, sketches: bundle.sketches, shopUpgrades: bundle.shopUpgrades, targetId, trials, redrawTrials, maxSeconds };
+  const settings = { save, sketches: bundle.sketches, shopUpgrades: bundle.shopUpgrades, skillTree: bundle.skillTree, targetId, trials, redrawTrials, maxSeconds };
   const budget = { seconds, workers, replicates, trials, redrawTrials, maxSeconds, seed };
   const pool = [];
   const samples = [];

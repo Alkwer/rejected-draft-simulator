@@ -29,7 +29,7 @@ let updates;
 let simulatorUrl = `http://127.0.0.1:${process.env.PORT ?? 5173}`;
 let failed = false;
 let quitting = false;
-/** What the page can plan for, once it has read a save. */
+/** What the page can plan for, once it has read a save. @type {{ goal: string, targetId?: string, targets: Array<{ id: string, name: string }> } | null} */
 let goals = null;
 /** Shortcuts that another program already uses. */
 const taken = new Set();
@@ -147,8 +147,8 @@ function save(changes) {
   settings = { ...settings, ...changes };
   try {
     writeSettings(settingsFile, settings);
-  } catch (error) {
-    console.error(`Could not save the window settings: ${error.message}`);
+  } catch (/** @type {any} */ error) {
+    console.error(`Could not save the window settings: ${error?.message ?? String(error)}`);
   }
 }
 
@@ -181,14 +181,14 @@ function resetPlace() {
   setVisible(true);
 }
 
-function goalMenu() {
-  const activeGoal = goals.goal === "pending_q" ? "board" : goals.goal;
+function goalMenu(current) {
+  const activeGoal = current.goal === "pending_q" ? "board" : current.goal;
   const item = (label, goal, targetId) => ({ label: label.replaceAll("&", "&&"), type: "radio",
-    checked: activeGoal === goal && (goal !== "target" || goals.targetId === targetId),
+    checked: activeGoal === goal && (goal !== "target" || current.targetId === targetId),
     click: () => window.webContents.send("goal", { goal, targetId }) });
   return { label: "Goal", submenu: [
     item("Farm the current board", "board"),
-    ...goals.targets.map(({ id, name }) => item(`Beat ${name}`, "target", id)),
+    ...current.targets.map(({ id, name }) => item(`Beat ${name}`, "target", id)),
   ] };
 }
 
@@ -196,9 +196,9 @@ function updateMenu() {
   if (!tray) return;
   const shortcut = accelerator => (taken.has(accelerator) ? {} : { accelerator });
   const update = updates?.ready();
-  tray.setContextMenu(Menu.buildFromTemplate([
+  const template = [
     ...(update ? [{ label: `Restart and update to ${update}`, click: () => updates.install() }, { type: "separator" }] : []),
-    ...(goals ? [goalMenu(), { type: "separator" }] : []),
+    ...(goals ? [goalMenu(goals), { type: "separator" }] : []),
     { label: "Show the window", type: "checkbox", checked: window.isVisible(), ...shortcut(SHOW_KEY), click: ({ checked }) => setVisible(checked) },
     { label: "Let clicks through to the game", type: "checkbox", checked: settings.clickThrough, ...shortcut(CLICK_KEY),
       click: ({ checked }) => setClickThrough(checked) },
@@ -208,7 +208,8 @@ function updateMenu() {
     { type: "separator" },
     { label: "Open the dashboard", enabled: !failed, click: () => { void shell.openExternal(simulatorUrl); } },
     { label: "Quit", click: () => app.quit() },
-  ]));
+  ];
+  tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
 app.on("before-quit", event => {

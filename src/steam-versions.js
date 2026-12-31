@@ -2,6 +2,7 @@
 // Game versions whose synthesis and softcap rules this simulator reproduces.
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { DATA_DIR } from "./data-dir.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 
@@ -32,10 +33,7 @@ export function readVerifiedGame(file = VERIFIED_GAME_PATH) {
 
 /** @param {{ gameVersion: string, buildId?: string | null, rendererBuildId?: string | null, scenarios: number }} game @param {string} [file] */
 export function recordVerifiedGame(game, file = VERIFIED_GAME_PATH) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const staging = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(staging, JSON.stringify({ ...game, modelVersion: ANALYSIS_MODEL_VERSION, checkedAt: new Date().toISOString() }, null, 2) + "\n");
-  fs.renameSync(staging, file);
+  writeJsonFileAtomic(file, { ...game, modelVersion: ANALYSIS_MODEL_VERSION, checkedAt: new Date().toISOString() }, { indent: 2, trailingNewline: true });
   local = { at: -Infinity, version: null };
 }
 

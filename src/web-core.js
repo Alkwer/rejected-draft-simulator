@@ -70,12 +70,13 @@ const ROLL_WISHLIST_SCAN_LIMIT = 60;
 const ROLL_WISHLIST_RESULT_LIMIT = 12;
 const ROLL_WISHLIST_RARITIES = new Set(["rough", "framed", "opus", "masterpiece"]);
 
-export function createWebMeditationPlan({ save, sketches, shopUpgrades, targetId, hiddenSketchIds, ...options }) {
+export function createWebMeditationPlan({ save, sketches, shopUpgrades, skillTree, targetId, hiddenSketchIds, ...options }) {
   if (!Object.hasOwn(sketches, targetId)) throw Object.assign(new Error("Choose a target from this save's catalog."), { status: 400 });
   const targetMeta = { targetId, targetName: sketches[targetId]?.name ?? targetId };
   const state = { ...save.state, hiddenSketches: [...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)] };
   if (isSteamSave(save)) {
-    state[STEAM_SHOP_CATALOG] = shopUpgrades;
+    if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
+    if (skillTree) state[STEAM_SKILL_CATALOG] = skillTree;
     return planMeditation({ ...options, save: { ...save, state }, sketches, targetId });
   }
   if (!state.availableSketches) return { status: "unavailable", reason: "board_missing", ...targetMeta };
@@ -84,12 +85,16 @@ export function createWebMeditationPlan({ save, sketches, shopUpgrades, targetId
   return { status: "profile", candidates: advice.tools.meditation, activeBuffs: [], activeSketch: null, ...targetMeta };
 }
 
-function savedFarmBuild({ save, sketches, shopUpgrades, targetId, hiddenSketchIds }) {
+function savedFarmBuild({ save, sketches, shopUpgrades, skillTree, targetId, hiddenSketchIds }) {
   if (!isFullSteamSave(save) || !Object.hasOwn(sketches, targetId)) {
     throw Object.assign(new Error("Choose a Steam save and a target from its catalog."), { status: 400 });
   }
   const hidden = new Set([...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)]);
-  const state = { ...projectionStateFromSave(save), saveProfile: "steam", hiddenSketches: [...hidden], [STEAM_SHOP_CATALOG]: shopUpgrades };
+  const state = {
+    ...projectionStateFromSave(save), saveProfile: "steam", hiddenSketches: [...hidden],
+    ...(shopUpgrades && { [STEAM_SHOP_CATALOG]: shopUpgrades }),
+    ...(skillTree && { [STEAM_SKILL_CATALOG]: skillTree }),
+  };
   const stats = analyzeStats(state, { steamSave: true });
   return { state, baseStats: stats.sources[stats.recommendedSource], sketches, targetId };
 }

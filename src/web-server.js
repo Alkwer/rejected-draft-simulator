@@ -17,6 +17,7 @@ import { createNotifier } from "./notifications.js";
 import { parseCandidateSettings } from "./redraw-planner.js";
 import { validatePresetLoadout } from "./redraw-q-presets.js";
 import { createFightJournal } from "./fight-journal.js";
+import { createHeavyJobLimiter } from "./heavy-job-limiter.js";
 import { createRunJournal, rolledBoard } from "./run-journal.js";
 import { handleRunRequest } from "./run-routes.js";
 import { runSimulationJob } from "./simulation-job-worker.js";
@@ -75,6 +76,7 @@ export function createWebServer({
   updateGameDataImpl = updateGameData,
   requestLimits,
   maxQueuedAnalyses,
+  maxQueuedHeavyJobs = maxQueuedAnalyses,
   autoRedraw,
   releaseCheck = null,
   slotFeedTiming = {},
@@ -90,9 +92,9 @@ export function createWebServer({
   // so redraw polling, Stop and every other request keep working while it runs.
   const evaluateBoardQ = (board, { signal = null, audit = null } = {}) => {
     if (!board?.save || !isFullSteamSave(board.save)) return null;
-    const { sketches, shopUpgrades } = readGameBundle(dataPath);
+    const { sketches, shopUpgrades, skillTree } = readGameBundle(dataPath);
     return runSimulationJob("board-q", {
-      sketches, shopUpgrades: shopUpgrades ?? null, save: board.save, board: [...board.board],
+      sketches, shopUpgrades: shopUpgrades ?? null, skillTree: skillTree ?? null, save: board.save, board: [...board.board],
       seed: `auto-redraw:${board.number}`, audit,
     }, { signal });
   };
@@ -110,9 +112,11 @@ export function createWebServer({
   const journal = createRunJournal({
     root: journalDir, steamSaveDir,
     getSketches: () => readGameBundle(dataPath).sketches,
+    getShopUpgrades: () => readGameBundle(dataPath).shopUpgrades ?? null,
+    getSkillTree: () => readGameBundle(dataPath).skillTree ?? null,
     forecast: (save, { signal }) => {
-      const { sketches, shopUpgrades } = readGameBundle(dataPath);
-      return runSimulationJob("board-curve", { sketches, shopUpgrades: shopUpgrades ?? null, save, board: rolledBoard(save.state),
+      const { sketches, shopUpgrades, skillTree } = readGameBundle(dataPath);
+      return runSimulationJob("board-curve", { sketches, shopUpgrades: shopUpgrades ?? null, skillTree: skillTree ?? null, save, board: rolledBoard(save.state),
         seed: `run-journal:${save.state.redrawCount}`, horizons: JOURNAL_HORIZONS }, { signal });
     },
     onEvent: event => {
@@ -157,6 +161,7 @@ export function createWebServer({
     maxQueued: maxQueuedAnalyses,
     onWorkerError: logger ? (error) => logger.error(`Forecast worker failed: ${error.message ?? String(error)}`, error) : undefined,
   });
+  const heavyJobs = createHeavyJobLimiter({ maxConcurrent: 1, maxQueued: maxQueuedHeavyJobs });
   const steamSlotFile = () => {
     const file = findActiveSteamSave(steamSaveDir);
     // Read the time first: a save written before its content is read then looks newer and is picked up by the next check.
@@ -583,29 +588,28 @@ export function createWebServer({
         const baseStats = normalizeStats(state.playerStats);
         const signal = analysisSignal(res);
         if (url.pathname === "/api/artist") {
-          const plan = await runSimulationJob("artist", { state, baseStats, sketches: bundle.sketches, skillTree: bundle.skillTree, shopUpgrades: bundle.shopUpgrades ?? null }, { signal });
+          const plan = await heavyJobs.run(jobSignal => runSimulationJob("artist", { state, baseStats, sketches: bundle.sketches, skillTree: bundle.skillTree, shopUpgrades: bundle.shopUpgrades ?? null }, { signal: jobSignal }), { signal });
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/all-percent") {
           if (body.afterRedraw !== undefined && typeof body.afterRedraw !== "boolean") {
             throw requestError("afterRedraw must be a boolean.");
           }
-          const plan = await runSimulationJob("all-percent", {
+          const plan = await heavyJobs.run(jobSignal => runSimulationJob("all-percent", {
             state, sketches: bundle.sketches, skillTree: bundle.skillTree, afterRedraw: body.afterRedraw,
-          }, { signal });
+          }, { signal: jobSignal }), { signal });
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/skill-ranking") {
           const qHorizonHours = body.qHorizonHours ?? 24;
           if (typeof qHorizonHours !== "number" || !(qHorizonHours >= 0.1 && qHorizonHours <= 168)) throw requestError("Choose a run length from 0.1 to 168 hours.");
-          res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
-          let record;
-          try {
-            record = { ok: true, plan: await rankSkillsParallel({ state, sketches: bundle.sketches, qHorizonSeconds: qHorizonHours * 3600, signal,
-              onProgress: progress => { if (!res.destroyed) res.write(JSON.stringify({ progress }) + "\n"); } }) };
-          } catch (error) { record = { ok: false, error: error.message }; } // The response has started, so the error travels as the last record.
-          logInfo(`POST /api/skill-ranking ${record.plan?.status ?? "failed"} ${formatDurationMs(performance.now() - startedAt)}`);
-          if (!res.destroyed) res.end(JSON.stringify(record) + "\n");
+          const plan = await heavyJobs.run(jobSignal => {
+            if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+            return rankSkillsParallel({ state, sketches: bundle.sketches, qHorizonSeconds: qHorizonHours * 3600, signal: jobSignal,
+              onProgress: progress => { if (!res.destroyed) res.write(JSON.stringify({ progress }) + "\n"); } });
+          }, { signal });
+          logInfo(`POST /api/skill-ranking ${plan?.status ?? "ok"} ${formatDurationMs(performance.now() - startedAt)}`);
+          if (!res.destroyed) res.end(JSON.stringify({ ok: true, plan }) + "\n");
           return;
         }
         const skillStrategy = body.skillStrategy == null ? "cheapest" : String(body.skillStrategy).toLowerCase();
@@ -619,12 +623,12 @@ export function createWebServer({
           if (goal === "target" && (!targetId || !Object.hasOwn(bundle.sketches, targetId))) {
             throw requestError("Choose a valid target sketch for preset generation.");
           }
-          const generated = await runSimulationJob("generate-preset", {
+          const generated = await heavyJobs.run(jobSignal => runSimulationJob("generate-preset", {
             sketches: bundle.sketches, state, baseStats, goal, targetId,
             shopUpgrades: bundle.shopUpgrades ?? null, skillTree: bundle.skillTree ?? null,
             skillStrategy,
             seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "preset-gen",
-          }, { signal });
+          }, { signal: jobSignal }), { signal });
           logInfo(`POST /api/generate-preset goal=${goal} ok ${formatDurationMs(performance.now() - startedAt)}`);
           return sendJson(res, { ok: true, generated });
         }
@@ -644,18 +648,24 @@ export function createWebServer({
           if (optimizing) throw requestError("A preset search is already running. Cancel it first.", 409);
           optimizing = true;
           try {
-            res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
-            const result = await optimizePresetParallel({
-              sketches: bundle.sketches, state, baseStats, preset: body.preset ?? null, minimums: settings[0]?.minimums ?? null,
-              budgetSeconds: minutes * 60, qHorizonSeconds: qHorizonHours * 3600, skillStrategy, signal,
-              seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "preset-optimizer",
-              onProgress: progress => { if (!res.destroyed) res.write(JSON.stringify({ progress }) + "\n"); },
-            });
+            const result = await heavyJobs.run(jobSignal => {
+              if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+              return optimizePresetParallel({
+                sketches: bundle.sketches, state, baseStats, preset: body.preset ?? null, minimums: settings[0]?.minimums ?? null,
+                budgetSeconds: minutes * 60, qHorizonSeconds: qHorizonHours * 3600, skillStrategy, signal: jobSignal,
+                seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "preset-optimizer",
+                onProgress: progress => { if (!res.destroyed) res.write(JSON.stringify({ progress }) + "\n"); },
+              });
+            }, { signal });
             logInfo(`POST /api/optimize-preset ${result.status} ${formatDurationMs(performance.now() - startedAt)}`);
             if (!res.destroyed) res.end(JSON.stringify({ ok: true, optimized: result, warnings }) + "\n");
           } catch (error) {
             // The response has started, so the error travels as the last record.
-            if (!res.destroyed) res.end(JSON.stringify({ ok: false, error: error.message }) + "\n");
+            if (res.headersSent) {
+              if (!res.destroyed) res.end(JSON.stringify({ ok: false, error: error.message }) + "\n");
+            } else {
+              throw error;
+            }
           } finally {
             optimizing = false;
           }
@@ -697,14 +707,14 @@ export function createWebServer({
             if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
             res.write(JSON.stringify(record) + "\n");
           };
-          const plan = await planRedrawQPresetsParallel({
+          const plan = await heavyJobs.run(jobSignal => planRedrawQPresetsParallel({
             sketches: bundle.sketches, state, baseStats, presets, candidates, boards, trials, maxSeconds,
             qHorizonSeconds: qHorizonHours * 3600,
             skillStrategy,
             seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "redraw-q-presets",
-            signal,
+            signal: jobSignal,
             onProgress: streaming ? (row, meta) => sendProgress({ progress: { ...meta, preset: row.preset, minimums: row.minimums } }) : null,
-          });
+          }), { signal });
           if (res.destroyed) return;
           logInfo(`POST /api/q-presets presets=${presets.length} boards=${boards} ok ${formatDurationMs(performance.now() - startedAt)}`);
           const payload = { ok: true, plan, warnings };
@@ -732,14 +742,15 @@ export function createWebServer({
         };
         let result;
         try {
-          result = await runBatchLoadouts({
+          result = await heavyJobs.run(jobSignal => runBatchLoadouts({
             save, bundle, targetId, config: body.config, seconds, replicates, trials, redrawTrials, maxSeconds,
             maxCombinations: 512,
             seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "batch-loadouts",
-            signal,
+            signal: jobSignal,
             onProgress: streaming ? (progress) => sendProgress({ progress }) : null,
-          });
+          }), { signal });
         } catch (error) {
+          if (error.status) throw error;
           throw requestError(error.message, 400);
         }
         if (res.destroyed) return;
@@ -962,9 +973,9 @@ export function createWebServer({
   });
   if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(warnSteamArchive); });
   if (watchRunsOnStart) server.once("listening", () => { journal.start(); fightJournal.start(); });
-  // An open feed would keep the server from closing.
+  // An open feed or active heavy simulation would keep the server from closing.
   const closeServer = server.close.bind(server);
-  server.close = callback => { slotFeed.close(); return closeServer(callback); };
+  server.close = callback => { slotFeed.close(); heavyJobs.close(); return closeServer(callback); };
   server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); fightJournal.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());

@@ -2,10 +2,13 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { planBrushes, planBrushesToSoftcap } from "./brush-plan.js";
 import { planClosedGame, planRedrawTiming, DEFAULT_REDRAW_OVERHEAD_SECONDS } from "./redraw-timing.js";
 import { amountLog10, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
 import { findActiveSteamSave, isFullSteamSave, projectionStateFromSave, readSaveFile, sketchIds, toNumber } from "./save.js";
+import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
 import { Amount } from "./steam-quintessence.js";
 
@@ -51,22 +54,38 @@ function loadoutSummary(loadout, minimums) {
 }
 
 /**
+ * Attaches optional Steam shop/skill catalogs to a projected state without mutating the input.
+ * @param {Record<string, any>} state
+ * @param {{ shopUpgrades?: Record<string, any> | null, skillTree?: Record<string, any> | null }} [catalogs]
+ */
+function withSteamCatalogs(state, { shopUpgrades = null, skillTree = null } = {}) {
+  if (!shopUpgrades && !skillTree) return state;
+  /** @type {any} */
+  const next = { ...state };
+  if (shopUpgrades) next[STEAM_SHOP_CATALOG] = shopUpgrades;
+  if (skillTree) next[STEAM_SKILL_CATALOG] = skillTree;
+  return next;
+}
+
+/**
  * The journal's view of one save, or null when it is not a complete Steam run.
  * @param {Record<string, any>} save
  * @param {Record<string, any>} [sketches]
+ * @param {{ shopUpgrades?: Record<string, any> | null, skillTree?: Record<string, any> | null }} [catalogs]
  */
-export function observeRun(save, sketches = {}) {
+export function observeRun(save, sketches = {}, catalogs = {}) {
   const state = save?.state;
   if (!isFullSteamSave(save) || !Number.isSafeInteger(state.redrawCount) || !Number.isSafeInteger(state.lastRedrawTime)
     || !Number.isSafeInteger(save.meta?.savedAt)) return null;
   const minimums = Object.fromEntries(RARITIES.map(rarity => [rarity, toNumber(state.targetedRedrawMins?.[rarity])]));
   const loadout = presetLoadout(state);
   const priorities = presetFightPriorities(state.sketchPriorities ?? {}, sketches);
+  const payoutState = withSteamCatalogs(projectionStateFromSave(save), catalogs);
   return {
     scope: JSON.stringify([save.meta.slot ?? null, state.multiverse?.currentUniverseId ?? null, state.multiverse?.currentUniverseStartedAt ?? null]),
     slot: save.meta.slot ?? null, redraw: state.redrawCount, startedAt: state.lastRedrawTime, savedAt: save.meta.savedAt,
     gameVersion: save.meta.gameVersion ?? null,
-    pendingQ: String(state.pendingQuintessence ?? "0"), payoutQ: redrawCollectedQuintessence(state).collectedQuintessence.toString(), lifetimeQ: String(state.totalQuintessenceGained ?? "0"),
+    pendingQ: String(state.pendingQuintessence ?? "0"), payoutQ: redrawCollectedQuintessence(payoutState).collectedQuintessence.toString(), lifetimeQ: String(state.totalQuintessenceGained ?? "0"),
     victories: toNumber(state.redrawVictories), maxed: toNumber(state.maxedSketchesThisRedraw),
     board: Object.fromEntries(RARITIES.map(rarity => [rarity, toNumber(state.runTotalSketchCountsByRarity?.[rarity])])),
     loadout: createHash("sha256").update(JSON.stringify([loadout, minimums, priorities])).digest("hex").slice(0, 16),
@@ -142,10 +161,7 @@ function readJson(file, fallback) {
 }
 
 export function writeJsonFile(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify(value));
-  fs.renameSync(temporary, file);
+  writeJsonFileAtomic(file, value);
 }
 
 /**
@@ -153,13 +169,15 @@ export function writeJsonFile(file, value) {
  * game's save. `forecast(save)` may return the predicted Q at several run lengths.
  * `onEvent` returns or resolves to false when an alert was not delivered, so it is sent again later.
  * @param {{ root: string, steamSaveDir?: string, getSketches?: () => Record<string, any>,
+ *   getShopUpgrades?: () => Record<string, any> | null, getSkillTree?: () => Record<string, any> | null,
  *   forecast?: ((save: Record<string, any>, options: { signal: AbortSignal }) => Promise<ForecastPoint[]>) | null,
  *   onEvent?: (event: Record<string, any>) => unknown, onError?: (error: any) => void, now?: () => number,
  *   readSave?: () => Record<string, any> | null, changed?: () => boolean }} options
  */
-export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), forecast = null, onEvent, onError = () => {},
+export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), getShopUpgrades = () => null, getSkillTree = () => null, forecast = null, onEvent, onError = () => {},
   now = Date.now, readSave = () => { const file = findActiveSteamSave(steamSaveDir); return file ? readSaveFile(file) : null; },
   changed = saveChangeCheck(steamSaveDir) }) {
+  const catalogs = () => ({ shopUpgrades: getShopUpgrades(), skillTree: getSkillTree() });
   const files = { runs: path.join(root, "runs.jsonl"), current: path.join(root, "current.json"), labels: path.join(root, "labels.json") };
   /** @type {CurrentRun | null | undefined} */
   let current;
@@ -225,7 +243,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
    * @returns {Run | null}
    */
   function observe(saveFile) {
-    const observation = observeRun(saveFile, getSketches());
+    const observation = observeRun(saveFile, getSketches(), catalogs());
     if (!observation) return null;
     if (current === undefined) current = readJson(files.current, null);
     const last = current?.last;
@@ -282,7 +300,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     // Recent wins mean the run still grows in ways the timing forecast leaves out.
     if (current.last.savedAt - current.activeAt < QUIET_MS) return;
     checkedTimingAt = now();
-    const timing = planRedrawTiming(projectionStateFromSave(saveFile), { overheadSeconds: overhead() });
+    const timing = planRedrawTiming(withSteamCatalogs(projectionStateFromSave(saveFile), catalogs()), { overheadSeconds: overhead() });
     if (timing.status !== "now") return;
     void sendAlert(current, { type: "redraw-due", number: current.last.redraw, timing });
   }
@@ -335,8 +353,9 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
       try {
         const saveFile = readSave();
         if (saveFile && isFullSteamSave(saveFile)) {
-          state = observeRun(saveFile, getSketches());
-          const projection = projectionStateFromSave(saveFile);
+          const activeCatalogs = catalogs();
+          state = observeRun(saveFile, getSketches(), activeCatalogs);
+          const projection = withSteamCatalogs(projectionStateFromSave(saveFile), activeCatalogs);
           closed = planClosedGame(projection, { hours: closedHours });
           timing = planRedrawTiming(projection, { overheadSeconds: summary.medianSearchSeconds ?? undefined });
           if (brushMinutes) brushPlan = planBrushes(projection, { minutes: brushMinutes });
