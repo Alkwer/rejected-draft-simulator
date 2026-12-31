@@ -221,7 +221,7 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     } finally {
       if (current === generation) {
         busy = false; render();
-        if (isActivePhase(state?.phase) || panels.some(p => p.open))
+        if (isActivePhase(state?.phase) || (!document.hidden && panels.some(p => p.open)))
           timer = window.setTimeout(() => refresh(), 2500);
       }
     }
@@ -235,6 +235,9 @@ export function initAutoRedraw({ api, getTargets, nameFor }) {
     }
   });
   for (const p of panels) p.addEventListener("toggle", () => { if (!busy) void refresh(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !busy && (isActivePhase(state?.phase) || panels.some(p => p.open))) void refresh();
+  });
   auditStart.addEventListener("click", () => refresh("audit"));
   start.addEventListener("click", () => refresh("start"));
   stop.addEventListener("click", () => { stopping = true; void refresh("stop"); });

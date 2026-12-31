@@ -213,6 +213,7 @@ export function initRunJournal({ api }) {
   });
   historyPanel.addEventListener("toggle", refresh);
   document.addEventListener("viewchange", refresh);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && reading()) void refresh(); });
 }
 
 export function initAlertSettings({ api }) {

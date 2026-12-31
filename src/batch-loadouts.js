@@ -215,9 +215,10 @@ export async function runBatchLoadouts({
     next = 0;
   }
 
+  let onAbort;
   try {
     await new Promise((resolve, reject) => {
-      const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
       if (signal) {
         if (signal.aborted) return onAbort();
         signal.addEventListener("abort", onAbort, { once: true });
@@ -242,7 +243,12 @@ export async function runBatchLoadouts({
             finishReplicate();
             remaining = active.length;
           }
-          onProgress?.({ completed: samples.length, total: planned });
+          try {
+            onProgress?.({ completed: samples.length, total: planned });
+          } catch (error) {
+            reject(error);
+            return;
+          }
           if (samples.length === planned) resolve();
           else for (const ready of idle.splice(0)) dispatch(ready);
         });
@@ -252,6 +258,7 @@ export async function runBatchLoadouts({
   } finally {
     stop = true;
     clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
     await Promise.all(pool.map(worker => worker.terminate()));
   }
 

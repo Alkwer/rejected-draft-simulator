@@ -53,6 +53,11 @@ function Update-Log {
       $line = $s.task.GetAwaiter().GetResult()
       if ($null -eq $line) { $s.task = $null; break }
       $logs.AppendText($line + [Environment]::NewLine)
+      if ($logs.TextLength -gt 32768) {
+        $logs.Text = $logs.Text.Substring($logs.TextLength - 24576)
+        $logs.SelectionStart = $logs.TextLength
+        $logs.ScrollToCaret()
+      }
       if ($line -match '^Rejected Draft Simulator UI: (http://[^ ]+)$') {
         $state.address = $Matches[1]
         $url.Text = $state.address
