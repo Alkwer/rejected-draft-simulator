@@ -103,16 +103,23 @@ export function rankSkillRows({ skills, ...plan }, [base, ...results]) {
       verdict: Math.max(Math.abs(interval.lower), Math.abs(interval.upper)) < NEGLIGIBLE ? "same"
         : interval.lower > 0 && interval.mean >= NEGLIGIBLE ? "better" : interval.upper < 0 ? "worse" : "unclear" };
   };
+  const logCheapShare = Math.log10(CHEAP_SHARE);
   const rows = skills.map((skill, index) => {
-    const costShare = 10 ** (log10(readAmount(skill.cost)) - budget);
+    const logCost = log10(readAmount(skill.cost));
+    const costShare = Number.isFinite(budget) ? 10 ** (logCost - budget) : Infinity;
     const { incomplete } = results[index];
     const q = hasQ && !incomplete ? change(results[index].q, base.q) : null;
     // A smaller gap is better, so turn it around.
     const artist = hasArtist && !incomplete ? change(base.gaps, results[index].gaps) : null;
     return { ...skill, costShare, q, artist };
   });
+  const logValue = (row, goal) => {
+    const logCost = log10(readAmount(row.cost));
+    const logShare = Number.isFinite(budget) ? Math.max(logCheapShare, logCost - budget) : logCost;
+    return Math.log10(row[goal].gain) - logShare;
+  };
   // Gain for the part of the budget it takes, so an expensive skill has to earn its price.
   const best = goal => rows.filter(row => row[goal]?.verdict === "better")
-    .sort((a, b) => b[goal].gain / Math.max(CHEAP_SHARE, b.costShare) - a[goal].gain / Math.max(CHEAP_SHARE, a.costShare)).map(({ id }) => id);
+    .sort((a, b) => logValue(b, goal) - logValue(a, goal)).map(({ id }) => id);
   return { ...plan, hasQ, artistBoost: hasArtist ? 10 ** average(base.gaps) : null, rows, forQ: best("q"), forArtist: best("artist") };
 }

@@ -1083,8 +1083,10 @@ function performAttack({ rng, combat, attackerSide, defenderSide, counterEffect 
     totalRequestedDamage += requestedDamage;
     if (targetSide === defenderSide) originalDefenderDamage += appliedDamage;
 
-    const chance = rollCounterChance({ rng, combat, attackerSide, defenderSide: targetSide, isSurreal });
-    if (chance > 0) turnCounterChance = chance;
+    if (!hypnotize.redirected) {
+      const chance = rollCounterChance({ rng, combat, attackerSide, defenderSide: targetSide, isSurreal });
+      if (chance > 0) turnCounterChance = chance;
+    }
 
     landedHits += 1;
     applyStatuses(rng, attacker, target, targetStatuses, combat.assumptions, {
