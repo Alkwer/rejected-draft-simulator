@@ -576,12 +576,13 @@ export function estimateFarmQuintessence(saved, farm, {
   const galleryCounts = sketches && Array.isArray(farm.board)
     ? boardCountsByRarity(farm.board, sketches)
     : { ...saved.availableSketchCountsByRarity };
-  // A save written just after a redraw already counts the last run's Q as lifetime Q.
+  // A save written just after a redraw already counts the last run's Q as lifetime Q, as does a state
+  // whose skill purchases spent that payout.
   let nextLifetimeQ = saved.totalQuintessenceGained;
   let keptMilestones;
   try {
     keptMilestones = conceptMilestonesAfterRedraw(saved);
-    if (!alreadyRedrawn && (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null)) {
+    if (!alreadyRedrawn && !saved.redrawPayoutCollected && (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null)) {
       // Reject malformed amounts, which the payout below would read as zero.
       Amount.from(saved.totalQuintessenceGained ?? 0);
       Amount.from(saved.pendingQuintessence ?? 0);

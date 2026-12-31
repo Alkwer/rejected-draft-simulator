@@ -11,13 +11,14 @@ import { renameFileWithRetry, writeJsonFileAtomic, writeTextFileAtomic } from ".
 import { runBatchLoadouts } from "../src/batch-loadouts.js";
 import { createBoardQPool } from "../src/board-q-worker.js";
 import { predictedOutcome } from "../src/calibration.js";
+import { combatAssumptionsFromSave } from "../src/combat-assumptions.js";
 import { confidenceInterval95, rollStacks } from "../src/combat/math.js";
 import { stat } from "../src/combat/stats.js";
 import { addStatus } from "../src/combat/statuses.js";
 import { rollSteamBuffConversion } from "../src/combat/steam-statuses.js";
 import { vulnerabilityMultiplier } from "../src/combat/vulnerability.js";
 import { getOpenCommand } from "../src/dev-server-runtime.js";
-import { compareBoardQ } from "../src/framed-q-plan.js";
+import { compareBoardQ, compareFramedQ } from "../src/framed-q-plan.js";
 import { checkInstalledProduction } from "../src/game-check.js";
 import { updateGameData } from "../src/game-data-update.js";
 import { createHeavyJobLimiter } from "../src/heavy-job-limiter.js";
@@ -37,7 +38,7 @@ import { rankSkillRows } from "../src/skill-ranking.js";
 import { withAsarFile } from "../src/steam-install.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
-import { redrawCollectedQuintessence } from "../src/steam-skill-tree.js";
+import { projectPostRedrawSkillPurchases, redrawCollectedQuintessence } from "../src/steam-skill-tree.js";
 import { createSteamStatProjection, steamStartingPlayerStats } from "../src/steam-stat-projection.js";
 import { createWebServer } from "../src/web-server.js";
 import { readAnalysisResponse } from "../web/analysis-response.js";
@@ -767,4 +768,35 @@ test("a long farm in Madman needs more wins once defeats take rewards back", () 
   const [standard, madman] = [plan("standard"), plan("madman")];
   assert.deepEqual([standard.status, madman.status], ["found", "found"]);
   assert.ok(madman.totalWins > standard.totalWins);
+});
+
+test("skill purchases do not collect the first-redraw bonus a second time", () => {
+  const { sketches, state } = synthesisFixture();
+  const saved = { ...state, redrawCount: 0, quintessence: "0", totalQuintessenceGained: "0", pendingQuintessence: "1000", skillLevels: {},
+    [STEAM_SKILL_CATALOG]: { pricey: { id: "pricey", baseCost: "1e9", costMultiplier: "2", maxLevel: 1, effects: [] } } };
+  const purchased = projectPostRedrawSkillPurchases(saved, { sketches }).state;
+  assert.equal(purchased.totalQuintessenceGained, "2e3");
+  const threshold = from => estimateFarmQuintessence(structuredClone(from), { maxed: [], phases: [], board: ["r1"] },
+    { sketches, horizonSeconds: 60 }).threshold;
+  assert.equal(threshold(saved), "2e3");
+  assert.equal(threshold(purchased), "2e3");
+});
+
+test("board Q samples fights again after a defeat weakens the build", () => {
+  const playerStats = { maxHp: 100, attack: 10, attackSpeed: 1000, minDamage: 50, maxDamage: 150, accuracy: 100 };
+  const helper = { id: "helper", name: "helper", rarity: "framed", rewards: [{ statName: "attack", amount: 9 }],
+    currencyRewards: [{ name: "Graphite", amount: 10 }], stats: { ...playerStats, maxHp: 95 } };
+  const victories = (gameMode, trials) => {
+    const state = { saveProfile: "steam", lastOpenedGameVersion: "0.9782", gameMode, playerStats, battleStats: { attack: 9, maxHp: 90 },
+      shopLevels: {}, activeMeditationBuffs: [], glossaryMultiplier: 1, glossaryUnlocks: ["helper"], availableSketches: ["helper"],
+      sketchVictories: {}, sketchRunVictories: {}, redrawCount: 0, pendingQuintessence: "0", concepts: {}, conceptMilestones: {},
+      fundamentals: { maxVictories: 1, rewardDecay: 0 } };
+    return compareFramedQ({ state, sketches: { helper }, rows: [{ id: "helper", name: "helper", rarity: "framed", winRate: 0.5, p90Seconds: 20 }],
+      baseStats: playerStats, assumptions: combatAssumptionsFromSave(state), farmSeconds: 600, trials, maxSeconds: 30, seed: "loss" })
+      .route[0].victories;
+  };
+  // One defeat takes attack from 10 to 1, after which the helper cannot be beaten.
+  assert.equal(victories("standard", 24), 1);
+  const madman = victories("madman", 24);
+  assert.ok(madman > 0.2 && madman < 0.8, `only first-attempt wins should count, got ${madman}`);
 });

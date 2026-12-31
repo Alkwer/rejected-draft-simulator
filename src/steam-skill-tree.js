@@ -911,6 +911,7 @@ export function projectPostRedrawSkillPurchases(state, {
       ...state,
       quintessence: "0",
       pendingQuintessence: "0",
+      redrawPayoutCollected: true,
       ...(hasLifetimeQ && { totalQuintessenceGained: redrawQ.nextLifetimeQuintessence.toString() }),
     };
     return {
@@ -941,8 +942,10 @@ export function projectPostRedrawSkillPurchases(state, {
     fundamentals,
     skillLevels: nextSkillLevels,
     quintessence: runResult.remaining.toString(),
+    // The redraw count still describes the old run, so mark that its payout, with any first-redraw bonus, is in.
     ...(!alreadyRedrawn && {
       pendingQuintessence: "0",
+      redrawPayoutCollected: true,
       ...(hasLifetimeQ && { totalQuintessenceGained: redrawQ.nextLifetimeQuintessence.toString() }),
     }),
   };

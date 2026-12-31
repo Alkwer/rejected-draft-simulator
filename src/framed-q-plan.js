@@ -274,6 +274,8 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
         if (branch.phases.length === 1) onFirstWin?.(branch);
       } else if (outcome.loss) {
         const result = projectFightLoss({ state: branch.state, baseStats: branch.stats, sketches, id, count: outcome.loss });
+        // Fights sampled with the stronger build no longer apply.
+        if (Object.keys(result.stats).some(stat => result.stats[stat] !== branch.stats[stat])) branch.batch = null;
         branch.state = result.state;
         branch.stats = result.stats;
       }
