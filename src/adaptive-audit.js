@@ -77,6 +77,19 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
   const { number, scope, since, minimums } = initial;
   const startedAt = now();
   let lastSave = initial.savedAt, commandMs = 0, applied, pendingSince, sliderWaitSince, lastOpusVictories, stage;
+  /** @type {number | null} */
+  let readFailure = null;
+  function readBoard() {
+    try {
+      const value = read();
+      readFailure = null;
+      return value;
+    } catch (error) {
+      const failedAt = readFailure ?? (readFailure = now());
+      if (now() - failedAt > STALE_SAVE_MS) throw error;
+      return null;
+    }
+  }
   function checkBoard(board) {
     if (board.scope !== scope || board.number !== number || board.since !== since || board.savedAt < lastSave
         || board.nativeAuto || board.save.state.targetedRedrawActive) {
@@ -97,7 +110,11 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
     }
   }
   while (!signal.aborted) {
-    const board = read();
+    const board = readBoard();
+    if (!board) {
+      await pause(signal);
+      continue;
+    }
     checkBoard(board);
     const hasFreshSave = board.savedAt > lastSave && board.savedAt >= startedAt;
     if (!hasFreshSave && sliderWaitSince == null) {
@@ -140,7 +157,11 @@ export async function monitorAudit({ initial, settings, sketches, read, input, s
         throw Error("The game window or Audit Threshold does not match the Steam save.");
       }
       if (current !== desired) {
-        const latest = read();
+        const latest = readBoard();
+        if (!latest) {
+          await pause(signal);
+          continue;
+        }
         checkBoard(latest);
         if (latest.savedAt !== lastSave) continue;
         const result = await runInput("SetAudit", { minimums, pid, signal, current, desired, max: settings.max });

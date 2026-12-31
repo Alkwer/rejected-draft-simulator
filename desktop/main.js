@@ -106,10 +106,13 @@ function createWindow() {
   window.webContents.on("did-fail-load", (_event, code, _text, _url, isMainFrame) => {
     if (isMainFrame && code !== -3 && !quitting) setTimeout(load, 2000);
   });
-  // The window is as tall as its contents, so it covers no more of the game than it has to.
+  // The window is as tall as its contents, capped to the current display's work area.
   ipcMain.on("content-height", (_event, height) => {
-    const [width, current] = window.getSize();
-    if (Number.isInteger(height) && height > 0 && height !== current) window.setSize(width, height);
+    if (!Number.isInteger(height) || height <= 0) return;
+    const bounds = window.getBounds();
+    const maxHeight = Math.max(60, screen.getDisplayMatching(bounds).workArea.height);
+    const clamped = Math.min(maxHeight, Math.max(60, height));
+    if (clamped !== bounds.height) window.setSize(bounds.width, clamped);
   });
   ipcMain.on("goals", (_event, received) => {
     if (JSON.stringify(received) === JSON.stringify(goals)) return;

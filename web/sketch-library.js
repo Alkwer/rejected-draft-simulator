@@ -1,3 +1,4 @@
+import { readJsonResponse } from "./http-json.js";
 import { formatAmount, statLabel } from "./stat-format.js";
 
 const $ = id => document.getElementById(id);
@@ -78,7 +79,7 @@ async function load(preferred) {
   try {
     const revision = $("revision").value;
     const response = await fetch("/api/sketch-library?" + new URLSearchParams({ edition: $("edition").value, revision }));
-    const data = await response.json(); if (!response.ok) throw new Error(data.error);
+    const data = await readJsonResponse(response, "Could not load sketch catalog.");
     if (run !== generation) return;
     catalog = data;
     const revisions = [new Option("Current", "current"), ...data.revisions.map(r => new Option(r.gameVersion + " · " + (r.buildId || r.id.slice(0,8)), r.id))];

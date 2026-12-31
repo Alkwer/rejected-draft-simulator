@@ -1,11 +1,13 @@
+import { readJsonResponse } from "./http-json.js";
+
 // Drawings come from the player's own Steam install. Without one, every sketch keeps a blank paper card with its initial.
 let known = new Set();
 
 export async function loadSketchArt(fetcher = fetch) {
   try {
     const response = await fetcher("/api/sketch-art");
-    const data = await response.json();
-    known = new Set(response.ok && Array.isArray(data.ids) ? data.ids : []);
+    const data = await readJsonResponse(response, "Could not load sketch art.");
+    known = new Set(Array.isArray(data.ids) ? data.ids : []);
   } catch {
     known = new Set();
   }

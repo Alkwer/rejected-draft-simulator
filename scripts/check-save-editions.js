@@ -81,29 +81,33 @@ async function checkCompanionAndLibrary(browser, base) {
     }
 
     // Exercise the real userscript UI. All userscript traffic is answered locally by the GM test double.
-    await page.goto(base + "/sketch-library.html");
-    await page.evaluate(() => {
-      localStorage.setItem("unnamed-battler-save", "test-only");
-      window.gmRequests = [];
-      window.GM_xmlhttpRequest = options => {
-        window.gmRequests.push({ method: options.method, body: options.data });
-        const response = options.method === "GET" ? { status: 200, responseText: JSON.stringify({
-          service: "rejected-draft-simulator", protocol: 1 }) } : window.gmReply;
-        options.onload(response);
-      };
-      window.gmReply = { status: 413, responseText: '{"error":"Too large"}' };
-    });
-    await page.addScriptTag({ content: await readFile(new URL("../companion/rejected-draft-companion.user.js", import.meta.url), "utf8") });
-    const analyze = page.getByRole("button", { name: "Analyze current run" });
-    await analyze.click();
-    await page.getByText("HTTP 413: Too large", { exact: true }).waitFor();
-    assert.deepEqual(await page.evaluate(() => window.gmRequests.map(r => [r.method, Boolean(r.body)])), [["GET", false], ["POST", true]]);
-    await page.evaluate(() => window.__rdSimulatorCompanion.remount());
-    assert.ok(await page.getByText("HTTP 413: Too large", { exact: true }).isVisible());
-    await page.evaluate(() => { window.gmReply = { status: 200, responseText: '{"ok":false,"error":"Bad response"}' }; });
-    await page.getByRole("button", { name: "Capture fight fixture" }).click();
-    await page.getByText("Bad response", { exact: true }).waitFor();
-    assert.ok(await analyze.isEnabled());
+    // Userscript injection uses an inline script tag, so this host page opts out of the simulator's CSP.
+    const companionPage = await browser.newPage({ bypassCSP: true });
+    try {
+      await companionPage.goto(base + "/sketch-library.html");
+      await companionPage.evaluate(() => {
+        localStorage.setItem("unnamed-battler-save", "test-only");
+        window.gmRequests = [];
+        window.GM_xmlhttpRequest = options => {
+          window.gmRequests.push({ method: options.method, body: options.data });
+          const response = options.method === "GET" ? { status: 200, responseText: JSON.stringify({
+            service: "rejected-draft-simulator", protocol: 1 }) } : window.gmReply;
+          options.onload(response);
+        };
+        window.gmReply = { status: 413, responseText: '{"error":"Too large"}' };
+      });
+      await companionPage.addScriptTag({ content: await readFile(new URL("../companion/rejected-draft-companion.user.js", import.meta.url), "utf8") });
+      const analyze = companionPage.getByRole("button", { name: "Analyze current run" });
+      await analyze.click();
+      await companionPage.getByText("HTTP 413: Too large", { exact: true }).waitFor();
+      assert.deepEqual(await companionPage.evaluate(() => window.gmRequests.map(r => [r.method, Boolean(r.body)])), [["GET", false], ["POST", true]]);
+      await companionPage.evaluate(() => window.__rdSimulatorCompanion.remount());
+      assert.ok(await companionPage.getByText("HTTP 413: Too large", { exact: true }).isVisible());
+      await companionPage.evaluate(() => { window.gmReply = { status: 200, responseText: '{"ok":false,"error":"Bad response"}' }; });
+      await companionPage.getByRole("button", { name: "Capture fight fixture" }).click();
+      await companionPage.getByText("Bad response", { exact: true }).waitFor();
+      assert.ok(await analyze.isEnabled());
+    } finally { await companionPage.close(); }
   } finally { await page.close(); }
 }
 

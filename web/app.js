@@ -1,5 +1,6 @@
 import { initArtist, initUniverse } from "./artist.js";
 import { createAnalysisHistory } from "./analysis-history.js";
+import { readJsonResponse } from "./http-json.js";
 import { initWhatIf } from "./what-if.js";
 import { parseSaveEnvelope, isSteamSave } from "./save-format.js";
 import { readAnalysisResponse } from "./analysis-response.js";
@@ -2262,8 +2263,8 @@ async function request(url, options) {
     headers: { "content-type": "application/json" },
     ...options,
   });
-  const data = await response.json();
-  if (!response.ok || data.ok === false) throw Object.assign(new Error(data.error ?? "API error"), { status: response.status });
+  const data = await readJsonResponse(response, "API error");
+  if (data.ok === false) throw Object.assign(new Error(data.error ?? "API error"), { status: response.status });
   return data;
 }
 

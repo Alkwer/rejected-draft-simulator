@@ -1,4 +1,5 @@
 import { artistGains, artistKeeps, artistSummary, universeChecklist } from "./artist-text.js";
+import { readJsonResponse } from "./http-json.js";
 import { revealView } from "./views.js";
 
 /** The universe checklist in the Now view. Returns a function that draws a new analysis and keeps the row open or closed. */
@@ -86,8 +87,8 @@ export function initArtist(getSavePayload) {
       const response = await fetch("/api/artist", {
         method: "POST", headers: { "content-type": "application/json" }, signal, body: JSON.stringify(save),
       });
-      const data = await response.json();
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Could not check the Artist.");
+      const data = await readJsonResponse(response, "Could not check the Artist.");
+      if (!data.ok) throw new Error(data.error ?? "Could not check the Artist.");
       if (!signal.aborted) show(data.plan);
     } catch (error) {
       if (!signal.aborted) result.textContent = error.message;

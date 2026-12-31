@@ -1,6 +1,7 @@
 // The server compares every fight Steam reports with a forecast. This panel shows the totals per opponent.
 import { shareChart } from "./charts.js";
 import { bandName, calibrationSummary, fightJournalStatus, fightVerdict, forecastWins } from "./fight-journal-text.js";
+import { readJsonResponse } from "./http-json.js";
 
 const REFRESH_MS = 15_000;
 const FIRST_ROWS = 10;
@@ -63,8 +64,8 @@ async function refresh() {
   if (!document.hidden) {
     try {
       const response = await fetch("/api/fight-journal", { cache: "no-store" });
-      const journal = await response.json();
-      if (!response.ok || !journal.ok) throw new Error(journal.error ?? "Could not read the recorded fights.");
+      const journal = await readJsonResponse(response, "Could not read the recorded fights.");
+      if (!journal.ok) throw new Error(journal.error ?? "Could not read the recorded fights.");
       rows = journal.rows;
       const text = fightJournalStatus(journal).join(" ");
       if (status.textContent !== text) status.textContent = text;

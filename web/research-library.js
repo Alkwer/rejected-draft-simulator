@@ -292,8 +292,8 @@ async function refreshTargets() {
   el("targetStatus").textContent = "Loading targets…";
   try {
     const response = await fetch("/api/targets?" + new URLSearchParams({ edition }));
-    const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.error ?? "Could not load targets.");
+    const data = await readJsonResponse(response, "Could not load targets.");
+    if (!data.ok) throw new Error(data.error ?? "Could not load targets.");
     if (request !== targetsRequest) return;
     targetOptions = data.targets;
     targetEdition = edition;

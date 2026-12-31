@@ -5,8 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
+import { startSimulator } from "../desktop/simulator.js";
+import { monitorAudit } from "../src/adaptive-audit.js";
 import { writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
 import { createBoardQPool } from "../src/board-q-worker.js";
+import { confidenceInterval95, rollStacks } from "../src/combat/math.js";
+import { stat } from "../src/combat/stats.js";
 import { rollSteamBuffConversion } from "../src/combat/steam-statuses.js";
 import { getOpenCommand } from "../src/dev-server-runtime.js";
 import { compareBoardQ } from "../src/framed-q-plan.js";
@@ -18,6 +22,7 @@ import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { createWebServer } from "../src/web-server.js";
+import { readAnalysisResponse } from "../web/analysis-response.js";
 import { readJsonResponse } from "../web/http-json.js";
 
 function tempDir(t, prefix = "rd-critical-") {
@@ -296,5 +301,95 @@ test("readJsonResponse turns non-JSON HTTP errors into readable errors instead o
   await assert.rejects(
     () => readJsonResponse(new Response("plain text", { status: 200 }), "Bad payload."),
     error => !(error instanceof SyntaxError) && error.message === "Bad payload.",
+  );
+});
+
+test("monitorAudit tolerates transient save read errors within the stale-save window", async () => {
+  const sketches = { s1: { id: "s1", name: "Sketch 1", rarity: "scrap" } };
+  const makeBoard = (savedAt, victories) => ({
+    scope: "slot1", number: 10, since: 1000, savedAt, minimums: [0, 0, 0, 0, 0], nativeAuto: false,
+    save: {
+      state: {
+        reviewAuditUnlocked: true, autoAdvanceActive: true, autoChallengeActive: true, randomizerActive: false,
+        targetedRedrawActive: false, reviewAuditLimit: 50, fundamentals: { maxVictories: 50 },
+        availableSketches: ["s1"], sketchVictories: { s1: victories }, sketchRunVictories: { s1: victories },
+      },
+    },
+  });
+  let clock = 10_000;
+  let reads = 0;
+  const reports = [];
+  await monitorAudit({
+    initial: makeBoard(clock - 1000, 10),
+    settings: { opening: 25, opus: 5, max: 50 },
+    sketches,
+    read() {
+      reads += 1;
+      if (reads <= 2) throw new SyntaxError("Unexpected end of JSON input");
+      return makeBoard(clock, 50);
+    },
+    async input() { return { ready: true, pid: 123, threshold: 50, max: 50 }; },
+    signal: new AbortController().signal,
+    now: () => clock,
+    async pause() { clock += 1000; },
+    report(progress) { reports.push(progress.stage); },
+    pid: 123,
+  });
+  assert.equal(reads, 3);
+  assert.equal(reports.at(-1), "complete");
+});
+
+test("startSimulator().stop() kills a stalled server child after the grace timeout", async t => {
+  const dir = tempDir(t);
+  const stalled = path.join(dir, "stalled-server.mjs");
+  fs.writeFileSync(stalled, [
+    "process.send({ url: 'http://127.0.0.1:59999' });",
+    "process.on('disconnect', () => {});",
+    "setInterval(() => {}, 60_000);",
+  ].join("\n"));
+  const server = await startSimulator({ script: stalled, stopGraceMs: 100 });
+  const started = performance.now();
+  await server.stop();
+  assert.ok(performance.now() - started < 5000);
+});
+
+test("web server sets security headers on API and HTML responses", async t => {
+  const server = createWebServer();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const health = await fetch(`${base}/api/health`);
+  assert.equal(health.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(health.headers.get("referrer-policy"), "no-referrer");
+
+  const html = await fetch(`${base}/`);
+  assert.equal(html.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(html.headers.get("referrer-policy"), "no-referrer");
+  assert.match(html.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+  assert.match(html.headers.get("content-security-policy") ?? "", /object-src 'none'/);
+});
+
+test("combat math and stat helpers guard Infinity and NaN inputs", () => {
+  assert.equal(stat({ stats: { attack: Number.POSITIVE_INFINITY } }, "attack", 7), 7);
+  assert.equal(stat({ stats: { attack: Number.NEGATIVE_INFINITY } }, "attack", 7), 7);
+  assert.equal(stat({ stats: { attack: Number.NaN } }, "attack", 7), 7);
+  assert.equal(rollStacks(() => 0.5, Number.POSITIVE_INFINITY), 0);
+  assert.equal(rollStacks(() => 0.5, Number.NaN), 0);
+  assert.deepEqual(confidenceInterval95(Number.NaN, 100), { lower: 0, upper: 0, halfWidth: 0 });
+  const over = confidenceInterval95(1.5, 100);
+  assert.ok(Number.isFinite(over.lower) && Number.isFinite(over.upper) && Number.isFinite(over.halfWidth));
+  const under = confidenceInterval95(-0.2, 100);
+  assert.ok(Number.isFinite(under.lower) && Number.isFinite(under.upper) && Number.isFinite(under.halfWidth));
+});
+
+test("readAnalysisResponse handles non-JSON error responses and malformed NDJSON cleanly", async () => {
+  await assert.rejects(
+    () => readAnalysisResponse(new Response("<html>502</html>", { status: 502, headers: { "content-type": "text/html" } })),
+    error => !(error instanceof SyntaxError) && error.message === "Analysis failed. (HTTP 502)" && error.status === 502,
+  );
+  await assert.rejects(
+    () => readAnalysisResponse(new Response("not-json\n", { status: 200, headers: { "content-type": "application/x-ndjson" } })),
+    error => !(error instanceof SyntaxError) && /malformed analysis record/i.test(error.message),
   );
 });
