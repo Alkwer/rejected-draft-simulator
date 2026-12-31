@@ -1171,12 +1171,10 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .board-table [data-pick] > * { background: var(--verdict); }
 .board-table [data-pick] > :first-child { border-radius: 6px 0 0 6px; }
 .board-table [data-pick] > :last-child { border-radius: 0 6px 6px 0; }
-.board-table :is(button, tbody th > .sketch-art + .board-name) { vertical-align: middle; }
-.board-table tbody th > .sketch-art { margin-right: 12px; }
 .board-table .board-zero > td { padding: 6px 8px; text-align: left; border-block: 1px solid var(--line); }
 .board-table .board-zero button { gap: 10px; color: var(--muted-dark); font-size: 14px; }
 .board-table [data-zero] .board-name { color: var(--muted-dark); font-weight: 500; }
-.board-table button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 3px 0; text-align: left; color: var(--ink); background: none; font: 600 15px/1.3 var(--font-body); overflow-wrap: anywhere; }
+.board-table :is(button, .board-opponent) { display: flex; align-items: center; gap: 12px; width: 100%; padding: 3px 0; text-align: left; color: var(--ink); background: none; font: 600 15px/1.3 var(--font-body); overflow-wrap: anywhere; }
 .board-table button:hover { color: var(--mint); text-decoration: underline; }
 .board-chevron { flex: none; width: .45em; height: .45em; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-.1em) rotate(-45deg); transition: transform .16s cubic-bezier(.2, .8, .2, 1); }
 .board-table button[aria-expanded="true"] .board-chevron { border-color: currentColor; transform: translateY(-.2em) rotate(45deg); }
