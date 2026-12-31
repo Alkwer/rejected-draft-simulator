@@ -11,6 +11,12 @@ const MAX_HORIZON = HORIZONS[HORIZONS.length - 1];
 const MIN_GAIN = 1.02;
 export const DEFAULT_REDRAW_OVERHEAD_SECONDS = 300;
 
+/** Holding charges must beat using them at once by more than rounding. */
+const HOLD_GAIN_LOG10 = 1e-9;
+
+/** Whether the save has a Temporal Skip charge that could be used now or kept for later. @param {Record<string, any>} state */
+export const canHoldTimeSkips = state => toNumber(state?.fundamentals?.timeSkipsUnlocked) > 0 && toNumber(state?.timeSkipCharges) >= 1;
+
 /** @param {Amount} amount */
 const log10 = amount => (amount.m > 0 ? amount.e + Math.log10(amount.m) : -Infinity);
 /** @param {number} value */
@@ -45,17 +51,26 @@ function nextTimeSkipSeconds(state) {
  * finding the next board. The forecast covers synthesis, the milestones Steam buys by itself,
  * Temporal Skips and softcap, and applies the redraw payout rules of the mode and universe.
  * It assumes no further wins or purchases, so an active run can only be better than shown.
+ * Ready Temporal Skips are used at once, or held until the redraw where that pays more. `timeSkips: false`
+ * leaves every charge unused.
  * @param {Record<string, any>} state
- * @param {{ overheadSeconds?: number }} [options]
+ * @param {{ overheadSeconds?: number, timeSkips?: boolean }} [options]
  */
-export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERHEAD_SECONDS } = {}) {
+export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERHEAD_SECONDS, timeSkips = true } = {}) {
   const elapsedSeconds = toNumber(state.activeTime) + toNumber(state.offlineTime);
   /** @param {number} seconds */
   const point = seconds => {
-    const forecast = estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: true, milestonePolicy: "bridge" });
+    const project = (/** @type {boolean | "hold"} */ order) =>
+      estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: order, milestonePolicy: "bridge" });
+    let forecast = project(timeSkips);
     if (forecast.status === "unsupported") return null;
+    let logQ = collectedLog10(state, seconds, forecast.projectedPendingQuintessence);
+    if (timeSkips && seconds > 0 && canHoldTimeSkips(state)) {
+      const held = project("hold");
+      const heldLogQ = held.status === "unsupported" ? -Infinity : collectedLog10(state, seconds, held.projectedPendingQuintessence);
+      if (heldLogQ > logQ + HOLD_GAIN_LOG10) [forecast, logQ] = [held, heldLogQ];
+    }
     const pending = forecast.projectedPendingQuintessence;
-    const logQ = collectedLog10(state, seconds, pending);
     return { seconds, empty: log10(Amount.from(pending)) === -Infinity, logQ, logRate: logQ - Math.log10((elapsedSeconds + seconds + overheadSeconds) / HOUR), forecast };
   };
   /** @param {{ seconds: number, logQ: number, logRate: number }} item */
@@ -80,7 +95,7 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   const now = points[0];
   const horizon = points[points.length - 1];
   const readyTimeSkips = now.forecast.timeSkipsUsed ?? 0;
-  const skipAt = nextTimeSkipSeconds(state);
+  const skipAt = timeSkips ? nextTimeSkipSeconds(state) : null;
   if (skipAt != null) sample(skipAt);
   for (const milestone of horizon.forecast.automaticMilestones ?? []) {
     const at = Math.ceil(milestone.seconds);
@@ -99,7 +114,8 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   const top = best();
   const gain = 10 ** (top.logRate - now.logRate);
   const status = !(gain >= MIN_GAIN) ? "now" : top.seconds >= MAX_HORIZON ? "rising" : "wait";
-  return { ...base, readyTimeSkips, status, current: present(now), best: present(status === "now" ? now : top),
+  return { ...base, readyTimeSkips, ...(status !== "now" && top.forecast.timeSkipsHeld && { holdTimeSkips: true }),
+    status, current: present(now), best: present(status === "now" ? now : top),
     gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present) };
 }
 
@@ -117,12 +133,16 @@ const POST_FIGHT_HORIZONS = [2 * HOUR, 6 * HOUR, 24 * HOUR, MAX_HORIZON];
  * @param {{ horizonSeconds: number, pendingQuintessence: string | number | null | undefined,
  *   baselinePendingQuintessence?: string | number | null, fightSeconds?: number,
  *   pathPhases?: { weight: number, preparationSeconds: number, phases: Record<string, any>[] }[],
- *   projectPhases?: (seconds: number, phases: Record<string, any>[]) => Record<string, any> }} projection
+ *   checkpoints?: number[],
+ *   projectPhases?: (seconds: number, phases: Record<string, any>[], timeSkips?: boolean | "hold") => Record<string, any> }} projection
  *   `projectPhases` forecasts pending Q for one fight history, or synthesis alone without phases.
+ *   `checkpoints` are earlier moments at which the route could stop. Ready Temporal Skips may be used
+ *   before or after the fights, whichever pays more. Synthesis alone gets the same choice.
  */
 export function improvesRedrawRate(state, timing, {
   horizonSeconds, pendingQuintessence, baselinePendingQuintessence = null, fightSeconds = horizonSeconds, pathPhases = [],
-  projectPhases = (seconds, phases) => estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: true, phases }),
+  checkpoints = [],
+  projectPhases = (seconds, phases, timeSkips = true) => estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips, phases }),
 }) {
   if (!timing || timing.status !== "now" || !("current" in timing) || pendingQuintessence == null) return null;
   const projected = { horizonSeconds, pendingQuintessence: String(pendingQuintessence),
@@ -160,25 +180,33 @@ export function improvesRedrawRate(state, timing, {
   /** @param {Record<string, any>} forecast */
   const pendingOf = forecast => forecast.status === "unsupported" ? null : forecast.projectedPendingQuintessence;
 
-  check(horizonSeconds, projected.pendingQuintessence,
-    projected.baselinePendingQuintessence ?? pendingOf(projectPhases(horizonSeconds, [])));
+  /** @type {(true | "hold")[]} */
+  const orders = canHoldTimeSkips(state) ? [true, "hold"] : [true];
+  /** Pending Q of synthesis alone with the better use of the ready skips. @param {number} seconds */
+  const baselineAt = seconds => orders.map(order => pendingOf(projectPhases(seconds, [], order)))
+    .reduce((top, pending) => (top == null || pending == null ? null
+      : log10(Amount.from(pending)) > log10(Amount.from(top)) ? pending : top));
+
+  check(horizonSeconds, projected.pendingQuintessence, projected.baselinePendingQuintessence ?? baselineAt(horizonSeconds));
 
   const fought = pathPhases.filter(path => path.phases.length);
   if (fought.length) {
     const lastCompletion = fought.reduce((max, path) => Math.max(max, path.preparationSeconds), 0);
     const horizons = new Set([
-      ...[fightSeconds, lastCompletion].filter(seconds => seconds >= 0 && seconds < horizonSeconds),
+      ...[fightSeconds, lastCompletion, ...checkpoints].filter(seconds => seconds >= 0 && seconds < horizonSeconds),
       ...POST_FIGHT_HORIZONS.filter(seconds => seconds > horizonSeconds),
     ]);
     for (const seconds of horizons) {
-      const baseline = pendingOf(projectPhases(seconds, []));
+      const baseline = baselineAt(seconds);
       if (baseline == null) {
         sawUnsupported = true;
         continue;
       }
-      const forecast = averageSteamQuintessence(pathPhases.map(path => ({
-        weight: path.weight, result: projectPhases(seconds, path.phases) })));
-      check(seconds, pendingOf(forecast), baseline, forecast);
+      for (const order of orders) {
+        const forecast = averageSteamQuintessence(pathPhases.map(path => ({
+          weight: path.weight, result: projectPhases(seconds, path.phases, order) })));
+        check(seconds, pendingOf(forecast), baseline, forecast);
+      }
     }
   }
 

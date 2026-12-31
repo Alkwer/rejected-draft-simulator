@@ -12,7 +12,7 @@ import { createRunJournal, forecastAt, rolledBoard, summarizeRuns } from "../src
 import { evaluateRedrawnBoardCurve, evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
 import { createWebServer } from "../src/web-server.js";
-import { closedGameSummary, formatDuration, formatQ, redrawVerdict, timingAssumptions, timingSummary } from "../web/run-journal-text.js";
+import { closedGameSummary, describeTimingWithoutSkips, formatDuration, formatQ, redrawVerdict, timingAssumptions, timingSummary } from "../web/run-journal-text.js";
 import { rangeFor, rateShares } from "../web/redraw-timing.js";
 
 const HOUR = 3600;
@@ -507,4 +507,24 @@ test("a run recorded without its Q keeps the journal readable", t => {
   fs.writeFileSync(path.join(root, "current.json"), JSON.stringify(current));
   const finished = createRunJournal({ root }).observe(saveAt({ redraw: 13, start: 200, saved: 200.1 }));
   assert.equal(finished.quintessence, "2e90");
+});
+
+test("redraw timing can leave Temporal Skips unused and says when to keep them", () => {
+  const { state } = saveAt({ redraw: 5, start: 0, saved: 2, pending: "1e3", lifetime: "1e6", timeSkipCharges: 2,
+    concepts: { ...fixtureState.concepts, Graphite: "1e3" },
+    fundamentals: { ...fixtureState.fundamentals, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 60, timeSkipChargeHours: 6, maxTimeSkips: 4 } });
+  const used = planRedrawTiming(state);
+  const unused = planRedrawTiming(state, { timeSkips: false });
+  assert.equal(used.readyTimeSkips, 2);
+  assert.equal(unused.readyTimeSkips, 0);
+  assert.ok(Number(unused.current.perHour) < Number(used.current.perHour));
+
+  const point = (perHour, seconds = 0) => ({ seconds, quintessence: "1e6", perHour });
+  const wait = { status: "wait", elapsedSeconds: 60, overheadSeconds: 300, readyTimeSkips: 2, holdTimeSkips: true,
+    current: point("1e6"), best: point("2e6", 600), gain: 2 };
+  assert.match(redrawVerdict(wait, T0, T0).lead, /Keep your ready Temporal Skips until then\.$/);
+  assert.match(timingAssumptions(wait).join(" "), /Includes 2 ready Temporal Skips, kept until the redraw\./);
+  assert.equal(describeTimingWithoutSkips(wait), "Without Temporal Skips: 1.00e6 Q per hour now, peaking at 2.00e6 in about 10 min.");
+  assert.equal(describeTimingWithoutSkips({ ...wait, status: "now" }), "Without Temporal Skips: 1.00e6 Q per hour, and waiting does not raise it.");
+  assert.equal(describeTimingWithoutSkips({ status: "unsupported" }), "");
 });

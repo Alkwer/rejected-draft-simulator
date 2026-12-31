@@ -1550,6 +1550,95 @@ async function checkOverlay(browser, url, dir) {
   }
 }
 
+// Redrawing the board must neither move its rows nor drop keyboard focus.
+async function checkBoardRefresh(browser, url, dir) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const strong = ["rex", "hyena_hulk", "awakened_paragon", "transcendent_paragon", "nascent_paragon", "mona_lisa", "starry_night", "the_scream", "david"];
+  const write = attack => writeFile(path.join(dir, "slot-1.json"), JSON.stringify({ version: 87, meta: { profile: "steam", slot: 1 },
+    state: { redrawCount: 5, availableSketches: ["smudge", "scribble", ...strong], playerStats: { maxHp: 500, attack, attackSpeed: 500, accuracy: 100 } } }));
+  try {
+    await write(60);
+    await writeFile(path.join(dir, "last-slot.txt"), "1");
+    await page.goto(url);
+    const load = async () => {
+      const response = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await page.locator("#startSteamButton").click();
+      await completedAnalysis(response);
+      await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+    };
+    await load();
+    await page.evaluate(() => {
+      const read = selector => {
+        const row = document.querySelector(`#boardRows [data-row="smudge"] ${selector}`);
+        if (!row) return null;
+        const { display, alignItems, gap, fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(row);
+        const name = row.querySelector(".board-name").getBoundingClientRect();
+        const cell = row.closest("tr").getBoundingClientRect();
+        return { display, alignItems, gap, fontFamily, fontSize, fontWeight, lineHeight, nameLeft: name.left - cell.left, nameTop: name.top - cell.top };
+      };
+      window.readBoardRow = read;
+      new MutationObserver(() => { window.previewRow ??= read(".board-opponent"); }).observe(document.querySelector("#boardRows"), { childList: true });
+    });
+    await load();
+    const { preview, interactive } = await page.evaluate(() => ({ preview: window.previewRow, interactive: window.readBoardRow("button") }));
+    assert.ok(preview, "the reload should show preview rows first");
+    // The odds arrive after the preview and may settle the row by a fraction of a pixel.
+    for (const side of ["nameLeft", "nameTop"]) {
+      assert.ok(Math.abs(preview[side] - interactive[side]) < 1, `${side} moved from ${preview[side]} to ${interactive[side]}`);
+      delete preview[side];
+      delete interactive[side];
+    }
+    assert.deepEqual(preview, interactive);
+
+    const toggle = page.locator("#boardZeroToggle");
+    await page.getByLabel("Update after each Steam save").check();
+    await page.locator("#slotFollowStatus").getByText("Up to date with the last save.").waitFor();
+    await toggle.focus();
+    const before = await toggle.elementHandle();
+    await page.waitForTimeout(20);
+    await write(61);
+    await page.waitForFunction(() => document.querySelector('#currentSpecsGrid [data-stat-key="attack"] strong').textContent === "61");
+    await page.waitForFunction(() => document.activeElement?.id === "boardZeroToggle");
+    assert.equal(await before.evaluate(element => element.isConnected), false);
+  } finally {
+    await page.close();
+  }
+}
+
+// A redraw that counts ready Temporal Skips tells the player to use them and fits narrow screens.
+async function checkRedrawWithSkips(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const state = { lastOpenedGameVersion: "v0.978", redrawCount: 1, totalQuintessenceGained: "1e6", pendingQuintessence: "1e6", activeTime: 600,
+    concepts: { Graphite: "1e3" }, conceptMilestones: { Graphite: 1 }, totalEarnedCurrencies: {}, timeSkipCharges: 3.2,
+    playerStats: { attack: 1, maxHp: 10, attackSpeed: 500 }, availableSketches: ["hyena_hulk"],
+    fundamentals: { maxVictories: 2, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 60, timeSkipChargeHours: 6, maxTimeSkips: 4 } };
+  try {
+    await page.goto(url);
+    const loaded = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+    await page.locator("#saveFile").setInputFiles({ name: "skips.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ meta: { profile: "steam" }, version: 87, state })) });
+    await completedAnalysis(loaded);
+    await page.waitForFunction(() => !document.querySelector("#analyzeButton").disabled);
+    await showView(page, "now");
+    const goal = page.getByRole("combobox", { name: "Goal", exact: true });
+    if (await goal.inputValue() !== "board") {
+      const compared = page.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await goal.selectOption("board");
+      await completedAnalysis(compared);
+    }
+    const body = page.locator("#nextActionBody");
+    await body.getByRole("heading", { name: "Use 3 Temporal Skips, then redraw" }).waitFor();
+    assert.match(await body.innerText(), /Using them now brings this run to [\s\S]+Without Temporal Skips: /);
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, `redraw-skips-${width}.png`) });
+    }
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkSlotFollow(browser, url, dir) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
@@ -3177,6 +3266,8 @@ const scenarios = [
   ["Charts", (browser, _server, url) => checkCharts(browser, url)],
   ["Overlay", (browser, _server, url, testDir) => checkOverlay(browser, url, testDir)],
   ["SlotFollow", (browser, _server, url, testDir) => checkSlotFollow(browser, url, testDir)],
+  ["BoardRefresh", (browser, _server, url, testDir) => checkBoardRefresh(browser, url, testDir)],
+  ["RedrawWithSkips", (browser, _server, url) => checkRedrawWithSkips(browser, url)],
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
   ["Artist", (browser, _server, url) => checkArtist(browser, url)],

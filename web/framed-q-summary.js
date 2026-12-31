@@ -44,9 +44,13 @@ export function describeMilestoneOutlook({ manualMilestones = [], nextMilestone 
 }
 
 // Charges average across sampled paths, so a count can be fractional.
-export function describeTimeSkips({ timeSkipsUsed = 0, timeSkipSeconds = 0 } = {}) {
+export function describeTimeSkips({ timeSkipsUsed = 0, timeSkipSeconds = 0, timeSkipsHeld = false } = {}) {
   if (!(timeSkipsUsed > 0)) return "";
   const count = Number(timeSkipsUsed.toFixed(1));
+  if (timeSkipsHeld) {
+    return `Assumes you use ${count} Temporal ${count === 1 ? "Skip" : `Skips${Number.isInteger(count) ? "" : " on average"}`
+    } after the fights, or at the redraw without fights (+${duration(timeSkipSeconds)} of production).`;
+  }
   const skips = count === 1 ? "1 Temporal Skip as soon as it is ready"
     : `${count} Temporal Skips${Number.isInteger(count) ? "" : " on average"}, each as soon as it is ready`;
   return `Assumes you use ${skips} (+${duration(timeSkipSeconds)} of production).`;
@@ -103,7 +107,8 @@ export function describeBoardQ(plan) {
     horizonSeconds: plan.horizonSeconds, pendingQ: best?.pendingQ, baseline: plan.baseline, notes: best ?? plan.baselineNotes };
   const digits = boardQDigits(plan, pendingQ, baseline);
   const pending = `${amount(best ? pendingQ : baseline, digits)} pending Q${best?.sampledPaths ? " on average" : ""} at redraw in ${duration(horizonSeconds)}`;
-  const routeNote = best?.switchAfter ? `${describeBoardQSwitch(best)} · ${boardWins(best)}.`
+  const routeNote = best?.clear ? `Fight every opponent you can beat, starting with ${best.steps[0].name}, and spend the rewards on shop upgrades.`
+    : best?.switchAfter ? `${describeBoardQSwitch(best)} · ${boardWins(best)}.`
     : best ? `${boardWins(best)} before synthesis alone.` : "";
   const goalChance = best?.goalChance ?? plan.baselineGoalChance;
   const summary = plan.goalAmount != null
@@ -133,7 +138,7 @@ export function describeBoardQ(plan) {
   ].filter(Boolean).join(" ");
   return {
     type: best ? "farm_for_q" : "synthesis_only",
-    title: best ? `Farm ${best.name}` : "Synthesize until redraw",
+    title: best?.clear ? best.name : best ? `Farm ${best.name}` : "Synthesize until redraw",
     summary: best?.combatSample ? `${summary} ${RARE_WINS_UNCERTAIN}` : summary,
     ...(milestones && { assumptions: milestones }),
     ...(evidence.length && { evidence }),

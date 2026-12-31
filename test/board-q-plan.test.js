@@ -259,14 +259,15 @@ test("paths that miss the first win are included in the switched route's average
 test("switch projections have a fixed route budget and report the limited coverage", () => {
   const board = Array.from({ length: 8 }, (_, index) => sketch(`opponent-${index}`));
   const result = compare(board);
+  const switches = plan => plan.routes.filter(route => !route.clear);
   assert.equal(result.rows.length, 8);
-  assert.equal(result.routes.length, 32);
+  assert.equal(switches(result).length, 32);
   assert.equal(result.routesComplete, false);
   assert.equal(result.complete, false);
   assert.equal(result.bestId, null);
-  assert.ok(new Set(result.routes.map(route => route.steps[1].id)).size >= 5,
+  assert.ok(new Set(switches(result).map(route => route.steps[1].id)).size >= 5,
     "diagonal interleaving should cover several target sketches within the 32-route budget");
-  assert.deepEqual(compare([...board].reverse()).routes, result.routes);
+  assert.deepEqual(switches(compare([...board].reverse())), switches(result));
 });
 
 test("all rarities use the catalog rarity for their concept boosts and the real rewards", () => {
@@ -698,9 +699,9 @@ test("redraw-now reports unevaluated deeper unrevealed sketches when a winnable 
   };
   assert.equal(planRedrawTiming(baseState).status, "now");
 
-  // starter reveals mid (1-hop, evaluated), while deep requires 2 hops and cannot be evaluated in one switch.
+  // starter reveals mid (1-hop, evaluated), while mid is a wall in front of deep.
   const starter = sketch("starter", "scrap", 1, []);
-  const mid = sketch("mid", "scrap", 1, []);
+  const mid = sketch("mid", "scrap", 1e9, []);
   const deep = sketch("deep", "masterpiece", 1, [{ name: "Graphite", amount: 1e15 }]);
   const analysis = analyzeBoard([starter, mid, deep], baseState, { seed: "deeper-unrevealed-redraw" });
 
@@ -709,8 +710,10 @@ test("redraw-now reports unevaluated deeper unrevealed sketches when a winnable 
   assert.equal(analysis.recommendation.reason, "redraw_rate_peaked");
   assert.equal(analysis.recommendation.unevaluatedUnrevealedCount, 1);
   assert.equal(analysis.recommendation.qPlanComplete, false);
-  assert.deepEqual(analysis.nextAction.evidence, ["1 unrevealed sketch on this board was not evaluated."]);
-  assert.deepEqual(describeNextMove(analysis).evidence, ["1 unrevealed sketch on this board was not evaluated."]);
+  // The switch to the wall found no win, so the comparison names that gap too.
+  const evidence = ["1 unrevealed sketch on this board was not evaluated.", "Some routes could not be fully evaluated."];
+  assert.deepEqual(analysis.nextAction.evidence, evidence);
+  assert.deepEqual(describeNextMove(analysis).evidence, evidence);
 });
 
 test("unrevealed sketches behind an unbeatable visible opponent do not mark the board Q comparison incomplete", () => {
@@ -749,4 +752,98 @@ test("board Q preserves switch routes when the board is supplied only through ro
   const best = plan.routes.find(route => route.id === plan.bestId);
   assert.ok(best);
   assert.deepEqual(best.steps.map(step => step.id), ["helper", "boss"]);
+});
+
+test("clearing the board reaches rewards behind several reveals instead of recommending redraw now", () => {
+  const state = { ...steam, activeTime: 7200, redrawCount: 1, pendingQuintessence: "1e9", totalQuintessenceGained: "1e9",
+    fundamentals: { maxVictories: 1, lookahead: 1 } };
+  assert.equal(planRedrawTiming(state).status, "now");
+  const board = [sketch("starter"), sketch("mid"), sketch("deep", "masterpiece", 1, [{ name: "Graphite", amount: 1e15 }])];
+  const analysis = analyzeBoard(board, state, { seed: "clear-chain" });
+  const { qPlan } = analysis.recommendation;
+
+  assert.equal(analysis.recommendation.action, "farm_for_q");
+  assert.equal(analysis.recommendation.targetId, "starter");
+  assert.equal(qPlan.bestId, "clear_board");
+  assert.equal(qPlan.unevaluatedUnrevealedCount, undefined);
+  assert.deepEqual(qPlan.routes.find(route => route.clear).steps.map(step => step.id), ["starter", "mid", "deep"]);
+  assert.equal(analysis.nextAction.title, "Clear the board");
+  assert.match(analysis.nextAction.summary, /starting with starter, and spend the rewards on shop upgrades\./);
+  assert.equal(describeNextMove(analysis).subject.id, "starter");
+});
+
+test("a board route that adds nothing over a single opponent loses the tie", () => {
+  const plan = compare([sketch("a", "scrap", 1, [{ name: "Graphite", amount: 1e9 }]), sketch("b", "scrap"), sketch("c", "scrap")]);
+  assert.ok(plan.routes.some(route => route.clear));
+  assert.equal(plan.bestId, "a");
+});
+
+test("Q routes keep ready Temporal Skips when fights raise production first", () => {
+  const skips = { timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 6, maxTimeSkips: 4 };
+  const state = { availableSketches: ["farm"], timeSkipCharges: 2, fundamentals: { maxVictories: 1, ...skips } };
+  const board = [sketch("farm", "scrap", 1, [{ name: "Graphite", amount: 1e9 }])];
+  const held = compare(board, state).rows[0];
+  const now = compare(board, { ...state, timeSkipCharges: 0 }).rows[0];
+  assert.equal(held.timeSkipsHeld, true);
+  assert.equal(held.timeSkipsUsed, 2);
+  assert.equal(now.timeSkipsHeld, undefined);
+  const plan = compare(board, state);
+  assert.equal(plan.baselineNotes.timeSkipsHeld, undefined);
+  assert.match(describeBoardQ(plan).assumptions, /Assumes you use 2 Temporal Skips after the fights/);
+});
+
+test("redraw now with ready Temporal Skips says to use them and shows the run without them", () => {
+  const state = { ...steam, activeTime: 600, redrawCount: 1, pendingQuintessence: "1e6", totalQuintessenceGained: "1e6",
+    concepts: { Graphite: "1e3" }, timeSkipCharges: 2.5,
+    fundamentals: { maxVictories: 1, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 60, timeSkipChargeHours: 6, maxTimeSkips: 4 } };
+  const analysis = analyzeBoard([sketch("wall", "scrap", 1e12)], state, { seed: "ready-skips" });
+  assert.equal(analysis.recommendation.reason, "redraw_rate_peaked");
+  assert.equal(analysis.recommendation.timeSkips.ready, 2);
+  const move = describeNextMove(analysis);
+  assert.equal(move.title, "Use 2 Temporal Skips, then redraw");
+  assert.match(move.reasoning, /^Using them now brings this run to .+ Q per hour, and no evaluated fight/);
+  assert.match(move.assumptions, /^Without Temporal Skips: .+ Q per hour/);
+
+  const single = analyzeBoard([sketch("wall", "scrap", 1e12)], { ...state, timeSkipCharges: 1 }, { seed: "ready-skips" });
+  assert.equal(single.nextAction.title, "Use Temporal Skip, then redraw");
+  assert.match(single.nextAction.detail, /^Using it now/);
+});
+
+test("a route with paths that never win still says that it keeps the Temporal Skips", () => {
+  const board = [sketch("farm", "scrap", 150, [{ name: "Graphite", amount: 1e9 }])];
+  const stats = { ...playerStats, attackSpeed: 5000, critChance: 50, critDamage: 200 };
+  const plan = compare(board, { playerStats: stats, timeSkipCharges: 2,
+    fundamentals: { maxVictories: 1, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 6, maxTimeSkips: 4 } },
+  { farmSeconds: 8, trials: 24 });
+  const [row] = plan.rows;
+  assert.ok(row.wins > 0 && row.wins < 1, String(row.wins));
+  assert.equal(row.timeSkipsHeld, true);
+  assert.match(describeBoardQ(plan).assumptions, /Temporal Skips after the fights/);
+});
+
+test("a pending Q goal leaves out the board route, which has no goal chance", () => {
+  const board = ["a", "b", "c"].map(id => sketch(id, "scrap", 1, [{ name: "Graphite", amount: 1e6 }]));
+  assert.ok(compare(board).routes.some(route => route.clear));
+  assert.ok(!compare(board, {}, { pendingQGoal: "100" }).routes.some(route => route.clear));
+});
+
+test("clearing the board uses the Battle Speedup left in the save, then normal speed", () => {
+  const board = ["a", "b", "c"].map(id => sketch(id, "scrap", 1000));
+  const stats = { ...playerStats, attackSpeed: 1000 };
+  const seconds = activeBattleSpeedupRemainingSeconds => compare(board, { playerStats: stats, activeBattleSpeedupRemainingSeconds,
+    fundamentals: { maxVictories: 1, battleSpeedupRate: 2 } }, { farmSeconds: 100, maxSeconds: 60 }).routes.find(route => route.clear).fightSeconds;
+  const normal = seconds(0);
+  assert.ok(Math.abs(seconds(1000) - normal / 2) < 0.5, `${seconds(1000)} against ${normal}`);
+  const partly = seconds(normal / 4);
+  assert.ok(partly > normal / 2 + 1 && partly < normal - 1, `${partly} against ${normal}`);
+});
+
+test("an opponent the board route reveals but does not fight stays unevaluated", () => {
+  const state = { ...steam, activeTime: 7200, redrawCount: 1, pendingQuintessence: "1e9", totalQuintessenceGained: "1e9",
+    fundamentals: { maxVictories: 1, lookahead: 1 } };
+  const board = [sketch("a"), sketch("b"), sketch("c"), sketch("wall", "masterpiece", 1e9, [{ name: "Graphite", amount: 1e15 }])];
+  const analysis = analyzeBoard(board, state, { seed: "revealed-wall" });
+  assert.equal(analysis.recommendation.action, "redraw");
+  assert.equal(analysis.recommendation.unevaluatedUnrevealedCount, 1);
+  assert.equal(analysis.recommendation.qPlanComplete, false);
 });

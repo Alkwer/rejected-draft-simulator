@@ -1112,10 +1112,12 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
   }
 }
 
-/** Returns focus after an update, to the same opponent when its row was drawn again. */
+/** Returns focus after an update, to the same opponent or control when it was drawn again. */
 function restoreFocus(element) {
-  const id = element.dataset?.opponent;
-  const next = element.isConnected ? element : id && els.boardRows.querySelector(`button[data-opponent="${CSS.escape(id)}"]`);
+  const opponent = element.dataset?.opponent;
+  const next = element.isConnected ? element
+    : opponent ? els.boardRows.querySelector(`button[data-opponent="${CSS.escape(opponent)}"]`)
+    : element.id ? document.getElementById(element.id) : null;
   if (next) next.focus({ preventScroll: true });
 }
 
@@ -1733,7 +1735,7 @@ function renderBoardQComparison(plan) {
           <td title="${escapeHtml(row.pendingQ ?? "")}">${escapeHtml(formatPendingQ(row.pendingQ, digits))}</td>${hasGoal ? `<td>${row.goalChance == null ? "Unavailable" : percent(row.goalChance)}</td>` : ""}</tr>`;
       }).join("")}</tbody>
     </table>
-    <p>Synthesis runs throughout each route and claims affordable milestones. Farms keep current upgrades. Pending Q averages the sampled routes, including losses and recovery.</p>
+    <p>Synthesis runs throughout each route and claims affordable milestones. Farms keep current upgrades, except that clearing the board buys shop upgrades from its rewards. Pending Q averages the sampled routes, including losses and recovery.</p>
     ${plan.routesComplete === false ? "<p>Only part of the two-opponent search was evaluated.</p>" : ""}`;
   els.nextActionBody.append(details);
 }

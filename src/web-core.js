@@ -34,6 +34,7 @@ import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
 import { planRedrawTiming } from "./redraw-timing.js";
+import { describeTimingWithoutSkips, formatQ, readySkipHeadline } from "../web/run-journal-text.js";
 import { describeBoardQ, describeUnevaluatedUnrevealed, ROUTES_INCOMPLETE } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
@@ -286,6 +287,9 @@ export function createWebAnalysis({
         action: "redraw", targetId: null, reason: "redraw_rate_peaked", qPlanComplete: qPlan.complete,
         ...(qPlan.unevaluatedUnrevealedCount && { unevaluatedUnrevealedCount: qPlan.unevaluatedUnrevealedCount }),
         ...(qPlan.routesComplete === false && { qPlanRoutesComplete: false }),
+        // The current rate already counts the ready charges, so show what the run earns without spending them.
+        ...(redrawTiming?.readyTimeSkips > 0 && { timeSkips: { ready: redrawTiming.readyTimeSkips,
+          perHour: redrawTiming.current.perHour, without: planRedrawTiming(state, { timeSkips: false }) } }),
       }
       : {
         action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
@@ -1196,10 +1200,14 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
       ...(unrevealedNote ? [unrevealedNote] : []),
       ...(recommendation.qPlanComplete === false && (!unrevealedNote || recommendation.qPlanRoutesComplete === false) ? [ROUTES_INCOMPLETE] : []),
     ];
+    const { timeSkips } = recommendation;
     return {
       type: "redraw",
-      title: "Redraw now",
-      detail: "Q per hour has already peaked and no evaluated fight on this board improves Q per hour.",
+      title: timeSkips ? readySkipHeadline(timeSkips.ready) : "Redraw now",
+      detail: timeSkips
+        ? `Using ${timeSkips.ready === 1 ? "it" : "them"} now brings this run to ${formatQ(timeSkips.perHour)} Q per hour, and no evaluated fight on this board improves Q per hour.`
+        : "Q per hour has already peaked and no evaluated fight on this board improves Q per hour.",
+      ...(timeSkips && { assumptions: describeTimingWithoutSkips(timeSkips.without) }),
       ...(evidence.length && { evidence }),
     };
   }

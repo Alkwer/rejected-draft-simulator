@@ -410,3 +410,22 @@ test("Temporal Skip charges refill to the cap and keep a stored count above it",
   assert.equal(refillTimeSkipCharges(1, -60, rules), 1);
   assert.deepEqual(TIME_SKIP_DEFAULTS, { durationMinutes: 30, chargeHours: 6, cap: 4 });
 });
+
+test("held Temporal Skips pay for production gained in fights and match an early use at constant rates", () => {
+  const state = steamState({ timeSkipCharges: 2,
+    fundamentals: { timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 6, maxTimeSkips: 2 } });
+  const project = (timeSkips, phases = [], horizonSeconds = 100) => estimateSteamQuintessence(state, { horizonSeconds, timeSkips, phases });
+  close(project("hold").projectedPendingQuintessence, Number(project(true).projectedPendingQuintessence));
+  assert.equal(project(true).timeSkipsHeld, undefined);
+
+  const phases = [{ seconds: 10, currencyGains: { Graphite: 1e9 } }];
+  const [now, held] = [project(true, phases), project("hold", phases)];
+  assert.equal(held.timeSkipsHeld, true);
+  assert.equal(held.timeSkipsUsed, 2);
+  assert.ok(Number(held.projectedPendingQuintessence) > Number(now.projectedPendingQuintessence));
+  // A horizon that ends before the fight still spends the charges.
+  assert.equal(project("hold", phases, 5).timeSkipsUsed, 2);
+  // Charges at the cap do not refill while held.
+  assert.equal(project("hold", [], 12 * 3600).timeSkipsUsed, 2);
+  assert.equal(estimateSteamQuintessence(state, { timeSkips: "later" }).status, "unsupported");
+});

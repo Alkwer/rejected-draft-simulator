@@ -341,7 +341,7 @@ export function refillTimeSkipCharges(charges, seconds, { rechargeSeconds, cap }
 // the cap; each whole charge grants the configured minutes of offline gains.
 function getTimeSkips(state, enabled) {
   if (!enabled || !(scalar(state.fundamentals.timeSkipsUnlocked, 0) > 0)) return null;
-  return { charges: scalar(state.timeSkipCharges, 0), used: 0, seconds: 0 };
+  return { charges: scalar(state.timeSkipCharges, 0), used: 0, seconds: 0, held: enabled === "hold" };
 }
 
 function timeSkipSettings(simulation) {
@@ -551,12 +551,13 @@ function produce(simulation, generators, interval, instant = false) {
     amount.plus(generators[index].times(Amount.from(interval))));
 }
 
-// Use each whole charge at once: production does not depend on the clock, so
-// an earlier skip loses nothing and keeps the charges below the refill cap.
+// Use each whole charge at once unless the forecast holds them. At constant rates an
+// earlier skip loses nothing and keeps the charges below the refill cap. Holding pays
+// only when fights or milestones raise production first.
 // Steam keeps milestone levels fixed during the skip and checks them after it.
 function useTimeSkips(simulation) {
   const skips = simulation.timeSkips;
-  while (skips && skips.charges >= 1) {
+  while (skips && !skips.held && skips.charges >= 1) {
     const { duration } = timeSkipSettings(simulation);
     skips.charges -= 1;
     skips.used++;
@@ -564,6 +565,12 @@ function useTimeSkips(simulation) {
     produce(simulation, generatorRates(simulation), duration, true);
     synthesizeAvailableMilestones(simulation);
   }
+}
+
+function releaseTimeSkips(simulation) {
+  if (!simulation.timeSkips?.held) return;
+  simulation.timeSkips.held = false;
+  useTimeSkips(simulation);
 }
 
 // `observe` sees each stretch of constant rates before it runs.
@@ -585,7 +592,7 @@ function advance(simulation, duration, observe = null) {
     const skips = simulation.timeSkips;
     const { recharge, cap } = skips ? timeSkipSettings(simulation) : {};
     const refills = skips && skips.charges < cap;
-    const charged = refills && Math.min(1, cap) - skips.charges <= interval / recharge;
+    const charged = refills && !skips.held && Math.min(1, cap) - skips.charges <= interval / recharge;
     if (charged) {
       const seconds = (Math.min(1, cap) - skips.charges) * recharge;
       if (seconds < interval) arrivals.length = 0;
@@ -643,10 +650,11 @@ function pendingRate(simulation) {
  * lists the purchases Steam leaves to the player in manualMilestones; "bridge"
  * applies only the levels Steam autosynthesizes and lists them in automaticMilestones; "fixed"
  * buys none, like a closed game. With timeSkips, the forecast
- * uses every unlocked Temporal Skip charge as soon as it is whole.
+ * uses every unlocked Temporal Skip charge as soon as it is whole. "hold" keeps them until
+ * the last phase that fits ends, or until the horizon without phases.
  * @param {Record<string, any>} state
  * @param {{ phases?: Record<string, any>[], horizonSeconds?: number, maxWaitSeconds?: number,
- *   milestonePolicy?: "affordable" | "bridge" | "fixed", pendingGoal?: any, timeSkips?: boolean }} [options]
+ *   milestonePolicy?: "affordable" | "bridge" | "fixed", pendingGoal?: any, timeSkips?: boolean | "hold" }} [options]
  * @returns {Record<string, any>}
  */
 export function estimateSteamQuintessence(state, {
@@ -655,13 +663,14 @@ export function estimateSteamQuintessence(state, {
   try {
     const horizon = scalar(horizonSeconds ?? maxWaitSeconds, 1800);
     if (!["affordable", "bridge", "fixed"].includes(milestonePolicy) || !Array.isArray(phases) ||
-        phases.some((phase) => !isRecord(phase) || phase.seconds == null) || typeof timeSkips !== "boolean") {
+        phases.some((phase) => !isRecord(phase) || phase.seconds == null) || ![true, false, "hold"].includes(timeSkips)) {
       throw new InvalidProjection("invalid_projection_options");
     }
     const durations = phases.map((phase) => scalar(phase.seconds, 0));
     const preparationSeconds = durations.reduce((total, seconds) => total + seconds, 0);
     if (!Number.isFinite(preparationSeconds)) throw new InvalidProjection("invalid_projection_options");
     const simulation = getProjectionState(state, milestonePolicy, timeSkips);
+    const holdsTimeSkips = simulation.timeSkips?.held === true;
     const startPending = simulation.pending;
     if (pendingGoal != null) {
       simulation.pendingGoal = Amount.from(pendingGoal);
@@ -681,8 +690,10 @@ export function estimateSteamQuintessence(state, {
       applyPhase(simulation, phases[index]);
     }
     const preparationComplete = preparationSeconds <= horizon;
+    if (phases.length && preparationComplete) releaseTimeSkips(simulation);
     const pendingAfterPreparation = preparationComplete ? simulation.pending.toString() : null;
     advance(simulation, Math.max(0, horizon - simulation.elapsed));
+    releaseTimeSkips(simulation);
     const reached = simulation.hit != null;
     const reason = reached ? "softcap_within_horizon"
       : simulation.runTime + simulation.elapsed >= simulation.qTimeCap ? "quintessence_time_cap"
@@ -713,7 +724,8 @@ export function estimateSteamQuintessence(state, {
       projectedConceptMilestones: Object.fromEntries(CURRENCIES.map((currency, index) => [currency, simulation.milestones[index]])),
       ...milestoneOutlook(simulation),
       ...(milestonePolicy === "bridge" && { automaticMilestones: simulation.automaticMilestones }),
-      ...(simulation.timeSkips && { timeSkipsUsed: simulation.timeSkips.used, timeSkipSeconds: simulation.timeSkips.seconds }),
+      ...(simulation.timeSkips && { timeSkipsUsed: simulation.timeSkips.used, timeSkipSeconds: simulation.timeSkips.seconds,
+        ...(holdsTimeSkips && { timeSkipsHeld: true }) }),
     };
   } catch (error) {
     if (!(error instanceof InvalidProjection)) throw error;
@@ -849,6 +861,7 @@ export function averageSteamQuintessence(paths) {
     ...(first.timeSkipsUsed != null && {
       timeSkipsUsed: meanNumber("timeSkipsUsed", paths, totalWeight),
       timeSkipSeconds: meanNumber("timeSkipSeconds", paths, totalWeight),
+      ...(paths.some(({ result }) => result.timeSkipsHeld) && { timeSkipsHeld: true }),
     }),
   };
 }
