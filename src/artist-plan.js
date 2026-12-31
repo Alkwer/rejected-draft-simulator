@@ -1,6 +1,6 @@
 // @ts-check
 import { rankArtistGains } from "./artist-gains.js";
-import { runMonteCarlo, runMonteCarloWinRate } from "./combat.js";
+import { createMonteCarloAccumulator, runMonteCarlo, runMonteCarloWinRate } from "./combat.js";
 import { STEAM_ARTISTS } from "./combat/steam-artists.js";
 import { freshFarmAssumptions } from "./long-farm-plan.js";
 import { amountRatio, readAmount, scaleAmount } from "./quintessence-amount.js";
@@ -12,7 +12,10 @@ export const ARTIST_GOAL = 0.9;
 const MAX_BOOST = 1e6;
 const SEARCH_TRIALS = 100;
 const SEARCH_STEPS = 9;
+const FULL_TRIALS = 1000;
 const QUICK_TRIALS = 200;
+// Without a single win in this many fights the 95% interval stays far below the goal.
+const HOPELESS_TRIALS = 20;
 
 /**
  * Stats of an Artist beaten `level` times on this path.
@@ -99,16 +102,25 @@ export function universeProgress(state, sketches = null) {
 
 /**
  * Odds of the fight the player can start now, for every analysis, or null while the Artist is locked or already beaten.
- * The fights match the first ones of the full check in `planArtist`.
- * @param {{ state: any, baseStats: Record<string, any>, trials?: number, maxSeconds?: number, seed?: string }} options
+ * The fights match the first ones of the full check in `planArtist`. A sample too close to the goal grows up to the size
+ * of that check, so both give the same verdict. A fight without any early win stops soon, because those can be the slowest.
+ * @param {{ state: any, baseStats: Record<string, any>, maxSeconds?: number, seed?: string }} options
  */
-export function currentArtistOdds({ state, baseStats, trials = QUICK_TRIALS, maxSeconds = 600, seed = "artist" }) {
+export function currentArtistOdds({ state, baseStats, maxSeconds = 600, seed = "artist" }) {
   const found = artistFromState(state);
   if (!found) return null;
   const { easy, beaten, unlocked } = artistStage(state, found.level);
   if (!unlocked || beaten) return null;
-  const { winRate, winRateCi95, medianSeconds, medianCensored, trials: fights } = runMonteCarlo({
-    enemy: found.enemy, player: baseStats, assumptions: freshFarmAssumptions(state), maxSeconds, seed, trials });
+  const sample = createMonteCarloAccumulator({
+    enemy: found.enemy, player: baseStats, assumptions: freshFarmAssumptions(state), maxSeconds, seed });
+  sample.advanceTo(HOPELESS_TRIALS);
+  if (sample.finish().wins > 0) {
+    for (let trials = QUICK_TRIALS; trials <= FULL_TRIALS; trials += QUICK_TRIALS) {
+      const { lower, upper } = sample.advanceTo(trials);
+      if (lower >= ARTIST_GOAL || upper < ARTIST_GOAL) break;
+    }
+  }
+  const { winRate, winRateCi95, medianSeconds, medianCensored, trials: fights } = sample.finish();
   return { ready: winRate >= ARTIST_GOAL, easy, winRate, winRateCi95, medianSeconds, medianCensored, trials: fights };
 }
 
@@ -117,7 +129,7 @@ export function currentArtistOdds({ state, baseStats, trials = QUICK_TRIALS, max
  * ranks what on the current board cuts that boost the most.
  * @param {{ state: any, baseStats: Record<string, any>, sketches?: Record<string, any> | null, trials?: number, maxSeconds?: number, seed?: string }} options
  */
-export function planArtist({ state, baseStats, sketches = null, trials = 1000, maxSeconds = 600, seed = "artist" }) {
+export function planArtist({ state, baseStats, sketches = null, trials = FULL_TRIALS, maxSeconds = 600, seed = "artist" }) {
   const found = artistFromState(state);
   if (!found) return { status: "unavailable" };
   const { universeId, artist, level, stats: artistStats, enemy } = found;

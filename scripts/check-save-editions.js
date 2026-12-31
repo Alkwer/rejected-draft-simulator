@@ -678,7 +678,7 @@ async function checkUniverse(browser, url, dir) {
     const move = page.locator("#nextActionBody");
     await move.getByRole("heading", { name: "Fight the Artist", exact: true }).waitFor();
     assert.equal(await move.getAttribute("data-tone"), "go");
-    assert.match(await hint.textContent(), /Next: beat the Artist, 100% win chance now$/);
+    assert.match(await hint.textContent(), /Next: beat the Artist, 100\.0% win chance now$/);
     for (const width of [320, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);

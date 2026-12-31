@@ -9,7 +9,7 @@ import { STEAM_UNIVERSES } from "../src/combat/steam-universes.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { runSimulationJob } from "../src/simulation-job-worker.js";
 import { nextSkillRanks } from "../src/steam-skill-tree.js";
-import { createWebAnalysis } from "../src/web-core.js";
+import { createCompanionAnalysis, createWebAnalysis } from "../src/web-core.js";
 import { describeNextMove } from "../web/next-move.js";
 import { artistGains, artistKeeps, artistSummary, universeChecklist } from "../web/artist-text.js";
 
@@ -201,12 +201,60 @@ test("Next move recommends the Artist only when ready and only for the board goa
   const move = describeNextMove(ready);
   assert.deepEqual([move.title, move.tone, move.subject], ["Fight the Artist", "go", null]);
   assert.match(move.reasoning, /^Win chance 100\.0% in 200 simulated fights\. .+ Fight before you redraw/);
-  assert.deepEqual(streamed, ["Fight the Artist", "Fight the Artist"]);
-  assert.match(universeChecklist(ready.universe).hint, /Next: beat the Artist, 100% win chance now$/);
+  assert.deepEqual(streamed, [undefined, "Fight the Artist", "Fight the Artist"], "the board odds come before the Artist fights");
+  assert.match(universeChecklist(ready.universe).hint, /Next: beat the Artist, 100\.0% win chance now$/);
 
   assert.notEqual(analyze(strong, { nextMoveGoal: "target" }).recommendation.action, "fight_artist");
   assert.notEqual(analyze(strong, { nextMoveGoal: "pending_q" }).recommendation.action, "fight_artist");
   const early = analyze({ maxHp: 1000, attack: 100, attackSpeed: 500 });
   assert.notEqual(early.recommendation.action, "fight_artist");
-  assert.match(universeChecklist(early.universe).hint, /Next: beat the Artist, no win in 200 simulated fights yet$/);
+  assert.match(universeChecklist(early.universe).hint, /Next: beat the Artist, no win in 20 simulated fights yet$/);
+});
+
+test("quick Artist odds near the goal grow until they agree with the full check", () => {
+  const saved = state({ multiverse: { currentUniverseArtistUnlocked: true } });
+  const trials = [];
+  for (const factor of [1, 5.7, 5.7151, 10]) {
+    const baseStats = { ...weak, maxHp: 1e8 * factor, attack: 1.4e7 * factor };
+    const quick = currentArtistOdds({ state: saved, baseStats });
+    const full = planArtist({ state: saved, baseStats });
+    assert.equal(quick.ready, full.winRate >= full.goal, `factor ${factor}`);
+    trials.push(quick.trials);
+  }
+  assert.equal(trials[0], 20, "no early win");
+  assert.equal(trials.at(-1), 200, "a clear win");
+  assert.ok(trials.some(count => count > 200), "a close call gets more fights");
+});
+
+test("the Universe row shows Artist odds as precisely as Next move", () => {
+  const universe = { typeCode: "A", easy: false, beaten: false, unlocked: true, unlock: null, skills: null };
+  const hint = winRate => universeChecklist({ ...universe, artistOdds: { winRate, trials: 200 } }).hint;
+  assert.match(hint(0.895), /89\.5% win chance now$/);
+  assert.match(hint(0.995), /99\.5% win chance now$/);
+});
+
+test("a ready Artist keeps the board tools on the board plan, and a pending Q goal comes first", () => {
+  const sketch = (id, maxHp, currencyRewards) => ({ id, name: id, rarity: "framed", stats: { maxHp, attack: 0, attackSpeed: 3000 }, rewards: [], currencyRewards });
+  const sketches = {
+    crate_toss: sketch("crate_toss", 1, [{ name: "Graphite", amount: 3.2e9 }, { name: "Ink", amount: 1e7 }]),
+    charry_czar: sketch("charry_czar", 1, [{ name: "Graphite", amount: 1 }]),
+  };
+  const saveWith = currentUniverseArtistUnlocked => ({ meta: { profile: "steam" }, version: 88, state: {
+    ...state({ multiverse: { currentUniverseArtistUnlocked } }), playerStats: { ...weak, maxHp: 1e13, attack: 1e12 },
+    lastOpenedGameVersion: "v0.9773", redrawCount: 1, pendingQuintessence: "0", totalQuintessenceGained: "1000",
+    concepts: { Graphite: "1", Ink: "1" }, conceptMilestones: { Graphite: 1, Ink: 1 }, sketchVictories: {},
+    availableSketches: ["crate_toss"], sketchSwapperUnlocked: true, preSelectedPivotSketches: { framed: ["charry_czar"] },
+    fundamentals: { maxVictories: 2, quintessencePinnacle: 1 } } });
+  const options = { sketches, targetId: "crate_toss", trials: 4, maxSeconds: 8, nextMoveGoal: "board", redrawInSeconds: 10 };
+  const ready = createWebAnalysis({ ...options, save: saveWith(true) });
+  const locked = createWebAnalysis({ ...options, save: saveWith(false) });
+  assert.equal(ready.recommendation.action, "fight_artist");
+  assert.equal(locked.recommendation.action, "farm_for_q");
+  assert.ok(ready.boardTools.creativePivot.best.qComparison);
+  assert.deepEqual(ready.boardTools, locked.boardTools);
+
+  const goal = createWebAnalysis({ ...options, save: saveWith(true), pendingQGoal: "1e3" });
+  assert.notEqual(goal.recommendation.action, "fight_artist");
+  assert.match(universeChecklist(goal.universe).steps[1].detail, /100\.0% win chance now\. Next move follows your pending Q goal first\.$/);
+  assert.equal(createCompanionAnalysis({ save: saveWith(true), sketches, targetId: "crate_toss", trials: 4, maxSeconds: 8 }).summary.targetId, "crate_toss");
 });

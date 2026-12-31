@@ -189,6 +189,7 @@ export function createWebAnalysis({
   traceSeconds = 60,
   interactiveDiagnostics = false,
   includeRedrawFarmPlan = true,
+  includeArtistOdds = true,
   profileStages = false,
   identifyInputs = false,
   expectedSaveHash,
@@ -268,39 +269,46 @@ export function createWebAnalysis({
     configuredTargetBaseline: sharedBaseline,
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
-  const artistOdds = isFullSteamSave(state) ? currentArtistOdds({ state, baseStats }) : null;
-  // A redraw resets the stats that make this fight winnable, so it comes before any board plan.
-  const artistReady = nextMoveGoal === "board" && pendingQGoal == null && artistOdds?.ready === true;
-  const boardChecksQ = nextMoveGoal === "board" && !artistReady && (isFullSteamSave(state) || pendingQGoal != null);
+  const comparesQ = nextMoveGoal === "pending_q" || (nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null));
   const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
-  // Comparing Q routes takes seconds, so show the fight odds first.
-  if (nextMoveGoal === "pending_q" || boardChecksQ) onBoard?.(activeSketches);
-  const rawQPlan = (nextMoveGoal === "pending_q" || boardChecksQ) && compareQ({
-    state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: qHorizonSeconds, pendingQGoal,
-    trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed, redrawTiming,
-  });
-  // In board mode, fall back smoothly to reward farming when Q synthesis is unsupported or produces no Q,
-  // unless the user explicitly requested a pending Q goal.
+  // Comparing Q routes and fighting the Artist can take seconds, so show the fight odds first.
+  if (comparesQ) onBoard?.(activeSketches);
+  const readArtistOdds = () => includeArtistOdds && isFullSteamSave(state) ? currentArtistOdds({ state, baseStats }) : null;
+  const artistDecides = nextMoveGoal === "board" && pendingQGoal == null;
+  const earlyArtistOdds = artistDecides ? readArtistOdds() : null;
+  // A redraw resets the stats that make this fight winnable, so it comes before any board plan.
+  const artistRecommendation = earlyArtistOdds?.ready
+    ? { action: "fight_artist", targetId: null, reason: "artist_ready", artist: earlyArtistOdds } : null;
   const unrevealedCount = analysis.run.active.unrevealed.length;
-  const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
-    ? rawQPlan : null;
-  const qRecommendation = qPlan
-    ? (qPlan.improvesRedrawRate === false
-      ? {
-        action: "redraw", targetId: null, reason: "redraw_rate_peaked", qPlanComplete: qPlan.complete,
-        ...(qPlan.unevaluatedUnrevealedCount && { unevaluatedUnrevealedCount: qPlan.unevaluatedUnrevealedCount }),
-        ...(qPlan.routesComplete === false && { qPlanRoutesComplete: false }),
-        // The current rate already counts the ready charges, so show what the run earns without spending them.
-        ...(redrawTiming?.readyTimeSkips > 0 && { timeSkips: { ready: redrawTiming.readyTimeSkips,
-          perHour: redrawTiming.current.perHour, without: planRedrawTiming(state, { timeSkips: false }) } }),
-      }
-      : {
-        action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
-        targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
-      })
-    : null;
-  const boardRecommendation = artistReady ? { action: "fight_artist", targetId: null, reason: "artist_ready", artist: artistOdds }
-    : nextMoveGoal === "board" ? (qRecommendation ?? createRunRecommendation(runOptions)) : null;
+  const planBoard = () => {
+    const rawQPlan = comparesQ && compareQ({
+      state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: qHorizonSeconds, pendingQGoal,
+      trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed, redrawTiming,
+    });
+    // In board mode, fall back smoothly to reward farming when Q synthesis is unsupported or produces no Q,
+    // unless the user explicitly requested a pending Q goal.
+    const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
+      ? rawQPlan : null;
+    const qRecommendation = qPlan
+      ? (qPlan.improvesRedrawRate === false
+        ? {
+          action: "redraw", targetId: null, reason: "redraw_rate_peaked", qPlanComplete: qPlan.complete,
+          ...(qPlan.unevaluatedUnrevealedCount && { unevaluatedUnrevealedCount: qPlan.unevaluatedUnrevealedCount }),
+          ...(qPlan.routesComplete === false && { qPlanRoutesComplete: false }),
+          // The current rate already counts the ready charges, so show what the run earns without spending them.
+          ...(redrawTiming?.readyTimeSkips > 0 && { timeSkips: { ready: redrawTiming.readyTimeSkips,
+            perHour: redrawTiming.current.perHour, without: planRedrawTiming(state, { timeSkips: false }) } }),
+        }
+        : {
+          action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
+          targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
+        })
+      : null;
+    return { qPlan, recommendation: qRecommendation ?? (nextMoveGoal === "board" ? createRunRecommendation(runOptions) : null) };
+  };
+  // The board tools still need the board plan when the Artist comes first. It then waits until the decision is on screen.
+  let boardPlan = artistRecommendation ? null : planBoard();
+  const boardRecommendation = nextMoveGoal === "board" ? artistRecommendation ?? boardPlan.recommendation : null;
   // A redraw can still become a wait-for-softcap decision in the completed plan.
   const boardDecision = boardRecommendation && boardRecommendation.action !== "redraw" ? {
     nextMoveGoal, recommendation: boardRecommendation, nextAction: describeNextAction(boardRecommendation, activeSketches, target),
@@ -313,7 +321,7 @@ export function createWebAnalysis({
       maxSeconds: currentSimulation?.effectiveMaxSeconds, helperMaxSeconds: boardLimit,
       seed: `${seed}:${resolvedTargetId}`, boardSeed: seed, assumptions: combatAssumptions },
   };
-  let recommendation = qRecommendation ?? boardRecommendation ?? createRunRecommendation({ ...targetRecommendationOptions, deferFavorableTargetFarm: true });
+  let recommendation = artistRecommendation ?? boardPlan.recommendation ?? createRunRecommendation({ ...targetRecommendationOptions, deferFavorableTargetFarm: true });
   const targetSimulation = earlyForecast ?? simulateTargetWithAdaptiveLimit(forecastOptions, sharedBaseline);
   const result = targetSimulation.result;
   const targetMaxSeconds = targetSimulation.effectiveMaxSeconds;
@@ -336,11 +344,16 @@ export function createWebAnalysis({
     stagesMs[name] = Math.round((now - stageStart) * 10) / 10;
     stageStart = now;
   }
+  boardPlan ??= planBoard();
+  finishStage("board_plan");
   // The primary result already shows the fight decision. Add the farm details to the full result.
   if (recommendation.farmDeferred) {
     recommendation = createRunRecommendation(targetRecommendationOptions);
     finishStage("target_farm");
   }
+  // What to do on the board itself, which the board tools build on even when the Artist comes first.
+  const boardAdvice = artistRecommendation ? boardPlan.recommendation : recommendation;
+  const { qPlan } = boardPlan;
   const assumptionComparisons = createModelAssumptionComparisons({
     target,
     player: finalStats,
@@ -450,7 +463,7 @@ export function createWebAnalysis({
     seed,
     assumptions: combatAssumptions,
   });
-  const farmChoice = nextMoveGoal === "board" && !artistReady && !assumedRouteIds.length ? recommendation : createRunRecommendation({
+  const farmChoice = nextMoveGoal === "board" && !assumedRouteIds.length ? boardAdvice : createRunRecommendation({
     targetId: null, currentRun: { targets: comparisonActive }, rewardContext: { state: rewardState, baseStats: finalStats, sketches },
   });
   const farmTarget = comparisonActive.find(row => row.id === farmChoice.targetId);
@@ -483,9 +496,9 @@ export function createWebAnalysis({
   })) : null;
   finishStage("redraw");
   const meditationTargetId = nextMoveGoal !== "target"
-    && recommendation?.targetId
-    && Object.hasOwn(sketches, recommendation.targetId)
-    ? recommendation.targetId
+    && boardAdvice?.targetId
+    && Object.hasOwn(sketches, boardAdvice.targetId)
+    ? boardAdvice.targetId
     : resolvedTargetId;
   const boardToolsMeditation = optionalProjection("Meditation guidance", () => createWebMeditationPlan({
     save,
@@ -515,7 +528,7 @@ export function createWebAnalysis({
     activeSketches,
     activeDeltas,
     rollWishlist,
-    recommendation,
+    recommendation: boardAdvice,
     meditationPlan: boardToolsMeditation,
     farmOutlook: pivotFarmOutlook,
     ...(qPlan && qPlan.status === "ok" && { qOutlook: createPivotQOutlook({
@@ -528,6 +541,8 @@ export function createWebAnalysis({
     creativePivot: boardToolsPivot,
   };
   finishStage("board_tools");
+  const artistOdds = artistDecides ? earlyArtistOdds : readArtistOdds();
+  finishStage("artist");
 
   return {
     ...(replayIdentity && { replayIdentity }),
@@ -553,7 +568,7 @@ export function createWebAnalysis({
     nextMoveGoal,
     nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
     boardTools,
-    universe: describeUniverse(save, state, sketches, artistOdds),
+    universe: describeUniverse(save, state, sketches, artistOdds, nextMoveGoal === "board" && pendingQGoal != null),
     strategicPlan,
     targetComparisons,
     comparisonMaxSeconds: configuredLimit,
@@ -595,6 +610,7 @@ export function createCompanionAnalysis({
     seed,
     traceSeconds: 30,
     includeRedrawFarmPlan: false,
+    includeArtistOdds: false,
     strategyOptions: {
       strategyProfile: "farm-q",
       strategyMode: "safe-farm",
@@ -1196,9 +1212,9 @@ function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {
   return { horizonSeconds: 3600, redrawTiming: null };
 }
 
-function describeUniverse(save, state, sketches, artistOdds) {
+function describeUniverse(save, state, sketches, artistOdds, pendingQFirst) {
   const progress = isFullSteamSave(save) ? universeProgress(state, sketches) : null;
-  return progress && artistOdds ? { ...progress, artistOdds } : progress;
+  return progress && artistOdds ? { ...progress, artistOdds, ...(pendingQFirst && artistOdds.ready && { pendingQFirst }) } : progress;
 }
 
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
