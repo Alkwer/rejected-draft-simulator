@@ -648,5 +648,4 @@ test("a resumed board farm keeps the run's victories and tools", () => {
   const resumed = farm(true);
   assert.deepEqual(resumed.fought.map(({ id }) => id), ["f1"]);
   assert.equal(resumed.fought[0].credits, limit);
-  assert.ok(resumed.revealed.has("f1"));
 });

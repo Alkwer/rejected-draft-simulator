@@ -861,6 +861,7 @@ export function averageSteamQuintessence(paths) {
     ...(first.timeSkipsUsed != null && {
       timeSkipsUsed: meanNumber("timeSkipsUsed", paths, totalWeight),
       timeSkipSeconds: meanNumber("timeSkipSeconds", paths, totalWeight),
+      ...(paths.some(({ result }) => result.timeSkipsHeld) && { timeSkipsHeld: true }),
     }),
   };
 }

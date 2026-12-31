@@ -278,10 +278,12 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
 
 // Routes that share a prefix repeat its projection. Each phase is created once
 // for one fight history, so the last phase identifies all phases before it.
-// Use one projector per state and horizon.
+// Use one projector per state, horizon and use of the ready Temporal Skips.
 function createPathProjector(state, horizonSeconds, timeSkips = true) {
   const projections = new WeakMap();
+  let idle = null;
   return phases => {
+    if (!phases.length) return idle ??= projectQ(state, { horizonSeconds, timeSkips });
     const last = phases.at(-1);
     if (!projections.has(last)) projections.set(last, projectQ(state, { phases, horizonSeconds, timeSkips }));
     return projections.get(last);
@@ -293,11 +295,8 @@ function createHorizonProjector(state) {
   const horizons = new Map();
   return (horizonSeconds, phases, timeSkips = true) => {
     const key = `${horizonSeconds}:${timeSkips}`;
-    if (!horizons.has(key)) {
-      horizons.set(key, { projectPath: createPathProjector(state, horizonSeconds, timeSkips), baseline: null });
-    }
-    const horizon = horizons.get(key);
-    return phases.length ? horizon.projectPath(phases) : horizon.baseline ??= projectQ(state, { horizonSeconds, timeSkips });
+    if (!horizons.has(key)) horizons.set(key, createPathProjector(state, horizonSeconds, timeSkips));
+    return horizons.get(key)(phases);
   };
 }
 
@@ -440,11 +439,13 @@ function forecastNotes(projection) {
     ...(projection.timeSkipsHeld && projection.timeSkipsUsed > 0 && { timeSkipsHeld: true }) };
 }
 
-// The player decides when to use ready Temporal Skips before the fights, so one order applies to every path.
+// The player decides when to use ready Temporal Skips before the fights, so one order applies to every
+// path, including those without a win.
 function summarizeBestSkipOrder({ projectHeldPath, ...options }) {
-  const now = summarizeFightPaths(options);
-  if (!projectHeldPath || now.forecast.projectedPendingQuintessence == null || !options.paths.some(path => path.phases.length)) return now;
-  const held = summarizeFightPaths({ ...options, projectPath: projectHeldPath });
+  if (!projectHeldPath || !options.paths.some(path => path.phases.length)) return summarizeFightPaths(options);
+  const [now, held] = [options.projectPath, projectHeldPath].map(projectPath =>
+    summarizeFightPaths({ ...options, projectPath, baseline: projectPath([]) }));
+  if (now.forecast.projectedPendingQuintessence == null) return now;
   if (held.forecast.projectedPendingQuintessence == null) return now;
   const gain = (held.goalChance ?? 0) - (now.goalChance ?? 0)
     || comparePendingQuintessence(held.forecast.projectedPendingQuintessence, now.forecast.projectedPendingQuintessence, Q_RELATIVE_TOLERANCE);
@@ -579,7 +580,8 @@ function projectBoardSwitch({ starter, next, prefix, switchAfter, state, sketche
 // upgrades from the rewards. One mean-outcome path stands in for the sampled ones of shorter routes.
 function projectBoardClear({ state, sketches, baseStats, horizonSeconds, maxSeconds, seed, baseline, goal,
   redrawTiming, projectPath, projectHeldPath, projectPhases }) {
-  if (!Array.isArray(state.availableSketches)) return null;
+  // One mean outcome cannot tell how often a goal is reached.
+  if (goal != null || !Array.isArray(state.availableSketches)) return null;
   const board = state.availableSketches.filter(id => sketches[id]?.stats);
   if (board.length < MIN_CLEAR_OPPONENTS) return null;
   let farm;
@@ -592,11 +594,11 @@ function projectBoardClear({ state, sketches, baseStats, horizonSeconds, maxSeco
     if (!(error instanceof RewardProjectionError)) throw error;
     return null;
   }
-  if (farm.fought.length < MIN_CLEAR_OPPONENTS) return { revealed: farm.revealed, row: null };
+  if (farm.fought.length < MIN_CLEAR_OPPONENTS) return null;
   const path = { lanes: [0], phases: farm.phases, resources: {} };
-  const { forecast, goalChance } = summarizeBestSkipOrder({ paths: [path], state, baseline, horizonSeconds, goal, projectPath, projectHeldPath });
+  const { forecast } = summarizeBestSkipOrder({ paths: [path], state, baseline, horizonSeconds, projectPath, projectHeldPath });
   const pendingQ = forecast.projectedPendingQuintessence;
-  if (pendingQ == null) return { revealed: farm.revealed, row: null };
+  if (pendingQ == null) return null;
   const rate = redrawTiming && improvesRedrawRate(state, redrawTiming, {
     horizonSeconds, pendingQuintessence: pendingQ, baselinePendingQuintessence: baseline.projectedPendingQuintessence,
     fightSeconds: farm.seconds, checkpoints: CLEAR_CHECKPOINTS, projectPhases,
@@ -604,9 +606,9 @@ function projectBoardClear({ state, sketches, baseStats, horizonSeconds, maxSeco
   });
   const steps = farm.fought.map(({ id, wins, credits }) => ({ id, name: sketches[id].name ?? id, rarity: sketches[id].rarity, wins, credits }));
   const sum = key => steps.reduce((total, step) => total + step[key], 0);
-  return { revealed: farm.revealed, row: { ...boardRow("clear_board", "Clear the board", null), clear: true, steps,
-    pendingQ, goalChance, secondsToSoftcap: forecast.secondsToSoftcap, wins: sum("wins"), credits: sum("credits"), fightSeconds: farm.seconds,
-    ...(rate && { _redrawRate: rate }), ...forecastNotes(forecast) } };
+  return { ...boardRow("clear_board", "Clear the board", null), clear: true, steps,
+    pendingQ, secondsToSoftcap: forecast.secondsToSoftcap, wins: sum("wins"), credits: sum("credits"), fightSeconds: farm.seconds,
+    ...(rate && { _redrawRate: rate }), ...forecastNotes(forecast) };
 }
 
 function compareBoardRows(a, b) {
@@ -678,6 +680,7 @@ export function createPivotQOutlook({ state, sketches, baseStats, qPlan,
         candidate: { id: toId, name: sketch.name ?? toId, rarity: sketch.rarity, sketch },
         state: pivotState, sketches, baseStats, assumptions, horizonSeconds,
         trials: sampleTrials, maxSeconds, seed: `${seed}:board-q`, trialBudget, baseline, goal,
+        projectPath: createPathProjector(pivotState, horizonSeconds),
         projectHeldPath: canHoldTimeSkips(pivotState) ? createPathProjector(pivotState, horizonSeconds, "hold") : null,
       });
       if (!forecastablePivotRow(replacement, goal)) return null;
@@ -786,7 +789,7 @@ export function compareBoardQ(options, openLanes = serialLanes) {
     lanes.close();
   }
   const clear = run.clear();
-  if (clear?.row) result.routes.push(clear.row);
+  if (clear) result.routes.push(clear);
   const compared = [...result.rows, ...result.routes];
   result.complete = result.routesComplete && result.rows.every(row => row.status === "ok" || row.status === "outside_window");
   if (unrevealedCandidates.length) {
@@ -795,7 +798,8 @@ export function compareBoardQ(options, openLanes = serialLanes) {
       .filter(row => row.status === "ok" || row.status === "outside_window" || row.status === "no_sampled_win")
       .map(row => row.steps?.[1]?.id)
       .filter(Boolean));
-    for (const id of clear?.revealed ?? []) evaluatedNextIds.add(id);
+    // Opponents the route saw but did not fight still have no Q estimate.
+    for (const { id } of clear?.steps ?? []) evaluatedNextIds.add(id);
     const unevaluatedUnrevealed = unrevealedCandidates.filter(({ id }) => !evaluatedNextIds.has(id));
     if (unevaluatedUnrevealed.length && canRevealMore(result.rows)) {
       result.unevaluatedUnrevealedCount = unevaluatedUnrevealed.length;

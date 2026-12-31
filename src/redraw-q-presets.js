@@ -1,5 +1,6 @@
 import { chainedFightOdds } from "./fight-chain.js";
 import { runMonteCarlo } from "./combat.js";
+import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { projectAutoSwaps } from "./creative-pivot-plan.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { addFarmGeneratorIncome, farmSeconds } from "./farm-timing.js";
@@ -197,8 +198,7 @@ function startingFarmState(start, saved, loadout, board, sketches) {
   };
 }
 
-function fightRow({ sketches, state, stats, id, trials, maxSeconds, seed }) {
-  const assumptions = freshFarmAssumptions(state);
+function fightRow({ sketches, state, stats, id, trials, maxSeconds, seed, assumptions = freshFarmAssumptions(state) }) {
   const enemy = buildSteamEnemy(enemyFromSketch(sketches[id]), assumptions.steam);
   return runMonteCarlo({ player: stats, enemy, assumptions, maxSeconds, trials, seed });
 }
@@ -335,7 +335,8 @@ function tryGuaranteedMeditation({ state, stats, sketches, order, cappedSlowIds,
  * Pass `drawn`, the state saved just after the redraw that drew `board`, to make Auto Swapper
  * take the pivots the game pre-selected for it. Otherwise each swap draws at random.
  *
- * With `resume` the farm continues the run in `saved` with its tools, wallet and victories.
+ * With `resume` the farm continues the run in `saved` with its tools, wallet, victories and the
+ * Battle Speedup it has left.
  */
 export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, priorities = null, trials = 24, maxSeconds = 300,
   waitSeconds = 3600, seed = "fresh-board", includePivot = true, includeMeditation = true, audit = null, drawn = null,
@@ -383,6 +384,11 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
   let meditated = null;
   let allowSlow = false;
   let allowAttackSlowing = false;
+  const savedSpeedup = resume ? combatAssumptionsFromSave(saved).battleSpeedup : undefined;
+  const currentAssumptions = () => {
+    const remainingSeconds = (savedSpeedup?.remainingSeconds ?? 0) - seconds;
+    return { ...freshFarmAssumptions(state), ...(remainingSeconds > 0 && { battleSpeedup: { ...savedSpeedup, remainingSeconds } }) };
+  };
 
   const unlockTools = () => {
     const prevState = state;
@@ -409,20 +415,20 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
       if (!allowAttackSlowing && rarity !== "opus" && slowsPlayerAttacks(sketch)) continue;
       const wins = remainingSketchVictories(state, id) - Math.max(0, maxSketchVictories(state) - cap);
       if (!(wins > 0) || !getSketchFightEligibility(sketch, state).eligible || !visibleFarmSketchIds(state, sketches).has(id)) continue;
-      let row = fightRow({ sketches, state, stats, id, trials, maxSeconds, seed: `${seed}:${id}:${pass}` });
+      const assumptions = currentAssumptions();
+      let row = fightRow({ sketches, state, stats, id, trials, maxSeconds, assumptions, seed: `${seed}:${id}:${pass}` });
       let extended = false;
       if (allowSlow && (waited || !(waitSeconds > 0)) && row.winRate < MIN_FARM_WIN_RATE
           && (row.timeoutRate ?? 0) >= LONG_FIGHT_TIMEOUT_RATE
           && maxSeconds >= MIN_ADAPTIVE_MAX_SECONDS && maxSeconds < EXTENDED_FARM_MAX_SECONDS) {
         const probe = fightRow({ sketches, state, stats, id, trials: Math.min(trials, EXTENDED_FARM_TRIALS),
-          maxSeconds: EXTENDED_FARM_MAX_SECONDS, seed: `${seed}:${id}:${pass}:extended` });
+          maxSeconds: EXTENDED_FARM_MAX_SECONDS, assumptions, seed: `${seed}:${id}:${pass}:extended` });
         if (probe.winRate >= MIN_FARM_WIN_RATE) {
           row = probe;
           extended = true;
         }
       }
       if (row.winRate < MIN_FARM_WIN_RATE) continue;
-      const assumptions = freshFarmAssumptions(state);
       const chained = chainedFightOdds({ state, row, remaining: wins, player: stats, assumptions,
         enemy: buildSteamEnemy(enemyFromSketch(sketch), assumptions.steam),
         maxSeconds: extended ? EXTENDED_FARM_MAX_SECONDS : maxSeconds, seed: `${seed}:${id}:${pass}` });
@@ -440,6 +446,8 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
       // Only the wins that fit before the run ends count.
       if (seconds + farmSeconds(row, state, fights) > deadlineSeconds) {
         fights = Math.min(fights, Math.floor((deadlineSeconds - seconds) / farmSeconds(row, state, 1)));
+        // Fights take longer once Battle Speedup runs out.
+        while (fights > 0 && seconds + farmSeconds(row, state, fights) > deadlineSeconds) fights--;
         if (!(fights > 0)) continue;
       }
       let won;
@@ -535,7 +543,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
   }
   return {
     size: activeBoard.length, board: activeBoard, maxed, partial, maxedByRarity, victoriesByRarity,
-    seconds, stats, phases, fought: [...fought.values()], revealed: visibleFarmSketchIds(state, sketches),
+    seconds, stats, phases, fought: [...fought.values()],
     ...(pivoted.length && { pivoted }),
     ...(meditated && { meditation: meditated }),
   };
