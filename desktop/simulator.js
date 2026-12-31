@@ -10,6 +10,7 @@ const SCRIPT = fileURLToPath(new URL("../src/dev-server.js", import.meta.url));
  */
 export const SERVER_ENV = { ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1" };
 const START_TIMEOUT_MS = 30_000;
+const STOP_GRACE_MS = 3000;
 /** A server that lived this long is started again. One that stops sooner would only stop again. */
 const STABLE_MS = 10_000;
 
@@ -26,10 +27,10 @@ export async function isSimulator(url) {
 
 /**
  * Runs the simulator server as a child process, which stops with this one.
- * @param {{ port?: number, script?: string, env?: NodeJS.ProcessEnv }} [options]
+ * @param {{ port?: number, script?: string, env?: NodeJS.ProcessEnv, stopGraceMs?: number }} [options]
  * @returns {Promise<{ url: string, closed: Promise<void>, stop: () => Promise<void> }>}
  */
-export async function startSimulator({ port, script = SCRIPT, env = process.env } = {}) {
+export async function startSimulator({ port, script = SCRIPT, env = process.env, stopGraceMs = STOP_GRACE_MS } = {}) {
   const child = spawn(process.execPath, [script], {
     env: { ...env, ...SERVER_ENV, ...(port && { PORT: String(port) }) },
     stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true,
@@ -50,8 +51,19 @@ export async function startSimulator({ port, script = SCRIPT, env = process.env 
   });
   return { url, closed,
     stop() {
-      // The server closes its files and exits when the channel closes.
-      if (child.connected) child.disconnect();
+      // The server closes its files and exits when the channel closes; kill it if it stalls.
+      if (child.exitCode === null && child.signalCode === null) {
+        if (child.connected) {
+          try { child.disconnect(); } catch { /* ignore */ }
+          const killTimer = setTimeout(() => {
+            try { child.kill(); } catch { /* ignore */ }
+          }, stopGraceMs);
+          killTimer.unref();
+          void closed.finally(() => clearTimeout(killTimer));
+        } else {
+          try { child.kill(); } catch { /* ignore */ }
+        }
+      }
       return closed;
     } };
 }

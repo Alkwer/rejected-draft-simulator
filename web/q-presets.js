@@ -1,4 +1,5 @@
 import { readAnalysisResponse } from "./analysis-response.js";
+import { readJsonResponse } from "./http-json.js";
 import { optimizerProgress, optimizerSummary, qLeaderNote, qRatioRange } from "./q-leader.js";
 
 function compactAmount(value) {
@@ -91,8 +92,8 @@ export function initAllPercent(getSavePayload) {
         method: "POST", headers: { "content-type": "application/json" }, signal,
         body: JSON.stringify({ ...save, afterRedraw: budget.value === "redraw" }),
       });
-      const data = await response.json();
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Could not plan purchases.");
+      const data = await readJsonResponse(response, "Could not plan purchases.");
+      if (!data.ok) throw new Error(data.error ?? "Could not plan purchases.");
       if (!signal.aborted) show(data.plan);
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message;
@@ -374,8 +375,8 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
           targetId: goal === "target" ? getTargetId() : null,
         }),
       });
-      const data = await response.json();
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Preset generation failed.");
+      const data = await readJsonResponse(response, "Preset generation failed.");
+      if (!data.ok) throw new Error(data.error ?? "Preset generation failed.");
       generatedPreset = data.generated;
       listSources();
       const { summary } = generatedPreset;

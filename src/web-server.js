@@ -236,6 +236,8 @@ export function createWebServer({
   const pendingCaptures = new Map();
   const importObservations = createObservationImporter(libraryDir);
   const server = http.createServer(async (req, res) => {
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("referrer-policy", "no-referrer");
     const startedAt = logger ? performance.now() : 0;
     let requestLogged = false;
     let url;
@@ -1081,7 +1083,11 @@ async function serveStatic({ res, publicDir, url }) {
     if (!insideDirectory(root, resolved)) return res.writeHead(403).end("Forbidden");
     if (!(await fs.promises.stat(resolved)).isFile()) return res.writeHead(404).end("Not found");
     const contents = await fs.promises.readFile(resolved);
-    res.writeHead(200, { "content-type": mimeType(file) }).end(contents);
+    const headers = { "content-type": mimeType(file) };
+    if (path.extname(file).toLowerCase() === ".html") {
+      headers["content-security-policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'";
+    }
+    res.writeHead(200, headers).end(contents);
   } catch (error) {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return res.writeHead(404).end("Not found");
     throw error;

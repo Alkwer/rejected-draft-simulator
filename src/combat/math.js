@@ -16,7 +16,7 @@ export function rollPercent(rng, chance, label = "rollPercent") {
 }
 
 export function rollStacks(rng, chance, label = "rollStacks") {
-  if (chance <= 0) return 0;
+  if (!Number.isFinite(chance) || chance <= 0) return 0;
   const guaranteed = Math.floor(chance / 100);
   const fractionalChance = chance % 100;
   const fractionalSuccess = rollPercent(rng, fractionalChance, `${label}.fractional`);
@@ -69,12 +69,13 @@ function roundTraceNumber(value) {
 }
 
 export function confidenceInterval95(rate, trials) {
-  if (trials <= 0) return { lower: 0, upper: 0, halfWidth: 0 };
+  if (!Number.isFinite(trials) || trials <= 0 || !Number.isFinite(rate)) return { lower: 0, upper: 0, halfWidth: 0 };
+  const clampedRate = clamp(rate, 0, 1);
   const z = 1.96;
   const z2 = z * z;
   const denominator = 1 + z2 / trials;
-  const center = (rate + z2 / (2 * trials)) / denominator;
-  const halfWidth = z * Math.sqrt((rate * (1 - rate) + z2 / (4 * trials)) / trials) / denominator;
+  const center = (clampedRate + z2 / (2 * trials)) / denominator;
+  const halfWidth = z * Math.sqrt((clampedRate * (1 - clampedRate) + z2 / (4 * trials)) / trials) / denominator;
   return {
     lower: clamp(center - halfWidth, 0, 1),
     upper: clamp(center + halfWidth, 0, 1),
