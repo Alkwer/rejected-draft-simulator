@@ -973,13 +973,12 @@ export function createWebServer({
   });
   if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(warnSteamArchive); });
   if (watchRunsOnStart) server.once("listening", () => { journal.start(); fightJournal.start(); });
-  // An open feed would keep the server from closing.
+  // An open feed or active heavy simulation would keep the server from closing.
   const closeServer = server.close.bind(server);
-  server.close = callback => { slotFeed.close(); return closeServer(callback); };
+  server.close = callback => { slotFeed.close(); heavyJobs.close(); return closeServer(callback); };
   server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); fightJournal.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());
-  server.once("close", () => heavyJobs.close());
   return server;
 }
 

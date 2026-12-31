@@ -138,7 +138,7 @@ test("run journal and redrawn-board Q evaluation accept custom Steam skillTree c
   assert.equal(typeof projectedQ, "string");
 });
 
-test("web server rejects overflowing heavy-job requests with 503 and Retry-After", async t => {
+test("web server rejects overflowing heavy-job requests with 503 and aborts active jobs on close", async t => {
   const { sketches, state } = synthesisFixture();
   const dir = tempDir(t);
   const catalogPath = path.join(dir, "steam-catalog.json");
@@ -152,7 +152,13 @@ test("web server rejects overflowing heavy-job requests with 503 and Retry-After
 
   const server = createWebServer({ dataPath: catalogPath, maxQueuedHeavyJobs: 0 });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  let closed = false;
+  const closeServer = () => {
+    if (closed) return Promise.resolve();
+    closed = true;
+    return new Promise(resolve => server.close(resolve));
+  };
+  t.after(closeServer);
   const { port } = server.address();
 
   const post = (pathname, payload) => new Promise((resolve, reject) => {
@@ -169,12 +175,41 @@ test("web server rejects overflowing heavy-job requests with 503 and Retry-After
     req.end(body);
   });
 
-  const [first, second] = await Promise.all([
-    post("/api/q-presets", { saveText, boards: 4, trials: 4, maxSeconds: 15 }),
-    post("/api/q-presets", { saveText, boards: 4, trials: 4, maxSeconds: 15 }),
-  ]);
-  const statuses = [first.status, second.status].sort((a, b) => a - b);
-  assert.deepEqual(statuses, [200, 503]);
-  const rejected = first.status === 503 ? first : second;
-  assert.equal(rejected.headers["retry-after"], "1");
+  // Start a streaming preset optimization and wait until its first NDJSON chunk confirms the limiter slot is held.
+  const firstBody = JSON.stringify({ saveText, minutes: 1, qHorizonHours: 1 });
+  let firstDone;
+  const firstStarted = new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: "127.0.0.1", port, path: "/api/optimize-preset", method: "POST",
+      headers: { "content-type": "application/json", "content-length": Buffer.byteLength(firstBody) },
+    }, res => {
+      let buffer = "";
+      let signaled = false;
+      res.setEncoding("utf8");
+      res.on("data", chunk => {
+        buffer += chunk;
+        if (!signaled && buffer.includes("\n")) {
+          signaled = true;
+          resolve(res);
+        }
+      });
+      firstDone = new Promise(done => {
+        res.on("end", () => done(buffer));
+        res.on("close", () => done(buffer));
+      });
+    });
+    req.on("error", reject);
+    req.end(firstBody);
+  });
+  await firstStarted;
+
+  const overflow = await post("/api/q-presets", { saveText, boards: 2, trials: 4, maxSeconds: 15 });
+  assert.equal(overflow.status, 503);
+  assert.equal(overflow.headers["retry-after"], "1");
+
+  // server.close() must abort the active heavy job promptly instead of waiting for the 1-minute budget.
+  const beforeClose = performance.now();
+  await closeServer();
+  await firstDone;
+  assert.ok(performance.now() - beforeClose < 10_000);
 });
