@@ -388,3 +388,11 @@ test("complex form fields provide linked helper descriptions", () => {
   assert.match(html, /id="optimizeMinimumsHint"[^>]*>Rough\/Framed\/Opus\/Masterpiece/);
   assert.match(html, /id="strategySoftcapHint"[^>]*>Manual estimate of seconds remaining/);
 });
+
+test("board preview rows share the opponent flex layout and typography with interactive rows", () => {
+  const app = fs.readFileSync(path.join(projectRoot, "web", "app.js"), "utf8");
+  const css = fs.readFileSync(path.join(projectRoot, "web", "styles.css"), "utf8");
+
+  assert.match(app, /preview \? `<span class="board-opponent"><span class="board-name">\$\{escapeHtml\(item\.name\)\}<\/span><\/span>`/);
+  assert.match(css, /\.board-table :is\(button, \.board-opponent\)\s*\{\s*display:\s*flex;\s*align-items:\s*center;\s*gap:\s*12px;[^}]*font:\s*600 15px\/1\.3 var\(--font-body\)/);
+});

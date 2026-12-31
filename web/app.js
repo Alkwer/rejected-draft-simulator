@@ -1304,7 +1304,7 @@ function renderBoard(items, recommendation, preview = false, unrevealedCount = p
   const zeroItems = items.filter(isZero).sort((a, b) => (a.enemyHpLeft?.median ?? 1) - (b.enemyHpLeft?.median ?? 1));
   const folds = zeroItems.length >= ZERO_FOLD_SIZE && zeroItems.length < items.length;
   const rowMarkup = (item) => `
-    <tr data-row="${escapeHtml(item.id)}"${folds && isZero(item) ? " data-zero" : ""}${item.id === preferred ? " data-pick" : ""}><th scope="row">${preview ? `<span class="board-name">${escapeHtml(item.name)}</span>` : `<button type="button" data-opponent="${escapeHtml(item.id)}"
+    <tr data-row="${escapeHtml(item.id)}"${folds && isZero(item) ? " data-zero" : ""}${item.id === preferred ? " data-pick" : ""}><th scope="row">${preview ? `<span class="board-opponent"><span class="board-name">${escapeHtml(item.name)}</span></span>` : `<button type="button" data-opponent="${escapeHtml(item.id)}"
       aria-controls="boardInspector" aria-expanded="false" aria-label="Inspect ${escapeHtml(item.name)}"><span class="board-name">${escapeHtml(item.name)}</span></button>`}
       ${item.id === preferred ? `<small class="board-pick">${pick}</small>` : ""}</th>
     <td>${boardOddsMarkup(item)}</td></tr>`;
