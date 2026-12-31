@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { decodeSaveText, defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile, toNumber } from "./save.js";
 import { projectVictories } from "./route.js";
 import { readGameBundle } from "./sketch-data.js";
@@ -99,13 +100,7 @@ function readWatchCheckpoint(root, id, since) {
 
 function writeWatchCheckpoint(root, id, checkpoint) {
   const file = path.join(fightDir(root, id), "monitor-checkpoint.json");
-  const pending = `${file}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(pending, JSON.stringify({ ...checkpoint, coverageVersion: NOTIFICATION_COVERAGE_VERSION }), { flag: "wx" });
-    fs.renameSync(pending, file);
-  } finally {
-    fs.rmSync(pending, { force: true });
-  }
+  writeJsonFileAtomic(file, { ...checkpoint, coverageVersion: NOTIFICATION_COVERAGE_VERSION });
 }
 
 function unreadableFight(id, cause) {

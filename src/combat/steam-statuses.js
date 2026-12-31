@@ -43,12 +43,17 @@ export function applySteamStatusTransitions(combatant, statuses, rng) {
 }
 
 export function rollSteamBuffConversion(rng, stacks, probability, label) {
+  if (!Number.isFinite(stacks) || stacks <= 0 || !Number.isFinite(probability) || probability <= 0) return 0;
+  const total = Math.floor(stacks);
+  if (probability >= 1) return total;
   const logFailure = Math.log1p(-probability);
+  let remaining = total;
   let converted = 0;
-  while (stacks > 0) {
+  while (remaining > 0) {
     // Sample the gap to the next success in independent stack conversion rolls.
-    stacks -= 1 + Math.floor(Math.log1p(-rng(label)) / logFailure);
-    if (stacks >= 0) converted += 1;
+    const sample = Math.min(1 - Number.EPSILON, Math.max(0, rng(label)));
+    remaining -= 1 + Math.floor(Math.log1p(-sample) / logFailure);
+    if (remaining >= 0) converted += 1;
   }
   return converted;
 }

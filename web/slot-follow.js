@@ -1,6 +1,7 @@
 // @ts-check
 // Shows each new analysis of the followed Steam slot, without taking over what the player is doing.
 // The server watches the save. This page listens only while it can show the result.
+import { readJsonResponse } from "./http-json.js";
 
 const TICK_MS = 1000;
 const RETRY_MS = 4000;
@@ -33,7 +34,8 @@ export async function listenToSlot(body, signal, onMessage) {
     method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   if (response.status === 404) throw new Error("Restart the simulator to follow the slot.");
-  if (!response.ok || !response.body) throw new Error((await response.json()).error ?? "Could not follow the slot.");
+  if (!response.ok) await readJsonResponse(response, "Could not follow the slot.");
+  if (!response.body) throw new Error("Could not follow the slot.");
   let buffer = "";
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   for (;;) {

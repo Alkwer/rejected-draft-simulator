@@ -2,6 +2,7 @@ import { validateSteamPlayerStats } from "../web/save-format.js";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { runMonteCarlo } from "./combat.js";
 import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { freshFarmAssumptions } from "./long-farm-plan.js";
@@ -63,16 +64,10 @@ export function checkpointInfo(checkpoint) {
 export function writeFarmCheckpoint(file, data, previous) {
   const checkpoint = { ...data, id: randomUUID(), pinnedAt: new Date().toISOString() };
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporary = file + "." + checkpoint.id + ".tmp";
-  try {
-    fs.writeFileSync(temporary, JSON.stringify(checkpoint), { flag: "wx" });
-    if (previous?.damaged) {
-      const backup = file + "." + previous.id + "." + checkpoint.id + ".bak";
-      fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
-    }
-    fs.renameSync(temporary, file);
-  } finally {
-    fs.rmSync(temporary, { force: true });
+  if (previous?.damaged) {
+    const backup = file + "." + previous.id + "." + checkpoint.id + ".bak";
+    fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
   }
+  writeJsonFileAtomic(file, checkpoint);
   return checkpointInfo(checkpoint);
 }

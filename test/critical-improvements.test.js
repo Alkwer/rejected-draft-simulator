@@ -7,13 +7,18 @@ import test from "node:test";
 import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
 import { writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
 import { createBoardQPool } from "../src/board-q-worker.js";
+import { rollSteamBuffConversion } from "../src/combat/steam-statuses.js";
+import { getOpenCommand } from "../src/dev-server-runtime.js";
 import { compareBoardQ } from "../src/framed-q-plan.js";
+import { checkInstalledProduction } from "../src/game-check.js";
 import { createHeavyJobLimiter } from "../src/heavy-job-limiter.js";
+import { createObservationImporter } from "../src/research-library-import-worker.js";
 import { createRunJournal, observeRun } from "../src/run-journal.js";
 import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { createWebServer } from "../src/web-server.js";
+import { readJsonResponse } from "../web/http-json.js";
 
 function tempDir(t, prefix = "rd-critical-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -212,4 +217,64 @@ test("web server rejects overflowing heavy-job requests with 503 and aborts acti
   await closeServer();
   await firstDone;
   assert.ok(performance.now() - beforeClose < 10_000);
+});
+
+test("checkInstalledProduction aborts its child process promptly on signal abort", async t => {
+  const dir = tempDir(t);
+  const sleeper = path.join(dir, "sleep.mjs");
+  fs.writeFileSync(sleeper, "setTimeout(() => {}, 60000);\n");
+  const controller = new AbortController();
+  const started = performance.now();
+  const promise = checkInstalledProduction({ dataPath: "d", save: "s", script: sleeper, signal: controller.signal });
+  setTimeout(() => controller.abort(new Error("stopped")), 50);
+  await assert.rejects(() => promise, /stopped/);
+  assert.ok(performance.now() - started < 5000);
+});
+
+test("createObservationImporter honors AbortSignal and rejects after close", async t => {
+  const importer = createObservationImporter(tempDir(t));
+  const aborted = new AbortController();
+  aborted.abort(new Error("cancelled"));
+  await assert.rejects(() => importer({ records: [] }, { signal: aborted.signal }), /cancelled/);
+  importer.close();
+  await assert.rejects(() => importer({ records: [] }), /Simulator server closed/);
+});
+
+test("rollSteamBuffConversion handles edge probabilities and RNG bounds without looping", () => {
+  const constant = value => () => value;
+  assert.equal(rollSteamBuffConversion(constant(0.5), 100, 0, "zero"), 0);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 100, -0.5, "neg"), 0);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 100, Number.NaN, "nan"), 0);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 0, 0.5, "empty"), 0);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 25, 1, "one"), 25);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 25, 1.5, "gt-one"), 25);
+  assert.equal(rollSteamBuffConversion(constant(1), 10, 0.5, "rng-one"), 0);
+});
+
+test("getOpenCommand validates HTTP(S) URLs and avoids cmd.exe on Windows", () => {
+  const win = getOpenCommand("http://127.0.0.1:5173/", "win32");
+  assert.equal(win.command, "rundll32.exe");
+  assert.deepEqual(win.args, ["url.dll,FileProtocolHandler", "http://127.0.0.1:5173/"]);
+  assert.deepEqual(getOpenCommand("https://example.com/a", "darwin"), { command: "open", args: ["https://example.com/a"] });
+  assert.deepEqual(getOpenCommand("https://example.com/a", "linux"), { command: "xdg-open", args: ["https://example.com/a"] });
+  assert.throws(() => getOpenCommand("file:///C:/Windows/calc.exe", "win32"), /Only http and https/);
+  assert.throws(() => getOpenCommand("not a url", "win32"), /Invalid browser URL/);
+});
+
+test("readJsonResponse turns non-JSON HTTP errors into readable errors instead of SyntaxError", async () => {
+  const ok = await readJsonResponse(new Response(JSON.stringify({ ok: true, value: 42 }), { status: 200 }));
+  assert.deepEqual(ok, { ok: true, value: 42 });
+
+  await assert.rejects(
+    () => readJsonResponse(new Response(JSON.stringify({ error: "Custom failure" }), { status: 409 }), "Fallback"),
+    error => error.message === "Custom failure" && error.status === 409,
+  );
+  await assert.rejects(
+    () => readJsonResponse(new Response("<html>Bad Gateway</html>", { status: 502 }), "Server failed."),
+    error => !(error instanceof SyntaxError) && error.message === "Server failed. (HTTP 502)" && error.status === 502,
+  );
+  await assert.rejects(
+    () => readJsonResponse(new Response("plain text", { status: 200 }), "Bad payload."),
+    error => !(error instanceof SyntaxError) && error.message === "Bad payload.",
+  );
 });
