@@ -34,12 +34,21 @@ function brushNote(brushes) {
     ? "Your presets switch by themselves, so the real Q will differ." : "Switching a preset, by hand or by timer, changes this forecast."}`];
 }
 
-const readySkipHeadline = count => (count === 1 ? "Use Temporal Skip, then redraw" : `Use ${count} Temporal Skips, then redraw`);
+export const readySkipHeadline = count => (count === 1 ? "Use Temporal Skip, then redraw" : `Use ${count} Temporal Skips, then redraw`);
+
+/** When to redraw if the ready Temporal Skips stay unused, or nothing when that forecast is missing. */
+export function describeTimingWithoutSkips(timing) {
+  if (!timing?.best) return "";
+  const { status, current, best } = timing;
+  const now = `Without Temporal Skips: ${formatQ(current.perHour)} Q per hour`;
+  if (status === "now") return `${now}, and waiting does not raise it.`;
+  return `${now} now, ${status === "rising" ? "still rising" : "peaking"} at ${formatQ(best.perHour)} in about ${formatDuration(best.seconds)}.`;
+}
 
 /** What the redraw forecast counts and leaves out. */
-export const timingAssumptions = ({ overheadSeconds, brushes, readyTimeSkips = 0 }) => [
+export const timingAssumptions = ({ overheadSeconds, brushes, readyTimeSkips = 0, holdTimeSkips = false }) => [
   `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins, upgrades or manual Concept milestones in this run.`,
-  ...(readyTimeSkips > 0 ? [`Includes ${readyTimeSkips === 1 ? "1 ready Temporal Skip" : `${readyTimeSkips} ready Temporal Skips`}.`] : []),
+  ...(readyTimeSkips > 0 ? [`Includes ${readyTimeSkips === 1 ? "1 ready Temporal Skip" : `${readyTimeSkips} ready Temporal Skips`}${holdTimeSkips ? ", kept until the redraw" : ""}.`] : []),
   ...brushNote(brushes),
 ];
 
@@ -52,7 +61,7 @@ const LIVE_SAVE_MS = 10 * 60_000;
  */
 export function redrawVerdict(timing, savedAt, now) {
   if (!timing?.best) return { headline: "When to redraw", lead: timingSummary(timing)[0] };
-  const { status, current, best, gain, readyTimeSkips = 0 } = timing;
+  const { status, current, best, gain, readyTimeSkips = 0, holdTimeSkips = false } = timing;
   const rate = `${formatQ(current.perHour)} to ${formatQ(best.perHour)} Q per hour, ${times(gain)} the current rate`;
   if (status === "now") {
     return readyTimeSkips > 0
@@ -62,7 +71,7 @@ export function redrawVerdict(timing, savedAt, now) {
   }
   if (status === "rising") return { headline: "Keep this run", lead: `Q per hour still rises ${formatDuration(best.seconds)} from now, from ${rate}.` };
   const age = now - savedAt;
-  const lead = `Waiting raises this run from ${rate}. After that, the rate falls.`;
+  const lead = `Waiting raises this run from ${rate}. After that, the rate falls.${holdTimeSkips ? " Keep your ready Temporal Skips until then." : ""}`;
   if (!(age >= 0 && age < Math.max(LIVE_SAVE_MS, best.seconds * 1000))) return { headline: `Redraw in about ${formatDuration(best.seconds)}`, lead: `${lead} Counted from the last save.` };
   const left = Math.ceil(best.seconds - age / 1000);
   if (left <= 0) return { headline: readyTimeSkips > 0 ? readySkipHeadline(readyTimeSkips) : "Redraw now", lead: "The best moment forecast from the last save has come." };

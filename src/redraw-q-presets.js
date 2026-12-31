@@ -334,11 +334,13 @@ function tryGuaranteedMeditation({ state, stats, sketches, order, cappedSlowIds,
  *
  * Pass `drawn`, the state saved just after the redraw that drew `board`, to make Auto Swapper
  * take the pivots the game pre-selected for it. Otherwise each swap draws at random.
+ *
+ * With `resume` the farm continues the run in `saved` with its tools, wallet and victories.
  */
 export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, priorities = null, trials = 24, maxSeconds = 300,
   waitSeconds = 3600, seed = "fresh-board", includePivot = true, includeMeditation = true, audit = null, drawn = null,
-  deadlineSeconds = Infinity }) {
-  let state = startingFarmState(start, saved, loadout, board, sketches);
+  deadlineSeconds = Infinity, resume = false }) {
+  let state = resume ? { ...saved, availableSketches: board } : startingFarmState(start, saved, loadout, board, sketches);
   let stats = start.stats;
   let activeBoard = board;
   let pivoted = [];
@@ -370,6 +372,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
   });
   const maxed = [];
   const partial = [];
+  const fought = new Map();
   const cappedSlowIds = new Set();
   const isEnabled = id => !(priorities && Object.hasOwn(priorities, id) && priorities[id] === 0);
   const stages = auditStages(audit, maxSketchVictories(state), order.some(id => isEnabled(id) && sketches[id]?.rarity === "opus"));
@@ -458,6 +461,8 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
       state = bought.state;
       stats = bought.stats;
       seconds += time;
+      const earlier = fought.get(id);
+      fought.set(id, { id, wins: (earlier?.wins ?? 0) + actualFights, credits: (earlier?.credits ?? 0) + credited });
       phases.push({
         seconds: time,
         victoryRarity: sketch.rarity,
@@ -530,7 +535,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
   }
   return {
     size: activeBoard.length, board: activeBoard, maxed, partial, maxedByRarity, victoriesByRarity,
-    seconds, stats, phases,
+    seconds, stats, phases, fought: [...fought.values()], revealed: visibleFarmSketchIds(state, sketches),
     ...(pivoted.length && { pivoted }),
     ...(meditated && { meditation: meditated }),
   };

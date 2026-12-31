@@ -637,3 +637,16 @@ test("evaluateRedrawnBoardQ does not spend unspent Q from an already-redrawn sav
   const qRich = evaluateRedrawnBoardQ({ sketches, skillTree, save: saveRich, board, seed: "redrawn-q" });
   assert.equal(qRich, qZero);
 });
+
+test("a resumed board farm keeps the run's victories and tools", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const limit = state.fundamentals.maxVictories;
+  const saved = { ...state, sketchVictories: { r1: limit }, autoChallengeUnlocked: true };
+  const farm = resume => farmFreshBoard({ sketches, start: resume ? { stats: saved.playerStats } : nextRedrawStart(saved, saved.playerStats),
+    saved, board: ["r1", "f1"], maxSeconds: 5, waitSeconds: 0, resume });
+  assert.deepEqual(farm(false).fought.map(({ id }) => id), ["r1", "f1"]);
+  const resumed = farm(true);
+  assert.deepEqual(resumed.fought.map(({ id }) => id), ["f1"]);
+  assert.equal(resumed.fought[0].credits, limit);
+  assert.ok(resumed.revealed.has("f1"));
+});
