@@ -34,7 +34,7 @@ import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
 import { planRedrawTiming } from "./redraw-timing.js";
-import { describeBoardQ, ROUTES_INCOMPLETE } from "../web/framed-q-summary.js";
+import { describeBoardQ, describeUnevaluatedUnrevealed, ROUTES_INCOMPLETE } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { catalogFingerprint, matchesCatalogFingerprint } from "./catalog-identity.js";
@@ -277,11 +277,16 @@ export function createWebAnalysis({
   });
   // In board mode, fall back smoothly to reward farming when Q synthesis is unsupported or produces no Q,
   // unless the user explicitly requested a pending Q goal.
+  const unrevealedCount = analysis.run.active.unrevealed.length;
   const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
     ? rawQPlan : null;
   const qRecommendation = qPlan
     ? (qPlan.improvesRedrawRate === false
-      ? { action: "redraw", targetId: null, reason: "redraw_rate_peaked", qPlanComplete: qPlan.complete }
+      ? {
+        action: "redraw", targetId: null, reason: "redraw_rate_peaked", qPlanComplete: qPlan.complete,
+        ...(qPlan.unevaluatedUnrevealedCount && { unevaluatedUnrevealedCount: qPlan.unevaluatedUnrevealedCount }),
+        ...(qPlan.routesComplete === false && { qPlanRoutesComplete: false }),
+      }
       : {
         action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
         targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
@@ -308,7 +313,7 @@ export function createWebAnalysis({
   const recommendationBoardStatus = nextMoveGoal === "board" ? null : targetBoardStatus;
   onPrimary?.({
     nextMoveGoal,
-    activeSketches, recommendation,
+    activeSketches, unrevealedCount, recommendation,
     // A redraw decision can still change once the planner evaluates the softcap.
     nextAction: recommendation.targetId || recommendation.action !== "redraw"
       ? describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus) : null,
@@ -535,6 +540,7 @@ export function createWebAnalysis({
     fightTrace,
     ...(fightTraces && { fightTraces }),
     activeSketches,
+    unrevealedCount,
     recommendation,
     nextMoveGoal,
     nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
@@ -1185,11 +1191,16 @@ function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
   if (recommendation.qPlan) return describeBoardQ(recommendation.qPlan);
   if (recommendation.action === "redraw" && recommendation.reason === "redraw_rate_peaked") {
+    const unrevealedNote = describeUnevaluatedUnrevealed(recommendation.unevaluatedUnrevealedCount);
+    const evidence = [
+      ...(unrevealedNote ? [unrevealedNote] : []),
+      ...(recommendation.qPlanComplete === false && (!unrevealedNote || recommendation.qPlanRoutesComplete === false) ? [ROUTES_INCOMPLETE] : []),
+    ];
     return {
       type: "redraw",
       title: "Redraw now",
       detail: "Q per hour has already peaked and no evaluated fight on this board improves Q per hour.",
-      ...(recommendation.qPlanComplete === false && { evidence: [ROUTES_INCOMPLETE] }),
+      ...(evidence.length && { evidence }),
     };
   }
   if (recommendation.action === "target_complete") {
