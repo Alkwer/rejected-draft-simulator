@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { artistFromState, planArtist, scaleArtist, universeProgress } from "../src/artist-plan.js";
+import { artistFromState, currentArtistOdds, planArtist, scaleArtist, universeProgress } from "../src/artist-plan.js";
 import { rankArtistGains } from "../src/artist-gains.js";
 import { projectVictories } from "../src/route.js";
 import { STEAM_ARTISTS } from "../src/combat/steam-artists.js";
@@ -9,6 +9,8 @@ import { STEAM_UNIVERSES } from "../src/combat/steam-universes.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { runSimulationJob } from "../src/simulation-job-worker.js";
 import { nextSkillRanks } from "../src/steam-skill-tree.js";
+import { createWebAnalysis } from "../src/web-core.js";
+import { describeNextMove } from "../web/next-move.js";
 import { artistGains, artistKeeps, artistSummary, universeChecklist } from "../web/artist-text.js";
 
 function state({ universe = "mv-original", multiverse = {}, ...extra } = {}) {
@@ -173,4 +175,38 @@ test("a boost that never reaches the goal leaves the ranking out and keeps the p
   const plan = planArtist({ state: saved, baseStats: player, sketches: {} });
   assert.equal(plan.status, "ok");
   assert.equal(plan.gains, null);
+});
+
+test("quick Artist odds cover only a fight the player can start and has not won", () => {
+  const strong = { ...weak, maxHp: 1e13, attack: 1e12 };
+  const unlocked = { currentUniverseArtistUnlocked: true };
+  const odds = (multiverse, baseStats = strong, extra = {}) => currentArtistOdds({ state: state({ multiverse, ...extra }), baseStats });
+  assert.equal(odds({}), null);
+  assert.equal(odds({ ...unlocked, currentUniverseArtistDefeated: true }), null);
+  assert.equal(odds(unlocked, strong, { gameMode: "easy", easyArtistDefeats: 1 }), null);
+  assert.equal(currentArtistOdds({ state: {}, baseStats: strong }), null);
+  assert.deepEqual([odds(unlocked).ready, odds(unlocked).winRate, odds(unlocked).trials], [true, 1, 200]);
+  assert.equal(odds(unlocked, { ...weak, maxHp: 10, attack: 1 }).ready, false);
+});
+
+test("Next move recommends the Artist only when ready and only for the board goal", () => {
+  const sketches = { easy: { id: "easy", name: "Easy", rarity: "scrap", stats: { maxHp: 1, attack: 0, attackSpeed: 3000 }, rewards: [], currencyRewards: [{ name: "Graphite", amount: 10 }] } };
+  const analyze = (playerStats, extra = {}) => createWebAnalysis({ sketches, targetId: "easy", trials: 4, maxSeconds: 5, nextMoveGoal: "board", ...extra,
+    save: { meta: { profile: "steam" }, version: 88, state: { ...state({ multiverse: { currentUniverseArtistUnlocked: true } }), playerStats, redrawCount: 1,
+      availableSketches: ["easy"], sketchVictories: {}, fundamentals: { maxVictories: 5 } } } }, extra.onPrimary, extra.onBoard);
+  const strong = { ...weak, maxHp: 1e13, attack: 1e12 };
+  const streamed = [];
+  const ready = analyze(strong, { onPrimary: primary => streamed.push(primary.nextAction.title), onBoard: (_board, decision) => streamed.push(decision?.nextAction.title) });
+  assert.equal(ready.recommendation.action, "fight_artist");
+  const move = describeNextMove(ready);
+  assert.deepEqual([move.title, move.tone, move.subject], ["Fight the Artist", "go", null]);
+  assert.match(move.reasoning, /^Win chance 100\.0% in 200 simulated fights\. .+ Fight before you redraw/);
+  assert.deepEqual(streamed, ["Fight the Artist", "Fight the Artist"]);
+  assert.match(universeChecklist(ready.universe).hint, /Next: beat the Artist, 100% win chance now$/);
+
+  assert.notEqual(analyze(strong, { nextMoveGoal: "target" }).recommendation.action, "fight_artist");
+  assert.notEqual(analyze(strong, { nextMoveGoal: "pending_q" }).recommendation.action, "fight_artist");
+  const early = analyze({ maxHp: 1000, attack: 100, attackSpeed: 500 });
+  assert.notEqual(early.recommendation.action, "fight_artist");
+  assert.match(universeChecklist(early.universe).hint, /Next: beat the Artist, no win in 200 simulated fights yet$/);
 });

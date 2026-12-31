@@ -1,6 +1,7 @@
 // The verdict colour tells the player whether to act, stop or wait before they read the detail.
 const TONES_BY_TYPE = {
   target: "go",
+  fight_artist: "go",
   farm: "go",
   buy_upgrades: "go",
   farm_for_q: "go",

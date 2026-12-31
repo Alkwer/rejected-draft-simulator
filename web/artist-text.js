@@ -64,12 +64,14 @@ const duration = (/** @type {number} */ seconds) => (seconds < 60 ? "under 1 min
  */
 export function universeChecklist(universe) {
   if (!universe) return null;
-  const { easy, beaten, unlocked, unlock, skills } = universe;
+  const { easy, beaten, unlocked, unlock, skills, artistOdds } = universe;
+  const odds = !artistOdds ? "" : artistOdds.winRate > 0 ? `${percent(artistOdds.winRate)} win chance now`
+    : `no win in ${artistOdds.trials} simulated fights yet`;
   const steps = [
     { done: unlocked, text: unlocked ? "Artist unlocked" : "Unlock the Artist",
       detail: !unlock ? "" : unlock.share >= 1 ? `You can afford the tool: ${formatQ(unlock.price)} ${unlock.currency}.`
         : `The tool costs ${formatQ(unlock.price)} ${unlock.currency}. You have ${ownedShare(unlock)} of it.` },
-    { done: beaten, text: beaten ? "Artist beaten" : "Beat the Artist", detail: "" },
+    { done: beaten, text: beaten ? "Artist beaten" : "Beat the Artist", detail: odds && `With your saved stats: ${odds}.` },
   ];
   const buyable = skills?.cheapest?.next.affordable;
   if (skills) {
@@ -80,7 +82,7 @@ export function universeChecklist(universe) {
         ? `Cheapest: ${cheapest.name}, ${cheapest.level > 0 ? `level ${cheapest.level}` : "not bought"}${nextRank(cheapest.next)}.` : "The rest is still locked."}` });
   }
   const next = !unlocked ? unlock.share >= 1 ? "Next: buy the tool that unlocks the Artist" : `Next: unlock the Artist, ${ownedShare(unlock)} of the ${unlock.currency}`
-    : !beaten ? "Next: beat the Artist"
+    : !beaten ? `Next: beat the Artist${odds && `, ${odds}`}`
       : easy ? "You can fight the Artist again"
         : buyable ? "Next: buy kept skill levels before you reincarnate" : "Reincarnate when you are ready";
   return { title: `Universe ${universe.typeCode}`, hint: `${steps.filter(step => step.done).length} of ${steps.length} done. ${next}`, steps };

@@ -12,6 +12,7 @@ export const ARTIST_GOAL = 0.9;
 const MAX_BOOST = 1e6;
 const SEARCH_TRIALS = 100;
 const SEARCH_STEPS = 9;
+const QUICK_TRIALS = 200;
 
 /**
  * Stats of an Artist beaten `level` times on this path.
@@ -94,6 +95,21 @@ export function universeProgress(state, sketches = null) {
   }
   return { typeCode: artist.typeCode, easy, beaten, unlocked, unlock: unlocked ? null : unlockPrice(state, artist),
     skills: kept.length ? { total: kept.length, maxed: kept.filter(skill => skill.next.maxed).length, cheapest } : null };
+}
+
+/**
+ * Odds of the fight the player can start now, for every analysis, or null while the Artist is locked or already beaten.
+ * The fights match the first ones of the full check in `planArtist`.
+ * @param {{ state: any, baseStats: Record<string, any>, trials?: number, maxSeconds?: number, seed?: string }} options
+ */
+export function currentArtistOdds({ state, baseStats, trials = QUICK_TRIALS, maxSeconds = 600, seed = "artist" }) {
+  const found = artistFromState(state);
+  if (!found) return null;
+  const { easy, beaten, unlocked } = artistStage(state, found.level);
+  if (!unlocked || beaten) return null;
+  const { winRate, winRateCi95, medianSeconds, medianCensored, trials: fights } = runMonteCarlo({
+    enemy: found.enemy, player: baseStats, assumptions: freshFarmAssumptions(state), maxSeconds, seed, trials });
+  return { ready: winRate >= ARTIST_GOAL, easy, winRate, winRateCi95, medianSeconds, medianCensored, trials: fights };
 }
 
 /**
