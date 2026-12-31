@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { renameFileWithRetry } from "./atomic-file.js";
 import { sha256 } from "./catalog-identity.js";
 import { DATA_DIR } from "./data-dir.js";
 import { syncSteamCatalog } from "./steam-catalog.js";
@@ -201,13 +202,24 @@ function resolveAssetUrl(asset, gameUrl) {
   return new URL(asset, ensureTrailingSlash(gameUrl)).href;
 }
 
+const WEB_FETCH_TIMEOUT_MS = 30_000;
+const MAX_WEB_ASSET_BYTES = 16 * 1024 * 1024;
+
 async function fetchText(fetchImpl, url) {
   if (typeof fetchImpl !== "function") throw new Error("No fetch implementation is available.");
-  const response = await fetchImpl(url);
+  const response = await fetchImpl(url, { signal: AbortSignal.timeout(WEB_FETCH_TIMEOUT_MS) });
   if (!response?.ok) {
     throw new Error(`Fetch failed for ${url}: ${response?.status ?? "unknown"} ${response?.statusText ?? ""}`.trim());
   }
-  return response.text();
+  const declaredLength = Number(response.headers?.get?.("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_WEB_ASSET_BYTES) {
+    throw new Error(`Remote asset ${url} exceeds the ${MAX_WEB_ASSET_BYTES} byte size limit.`);
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text, "utf8") > MAX_WEB_ASSET_BYTES) {
+    throw new Error(`Remote asset ${url} exceeds the ${MAX_WEB_ASSET_BYTES} byte size limit.`);
+  }
+  return text;
 }
 
 function validateWebSketchSource(sketchSource, sanityTargets = WEB_SANITY_TARGETS) {
@@ -288,14 +300,14 @@ function replaceWebCatalogFiles(staging, files) {
   const published = [];
   try {
     for (const entry of prepared) {
-      fs.renameSync(entry.next, entry.file);
+      renameFileWithRetry(entry.next, entry.file);
       published.push(entry);
     }
   } catch (error) {
     const failures = [];
     for (const { file, backup } of published.reverse()) {
       try {
-        if (backup) fs.renameSync(backup, file);
+        if (backup) renameFileWithRetry(backup, file);
         else fs.unlinkSync(file);
       } catch (failure) {
         failures.push(failure);

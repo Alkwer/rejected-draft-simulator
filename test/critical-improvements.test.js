@@ -7,7 +7,7 @@ import test from "node:test";
 import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
 import { startSimulator } from "../desktop/simulator.js";
 import { monitorAudit } from "../src/adaptive-audit.js";
-import { writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
+import { renameFileWithRetry, writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
 import { createBoardQPool } from "../src/board-q-worker.js";
 import { confidenceInterval95, rollStacks } from "../src/combat/math.js";
 import { stat } from "../src/combat/stats.js";
@@ -15,7 +15,9 @@ import { rollSteamBuffConversion } from "../src/combat/steam-statuses.js";
 import { getOpenCommand } from "../src/dev-server-runtime.js";
 import { compareBoardQ } from "../src/framed-q-plan.js";
 import { checkInstalledProduction } from "../src/game-check.js";
+import { updateGameData } from "../src/game-data-update.js";
 import { createHeavyJobLimiter } from "../src/heavy-job-limiter.js";
+import { createNotifier } from "../src/notifications.js";
 import { createObservationImporter } from "../src/research-library-import-worker.js";
 import { createRunJournal, observeRun } from "../src/run-journal.js";
 import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
@@ -392,4 +394,64 @@ test("readAnalysisResponse handles non-JSON error responses and malformed NDJSON
     () => readAnalysisResponse(new Response("not-json\n", { status: 200, headers: { "content-type": "application/x-ndjson" } })),
     error => !(error instanceof SyntaxError) && /malformed analysis record/i.test(error.message),
   );
+});
+
+test("updateGameData passes a timeout AbortSignal and rejects oversized web assets", async t => {
+  const dir = tempDir(t);
+  let receivedSignal = null;
+  await assert.rejects(
+    () => updateGameData({
+      gameUrl: "https://example.com/game/",
+      dataPath: path.join(dir, "artistLinks.js"),
+      offlineFallback: false,
+      fetchImpl: async (_url, options) => {
+        receivedSignal = options?.signal ?? null;
+        return new Response("tiny", { status: 200, headers: { "content-length": String(20 * 1024 * 1024) } });
+      },
+    }),
+    /exceeds the .* byte size limit/,
+  );
+  assert.ok(receivedSignal instanceof AbortSignal);
+});
+
+test("web server closes idle keep-alive connections promptly on server.close()", async () => {
+  const server = createWebServer();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const agent = new http.Agent({ keepAlive: true });
+  await new Promise((resolve, reject) => {
+    http.get({ hostname: "127.0.0.1", port, path: "/api/health", agent }, res => {
+      res.resume();
+      res.once("end", resolve);
+    }).on("error", reject);
+  });
+  const started = performance.now();
+  await new Promise(resolve => server.close(resolve));
+  agent.destroy();
+  assert.ok(performance.now() - started < 2000);
+});
+
+test("createNotifier treats a malformed stored webhook URL as unconfigured instead of throwing", t => {
+  const file = path.join(tempDir(t), "notifications.json");
+  fs.writeFileSync(file, JSON.stringify({ type: "json", url: "not-a-valid-url", events: ["matched"] }));
+  const notifier = createNotifier({ file });
+  assert.deepEqual(notifier.get(), { configured: false, last: null });
+});
+
+test("renameFileWithRetry retries transient EBUSY locks", t => {
+  const dir = tempDir(t);
+  const src = path.join(dir, "a.tmp");
+  const dest = path.join(dir, "a.json");
+  fs.writeFileSync(src, "ok");
+  let attempts = 0;
+  renameFileWithRetry(src, dest, {
+    renameSync(from, to) {
+      attempts += 1;
+      if (attempts === 1) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      fs.renameSync(from, to);
+    },
+    sleepMs() {},
+  });
+  assert.equal(attempts, 2);
+  assert.equal(fs.readFileSync(dest, "utf8"), "ok");
 });

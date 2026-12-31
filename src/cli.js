@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { artistGains, artistKeeps, artistSummary } from "../web/artist-text.js";
 import { planArtist } from "./artist-plan.js";
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { boardChainNote } from "../web/board-odds.js";
 import { DEFAULT_LIBRARY, importObservations, libraryOverview } from "./research-library.js";
 import { describeDecisionReason } from "../web/decision-reasons.js";
@@ -259,7 +260,7 @@ if (args["generate-preset"]) {
     skillStrategy,
   });
   if (args.out) {
-    fs.writeFileSync(args.out, JSON.stringify(generated.preset, null, 2) + "\n", "utf8");
+    writeJsonFileAtomic(args.out, generated.preset, { indent: 2, trailingNewline: true });
     if (!wantsJsonOutput(args)) console.error(`Wrote preset to ${args.out}`);
   }
   if (wantsJsonOutput(args)) console.log(JSON.stringify(generated, null, 2));
@@ -304,7 +305,7 @@ if (args["optimize-preset"]) {
     workers: args.workers !== undefined ? Number(args.workers) : undefined, skillStrategy,
     onProgress: wantsJsonOutput(args) || wantsMarkdownOutput(args) ? null : progress => console.error(`  ${optimizerProgress(progress)}`),
   });
-  if (args.out && optimized.preset) fs.writeFileSync(args.out, JSON.stringify(optimized.preset, null, 2) + "\n", "utf8");
+  if (args.out && optimized.preset) writeJsonFileAtomic(args.out, optimized.preset, { indent: 2, trailingNewline: true });
   if (wantsJsonOutput(args)) console.log(JSON.stringify(optimized, null, 2));
   else {
     const summary = optimizerSummary(optimized);

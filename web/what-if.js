@@ -279,7 +279,7 @@ function downloadCsv(csv) {
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   link.download = "rejected-draft-loadouts.csv";
   link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 0);
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 // The dashboard passes its storage wrapper, which keeps presets for the session when browser storage is blocked.
