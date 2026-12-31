@@ -234,7 +234,7 @@ export function findRedrawFarmRoutes({
       try {
         const projected = projectVictories({
           state: currentState, baseStats: node.stats, sketches, ids: [id], requireAvailability: true,
-          steamVictoriesPerFight: credits,
+          steamVictoriesPerFight: credits, fights: { [id]: battle },
         });
         if (!projected.appliedIds.length || !getSketchFightEligibility(target, projected.state).eligible) continue;
         const walletImproved = canFundPurchase && [...shopCurrencies].some(currency => {
@@ -322,7 +322,10 @@ export function findRedrawFarmRoutes({
     return false;
   }
 
-  let frontier = [root];
+  // A currency kept through the redraw can pay for upgrades before the first fight.
+  const opening = [];
+  for (const child of purchaseBranches(root)) explore(child, opening);
+  let frontier = [root, ...opening];
   for (let round = 0; round < MAX_ROUNDS && frontier.length && plans.size < MAX_PLANS; round += 1) {
     const next = [];
     for (const node of frontier) {

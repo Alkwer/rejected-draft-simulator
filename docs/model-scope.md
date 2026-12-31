@@ -45,4 +45,6 @@ The target-readiness planner checks up to eight steps in reward order. It can re
 
 **Current specs** names the saved stat source and shows saved and projected values side by side for stats changed by assumed victories. Route previews and target comparisons also include the rewards from assumed victories. **Active run** and the **Next move** recommendation start from the imported player's current stats. A 95% win-rate interval that crosses the fight threshold prompts a larger sample when there is no clearly favorable alternative. Steam reward projections use the verified 500 ms effective player attack interval floor and preserve faster intervals already present in imported stats.
 
+In mv-brutal-2 and Madman a lost fight takes back stats and currency. Farm projections subtract the losses expected before each win at the sampled odds: a defeat costs the whole penalty and a timeout, treated as fleeing, costs half. Planned routes and assumed victories count only wins, and repeated attempts at the target itself do not lower its forecast. Redraw forecasts keep the currency and generators that the `preserve-redraw-currency` and `preserve-generator-tools` perks carry over.
+
 For build comparison, run the same target with the same save and different stat source or edited save snapshots.

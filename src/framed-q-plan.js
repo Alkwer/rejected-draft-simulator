@@ -4,7 +4,8 @@ import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { confidenceInterval95 } from "./combat/math.js";
 import { readAmount } from "./quintessence-amount.js";
 import { createRng } from "./rng.js";
-import { projectVictories } from "./route.js";
+import { FLEE_LOSS_SHARE, hasSteamLossPenalty } from "./reward-amounts.js";
+import { projectFightLoss, projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { averageSteamQuintessence, comparePendingQuintessence, estimateSteamQuintessence } from "./steam-quintessence.js";
 import { canHoldTimeSkips, improvesRedrawRate } from "./redraw-timing.js";
@@ -41,12 +42,14 @@ function sampleFight({ sketch, state, stats, assumptions, trials, maxSeconds, se
     const fight = nextFight(trial);
     let seconds = Math.max(0.033, fight.seconds);
     const credits = fight.winner === "player" ? creditsForVictory(fight.overkillRatio, creditRules) : 0;
+    let loss = 0;
     if (!credits) {
+      if (hasSteamLossPenalty(state)) loss = fight.winner === "timeout" ? FLEE_LOSS_SHARE : 1;
       const recovery = fight.winner === "timeout" ? toNumber(state.fundamentals?.fleePenalty, 5)
         : toNumber(state.fundamentals?.deathRecovery, 10);
       seconds += fight.seconds < (assumptions.battleSpeedup?.remainingSeconds ?? 0) ? recovery / 2 : recovery;
     }
-    outcomes.push({ seconds, credits });
+    outcomes.push({ seconds, credits, loss });
   }
   return outcomes;
 }
@@ -138,11 +141,11 @@ function nextRouteStep(path, sketches, horizonSeconds) {
 function splitFightOutcomes(path, outcomes, order, remaining, horizonSeconds) {
   const groups = new Map();
   for (const lane of path.lanes) {
-    const { seconds, credits } = outcomes[order[lane % order.length]];
+    const { seconds, credits, loss } = outcomes[order[lane % order.length]];
     const count = Math.min(remaining, credits);
     const outsideWindow = seconds > horizonSeconds - path.elapsed;
-    const key = outsideWindow ? "late" : `${seconds}:${count}`;
-    if (!groups.has(key)) groups.set(key, { lanes: [], seconds, count, outsideWindow });
+    const key = outsideWindow ? "late" : `${seconds}:${count}:${loss}`;
+    if (!groups.has(key)) groups.set(key, { lanes: [], seconds, count, loss, outsideWindow });
     groups.get(key).lanes.push(lane);
   }
   return [...groups.values()].map(outcome => ({ outcome, path: groups.size === 1 ? path : copyPath(path, outcome.lanes) }));
@@ -269,6 +272,12 @@ function planFightPaths({ state, sketches, baseStats, route, assumptions, horizo
         branch.lastWonId = id;
         branch.lastWonAt = branch.elapsed;
         if (branch.phases.length === 1) onFirstWin?.(branch);
+      } else if (outcome.loss) {
+        const result = projectFightLoss({ state: branch.state, baseStats: branch.stats, sketches, id, count: outcome.loss });
+        // Fights sampled with the stronger build no longer apply.
+        if (Object.keys(result.stats).some(stat => result.stats[stat] !== branch.stats[stat])) branch.batch = null;
+        branch.state = result.state;
+        branch.stats = result.stats;
       }
       queue.push(branch);
     }

@@ -1605,7 +1605,7 @@ function createWinRateCurve({
       const payouts = victoryPayouts(projectedState, item.id, (opening ? rowsById.get(item.id) : fight)?.winCreditCounts);
       const credits = payouts[0].credits;
       const result = projectVictories({ state: projectedState, baseStats: player, sketches, ids: [item.id], requireAvailability: true,
-        steamVictoriesPerFight: credits });
+        steamVictoriesPerFight: credits, fights: { [item.id]: opening ? rowsById.get(item.id) : fight } });
       if (!result.appliedIds.length) continue;
       const max = payouts.at(-1).credits;
       const capPayout = targetInitiallyAvailable && max > credits && projectedState.gameMode === "madman" &&

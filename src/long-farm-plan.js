@@ -6,6 +6,7 @@ import { currencyFundamentalKey, STEAM_GENERATORS } from "./currency-generators.
 import { projectRouteEconomy, projectVictories } from "./route.js";
 import { readAmount, reportAmount, scaleAmount, subtractAmounts } from "./quintessence-amount.js";
 import { refillTimeSkipCharges, TIME_SKIP_DEFAULTS } from "./steam-quintessence.js";
+import { hasSteamLossPenalty } from "./reward-amounts.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { STEAM_RUN_TOOLS, steamShopUpgrades } from "./steam-economy-data.js";
 import { targetPurchaseOrders } from "./target-farm-shop.js";
@@ -229,12 +230,14 @@ function runLongFarm({
   const stats = normalizeStats(baseStats);
   const goal = Math.max(0, Math.min(1, toNumber(targetWinRate, 0.5)));
   const wait = Math.max(0, toNumber(waitSeconds, 3600));
+  // Where a defeat takes back about one win of rewards, a helper beaten less than half the time makes the build weaker.
+  const minHelperRate = hasSteamLossPenalty(state) ? 0.5 : MIN_HELPER_WIN_RATE;
   const horizon = Math.max(1, Math.min(1800, toNumber(maxSeconds, 300)));
   const retired = new Set(sketchIds(state.multiverse?.retiredSketchIds));
   const target = Object.hasOwn(sketches, targetId) && sketches[targetId];
   const board = sketchIds(state.availableSketches);
   const result = {
-    status: "unavailable", targetId, requestedTargetWinRate: goal, minHelperWinRate: MIN_HELPER_WIN_RATE,
+    status: "unavailable", targetId, requestedTargetWinRate: goal, minHelperWinRate: minHelperRate,
     waitSeconds: 0, stages: [], totalWins: 0, baseline: null, beforeWait: null, forecast: null,
     boosterId: null, boosterReason: null, generatedCurrencies: {}, purchases: [], upgradesPurchased: 0,
     combatTrials: 0, purchaseSteps: [], targetWinObserved: false, beatenThisRun: toNumber(state.sketchRunVictories?.[targetId]) > 0,
@@ -300,7 +303,8 @@ function runLongFarm({
   const removesTargetAtCap = (snapshot, id) => steamCapRemovesSketch({
     state: snapshot, sketches, id, targetId, listIds: sketchIds,
   });
-  const canResetRewards = ["mv-hard-2", "mv-medium-4"].includes(state.multiverse?.currentUniverseId);
+  // Defeats can also make a longer farm weaker than a shorter one.
+  const canResetRewards = ["mv-hard-2", "mv-medium-4"].includes(state.multiverse?.currentUniverseId) || hasSteamLossPenalty(state);
   const farmedFights = new Map();
   let budgetHit = false;
   let openingSearchLimited = false;
@@ -448,7 +452,8 @@ function runLongFarm({
     return choice;
   }
 
-  function credit(node, sketch, fights, creditsPerWin, available) {
+  function credit(node, sketch, fights, row, available) {
+    const { creditsPerWin } = row;
     if (!fights) return node;
     const remaining = remainingSketchVictories(node.state, sketch.id);
     const payout = Math.min(remaining, fights * creditsPerWin);
@@ -460,7 +465,7 @@ function runLongFarm({
     rewardApplications += payout;
     const projected = projectVictories({
       state: node.state, baseStats: node.stats, sketches, ids: Array(fights).fill(sketch.id), requireAvailability: true,
-      steamVictoriesPerFight: creditsPerWin,
+      steamVictoriesPerFight: creditsPerWin, fights: { [sketch.id]: row },
     });
     requireFiniteEconomy(projected);
     if (projected.appliedIds.length !== fights || sketchAvailabilityReason(target, projected.state, retired)) return null;
@@ -468,7 +473,7 @@ function runLongFarm({
     return projected;
   }
 
-  function farmStage(node, sketch, fights, opening, stageBudget, { afterStage, previousHelperFights, minimumRate = MIN_HELPER_WIN_RATE }) {
+  function farmStage(node, sketch, fights, opening, stageBudget, { afterStage, previousHelperFights, minimumRate = minHelperRate }) {
     const from = toNumber(node.state.sketchVictories[sketch.id]);
     const creditsLeft = (projected) => stageBudget - (toNumber(projected.state.sketchVictories[sketch.id]) - from);
     const rules = victoryCreditRules(node.state);
@@ -480,16 +485,16 @@ function runLongFarm({
       if (earliestCap < latestCap && previousHelperFights + fights >= earliestCap) return null;
     }
     const middle = Math.floor(fights / 2);
-    const midState = credit(node, sketch, middle, opening.creditsPerWin, stageBudget);
+    const midState = credit(node, sketch, middle, opening, stageBudget);
     if (!midState) return null;
     const stageTrials = routeCheck ? opening.trials : HELPER_TRIALS;
     const mid = midState.stats === node.stats ? opening : sample(midState.stats, sketch, stageTrials, { nodeState: midState.state });
     if (!meetsRate(mid, minimumRate)) return null;
-    const endState = credit(midState, sketch, fights - middle - 1, mid.creditsPerWin, creditsLeft(midState));
+    const endState = credit(midState, sketch, fights - middle - 1, mid, creditsLeft(midState));
     if (!endState) return null;
     const end = endState.stats === midState.stats ? mid : sample(endState.stats, sketch, stageTrials, { nodeState: endState.state });
     if (!meetsRate(end, minimumRate)) return null;
-    const after = credit(endState, sketch, 1, end.creditsPerWin, creditsLeft(endState));
+    const after = credit(endState, sketch, 1, end, creditsLeft(endState));
     if (!after) return null;
     const to = toNumber(after.state.sketchVictories[sketch.id]);
     // Each segment of the stage runs at the odds and fight length sampled at its start.
@@ -554,7 +559,7 @@ function runLongFarm({
   function rareFirstWin(node, rows, available) {
     const { variants, trialsUsed, limited } = screenRareHelperOpenings({ rows, state: node.state,
       sketches, baseStats: node.stats, targetId, maxSeconds: horizon, boardSeed: seed, assumptions: assumptionsFor(node.state),
-      maxOpeningRate: MIN_HELPER_WIN_RATE, reportCoverage: true,
+      maxOpeningRate: minHelperRate, reportCoverage: true,
       maxTrials: Math.max(0, MAX_COMBAT_TRIALS - result.combatTrials - 3 * targetTrials - 256) });
     result.combatTrials += trialsUsed;
     openingSearchLimited ||= limited;
@@ -574,7 +579,7 @@ function runLongFarm({
       if (buildRules?.overkillMultiplier > 0 && creditsForVictory(Infinity, buildRules) >= remaining
         && removesTargetAtCap(build, sketch.id)) continue;
       const payout = Math.min(...Object.keys(row.winCreditCounts ?? { 1: 1 }).map(Number));
-      const paid = credit({ state: build, stats }, sketch, 1, payout, available);
+      const paid = credit({ state: build, stats }, sketch, 1, { ...row, creditsPerWin: payout }, available);
       if (!paid) continue;
       const openingSeconds = expectedSecondsPerWin(row, build) + (meditation?.cooldownSeconds ?? 0);
       const income = addFarmGeneratorIncome({ state: paid.state, stats: paid.stats, ratesFrom: build,
@@ -586,7 +591,7 @@ function runLongFarm({
       const ready = checkpoint(after, { confirm: true, afterStage: result.stages.length + 1 });
       const followUp = done ? null : sample(after.stats, sketch, 128, { nodeState: after.state });
       const reachesGoal = meetsGoal(ready?.forecast, goal);
-      if (!reachesGoal && !done && !meetsRate(followUp, MIN_HELPER_WIN_RATE)) continue;
+      if (!reachesGoal && !done && !meetsRate(followUp, minHelperRate)) continue;
       const opening = { winRate: row.winRate, trials: row.trials, afterFirstWinRate: followUp?.winRate ?? null,
         seconds: openingSeconds, meditation };
       const candidate = { after, followUp, ready, stage: { id: sketch.id, name: sketch.name ?? sketch.id, from, to, wins: to - from,
@@ -717,7 +722,7 @@ function runLongFarm({
         }
         const useFollowUp = rareStage?.after.stats === node.stats && rareStage.stage.id === sketch.id;
         const opening = useFollowUp ? rareStage.followUp : sample(node.stats, sketch, HELPER_TRIALS, { nodeState: node.state });
-        if (!meetsRate(opening, MIN_HELPER_WIN_RATE)) {
+        if (!meetsRate(opening, minHelperRate)) {
           if (opening) skipped.push({ id: sketch.id, name: sketch.name, winRate: opening.winRate, avgSeconds: opening.avgSeconds });
           continue;
         }

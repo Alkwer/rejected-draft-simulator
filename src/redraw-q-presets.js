@@ -13,12 +13,12 @@ import { analyzeTargetedRedrawLimits, formatMinimums } from "./redraw-planner.js
 import { createRng } from "./rng.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
 import { isFullSteamSave, toNumber } from "./save.js";
-import { STEAM_GENERATORS, STEAM_RUN_TOOLS, steamFreeToolFlags, steamShopUpgrades } from "./steam-economy-data.js";
+import { STEAM_GENERATORS, STEAM_RUN_TOOLS, steamFreeToolFlags, steamKeptGeneratorFlags, steamShopUpgrades } from "./steam-economy-data.js";
 import {
   Amount, comparePendingQuintessence, conceptMilestonesAfterRedraw, estimateSteamQuintessence, InvalidProjection,
   pinnacleMultiplier, RARITY_VICTORY_BOOSTS, rarityVictoryConceptMultiplier,
 } from "./steam-quintessence.js";
-import { projectPostRedrawSkillPurchases } from "./steam-skill-tree.js";
+import { projectPostRedrawSkillPurchases, redrawCollectedQuintessence } from "./steam-skill-tree.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
@@ -175,9 +175,9 @@ function boardCountsByRarity(board, sketches) {
 
 function startingFarmState(start, saved, loadout, board, sketches) {
   // A redraw locks the run tools again, except the first `freeTools` in the game's catalog order,
-  // which start unlocked. The rest unlock when the board's rewards pay for them.
+  // which start unlocked, and the generators a multiverse perk keeps. The rest unlock when the board's rewards pay for them.
   // Temporal Skip charges are spent in the synthesis Q phase so they are not double-counted.
-  const free = steamFreeToolFlags(saved.fundamentals);
+  const free = new Set([...steamFreeToolFlags(saved.fundamentals), ...steamKeptGeneratorFlags(saved)]);
   const lockedTools = Object.fromEntries(STEAM_RUN_TOOLS.filter(tool => saved[tool.flag] != null || free.has(tool.flag))
     .flatMap(tool => {
       const unlocked = free.has(tool.flag);
@@ -403,6 +403,16 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
     swap();
   };
 
+  // A currency kept through the redraw is spent before the first fight.
+  if (!resume && Object.values(state.currencies ?? {}).some(balance => amountLog10(balance) != null)) {
+    unlockTools();
+    try {
+      ({ state, stats } = shop(state, stats));
+    } catch (error) {
+      if (!(error instanceof RewardProjectionError)) throw error;
+    }
+  }
+
   for (let pass = 0; pass < MAX_FARM_PASSES * stages.length; pass++) {
     unlockTools();
     let progress = false;
@@ -454,7 +464,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
       let won;
       try {
         won = projectVictories({ state, baseStats: stats, sketches, ids: Array(fights).fill(id), requireAvailability: false,
-          steamVictoriesPerFight: payout });
+          steamVictoriesPerFight: payout, fights: { [id]: row } });
       } catch (error) {
         if (!(error instanceof RewardProjectionError)) throw error;
         continue;
@@ -560,21 +570,23 @@ export function estimateFarmQuintessence(saved, farm, {
   carryTimeSkipCharges = true, alreadyRedrawn = false,
 } = {}) {
   const zeroCurrencies = Object.fromEntries(SYNTHESIS_CURRENCIES.map(currency => [currency, "0"]));
-  // Generators start locked except those the redraw unlocks for free; the farm's phases unlock the rest.
-  const freeTools = steamFreeToolFlags(saved.fundamentals);
+  // Generators start locked except those the redraw unlocks for free or keeps; the farm's phases unlock the rest.
+  const freeTools = new Set([...steamFreeToolFlags(saved.fundamentals), ...steamKeptGeneratorFlags(saved)]);
   const lockedGenerators = Object.fromEntries(STEAM_GENERATORS.map(([flag]) => [flag, freeTools.has(flag)]));
   const galleryCounts = sketches && Array.isArray(farm.board)
     ? boardCountsByRarity(farm.board, sketches)
     : { ...saved.availableSketchCountsByRarity };
-  // A save written just after a redraw already counts the last run's Q as lifetime Q.
+  // A save written just after a redraw already counts the last run's Q as lifetime Q, as does a state
+  // whose skill purchases spent that payout.
   let nextLifetimeQ = saved.totalQuintessenceGained;
   let keptMilestones;
   try {
     keptMilestones = conceptMilestonesAfterRedraw(saved);
-    if (!alreadyRedrawn && (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null)) {
-      nextLifetimeQ = Amount.from(saved.totalQuintessenceGained ?? 0)
-        .plus(Amount.from(saved.pendingQuintessence ?? 0))
-        .toString();
+    if (!alreadyRedrawn && !saved.redrawPayoutCollected && (saved.totalQuintessenceGained != null || saved.pendingQuintessence != null)) {
+      // Reject malformed amounts, which the payout below would read as zero.
+      Amount.from(saved.totalQuintessenceGained ?? 0);
+      Amount.from(saved.pendingQuintessence ?? 0);
+      nextLifetimeQ = redrawCollectedQuintessence(saved).nextLifetimeQuintessence.toString();
     }
   } catch (error) {
     if (error instanceof InvalidProjection) return null;

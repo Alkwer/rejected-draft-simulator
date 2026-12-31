@@ -46,7 +46,7 @@ export function createPivotFarmOutlook({
   const helpers = (rows ?? []).filter(row => {
     if (row.hidden || toNumber(row.winRate) < PIVOT_FARM_MIN_WIN_RATE || !Object.hasOwn(sketches, row.id)) return false;
     if (remainingSketchVictories(state, row.id) <= 0 || hasDetrimentalReward(sketches[row.id])) return false;
-    const single = project({ state, baseStats, sketches, ids: [row.id] });
+    const single = project({ state, baseStats, sketches, ids: [row.id], fights: { [row.id]: row } });
     return Boolean(single?.appliedIds.length) && !lowersAnyStat(baseStats, single.stats);
   });
   if (!helpers.length) return null;
@@ -61,7 +61,8 @@ export function createPivotFarmOutlook({
       const farmed = helpers.filter(row => row.id !== excludeId)
         .map(row => ({ row, wins: Math.min(PIVOT_FARM_WINS, remainingSketchVictories(state, row.id)) }));
       const ids = farmed.flatMap(({ row, wins }) => Array(wins).fill(row.id));
-      const projected = ids.length ? project({ state, baseStats, sketches, ids }) : { state, stats: baseStats };
+      const projected = ids.length ? project({ state, baseStats, sketches, ids,
+        fights: Object.fromEntries(farmed.map(({ row }) => [row.id, row])) }) : { state, stats: baseStats };
       projections.set(excludeId, projected && withGeneratorIncome(projected, farmed));
     }
     return projections.get(excludeId);

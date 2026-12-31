@@ -15,7 +15,8 @@ function relativeGain(amount, before) {
 }
 
 function projectWin(context, row, credits) {
-  return projectVictories({ ...context, ids: [row.id], steamVictoriesPerFight: credits, requireAvailability: true });
+  return projectVictories({ ...context, ids: [row.id], steamVictoriesPerFight: credits, requireAvailability: true,
+    fights: { [row.id]: row } });
 }
 
 function payoutValue(context, projected) {
@@ -28,7 +29,8 @@ function payoutValue(context, projected) {
     const lowerIsBetter = statName === "attackSpeed"; // Milliseconds per attack.
     value += relativeGain(lowerIsBetter ? -gain : gain, before);
   }
-  for (const { name, amount } of reward.currencyRewards) {
+  const losses = (reward.currencyLosses ?? []).map(({ name, amount }) => ({ name, amount: -Number(amount) }));
+  for (const { name, amount } of [...reward.currencyRewards, ...losses]) {
     const balance = readAmount(context.state.currencies?.[name] ?? 0);
     if (!balance || !Number.isFinite(amount)) return null;
     const ratio = balance.e < 0 || !balance.m ? Math.abs(amount) : amountRatio(Math.abs(amount), balance) ?? 0;
