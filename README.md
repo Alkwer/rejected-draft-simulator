@@ -76,6 +76,10 @@ The dashboard also asks GitHub at most once a day whether a newer simulator rele
 
 The original browser game has its own save format and balance. Recognized web saves use the archived web catalog. The read-only Tampermonkey overlay for that edition and its fight-fixture capture are described in [Legacy web companion](docs/legacy-web-companion.md). [Developer announcement on save compatibility](https://steamcommunity.com/app/4574820/allnews/)
 
+## AI disclosure
+
+This project was developed with the help of AI coding assistants (primarily OpenAI Codex).
+
 ## License
 
 The original simulator code is available under the [MIT License](LICENSE).
