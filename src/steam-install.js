@@ -90,15 +90,23 @@ export function withAsarFile(archive, callback) {
     const root = JSON.parse(read(16, indexSize).toString("utf8"));
     const find = (name) => {
       let entry = root;
-      for (const part of name.split("/")) entry = entry?.files?.[part];
+      for (const part of String(name).split("/")) {
+        if (!entry?.files || typeof entry.files !== "object" || !Object.hasOwn(entry.files, part)) return undefined;
+        entry = entry.files[part];
+      }
       return entry;
     };
     return callback((name, encoding = "utf8") => {
       const entry = find(name);
-      if (!entry || entry.offset == null || entry.unpacked) throw new Error(`Missing packed Steam asset: ${name}`);
+      if (!entry || entry.offset == null || entry.unpacked || !/^\d+$/.test(String(entry.offset)) || !Number.isSafeInteger(entry.size)) {
+        throw new Error(`Missing packed Steam asset: ${name}`);
+      }
       const bytes = read(dataStart + Number(entry.offset), entry.size);
       return encoding ? bytes.toString(encoding) : bytes;
-    }, (directory) => Object.keys(find(directory)?.files ?? {}));
+    }, (directory) => {
+      const files = find(directory)?.files;
+      return files && typeof files === "object" && !Array.isArray(files) ? Object.keys(files) : [];
+    });
   } finally {
     fs.closeSync(fd);
   }

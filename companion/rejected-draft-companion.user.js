@@ -392,7 +392,13 @@
     return discoverSimulator().then(function (base) {
       return gmRequest({ method: "POST", url: base.slice(0, -1) + endpoint, headers: { "content-type": "application/json" },
         data: JSON.stringify(body), timeout: 12000 });
-    }).then(function (response) { return JSON.parse(response.responseText); });
+    }).then(function (response) {
+      try {
+        return JSON.parse(response.responseText);
+      } catch {
+        throw new Error("Invalid JSON response from local simulator.");
+      }
+    });
   }
 
   function gmRequest(options) {

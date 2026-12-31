@@ -1,12 +1,13 @@
 export function initFarmProgress(api) {
   const button = document.querySelector("#trackFarmRoute");
   const status = document.querySelector("#farmProgress");
-  let route, controller, timer, forecastKey, forecast;
+  let route, controller, timer, forecastKey, forecast, inFlightSignal = null;
 
   function stop(message = "") {
     clearTimeout(timer);
     controller?.abort();
     controller = null;
+    inFlightSignal = null;
     forecast = forecastKey = undefined;
     button.textContent = "Track route in Steam";
     status.textContent = message;
@@ -16,6 +17,8 @@ export function initFarmProgress(api) {
     button.hidden = true;
   }
   async function poll(signal) {
+    if (document.hidden || signal.aborted || inFlightSignal === signal) return;
+    inFlightSignal = signal;
     try {
       const { progress } = await api("/api/farm-progress", { method: "POST", signal,
         body: JSON.stringify({ ...route.settings, forecastKey, trials: route.plan.forecast.trials }) });
@@ -42,9 +45,20 @@ export function initFarmProgress(api) {
       if (signal.aborted) return;
       if (error.status === 409) return finish("Tracking stopped. The Steam slot or board changed.");
       status.textContent = error.message + " Retrying in four seconds.";
+    } finally {
+      if (inFlightSignal === signal) inFlightSignal = null;
     }
-    if (!signal.aborted) timer = setTimeout(() => poll(signal), 4000);
+    if (!signal.aborted && !document.hidden) {
+      clearTimeout(timer);
+      timer = setTimeout(() => poll(signal), 4000);
+    }
   }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && controller && !controller.signal.aborted && inFlightSignal !== controller.signal) {
+      clearTimeout(timer);
+      void poll(controller.signal);
+    }
+  });
   button.addEventListener("click", () => {
     if (controller) return stop("Tracking paused.");
     if (!route) return;

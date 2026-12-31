@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { writeJsonFileAtomic } from "./atomic-file.js";
+import { renameFileWithRetry, writeJsonFileAtomic } from "./atomic-file.js";
 import { decodeSaveText, defaultSteamSaveDir, findActiveSteamSave, isFullSteamSave, readSaveFile, toNumber } from "./save.js";
 import { projectVictories } from "./route.js";
 import { readGameBundle } from "./sketch-data.js";
@@ -51,7 +51,7 @@ function publish(parent, name, files) {
     for (const [file, contents] of Object.entries(files)) fs.writeFileSync(path.join(pending, file), contents);
     const dest = path.join(parent, name);
     try {
-      fs.renameSync(pending, dest);
+      renameFileWithRetry(pending, dest, { stopIfDestinationExists: true });
     } catch (error) {
       if (fs.existsSync(dest)) return false;
       throw error;

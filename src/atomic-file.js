@@ -11,17 +11,19 @@ const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
  * Renames `src` to `dest`, retrying transient Windows file locks (`EPERM`/`EBUSY`/`EACCES`).
  * @param {string} src
  * @param {string} dest
- * @param {{ renameSync?: typeof fs.renameSync, sleepMs?: (ms: number) => void }} [options]
+ * @param {{ renameSync?: typeof fs.renameSync, sleepMs?: (ms: number) => void, stopIfDestinationExists?: boolean }} [options]
  */
 export function renameFileWithRetry(src, dest, {
   renameSync = fs.renameSync,
   sleepMs = (ms) => { Atomics.wait(sleepBuffer, 0, 0, ms); },
+  stopIfDestinationExists = false,
 } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
       renameSync(src, dest);
       return;
     } catch (/** @type {any} */ error) {
+      if (stopIfDestinationExists && fs.existsSync(dest)) throw error;
       if (!RETRY_CODES.has(error?.code) || attempt >= RETRY_DELAYS_MS.length) throw error;
       sleepMs(RETRY_DELAYS_MS[attempt]);
     }
