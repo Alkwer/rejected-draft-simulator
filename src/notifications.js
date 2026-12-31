@@ -83,8 +83,15 @@ export function createNotifier({ file, nameFor, onError = () => {}, fetchImpl = 
   let last = null;
   /** @returns {WebhookConfig | null} */
   function read() {
-    try { const config = JSON.parse(fs.readFileSync(file, "utf8")); return config?.url ? config : null; }
-    catch (/** @type {any} */ error) { if (error.code === "ENOENT" || error instanceof SyntaxError) return null; throw error; }
+    try {
+      const config = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!config || typeof config.url !== "string" || typeof config.type !== "string" || !Array.isArray(config.events)) return null;
+      new URL(config.url);
+      return config;
+    } catch (/** @type {any} */ error) {
+      if (error.code === "ENOENT" || error instanceof SyntaxError || error instanceof TypeError) return null;
+      throw error;
+    }
   }
   /** @param {WebhookConfig} config @param {Alert} alert */
   async function deliver(config, alert) {

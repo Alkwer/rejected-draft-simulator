@@ -64,6 +64,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, reloadSteamSlot
   }
 
   async function poll(signal) {
+    if (document.hidden || signal.aborted) return;
     try {
       const snapshot = await api("/api/steam-board", { signal });
       if (signal.aborted) return;
@@ -72,7 +73,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, reloadSteamSlot
       if (signal.aborted) return;
       renderStatus(`Waiting for the Steam save. ${error.message}`);
     }
-    if (!signal.aborted) timer = window.setTimeout(() => poll(signal), POLL_MS);
+    if (!signal.aborted && !document.hidden) timer = window.setTimeout(() => poll(signal), POLL_MS);
   }
 
   function restart() {
@@ -82,6 +83,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, reloadSteamSlot
     if (!ids.size) return renderStatus("Add a target to start watching.");
     if (!catalog.size) return renderStatus("Waiting for the Steam target catalog.");
     if ([...ids].every(id => !catalog.has(id))) return renderStatus("Remove unavailable sketches from your watched targets.");
+    if (document.hidden) return;
     controller = new AbortController();
     renderStatus("Reading the active Steam slot…");
     void poll(controller.signal);
@@ -158,6 +160,7 @@ export function initRedrawWatch({ storage, api, planInSteamSlot, reloadSteamSlot
   });
   enabled.addEventListener("change", saveTargets);
   reload.addEventListener("click", reloadSteamSlot);
+  document.addEventListener("visibilitychange", restart);
   renderTargets();
   restart();
 

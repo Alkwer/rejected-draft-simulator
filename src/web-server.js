@@ -983,7 +983,9 @@ export function createWebServer({
     heavyJobs.close();
     importObservations.close();
     serverShutdown.abort(new Error("Simulator server closed."));
-    return closeServer(callback);
+    const result = closeServer(callback);
+    server.closeIdleConnections?.();
+    return result;
   };
   server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); fightJournal.stop(); });
   server.once("close", () => analysisRunner.close());
