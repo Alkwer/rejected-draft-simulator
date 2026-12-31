@@ -1,3 +1,5 @@
+import { readJsonResponse } from "./http-json.js";
+
 const byId = (id) => document.getElementById(id);
 const dashboardFrame = window.frameElement?.id === "steamFightLogFrame" ? window.frameElement : null;
 const endpoint = "/api/steam-fights";
@@ -41,8 +43,8 @@ async function api(url, method = "GET", body) {
     headers: body ? { "content-type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
-  const payload = await response.json();
-  if (!response.ok || !payload.ok) throw Object.assign(new Error(payload.error ?? "Request failed."), { status: response.status });
+  const payload = await readJsonResponse(response, "Request failed.");
+  if (!payload.ok) throw Object.assign(new Error(payload.error ?? "Request failed."), { status: response.status });
   return payload;
 }
 

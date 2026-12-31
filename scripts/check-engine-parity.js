@@ -56,7 +56,21 @@ if (!scenarios.length && !production.length) throw Error("No scenario matches --
 const started = performance.now();
 const work = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "rd-engine-parity-"));
 const running = new Set();
+let canceled = false;
 let jobs = 0;
+
+function cancelParity() {
+  if (canceled) return;
+  canceled = true;
+  process.exitCode = 1;
+  for (const child of running) {
+    try { child.kill(); } catch { /* ignore */ }
+  }
+}
+process.once("SIGTERM", cancelParity);
+process.once("SIGINT", cancelParity);
+if (process.send) process.once("disconnect", cancelParity);
+
 try {
   const store = extractGame(path.join(work, "game"));
   const save = path.join(work, "slot.json");
@@ -77,8 +91,20 @@ try {
     }
   }));
   report(judgeParity(scenarios.map(({ name }) => compared.get(name))), synthesis);
+} catch (error) {
+  if (!canceled) throw error;
 } finally {
-  for (const child of running) child.kill();
+  const active = [...running];
+  for (const child of active) {
+    try { child.kill(); } catch { /* ignore */ }
+  }
+  await Promise.allSettled(active.map(child => (child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve()
+    : new Promise(resolve => {
+      const timer = setTimeout(resolve, 2000);
+      timer.unref();
+      child.once("close", () => { clearTimeout(timer); resolve(); });
+    }))));
   fs.rmSync(work, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
 }
 
@@ -145,6 +171,7 @@ function extractGame(destination) {
 }
 
 function runEngine(script, job, sandbox) {
+  if (canceled) return Promise.reject(new Error("Parity check canceled."));
   const file = path.join(work, `job-${++jobs}.json`);
   fs.writeFileSync(file, JSON.stringify(job));
   const program = fileURLToPath(new URL(`./engine-parity/${script}`, import.meta.url));

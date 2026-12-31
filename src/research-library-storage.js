@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { decodeSaveText } from "./save.js";
 import { serializeSave } from "./web-core.js";
 
@@ -10,12 +11,7 @@ export function verifiedSnapshot(text, id) {
 }
 
 export function replaceLibraryFile(dir, file, value) {
-  const temp = fs.mkdtempSync(path.join(dir, ".writing-"));
-  try {
-    const staged = path.join(temp, file);
-    fs.writeFileSync(staged, JSON.stringify(value));
-    fs.renameSync(staged, path.join(dir, file));
-  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  writeJsonFileAtomic(path.join(dir, file), value);
 }
 
 export function preserveSnapshotFiles(dir, files) {

@@ -112,12 +112,22 @@ export function openUrl(url) {
   });
 }
 
-function getOpenCommand(url) {
-  if (process.platform === "win32") {
-    return { command: "cmd.exe", args: ["/c", "start", "", url] };
+export function getOpenCommand(url, platform = process.platform) {
+  let parsed;
+  try {
+    parsed = new URL(String(url));
+  } catch {
+    throw new Error("Invalid browser URL.");
   }
-  if (process.platform === "darwin") {
-    return { command: "open", args: [url] };
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Only http and https URLs can be opened in a browser.");
   }
-  return { command: "xdg-open", args: [url] };
+  const safeUrl = parsed.href;
+  if (platform === "win32") {
+    return { command: "rundll32.exe", args: ["url.dll,FileProtocolHandler", safeUrl] };
+  }
+  if (platform === "darwin") {
+    return { command: "open", args: [safeUrl] };
+  }
+  return { command: "xdg-open", args: [safeUrl] };
 }

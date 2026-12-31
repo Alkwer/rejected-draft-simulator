@@ -7,13 +7,18 @@ import test from "node:test";
 import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
 import { writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
 import { createBoardQPool } from "../src/board-q-worker.js";
+import { rollSteamBuffConversion } from "../src/combat/steam-statuses.js";
+import { getOpenCommand } from "../src/dev-server-runtime.js";
 import { compareBoardQ } from "../src/framed-q-plan.js";
+import { checkInstalledProduction } from "../src/game-check.js";
 import { createHeavyJobLimiter } from "../src/heavy-job-limiter.js";
+import { createObservationImporter } from "../src/research-library-import-worker.js";
 import { createRunJournal, observeRun } from "../src/run-journal.js";
 import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { createWebServer } from "../src/web-server.js";
+import { readJsonResponse } from "../web/http-json.js";
 
 function tempDir(t, prefix = "rd-critical-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -212,4 +217,84 @@ test("web server rejects overflowing heavy-job requests with 503 and aborts acti
   await closeServer();
   await firstDone;
   assert.ok(performance.now() - beforeClose < 10_000);
+});
+
+test("checkInstalledProduction signals coordinator shutdown via IPC disconnect so it can clean up", async t => {
+  const dir = tempDir(t);
+  const marker = path.join(dir, "cleaned.txt");
+  const coordinator = path.join(dir, "coordinator.mjs");
+  fs.writeFileSync(coordinator, [
+    "import fs from 'node:fs';",
+    `process.once('disconnect', () => { fs.writeFileSync(${JSON.stringify(marker)}, 'cleaned'); process.exit(1); });`,
+    "setTimeout(() => {}, 60000);",
+  ].join("\n"));
+  const controller = new AbortController();
+  const started = performance.now();
+  const promise = checkInstalledProduction({ dataPath: "d", save: "s", script: coordinator, signal: controller.signal });
+  setTimeout(() => controller.abort(new Error("stopped")), 150);
+  await assert.rejects(() => promise, /stopped/);
+  assert.ok(performance.now() - started < 5000);
+  // Wait briefly for the coordinator's disconnect handler to finish writing the cleanup marker.
+  const deadline = performance.now() + 2000;
+  while (!fs.existsSync(marker) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(fs.readFileSync(marker, "utf8"), "cleaned");
+});
+
+test("createObservationImporter releases queued capacity on abort and rejects after close", async t => {
+  const importer = createObservationImporter(tempDir(t));
+  const first = importer({ format: "json", text: "[]" });
+  const queuedA = new AbortController();
+  const queuedB = new AbortController();
+  const second = importer({ format: "json", text: "[]" }, { signal: queuedA.signal });
+  const third = importer({ format: "json", text: "[]" }, { signal: queuedB.signal });
+  // Queue is now full (1 active + 2 queued): a 4th request must be rejected with 503.
+  await assert.rejects(() => importer({ format: "json", text: "[]" }), error => error.status === 503);
+  // Aborting both queued requests must settle them promptly and free queue capacity immediately.
+  queuedA.abort(new Error("cancelled-a"));
+  queuedB.abort(new Error("cancelled-b"));
+  await assert.rejects(() => second, /cancelled-a/);
+  await assert.rejects(() => third, /cancelled-b/);
+  const replacement = importer({ format: "json", text: "[]" });
+  await Promise.allSettled([first, replacement]);
+  importer.close();
+  await assert.rejects(() => importer({ format: "json", text: "[]" }), /Simulator server closed/);
+});
+
+test("rollSteamBuffConversion handles edge probabilities and RNG bounds without looping", () => {
+  const constant = value => () => value;
+  assert.equal(rollSteamBuffConversion(constant(0.5), 100, 0, "zero"), 0);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 100, -0.5, "neg"), 0);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 100, Number.NaN, "nan"), 0);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 0, 0.5, "empty"), 0);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 25, 1, "one"), 25);
+  assert.equal(rollSteamBuffConversion(constant(0.5), 25, 1.5, "gt-one"), 25);
+  assert.equal(rollSteamBuffConversion(constant(1), 10, 0.5, "rng-one"), 0);
+});
+
+test("getOpenCommand validates HTTP(S) URLs and avoids cmd.exe on Windows", () => {
+  const win = getOpenCommand("http://127.0.0.1:5173/", "win32");
+  assert.equal(win.command, "rundll32.exe");
+  assert.deepEqual(win.args, ["url.dll,FileProtocolHandler", "http://127.0.0.1:5173/"]);
+  assert.deepEqual(getOpenCommand("https://example.com/a", "darwin"), { command: "open", args: ["https://example.com/a"] });
+  assert.deepEqual(getOpenCommand("https://example.com/a", "linux"), { command: "xdg-open", args: ["https://example.com/a"] });
+  assert.throws(() => getOpenCommand("file:///C:/Windows/calc.exe", "win32"), /Only http and https/);
+  assert.throws(() => getOpenCommand("not a url", "win32"), /Invalid browser URL/);
+});
+
+test("readJsonResponse turns non-JSON HTTP errors into readable errors instead of SyntaxError", async () => {
+  const ok = await readJsonResponse(new Response(JSON.stringify({ ok: true, value: 42 }), { status: 200 }));
+  assert.deepEqual(ok, { ok: true, value: 42 });
+
+  await assert.rejects(
+    () => readJsonResponse(new Response(JSON.stringify({ error: "Custom failure" }), { status: 409 }), "Fallback"),
+    error => error.message === "Custom failure" && error.status === 409,
+  );
+  await assert.rejects(
+    () => readJsonResponse(new Response("<html>Bad Gateway</html>", { status: 502 }), "Server failed."),
+    error => !(error instanceof SyntaxError) && error.message === "Server failed. (HTTP 502)" && error.status === 502,
+  );
+  await assert.rejects(
+    () => readJsonResponse(new Response("plain text", { status: 200 }), "Bad payload."),
+    error => !(error instanceof SyntaxError) && error.message === "Bad payload.",
+  );
 });

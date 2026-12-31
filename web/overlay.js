@@ -1,6 +1,7 @@
 // @ts-check
 import { universeChecklist } from "./artist-text.js";
 import { initGameBuild } from "./game-build.js";
+import { readJsonResponse } from "./http-json.js";
 import { describeNextMove } from "./next-move.js";
 import { loadSketchArt, sketchArt } from "./sketch-art.js";
 import { followStatus, listenToSlot } from "./slot-follow.js";
@@ -23,9 +24,7 @@ const desktop = /** @type {any} */ (window).desktop;
 /** @param {string} url @param {RequestInit} [options] */
 async function api(url, options) {
   const response = await fetch(url, { headers: { "content-type": "application/json" }, ...options });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? "The simulator could not do this.");
-  return data;
+  return readJsonResponse(response, "The simulator could not do this.");
 }
 
 /** @param {string} text @param {boolean} [problem] */

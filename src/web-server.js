@@ -232,6 +232,7 @@ export function createWebServer({
   let optimizing = false;
   /** @type {Promise<boolean> | null} */
   let productionCheck = null;
+  const serverShutdown = new AbortController();
   const pendingCaptures = new Map();
   const importObservations = createObservationImporter(libraryDir);
   const server = http.createServer(async (req, res) => {
@@ -297,7 +298,7 @@ export function createWebServer({
         if (req.method !== "POST") throw requestError("Unsupported library operation.", 405);
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         if (url.pathname === "/api/library/snapshots") return sendJson(res, { ok: true, ...storeSnapshot(libraryDir, body) });
-        if (url.pathname === "/api/library/observations") return sendJson(res, { ok: true, ...await importObservations(body) });
+        if (url.pathname === "/api/library/observations") return sendJson(res, { ok: true, ...await importObservations(body, { signal: analysisSignal(res) }) });
         if (url.pathname === "/api/library/annotation") return sendJson(res, { ok: true, ...updateSnapshotAnnotation(libraryDir, body) });
         if (url.pathname !== "/api/library/compare") throw requestError("Unknown library operation.", 404);
         const left = readSnapshot(libraryDir, body.left), right = readSnapshot(libraryDir, body.right);
@@ -506,7 +507,7 @@ export function createWebServer({
         if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to check the installed game." }, 403);
         const save = findActiveSteamSave(steamSaveDir);
         if (!save) throw requestError("The check needs a Steam save. Start the game once, then try again.", 404);
-        productionCheck ??= checkProductionImpl({ dataPath, save, steamDir }).finally(() => { productionCheck = null; });
+        productionCheck ??= checkProductionImpl({ dataPath, save, steamDir, signal: serverShutdown.signal }).finally(() => { productionCheck = null; });
         const matches = await productionCheck;
         if (matches) slotFeed.refresh();
         logInfo(`POST /api/game-check ${matches ? "matches" : "differs"} ${formatDurationMs(performance.now() - startedAt)}`);
@@ -973,9 +974,15 @@ export function createWebServer({
   });
   if (watchSteamFightsOnStart) server.once("listening", () => { void startMonitor().catch(warnSteamArchive); });
   if (watchRunsOnStart) server.once("listening", () => { journal.start(); fightJournal.start(); });
-  // An open feed or active heavy simulation would keep the server from closing.
+  // An open feed or active background job would keep the server from closing.
   const closeServer = server.close.bind(server);
-  server.close = callback => { slotFeed.close(); heavyJobs.close(); return closeServer(callback); };
+  server.close = callback => {
+    slotFeed.close();
+    heavyJobs.close();
+    importObservations.close();
+    serverShutdown.abort(new Error("Simulator server closed."));
+    return closeServer(callback);
+  };
   server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); fightJournal.stop(); });
   server.once("close", () => analysisRunner.close());
   server.once("close", () => forecastRunner.close());

@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { writeJsonFileAtomic } from "./atomic-file.js";
 import { STEAM_APP_ID, findSteamInstall, withGameArchive } from "./steam-install.js";
 import { captureSteamCombatMechanics, diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
 import { archiveCatalog, diffCatalogs } from "./catalog-history.js";
@@ -111,14 +112,7 @@ export function syncSteamCatalog({ dataPath, steamDir, roots, check = false, off
   if (stale) {
     if (!steamCacheIssue(cached)) previous = { ...archiveCatalog(dataPath, cached), changes: diffCatalogs(cached, catalog),
       mechanicsChanges: diffSteamCombatMechanics(cached.combatMechanics, catalog.combatMechanics) };
-    fs.mkdirSync(path.dirname(dataPath), { recursive: true });
-    const tmp = `${dataPath}.${randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(tmp, `${JSON.stringify(catalog, null, 2)}\n`);
-      fs.renameSync(tmp, dataPath);
-    } finally {
-      fs.rmSync(tmp, { force: true });
-    }
+    writeJsonFileAtomic(dataPath, catalog, { indent: 2, trailingNewline: true });
   }
   return { updated: stale, offline: false, metadata: stale ? remote : local, dataPath, ...(previous && { previous }) };
 }

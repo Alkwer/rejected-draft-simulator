@@ -1,3 +1,5 @@
+import { readJsonResponse } from "./http-json.js";
+
 const el = id => document.getElementById(id);
 function text(tag, value) { const node = document.createElement(tag); node.textContent = value; return node; }
 const show = value => { el("message").textContent = value; };
@@ -22,9 +24,7 @@ let downloadReady = false;
 
 async function request(action = "", body, signal) {
   const res = await fetch("/api/library" + action, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal } : { signal });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error);
-  return data;
+  return readJsonResponse(res, "Library request failed.");
 }
 function table(container, headers, rows, empty) {
   container.replaceChildren();
