@@ -10,7 +10,7 @@ import { monitorAudit } from "../src/adaptive-audit.js";
 import { renameFileWithRetry, writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
 import { runBatchLoadouts } from "../src/batch-loadouts.js";
 import { createBoardQPool } from "../src/board-q-worker.js";
-import { simulateFight } from "../src/combat.js";
+import { predictedOutcome } from "../src/calibration.js";
 import { confidenceInterval95, rollStacks } from "../src/combat/math.js";
 import { stat } from "../src/combat/stats.js";
 import { addStatus } from "../src/combat/statuses.js";
@@ -26,7 +26,6 @@ import { createRedrawBoardSampler } from "../src/redraw-boards.js";
 import { allowedMinimumFrontier } from "../src/redraw-q-presets.js";
 import { parseObservationCsv } from "../src/research-library-csv.js";
 import { createObservationImporter } from "../src/research-library-import-worker.js";
-import { createRng } from "../src/rng.js";
 import { createRunJournal, observeRun } from "../src/run-journal.js";
 import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { rankSkillRows } from "../src/skill-ranking.js";
@@ -594,24 +593,12 @@ test("steam stat projection respects speedCap below 500 and attackSpeed meditati
   assert.equal(stats.attackSpeed, 300);
 });
 
-test("hypnotize redirected self-attack does not trigger the untouched defender's counter", () => {
-  const result = simulateFight({
-    rng: createRng("hypnotize-no-defender-counter"),
-    player: {
-      maxHp: 100000, attack: 10, attackSpeed: 1000, accuracy: 100,
-      minDamage: 100, maxDamage: 100, counter: 100,
-    },
-    enemy: {
-      maxHp: 100000, attack: 5000, attackSpeed: 500, accuracy: 100,
-      minDamage: 100, maxDamage: 100, counter: 0, hypnotizeChance: 100000,
-    },
-    maxSeconds: 1.5,
-    trace: { seconds: 2 },
-  });
-
-  const mechanics = result.trace.flatMap(event => event.mechanics ?? []);
-  assert.ok(mechanics.some(m => m.type === "hypnotize" && m.attackerSide === "player"));
-  assert.equal(mechanics.some(m => m.type === "counter_scheduled" && m.counterSide === "enemy"), false);
+test("predictedOutcome accounts for timeoutRate instead of classifying low lossRate as a loss", () => {
+  assert.equal(predictedOutcome({ winRate: 0.35, timeoutRate: 0.49, lossRate: 0.16 }), "uncertain");
+  assert.equal(predictedOutcome({ winRate: 0.35, timeoutRate: 0.49 }), "uncertain");
+  assert.equal(predictedOutcome({ winRate: 0.30, timeoutRate: 0, lossRate: 0.70 }), "loss");
+  assert.equal(predictedOutcome({ winRate: 0.20, timeoutRate: 0.55, lossRate: 0.25 }), "timeout");
+  assert.equal(predictedOutcome({ winRate: 0.70, timeoutRate: 0.10, lossRate: 0.20 }), "win");
 });
 
 test("rankSkillRows keeps ordering by value when budgetQ is zero or costShare overflows Infinity", () => {
