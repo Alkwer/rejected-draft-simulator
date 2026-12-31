@@ -219,25 +219,45 @@ test("web server rejects overflowing heavy-job requests with 503 and aborts acti
   assert.ok(performance.now() - beforeClose < 10_000);
 });
 
-test("checkInstalledProduction aborts its child process promptly on signal abort", async t => {
+test("checkInstalledProduction signals coordinator shutdown via IPC disconnect so it can clean up", async t => {
   const dir = tempDir(t);
-  const sleeper = path.join(dir, "sleep.mjs");
-  fs.writeFileSync(sleeper, "setTimeout(() => {}, 60000);\n");
+  const marker = path.join(dir, "cleaned.txt");
+  const coordinator = path.join(dir, "coordinator.mjs");
+  fs.writeFileSync(coordinator, [
+    "import fs from 'node:fs';",
+    `process.once('disconnect', () => { fs.writeFileSync(${JSON.stringify(marker)}, 'cleaned'); process.exit(1); });`,
+    "setTimeout(() => {}, 60000);",
+  ].join("\n"));
   const controller = new AbortController();
   const started = performance.now();
-  const promise = checkInstalledProduction({ dataPath: "d", save: "s", script: sleeper, signal: controller.signal });
-  setTimeout(() => controller.abort(new Error("stopped")), 50);
+  const promise = checkInstalledProduction({ dataPath: "d", save: "s", script: coordinator, signal: controller.signal });
+  setTimeout(() => controller.abort(new Error("stopped")), 150);
   await assert.rejects(() => promise, /stopped/);
   assert.ok(performance.now() - started < 5000);
+  // Wait briefly for the coordinator's disconnect handler to finish writing the cleanup marker.
+  const deadline = performance.now() + 2000;
+  while (!fs.existsSync(marker) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(fs.readFileSync(marker, "utf8"), "cleaned");
 });
 
-test("createObservationImporter honors AbortSignal and rejects after close", async t => {
+test("createObservationImporter releases queued capacity on abort and rejects after close", async t => {
   const importer = createObservationImporter(tempDir(t));
-  const aborted = new AbortController();
-  aborted.abort(new Error("cancelled"));
-  await assert.rejects(() => importer({ records: [] }, { signal: aborted.signal }), /cancelled/);
+  const first = importer({ format: "json", text: "[]" });
+  const queuedA = new AbortController();
+  const queuedB = new AbortController();
+  const second = importer({ format: "json", text: "[]" }, { signal: queuedA.signal });
+  const third = importer({ format: "json", text: "[]" }, { signal: queuedB.signal });
+  // Queue is now full (1 active + 2 queued): a 4th request must be rejected with 503.
+  await assert.rejects(() => importer({ format: "json", text: "[]" }), error => error.status === 503);
+  // Aborting both queued requests must settle them promptly and free queue capacity immediately.
+  queuedA.abort(new Error("cancelled-a"));
+  queuedB.abort(new Error("cancelled-b"));
+  await assert.rejects(() => second, /cancelled-a/);
+  await assert.rejects(() => third, /cancelled-b/);
+  const replacement = importer({ format: "json", text: "[]" });
+  await Promise.allSettled([first, replacement]);
   importer.close();
-  await assert.rejects(() => importer({ records: [] }), /Simulator server closed/);
+  await assert.rejects(() => importer({ format: "json", text: "[]" }), /Simulator server closed/);
 });
 
 test("rollSteamBuffConversion handles edge probabilities and RNG bounds without looping", () => {
