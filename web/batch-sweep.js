@@ -14,7 +14,7 @@ function downloadJson(filename, data) {
 
 export function initBatchSweep({ getSavePayload, getTargetId }) {
   const root = document.querySelector("#batchSweepContent");
-  if (!root) return;
+  if (!root) return () => {};
   const configInput = root.querySelector("#batchSweepConfig");
   const secondsInput = root.querySelector("#batchSweepSeconds");
   const replicatesInput = root.querySelector("#batchSweepReplicates");
@@ -25,6 +25,21 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
   const statusEl = root.querySelector("#batchSweepStatus");
   const resultsEl = root.querySelector("#batchSweepResults");
   let controller = null;
+
+  function resetControls() {
+    const hadFocus = document.activeElement === cancelButton;
+    runButton.disabled = false;
+    cancelButton.hidden = true;
+    if (hadFocus) runButton.focus();
+  }
+
+  function clear() {
+    controller?.abort();
+    controller = null;
+    resetControls();
+    statusEl.textContent = "";
+    resultsEl.replaceChildren();
+  }
 
   exampleButton?.addEventListener("click", () => {
     configInput.value = JSON.stringify({
@@ -86,7 +101,8 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
       return;
     }
     controller?.abort();
-    controller = new AbortController();
+    const active = controller = new AbortController();
+    const { signal } = active;
     runButton.disabled = true;
     cancelButton.hidden = false;
     statusEl.textContent = "Running multi-worker batch sweep…";
@@ -94,7 +110,7 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
       const response = await fetch("/api/batch-loadouts", {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/x-ndjson" },
-        signal: controller.signal,
+        signal,
         body: JSON.stringify({
           ...savePayload,
           targetId,
@@ -105,23 +121,27 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
         }),
       });
       const result = await readAnalysisResponse(response, (record) => {
-        if (record.progress) {
+        if (!signal.aborted && record.progress) {
           statusEl.textContent = `Completed ${record.progress.completed}/${record.progress.total} replicate samples…`;
         }
       }, undefined, "batch");
+      if (signal.aborted) return;
       if (!result?.ok) throw new Error(result?.error ?? "Batch sweep failed.");
       renderResult(result.batch);
       statusEl.textContent = result.batch.stability.stableLeaderId != null
         ? `Stable leader: #${result.batch.stability.stableLeaderId}.`
         : "Batch sweep finished.";
     } catch (error) {
+      if (controller !== active) return;
       if (error.name === "AbortError") statusEl.textContent = "Batch sweep canceled.";
       else statusEl.textContent = error.message;
     } finally {
-      controller = null;
-      runButton.disabled = false;
-      cancelButton.hidden = true;
+      if (controller === active) {
+        controller = null;
+        resetControls();
+      }
     }
   });
   cancelButton?.addEventListener("click", () => controller?.abort());
+  return clear;
 }

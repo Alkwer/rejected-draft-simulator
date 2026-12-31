@@ -16,6 +16,7 @@ export function initFarmProgress(api) {
     button.hidden = true;
   }
   async function poll(signal) {
+    if (document.hidden || signal.aborted) return;
     try {
       const { progress } = await api("/api/farm-progress", { method: "POST", signal,
         body: JSON.stringify({ ...route.settings, forecastKey, trials: route.plan.forecast.trials }) });
@@ -43,8 +44,14 @@ export function initFarmProgress(api) {
       if (error.status === 409) return finish("Tracking stopped. The Steam slot or board changed.");
       status.textContent = error.message + " Retrying in four seconds.";
     }
-    if (!signal.aborted) timer = setTimeout(() => poll(signal), 4000);
+    if (!signal.aborted && !document.hidden) timer = setTimeout(() => poll(signal), 4000);
   }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && controller && !controller.signal.aborted) {
+      clearTimeout(timer);
+      void poll(controller.signal);
+    }
+  });
   button.addEventListener("click", () => {
     if (controller) return stop("Tracking paused.");
     if (!route) return;

@@ -25,6 +25,7 @@ import { parseObservationCsv } from "../src/research-library-csv.js";
 import { createObservationImporter } from "../src/research-library-import-worker.js";
 import { createRunJournal, observeRun } from "../src/run-journal.js";
 import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
+import { withAsarFile } from "../src/steam-install.js";
 import { STEAM_SHOP_CATALOG } from "../src/steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
 import { createWebServer } from "../src/web-server.js";
@@ -508,4 +509,57 @@ test("runBatchLoadouts removes its abort listener and rejects cleanly if onProgr
   );
   assert.equal(added, 1);
   assert.equal(removed, 1);
+});
+
+test("renameFileWithRetry stops immediately when stopIfDestinationExists is set and destination already exists", t => {
+  const dir = tempDir(t);
+  const src = path.join(dir, "a.tmp");
+  const dest = path.join(dir, "a.dir");
+  fs.mkdirSync(src);
+  fs.mkdirSync(dest);
+  let attempts = 0;
+  let sleeps = 0;
+  assert.throws(
+    () => renameFileWithRetry(src, dest, {
+      stopIfDestinationExists: true,
+      renameSync() {
+        attempts += 1;
+        throw Object.assign(new Error("exists"), { code: "EPERM" });
+      },
+      sleepMs() { sleeps += 1; },
+    }),
+    /exists/,
+  );
+  assert.equal(attempts, 1);
+  assert.equal(sleeps, 0);
+});
+
+test("withAsarFile rejects prototype keys and non-numeric offsets instead of reading byte 0", t => {
+  const dir = tempDir(t);
+  const archive = path.join(dir, "test.asar");
+  const payload = Buffer.from("hello-asar", "utf8");
+  const index = Buffer.from(JSON.stringify({
+    files: {
+      "ok.txt": { offset: "0", size: payload.length },
+      "empty-offset.txt": { offset: "", size: 5 },
+      "bad-offset.txt": { offset: "12abc", size: 5 },
+      "bad-size.txt": { offset: "0", size: "5" },
+    },
+  }), "utf8");
+  const header = Buffer.alloc(16);
+  header.writeUInt32LE(4, 0);
+  header.writeUInt32LE(8 + index.length, 4);
+  header.writeUInt32LE(4 + index.length, 8);
+  header.writeUInt32LE(index.length, 12);
+  fs.writeFileSync(archive, Buffer.concat([header, index, payload]));
+
+  withAsarFile(archive, (readAsset, listDir) => {
+    assert.equal(readAsset("ok.txt"), "hello-asar");
+    assert.throws(() => readAsset("toString"), /Missing packed Steam asset/);
+    assert.throws(() => readAsset("constructor/ok.txt"), /Missing packed Steam asset/);
+    assert.throws(() => readAsset("empty-offset.txt"), /Missing packed Steam asset/);
+    assert.throws(() => readAsset("bad-offset.txt"), /Missing packed Steam asset/);
+    assert.throws(() => readAsset("bad-size.txt"), /Missing packed Steam asset/);
+    assert.deepEqual(listDir("toString"), []);
+  });
 });

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { renameFileWithRetry } from "./atomic-file.js";
 import { archivedCatalogText, catalogFingerprint, matchesCatalogFingerprint, sha256 } from "./catalog-identity.js";
 
 function historyFolder(file) {
@@ -34,7 +35,7 @@ export function archiveCatalog(file, catalog) {
   const target = path.join(destination, "catalog.json");
   try {
     fs.writeFileSync(path.join(temporary, "catalog.json"), text, { flag: "wx" });
-    try { fs.renameSync(temporary, destination); }
+    try { renameFileWithRetry(temporary, destination, { stopIfDestinationExists: true }); }
     catch (error) {
       if (!fs.existsSync(target)) throw error;
       verifiedText(target, id);

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { renameFileWithRetry } from "./atomic-file.js";
 import { calibrationObservationContext, normalizeCombatLogEntry, parseCombatLogImport } from "./calibration.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { runMonteCarlo } from "./combat.js";
@@ -35,7 +36,7 @@ function publish(root, kind, id, files) {
   const temp = fs.mkdtempSync(path.join(parent, ".writing-"));
   try {
     for (const [file, value] of Object.entries(files)) fs.writeFileSync(path.join(temp, file), JSON.stringify(value));
-    try { fs.renameSync(temp, dir); }
+    try { renameFileWithRetry(temp, dir, { stopIfDestinationExists: true }); }
     catch (error) {
       if (["EEXIST", "ENOTEMPTY", "EPERM"].includes(error.code) && fs.existsSync(dir)) return false;
       throw error;

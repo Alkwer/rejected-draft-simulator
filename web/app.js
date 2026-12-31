@@ -277,7 +277,6 @@ const clearAllPercent = initAllPercent(savePayloadForTools);
 const clearArtist = initArtist(savePayloadForTools);
 const renderUniverse = initUniverse();
 const clearSkillRanking = initSkillRanking(savePayloadForTools);
-const clearSavePlans = () => { clearAllPercent(); clearSkillRanking(); clearArtist(); };
 const checkGameBuild = initGameBuild({ api, refresh: () => { if (!state.isBusy) void importBundle(); }, checked: () => {
   showMessage("Quintessence production matches the game. Forecasts are on.", "ok");
   analyzeIfReady();
@@ -290,10 +289,11 @@ initQPresets({
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,
   onUseMinimums: (minimumsText) => redrawWatch.applyAutoRedrawMinimums(minimumsText),
 });
-initBatchSweep({
+const clearBatchSweep = initBatchSweep({
   getSavePayload: savePayloadForTools,
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,
 });
+const clearSavePlans = () => { clearAllPercent(); clearSkillRanking(); clearArtist(); clearBatchSweep(); };
 const firstRun = initFirstRun({ storage, showNow: () => showView("now"), openGlossary: () => {
   const help = document.querySelector("#helpGlossary");
   help.open = true;
