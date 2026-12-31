@@ -40,7 +40,7 @@ Loading a Steam slot or an export uses a repeatable sample for each opponent. Th
 
 The **Universe** row under the recommendation shows how far you are in the current universe and names the next step. Open it to see whether the Artist is unlocked and beaten, and how many of the skills this universe keeps are at their highest level, with the price of the cheapest next one. After the win it reminds you to buy kept levels you can afford before you reincarnate. In Easy mode the skills are left out, because a win there keeps none.
 
-The checklist reads the save and runs no fights. **Open the Artist check** takes you to the simulation of your chances. It needs a full Steam save.
+Once the Artist is unlocked, the row shows your win chance with the saved stats, from 200 simulated fights. At 90% or more, **Next move** recommends **Fight the Artist** ahead of other board advice when the goal is **Farm the current board**. The other goals keep their own advice. **Open the Artist check** takes you to the full check with 1,000 fights and what still holds you back. It needs a full Steam save.
 
 ### Follow the active slot
 

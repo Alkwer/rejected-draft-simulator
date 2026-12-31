@@ -1,7 +1,7 @@
 import { chainedFightOdds } from "./fight-chain.js";
 import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { createHash } from "node:crypto";
-import { universeProgress } from "./artist-plan.js";
+import { currentArtistOdds, universeProgress } from "./artist-plan.js";
 import { createRunRecommendation, parseTrialsSetting, resolveTargetId, runCombatSimulation } from "./cli-convenience.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { timeToWin } from "./farm-timing.js";
@@ -268,7 +268,10 @@ export function createWebAnalysis({
     configuredTargetBaseline: sharedBaseline,
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
-  const boardChecksQ = nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null);
+  const artistOdds = isFullSteamSave(state) ? currentArtistOdds({ state, baseStats }) : null;
+  // A redraw resets the stats that make this fight winnable, so it comes before any board plan.
+  const artistReady = nextMoveGoal === "board" && pendingQGoal == null && artistOdds?.ready === true;
+  const boardChecksQ = nextMoveGoal === "board" && !artistReady && (isFullSteamSave(state) || pendingQGoal != null);
   const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
   // Comparing Q routes takes seconds, so show the fight odds first.
   if (nextMoveGoal === "pending_q" || boardChecksQ) onBoard?.(activeSketches);
@@ -296,7 +299,8 @@ export function createWebAnalysis({
         targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
       })
     : null;
-  const boardRecommendation = nextMoveGoal === "board" ? (qRecommendation ?? createRunRecommendation(runOptions)) : null;
+  const boardRecommendation = artistReady ? { action: "fight_artist", targetId: null, reason: "artist_ready", artist: artistOdds }
+    : nextMoveGoal === "board" ? (qRecommendation ?? createRunRecommendation(runOptions)) : null;
   // A redraw can still become a wait-for-softcap decision in the completed plan.
   const boardDecision = boardRecommendation && boardRecommendation.action !== "redraw" ? {
     nextMoveGoal, recommendation: boardRecommendation, nextAction: describeNextAction(boardRecommendation, activeSketches, target),
@@ -446,7 +450,7 @@ export function createWebAnalysis({
     seed,
     assumptions: combatAssumptions,
   });
-  const farmChoice = nextMoveGoal === "board" && !assumedRouteIds.length ? recommendation : createRunRecommendation({
+  const farmChoice = nextMoveGoal === "board" && !artistReady && !assumedRouteIds.length ? recommendation : createRunRecommendation({
     targetId: null, currentRun: { targets: comparisonActive }, rewardContext: { state: rewardState, baseStats: finalStats, sketches },
   });
   const farmTarget = comparisonActive.find(row => row.id === farmChoice.targetId);
@@ -549,7 +553,7 @@ export function createWebAnalysis({
     nextMoveGoal,
     nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
     boardTools,
-    universe: isFullSteamSave(save) ? universeProgress(state, sketches) : null,
+    universe: describeUniverse(save, state, sketches, artistOdds),
     strategicPlan,
     targetComparisons,
     comparisonMaxSeconds: configuredLimit,
@@ -1192,7 +1196,18 @@ function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {
   return { horizonSeconds: 3600, redrawTiming: null };
 }
 
+function describeUniverse(save, state, sketches, artistOdds) {
+  const progress = isFullSteamSave(save) ? universeProgress(state, sketches) : null;
+  return progress && artistOdds ? { ...progress, artistOdds } : progress;
+}
+
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
+  if (recommendation.action === "fight_artist") {
+    const { artist } = recommendation;
+    return { type: "fight_artist", title: "Fight the Artist",
+      detail: `Win chance ${percentLabel(artist.winRate)} in ${artist.trials} simulated fights. Half of them end within ${
+        secondsLabel(artist.medianSeconds, artist.medianCensored)}. Fight before you redraw, because a redraw resets your stats.` };
+  }
   if (recommendation.qPlan) return describeBoardQ(recommendation.qPlan);
   if (recommendation.action === "redraw" && recommendation.reason === "redraw_rate_peaked") {
     const unrevealedNote = describeUnevaluatedUnrevealed(recommendation.unevaluatedUnrevealedCount);

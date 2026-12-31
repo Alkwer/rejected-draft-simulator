@@ -641,8 +641,8 @@ async function checkUniverse(browser, url, dir) {
   const { skillTree } = JSON.parse(await readFile(DEFAULT_DATA_PATH, "utf8"));
   const parents = {};
   for (let id = skillTree["fund-time-accel"].parentId; id; id = skillTree[id].parentId) parents[id] = 1;
-  const write = multiverse => writeFile(path.join(dir, "slot-1.json"), JSON.stringify({ version: 88, meta: { profile: "steam", slot: 1 }, state: {
-    gameMode: "standard", playerStats: { maxHp: 1e8, attack: 1.4e7, attackSpeed: 1500, accuracy: 60 }, battleStats: { attack: 1, maxHp: 1, attackSpeed: 0 },
+  const write = (multiverse, boost = 1) => writeFile(path.join(dir, "slot-1.json"), JSON.stringify({ version: 88, meta: { profile: "steam", slot: 1 }, state: {
+    gameMode: "standard", playerStats: { maxHp: 1e8 * boost, attack: 1.4e7 * boost, attackSpeed: 1500, accuracy: 60 }, battleStats: { attack: 1, maxHp: 1, attackSpeed: 0 },
     skillLevels: { ...parents, "fund-time-accel": 2 }, currencies: { Graphite: "1e15" }, quintessence: "1e60", pendingQuintessence: "0", redrawCount: 5,
     availableSketches: ["stick man", "fountain_pen_duelist"], sketchVictories: {}, sketchRunVictories: {}, shopLevels: {}, glossaryUnlocks: [], fundamentals: { maxVictories: 50, rewardDecay: 1 },
     multiverse: { currentUniverseId: "mv-original", completedUniverseIds: [], homeArtistDifficulty: 0, currentUniverseArtistUnlocked: false, ...multiverse } } }));
@@ -672,9 +672,20 @@ async function checkUniverse(browser, url, dir) {
     assert.ok(await page.locator("#artistDetails").evaluate(element => element.open));
     assert.equal(await page.evaluate(() => document.activeElement.id), "checkArtist");
     await showView(page, "now");
+    // Once the saved stats win the fight, the followed slot turns the Next move card into it.
+    await write({ currentUniverseArtistUnlocked: true }, 1e5);
+    await page.getByLabel("Update after each Steam save").check();
+    const move = page.locator("#nextActionBody");
+    await move.getByRole("heading", { name: "Fight the Artist", exact: true }).waitFor();
+    assert.equal(await move.getAttribute("data-tone"), "go");
+    assert.match(await hint.textContent(), /Next: beat the Artist, 100% win chance now$/);
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, "artist-ready-" + width + ".png") });
+    }
     // Following the slot updates the open checklist. The win completes the universe, and its kept skills stay listed.
     await write({ currentUniverseArtistUnlocked: true, currentUniverseArtistDefeated: true, completedUniverseIds: ["mv-original"] });
-    await page.getByLabel("Update after each Steam save").check();
     await hint.getByText(/^2 of 3 done/).waitFor();
     assert.ok(await panel.evaluate(element => element.open));
     assert.match(await hint.textContent(), /^2 of 3 done\. Next: buy kept skill levels before you reincarnate$/);
