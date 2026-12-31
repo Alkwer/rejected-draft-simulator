@@ -1,6 +1,6 @@
 // @ts-check
 /** Text for the Artist check, shared by the dashboard and the CLI. */
-import { boardWinLabel } from "./board-odds.js";
+import { boardWinChance, boardWinLabel } from "./board-odds.js";
 import { formatDuration, formatQ } from "./run-journal-text.js";
 
 const percent = (/** @type {number} */ value) => `${(value * 100).toFixed(value > 0 && value < 0.1 ? 1 : 0)}%`;
@@ -64,14 +64,14 @@ const duration = (/** @type {number} */ seconds) => (seconds < 60 ? "under 1 min
  */
 export function universeChecklist(universe) {
   if (!universe) return null;
-  const { easy, beaten, unlocked, unlock, skills, artistOdds } = universe;
-  const odds = !artistOdds ? "" : artistOdds.winRate > 0 ? `${percent(artistOdds.winRate)} win chance now`
+  const { easy, beaten, unlocked, unlock, skills, artistOdds, pendingQFirst } = universe;
+  const odds = !artistOdds ? "" : artistOdds.winRate > 0 ? `${boardWinChance(artistOdds)} win chance now`
     : `no win in ${artistOdds.trials} simulated fights yet`;
   const steps = [
     { done: unlocked, text: unlocked ? "Artist unlocked" : "Unlock the Artist",
       detail: !unlock ? "" : unlock.share >= 1 ? `You can afford the tool: ${formatQ(unlock.price)} ${unlock.currency}.`
         : `The tool costs ${formatQ(unlock.price)} ${unlock.currency}. You have ${ownedShare(unlock)} of it.` },
-    { done: beaten, text: beaten ? "Artist beaten" : "Beat the Artist", detail: odds && `With your saved stats: ${odds}.` },
+    { done: beaten, text: beaten ? "Artist beaten" : "Beat the Artist", detail: odds && `With your saved stats: ${odds}.${pendingQFirst ? " Next move follows your pending Q goal first." : ""}` },
   ];
   const buyable = skills?.cheapest?.next.affordable;
   if (skills) {

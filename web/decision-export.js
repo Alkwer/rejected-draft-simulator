@@ -6,8 +6,10 @@ export function formatDecisionMarkdown(analysis) {
   const p90 = result.p90Seconds != null ? `${result.p90Seconds.toFixed(1)}s` : "—";
   const trials = result.trials != null ? ` (${result.wins ?? 0}/${result.trials} trials)` : "";
   const modelVersion = analysis.replayIdentity?.modelVersion ?? analysis.modelVersion ?? "unknown";
-  const action = analysis.recommendation?.action ?? analysis.strategicPlan?.approach?.decision ?? "—";
-  const detail = analysis.recommendation?.headline
+  const { nextAction } = analysis;
+  const action = nextAction?.title ?? analysis.recommendation?.action ?? analysis.strategicPlan?.approach?.decision ?? "—";
+  const detail = nextAction?.detail
+    ?? analysis.recommendation?.headline
     ?? analysis.recommendation?.targetName
     ?? analysis.recommendation?.reason
     ?? "—";

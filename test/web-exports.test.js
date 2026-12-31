@@ -178,3 +178,12 @@ test("patch diff lists mechanics and catalog changes with shortened hashes and l
     ]);
   });
 });
+
+test("decision Markdown describes the next move in the words of the dashboard", () => {
+  const markdown = formatDecisionMarkdown({
+    recommendation: { action: "fight_artist", reason: "artist_ready" },
+    nextAction: { type: "fight_artist", title: "Fight the Artist", detail: "Win chance 95.0% in 200 simulated fights." },
+  });
+  assert.match(markdown, /\*\*Fight the Artist\*\* — Win chance 95\.0% in 200 simulated fights\.$/m);
+  assert.doesNotMatch(markdown, /artist_ready|fight_artist/);
+});
