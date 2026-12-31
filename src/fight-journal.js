@@ -1,6 +1,7 @@
 // @ts-check
 import fs from "node:fs";
 import path from "node:path";
+import { writeTextFileAtomic } from "./atomic-file.js";
 import { battleSpeedupEnd, orderFights, summarizeCalibration, summarizeFights } from "./fight-journal-model.js";
 import { ANALYSIS_MODEL_VERSION } from "./model-version.js";
 import { saveChangeCheck } from "./run-journal.js";
@@ -76,9 +77,7 @@ export function createFightJournal({ root, steamSaveDir, getSketches, judge, mod
     all.push(...added);
     if (all.length < TRIM_AT) return;
     const kept = all.slice(-KEEP_FIGHTS);
-    const temporary = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, kept.map(entry => JSON.stringify(entry)).join("\n"));
-    fs.renameSync(temporary, file);
+    writeTextFileAtomic(file, kept.map(entry => JSON.stringify(entry)).join("\n"));
     records = kept;
   }
 

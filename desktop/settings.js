@@ -1,6 +1,11 @@
 // @ts-check
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+
+const RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const RENAME_RETRY_DELAYS_MS = [15, 45, 120];
+const renameSleepBuffer = new Int32Array(new SharedArrayBuffer(4));
 
 export const OPACITIES = [1, 0.85, 0.7, 0.55];
 export const MIN_WIDTH = 240;
@@ -34,8 +39,21 @@ export function readSettings(file) {
 /** @param {string} file @param {Settings} settings */
 export function writeSettings(file, settings) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(settings));
-  fs.renameSync(`${file}.tmp`, file);
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(settings), { flag: "wx" });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(temporary, file);
+        return;
+      } catch (/** @type {any} */ error) {
+        if (!RENAME_RETRY_CODES.has(error?.code) || attempt >= RENAME_RETRY_DELAYS_MS.length) throw error;
+        Atomics.wait(renameSleepBuffer, 0, 0, RENAME_RETRY_DELAYS_MS[attempt]);
+      }
+    }
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
 }
 
 /**

@@ -1,3 +1,4 @@
+// @ts-check
 // The small window as an app: always above the game, with a tray icon and shortcuts that work while playing.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,7 +30,7 @@ let updates;
 let simulatorUrl = `http://127.0.0.1:${process.env.PORT ?? 5173}`;
 let failed = false;
 let quitting = false;
-/** What the page can plan for, once it has read a save. */
+/** What the page can plan for, once it has read a save. @type {{ goal: string, targetId?: string, targets: Array<{ id: string, name: string }> } | null} */
 let goals = null;
 /** Shortcuts that another program already uses. */
 const taken = new Set();
@@ -147,8 +148,8 @@ function save(changes) {
   settings = { ...settings, ...changes };
   try {
     writeSettings(settingsFile, settings);
-  } catch (error) {
-    console.error(`Could not save the window settings: ${error.message}`);
+  } catch (/** @type {any} */ error) {
+    console.error(`Could not save the window settings: ${error?.message ?? String(error)}`);
   }
 }
 
@@ -181,14 +182,16 @@ function resetPlace() {
   setVisible(true);
 }
 
-function goalMenu() {
-  const activeGoal = goals.goal === "pending_q" ? "board" : goals.goal;
+/** @param {NonNullable<typeof goals>} current @returns {import("electron").MenuItemConstructorOptions} */
+function goalMenu(current) {
+  const activeGoal = current.goal === "pending_q" ? "board" : current.goal;
+  /** @param {string} label @param {string} goal @param {string} [targetId] @returns {import("electron").MenuItemConstructorOptions} */
   const item = (label, goal, targetId) => ({ label: label.replaceAll("&", "&&"), type: "radio",
-    checked: activeGoal === goal && (goal !== "target" || goals.targetId === targetId),
+    checked: activeGoal === goal && (goal !== "target" || current.targetId === targetId),
     click: () => window.webContents.send("goal", { goal, targetId }) });
   return { label: "Goal", submenu: [
     item("Farm the current board", "board"),
-    ...goals.targets.map(({ id, name }) => item(`Beat ${name}`, "target", id)),
+    ...current.targets.map(({ id, name }) => item(`Beat ${name}`, "target", id)),
   ] };
 }
 
@@ -196,19 +199,21 @@ function updateMenu() {
   if (!tray) return;
   const shortcut = accelerator => (taken.has(accelerator) ? {} : { accelerator });
   const update = updates?.ready();
-  tray.setContextMenu(Menu.buildFromTemplate([
-    ...(update ? [{ label: `Restart and update to ${update}`, click: () => updates.install() }, { type: "separator" }] : []),
-    ...(goals ? [goalMenu(), { type: "separator" }] : []),
+  /** @type {import("electron").MenuItemConstructorOptions[]} */
+  const template = [
+    ...(update ? [{ label: `Restart and update to ${update}`, click: () => updates.install() }, { type: /** @type {const} */ ("separator") }] : []),
+    ...(goals ? [goalMenu(goals), { type: /** @type {const} */ ("separator") }] : []),
     { label: "Show the window", type: "checkbox", checked: window.isVisible(), ...shortcut(SHOW_KEY), click: ({ checked }) => setVisible(checked) },
     { label: "Let clicks through to the game", type: "checkbox", checked: settings.clickThrough, ...shortcut(CLICK_KEY),
       click: ({ checked }) => setClickThrough(checked) },
-    { label: "Opacity", submenu: OPACITIES.map(opacity => ({ label: `${opacity * 100}%`, type: "radio", checked: opacity === settings.opacity,
+    { label: "Opacity", submenu: OPACITIES.map(opacity => ({ label: `${opacity * 100}%`, type: /** @type {const} */ ("radio"), checked: opacity === settings.opacity,
       click: () => setOpacity(opacity) })) },
     { label: "Move to the top right corner", click: resetPlace },
     { type: "separator" },
     { label: "Open the dashboard", enabled: !failed, click: () => { void shell.openExternal(simulatorUrl); } },
     { label: "Quit", click: () => app.quit() },
-  ]));
+  ];
+  tray.setContextMenu(Menu.buildFromTemplate(template));
 }
 
 app.on("before-quit", event => {

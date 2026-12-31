@@ -1,3 +1,4 @@
+// @ts-check
 import { planArtist } from "./artist-plan.js";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { planAllPercent } from "./all-percent-plan.js";
@@ -19,31 +20,37 @@ const WORKER_TAG = "simulation-job-worker";
  * the pivots the game pre-selected at that redraw. With Adaptive Audit
  * settings {opening, opus}, the farm follows the audit's stages.
  */
+/** @param {any} options */
 export function evaluateRedrawnBoardQ(options) {
   const farmed = farmRedrawnBoard(options);
-  return farmed && (estimateFarmQuintessence(farmed.state, farmed.farm, { sketches: options.sketches, alreadyRedrawn: true })
-    ?.projectedPendingQuintessence ?? null);
+  /** @type {any} */
+  const estimate = farmed && estimateFarmQuintessence(farmed.state, farmed.farm, { sketches: options.sketches, alreadyRedrawn: true });
+  return estimate?.projectedPendingQuintessence ?? null;
 }
 
-/** Q paid by a redraw after several run lengths of the same farm, as [{ seconds, log10Q }], for the run journal. */
+/** Q paid by a redraw after several run lengths of the same farm, as [{ seconds, log10Q }], for the run journal. @param {any} options */
 export function evaluateRedrawnBoardCurve({ horizons, ...options }) {
   const farmed = farmRedrawnBoard(options);
   return farmed && horizons.map(seconds => {
-    const pending = estimateFarmQuintessence(farmed.state, farmed.farm, { sketches: options.sketches, alreadyRedrawn: true, horizonSeconds: seconds })
-      ?.projectedPendingQuintessence;
+    /** @type {any} */
+    const estimate = estimateFarmQuintessence(farmed.state, farmed.farm, { sketches: options.sketches, alreadyRedrawn: true, horizonSeconds: seconds });
+    const pending = estimate?.projectedPendingQuintessence;
     if (pending == null) return { seconds, log10Q: null };
     const { collectedQuintessence } = redrawCollectedQuintessence({ ...farmed.state, activeTime: seconds, offlineTime: 0 }, { extraPendingQuintessence: pending });
     return { seconds, log10Q: amountLog10(collectedQuintessence) };
   });
 }
 
+/** @param {any} options */
 function farmRedrawnBoard({ sketches, shopUpgrades = null, skillTree = null, save, board, seed = "auto-redraw", audit = null }) {
   if (!save || !isFullSteamSave(save)) return null;
+  /** @type {any} */
   const state = projectionStateFromSave(save);
   if (shopUpgrades) state[STEAM_SHOP_CATALOG] = shopUpgrades;
   if (skillTree) state[STEAM_SKILL_CATALOG] = skillTree;
   const start = nextRedrawStart(state, normalizeStats(state.playerStats), { alreadyRedrawn: true });
   const ids = [...board].filter(id => Object.hasOwn(sketches, id));
+  /** @type {any} */
   const priorities = state.portfolioPriorityUnlocked ? presetFightPriorities(state.sketchPriorities, sketches) : null;
   const farm = farmFreshBoard({
     sketches, start, saved: state, loadout: presetLoadout(state), board: ids, priorities,
@@ -52,6 +59,7 @@ function farmRedrawnBoard({ sketches, shopUpgrades = null, skillTree = null, sav
   return { state, farm };
 }
 
+/** @type {Record<string, (payload: any) => any>} */
 const JOBS = {
   "all-percent": ({ skillTree, ...options }) => {
     if (skillTree) options.state[STEAM_SKILL_CATALOG] = skillTree;
@@ -72,10 +80,10 @@ const JOBS = {
   },
 };
 
-if (!isMainThread && workerData?.tag === WORKER_TAG) {
+if (!isMainThread && workerData?.tag === WORKER_TAG && parentPort) {
   try {
     parentPort.postMessage({ result: JOBS[workerData.job](workerData.payload) });
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     parentPort.postMessage({ error: error?.message ?? String(error) });
   }
 }
@@ -83,6 +91,9 @@ if (!isMainThread && workerData?.tag === WORKER_TAG) {
 /**
  * Run one heavy simulation job on a worker thread so the HTTP server stays responsive.
  * The Steam shop catalog travels separately because a symbol key does not survive cloning.
+ * @param {string} job
+ * @param {Record<string, any>} payload
+ * @param {{ signal?: AbortSignal | null }} [options]
  */
 export function runSimulationJob(job, payload, { signal = null } = {}) {
   if (!Object.hasOwn(JOBS, job)) return Promise.reject(new Error(`Unknown simulation job: ${job}`));
@@ -100,7 +111,7 @@ export function runSimulationJob(job, payload, { signal = null } = {}) {
       void worker.terminate();
       fn(value);
     };
-    const onAbort = () => finish(reject, signal.reason ?? new DOMException("Aborted", "AbortError"));
+    const onAbort = () => finish(reject, signal?.reason ?? new DOMException("Aborted", "AbortError"));
     signal?.addEventListener("abort", onAbort, { once: true });
     worker.once("message", ({ result, error }) => (error ? finish(reject, new Error(error)) : finish(resolve, result)));
     worker.once("error", error => finish(reject, error));

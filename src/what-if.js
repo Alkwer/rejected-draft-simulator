@@ -11,6 +11,7 @@ import { simulateRoute } from "./route.js";
 import { isFullSteamSave, normalizeStats, sketchIds, toNumber } from "./save.js";
 import { steamMeditationMultiplier } from "./steam-meditation.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
 import { createSteamStatProjection, RewardProjectionError } from "./steam-stat-projection.js";
 import {
   boosterRestriction, getPreciseEraserEligibility, getSketchFightEligibility, sketchToolUnlockState,
@@ -398,7 +399,7 @@ function comparisonCsv(rows) {
 }
 
 export function compareWhatIf({
-  save, sketches = {}, shopUpgrades, targetId, trials = 100, redrawTrials = 500, maxSeconds = 300,
+  save, sketches = {}, shopUpgrades, skillTree, targetId, trials = 100, redrawTrials = 500, maxSeconds = 300,
   seed = "compare-loadouts", loadouts = [], boosterCandidates = [], toolSearch, hiddenSketchIds, attemptGoal = 0.9,
   // Batch runs read only the rates of the last loadout. The trial budget stays the same, so the rates do too.
   ratesOnly = false,
@@ -415,8 +416,12 @@ export function compareWhatIf({
   const saved = parseLoadout({ name: "Saved setup" }, 0);
   const requested = loadouts.map(parseLoadout);
   const explicit = [saved, ...requested, ...(candidateIds ? [] : boostVariants(candidates, requested[0] ?? saved, sketches))];
-  const state = { ...save.state, saveProfile: "steam", [STEAM_SHOP_CATALOG]: shopUpgrades,
-    hiddenSketches: [...new Set([...(sketchIds(save.state.hiddenSketches) ?? []), ...(sketchIds(hiddenSketchIds) ?? [])])] };
+  const state = {
+    ...save.state, saveProfile: "steam",
+    ...(shopUpgrades && { [STEAM_SHOP_CATALOG]: shopUpgrades }),
+    ...(skillTree && { [STEAM_SKILL_CATALOG]: skillTree }),
+    hiddenSketches: [...new Set([...(sketchIds(save.state.hiddenSketches) ?? []), ...(sketchIds(hiddenSketchIds) ?? [])])],
+  };
   if (!(toNumber(state.playerStats?.maxHp) > 0 && toNumber(state.playerStats?.attackSpeed) > 0)) {
     return { status: "unavailable", reason: "The Steam save has incomplete player stats." };
   }
