@@ -4,6 +4,7 @@ import { normalizeCombatLogEntry } from "./calibration.js";
 
 const structuredFields = new Set(["playerStats", "targetStats", "combatAssumptions",
   "playerImmunities", "playerVulnerability", "immunities", "vulnerability"]);
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export function parseObservationCsv(text) {
   const logs = [];
@@ -23,12 +24,18 @@ export function parseObservationCsv(text) {
       } else if (invalid || cells.length !== headings.length) {
         issues.push({ line: recordLine, code: invalid ? "invalid_quoted_csv_cell" : "unexpected_csv_column_count" });
       } else {
-        const raw = Object.fromEntries(headings.map((key, index) => {
+        const raw = Object.create(null);
+        for (let index = 0; index < headings.length; index++) {
+          const key = headings[index];
+          if (FORBIDDEN_KEYS.has(key)) continue;
           const value = cells[index];
-          if (!value || !structuredFields.has(key)) return [key, value];
-          try { return [key, JSON.parse(value)]; }
-          catch { return [key, value]; }
-        }));
+          if (!value || !structuredFields.has(key)) {
+            raw[key] = value;
+            continue;
+          }
+          try { raw[key] = JSON.parse(value); }
+          catch { raw[key] = value; }
+        }
         const log = normalizeCombatLogEntry(raw);
         if (log) logs.push({ ...log, index: recordLine - 1 });
         else issues.push({ line: recordLine, code: "invalid_combat_log_record" });

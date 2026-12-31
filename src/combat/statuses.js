@@ -47,6 +47,7 @@ export const STATUS_CAPS = {
 };
 
 export function addStatus(statuses, status, stacks) {
+  if (!Number.isFinite(stacks) || stacks <= 0) return;
   const uncapped = (statuses[status] ?? 0) + stacks;
   statuses[status] = Math.min(STATUS_CAPS[status] ?? Number.POSITIVE_INFINITY, uncapped);
 }

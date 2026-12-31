@@ -8,16 +8,20 @@ import { synthesisFixture } from "../fixtures/redraw-q-presets.js";
 import { startSimulator } from "../desktop/simulator.js";
 import { monitorAudit } from "../src/adaptive-audit.js";
 import { renameFileWithRetry, writeJsonFileAtomic, writeTextFileAtomic } from "../src/atomic-file.js";
+import { runBatchLoadouts } from "../src/batch-loadouts.js";
 import { createBoardQPool } from "../src/board-q-worker.js";
 import { confidenceInterval95, rollStacks } from "../src/combat/math.js";
 import { stat } from "../src/combat/stats.js";
+import { addStatus } from "../src/combat/statuses.js";
 import { rollSteamBuffConversion } from "../src/combat/steam-statuses.js";
+import { vulnerabilityMultiplier } from "../src/combat/vulnerability.js";
 import { getOpenCommand } from "../src/dev-server-runtime.js";
 import { compareBoardQ } from "../src/framed-q-plan.js";
 import { checkInstalledProduction } from "../src/game-check.js";
 import { updateGameData } from "../src/game-data-update.js";
 import { createHeavyJobLimiter } from "../src/heavy-job-limiter.js";
 import { createNotifier } from "../src/notifications.js";
+import { parseObservationCsv } from "../src/research-library-csv.js";
 import { createObservationImporter } from "../src/research-library-import-worker.js";
 import { createRunJournal, observeRun } from "../src/run-journal.js";
 import { evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
@@ -454,4 +458,54 @@ test("renameFileWithRetry retries transient EBUSY locks", t => {
   });
   assert.equal(attempts, 2);
   assert.equal(fs.readFileSync(dest, "utf8"), "ok");
+});
+
+test("vulnerabilityMultiplier and addStatus reject non-finite and non-positive values", () => {
+  assert.equal(vulnerabilityMultiplier({ vulnerability: ["poisonChance", Number.POSITIVE_INFINITY] }, "poisonChance"), 1);
+  assert.equal(vulnerabilityMultiplier({ vulnerability: ["poisonChance", -3] }, "poisonChance"), 1);
+  assert.equal(vulnerabilityMultiplier({ vulnerability: ["poisonChance", Number.NaN] }, "poisonChance"), 1);
+  assert.equal(vulnerabilityMultiplier({ vulnerability: ["poisonChance", 2.5] }, "poisonChance"), 2.5);
+
+  const statuses = { Burn: 5 };
+  addStatus(statuses, "Burn", Number.NaN);
+  addStatus(statuses, "Burn", Number.POSITIVE_INFINITY);
+  addStatus(statuses, "Burn", -10);
+  addStatus(statuses, "Burn", 0);
+  assert.equal(statuses.Burn, 5);
+  addStatus(statuses, "Burn", 3);
+  assert.equal(statuses.Burn, 8);
+});
+
+test("parseObservationCsv ignores prototype-polluting headers safely", () => {
+  const csv = "targetId,outcome,__proto__,constructor,prototype\nduct_taped_banana,win,polluted,bad,bad\n";
+  const parsed = parseObservationCsv(csv);
+  assert.equal(parsed.logs.length, 1);
+  assert.equal(parsed.logs[0].targetId, "duct_taped_banana");
+  assert.equal(({}).polluted, undefined);
+});
+
+test("runBatchLoadouts removes its abort listener and rejects cleanly if onProgress throws", async () => {
+  const { sketches, state } = synthesisFixture();
+  const save = { meta: { profile: "steam", gameVersion: "0.9782" }, state };
+  const bundle = { sketches, shopUpgrades: {}, skillTree: {} };
+  let added = 0;
+  let removed = 0;
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const origAdd = signal.addEventListener.bind(signal);
+  const origRemove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = (...args) => { added += 1; return origAdd(...args); };
+  signal.removeEventListener = (...args) => { removed += 1; return origRemove(...args); };
+
+  await assert.rejects(
+    () => runBatchLoadouts({
+      save, bundle, targetId: "r1", config: { loadouts: [{ name: "L1" }] },
+      seconds: 5, workers: 1, replicates: 2, trials: 4, redrawTrials: 10, maxSeconds: 15,
+      signal,
+      onProgress() { throw new Error("progress sink failed"); },
+    }),
+    /progress sink failed/,
+  );
+  assert.equal(added, 1);
+  assert.equal(removed, 1);
 });
