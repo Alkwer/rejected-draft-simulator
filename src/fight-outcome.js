@@ -5,7 +5,7 @@ const outcomeLabels = {
   timeout: new Set(["time_out", "stall", "stalled", "stalling", "still_fighting", "still_fighting_at_cutoff"]),
 };
 const timeoutReasons = new Set(["timeout", "timeout_stall", "timeout_regen_wall", "timeout_armor_wall",
-  "timeout_absorb_wall", "timeout_opacity_remedy_wall", "timeout_leap_status_wall", "timeout_max_seconds"]);
+  "timeout_absorb_wall", "timeout_opacity_remedy_wall", "timeout_leap_status_wall", "timeout_haste_runaway", "timeout_max_seconds"]);
 
 export function normalizeFightOutcome(raw) {
   return fightOutcomeEvidence(raw).outcome;

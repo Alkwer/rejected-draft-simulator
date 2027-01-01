@@ -98,6 +98,20 @@ test("resumed trials start fresh and read the current player and combat assumpti
   assert.equal(results.avgSeconds, 0.75);
 });
 
+test("a fight against endlessly growing enemy Haste counts as unfinished instead of failing", () => {
+  const assumptions = combatAssumptionsFromSave({ saveProfile: "steam" });
+  const enemy = { id: "runaway", maxHp: 12000, attack: 160, attackSpeed: 1100, hasteChance: 10000 };
+  const wall = { maxHp: 600, attack: 0, attackSpeed: 2750, armor: 1e6, regen: 1 };
+  const options = { enemy, seed: "haste", trials: 2, maxSeconds: 300, assumptions };
+  const result = runMonteCarlo({ ...options, player: wall });
+  assert.equal(result.timeouts, 2);
+  assert.deepEqual(result.timeoutDiagnoses, { haste_runaway: 2 });
+  assert.equal(result.avgSeconds, 300);
+  assert.equal(runMonteCarloWinRate({ ...options, player: wall }), 0);
+  // A win before the Haste gets out of hand still counts.
+  assert.equal(runMonteCarloWinRate({ ...options, player: { ...wall, attack: 5000 } }), 1);
+});
+
 test("extreme imported stats end with an explicit error instead of stalling the worker", () => {
   const assumptions = combatAssumptionsFromSave({ saveProfile: "steam" });
   const idle = { maxHp: 100, attack: 0, attackSpeed: 1000 };
