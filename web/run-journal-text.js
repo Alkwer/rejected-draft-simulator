@@ -77,6 +77,10 @@ export const timingAssumptions = ({ overheadSeconds, brushes, readyTimeSkips = 0
   ...brushNote(brushes),
 ];
 
+/** Why the best moment of an early run is no advice yet. */
+const earlyReason = ({ early, best }) => `It has no ${early.missing} Concept yet and would pay ${formatQ(best.quintessence)} Q, against ${
+  formatQ(early.averageQuintessence)} Q for your average redraw. The forecast leaves out the wins still to come. Redraw only if you can no longer win here.`;
+
 /** The game saves more often than this while it runs. An older save no longer tells how the run is doing now. */
 const LIVE_SAVE_MS = 10 * 60_000;
 
@@ -86,6 +90,7 @@ const LIVE_SAVE_MS = 10 * 60_000;
  */
 export function redrawVerdict(timing, savedAt, now) {
   if (!timing?.best) return { headline: "When to redraw", lead: timingSummary(timing)[0] };
+  if (timing.early) return { headline: "Keep playing this run", lead: earlyReason(timing) };
   const { status, current, best, gain, readyTimeSkips = 0, holdTimeSkips = false } = timing;
   const rate = `${formatQ(current.perHour)} to ${formatQ(best.perHour)} Q per hour, ${times(gain)} the current rate`;
   if (status === "now") {
@@ -109,7 +114,7 @@ export function timingSummary(timing) {
   if (timing.status === "unsupported") return ["Redraw timing is not available for this save."];
   if (timing.status === "no_q") return ["This run has no Quintessence yet, so keep playing it."];
   const { current, best, elapsedSeconds, readyTimeSkips = 0 } = timing;
-  const headline = {
+  const headline = timing.early ? `Keep playing this run. ${earlyReason(timing)}` : {
     now: readyTimeSkips > 0
       ? `${readySkipHeadline(readyTimeSkips)}. Waiting no longer raises Q per hour.`
       : "Redraw now. Waiting no longer raises Q per hour.",

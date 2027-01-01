@@ -297,7 +297,10 @@ export function createWebAnalysis({
       ? rawQPlan : null;
     // The horizon is then the best moment to redraw, not a window the player or a default chose, or the 24 h limit.
     if (qPlan && redrawTiming?.status === "wait" && redrawTiming.best.seconds <= qHorizonSeconds) qPlan.redrawDue = true;
-    const qRecommendation = qPlan
+    // The start of a run pays through the wins that follow, which the Q forecast leaves out. Farm rewards until then.
+    const buildsRun = nextMoveGoal === "board" && pendingQGoal == null && redrawTiming?.early && qPlan?.improvesRedrawRate !== true
+      && !qPlan?.bestId && activeSketches.some(row => !row.hidden && row.remainingToMax > 0 && row.winRate >= 0.5);
+    const qRecommendation = qPlan && !buildsRun
       ? (qPlan.improvesRedrawRate === false
         ? {
           action: "redraw", targetId: null, reason: "redraw_rate_peaked", qPlanComplete: qPlan.complete,
