@@ -5,6 +5,7 @@ import { compareBoardQ, createPivotQOutlook } from "../src/framed-q-plan.js";
 import { improvesRedrawRate, planRedrawTiming } from "../src/redraw-timing.js";
 import { describeBoardQ } from "../web/framed-q-summary.js";
 import { describeNextMove } from "../web/next-move.js";
+import { redrawVerdict, timingSummary } from "../web/run-journal-text.js";
 import { createWebAnalysis } from "../src/web-core.js";
 import { comparePendingQuintessence, estimateSteamQuintessence } from "../src/steam-quintessence.js";
 
@@ -343,6 +344,26 @@ test("the next move names the redraw time only when the forecast reaches it", ()
   const [soonLate, soonTitle] = titleFor("1e5");
   assert.equal(soonLate, false);
   assert.match(soonTitle, /^Redraw in about 12\.5 min$/);
+});
+
+test("the start of a run farms on instead of naming a redraw time", () => {
+  const early = { ...steam, redrawCount: 10, totalQuintessenceGained: "1e8", activeTime: 3,
+    concepts: { Graphite: "1" }, conceptMilestones: { Graphite: 1 }, maxReachedConceptMilestones: { Graphite: 1, Wax: 1 },
+    fundamentals: { maxVictories: 20 }, multiverse: { currentUniverseId: "mv-easy-5" } };
+  const timing = planRedrawTiming(early);
+  assert.notEqual(timing.status, "rising");
+  assert.equal(timing.early.missing, "Wax");
+  assert.equal(Number(timing.early.averageQuintessence), 1e7);
+  assert.equal(redrawVerdict(timing, 0, 0).headline, "Keep playing this run");
+  assert.match(timingSummary(timing)[0], /^Keep playing this run\. It has no Wax Concept yet and would pay .+ against 1\.00e7 Q for your average redraw\./);
+  const board = [sketch("idle", "scrap", 1, [{ name: "Graphite", amount: 5 }])];
+  assert.match(analyzeBoard(board, early).nextAction.title, /idle$/);
+  // A board without a winnable fight has nothing to wait for.
+  assert.doesNotMatch(analyzeBoard([sketch("wall", "scrap", 1e12)], early).nextAction.title, /wall/);
+  // A regained Concept, or a payout above the average, makes the best moment count again.
+  for (const change of [{ conceptMilestones: { Graphite: 1, Wax: 1 } }, { totalQuintessenceGained: "1" }, { maxReachedConceptMilestones: {} }]) {
+    assert.equal(planRedrawTiming({ ...early, ...change }).early, undefined);
+  }
 });
 
 test("only eligible visible targets are compared, including rematches below the victory limit", () => {

@@ -47,6 +47,20 @@ function nextTimeSkipSeconds(state) {
 }
 
 /**
+ * A run that has not regained a Concept earlier runs had, and that would pay less than the average redraw so far.
+ * Its next wins change the forecast far more than waiting does, so its best moment means nothing yet.
+ * @param {Record<string, any>} state @param {number} logQ log10 of the best payout in the forecast
+ */
+function earlyRun(state, logQ) {
+  const missing = Object.keys(state.maxReachedConceptMilestones ?? {})
+    .find(currency => toNumber(state.maxReachedConceptMilestones[currency]) > 0 && !(toNumber(state.conceptMilestones?.[currency]) > 0));
+  const redraws = toNumber(state.redrawCount);
+  if (!missing || !(redraws > 0)) return null;
+  const average = log10(Amount.from(state.totalQuintessenceGained ?? 0)) - Math.log10(redraws);
+  return average > logQ ? { missing, averageQuintessence: fromLog10(average) } : null;
+}
+
+/**
  * When to redraw for the most Quintessence per hour of the whole run, including the time spent
  * finding the next board. The forecast covers synthesis, the milestones Steam buys by itself,
  * Temporal Skips and softcap, and applies the redraw payout rules of the mode and universe.
@@ -114,7 +128,8 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   const top = best();
   const gain = 10 ** (top.logRate - now.logRate);
   const status = !(gain >= MIN_GAIN) ? "now" : top.seconds >= MAX_HORIZON ? "rising" : "wait";
-  return { ...base, readyTimeSkips, ...(status !== "now" && top.forecast.timeSkipsHeld && { holdTimeSkips: true }),
+  const early = status === "rising" ? null : earlyRun(state, top.logQ);
+  return { ...base, readyTimeSkips, ...(early && { early }), ...(status !== "now" && top.forecast.timeSkipsHeld && { holdTimeSkips: true }),
     status, current: present(now), best: present(status === "now" ? now : top),
     gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present) };
 }
