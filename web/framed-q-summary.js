@@ -114,7 +114,7 @@ export function describeBoardQ(plan) {
   const summary = plan.goalAmount != null
     ? `${pending}. Estimated ${Number((100 * goalChance).toFixed(1))}% chance to reach ${plan.goalAmount} pending Q.${routeNote ? " " + routeNote : ""}`
     : best ? `${pending} (synthesis alone: ${amount(baseline, digits)}). ${routeNote}`
-    : `${pending}. No evaluated farm beats synthesis alone.`;
+    : `${pending}. ${plan.negligibleGain ? "Fights on this board add less than 1% to that." : "No evaluated farm beats synthesis alone."}`;
   const sample = plan.combatSample;
   const sampleNote = sample
     ? `${describeCombatSample(sample)} ${best?.combatSample
@@ -138,7 +138,7 @@ export function describeBoardQ(plan) {
   ].filter(Boolean).join(" ");
   return {
     type: best ? "farm_for_q" : "synthesis_only",
-    title: best?.clear ? best.name : best ? `Farm ${best.name}` : "Synthesize until redraw",
+    title: best?.clear ? best.name : best ? `Farm ${best.name}` : plan.redrawDue ? `Redraw in about ${duration(horizonSeconds)}` : "Synthesize until redraw",
     summary: best?.combatSample ? `${summary} ${RARE_WINS_UNCERTAIN}` : summary,
     ...(milestones && { assumptions: milestones }),
     ...(evidence.length && { evidence }),

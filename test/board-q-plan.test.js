@@ -133,7 +133,9 @@ test("averaging pending Q after different Pinnacle outcomes preserves large expo
     fundamentals: { ...overkillSave.fundamentals, quintessencePinnacle: 1 } };
   const result = compare([overkillTarget(0)], state, overkillOptions);
   assert.equal(result.baseline, "9e400");
-  assert.equal(result.bestId, "test");
+  // The fights add 0.2%, too little to recommend without a goal.
+  assert.equal(result.bestId, null);
+  assert.equal(result.negligibleGain, true);
   assert.equal(comparePendingQuintessence(result.rows[0].pendingQ, "9.018883333333333e400", 1e-13), 0);
 
   const withGoal = compare([overkillTarget(0)], state, { ...overkillOptions, pendingQGoal: "90.2e399" });
@@ -305,8 +307,28 @@ test("deadline ranking keeps exponents beyond Number range and prefers synthesis
   assert.equal(comparePendingQuintessence("0", "1e-400", 1e-11), -1);
 
   const boosted = compare([idleWin], { ...state, fundamentals: { maxVictories: 1, quintessencePinnacle: 1 } });
-  assert.equal(boosted.bestId, "idle");
+  assert.equal(boosted.bestId, null);
+  assert.equal(boosted.negligibleGain, true);
   assert.ok(comparePendingQuintessence(boosted.rows[0].pendingQ, boosted.baseline) > 0);
+});
+
+test("a farm is recommended only when it adds at least 1% of the pending Q", () => {
+  // One maxed sketch raises production by (1 + (1 + 100) / 10000), so the share of Q already pending sets the gain.
+  const at = (pendingQuintessence, options) => compare([sketch("idle")], { redrawCount: 1, totalQuintessenceGained: "1e9",
+    pendingQuintessence, concepts: { Graphite: "1e6" }, fundamentals: { maxVictories: 400, quintessencePinnacle: 1 },
+    sketchVictories: { idle: 399 } }, options);
+  const clear = at("0");
+  assert.equal(clear.bestId, "idle");
+  assert.equal(clear.negligibleGain, undefined);
+  const small = at("9e8");
+  assert.ok(comparePendingQuintessence(small.rows[0].pendingQ, small.baseline) > 0);
+  assert.equal(small.bestId, null);
+  assert.equal(describeBoardQ(small).title, "Synthesize until redraw");
+  assert.match(describeBoardQ(small).summary, /Fights on this board add less than 1% to that\.$/);
+  const due = describeBoardQ({ ...small, horizonSeconds: 180, redrawDue: true });
+  assert.deepEqual([due.type, due.title], ["synthesis_only", "Redraw in about 3 min"]);
+  // A chosen goal is ranked by its chance, where a small gain can decide.
+  assert.equal(at("9e8", { pendingQGoal: small.rows[0].pendingQ }).bestId, "idle");
 });
 
 test("only eligible visible targets are compared, including rematches below the victory limit", () => {

@@ -295,6 +295,8 @@ export function createWebAnalysis({
     // unless the user explicitly requested a pending Q goal.
     const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
       ? rawQPlan : null;
+    // The horizon is then the best moment to redraw, not a window the player or a default chose.
+    if (qPlan && redrawTiming?.status === "wait") qPlan.redrawDue = true;
     const qRecommendation = qPlan
       ? (qPlan.improvesRedrawRate === false
         ? {

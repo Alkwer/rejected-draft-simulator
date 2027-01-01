@@ -25,6 +25,8 @@ const MIN_RARE_COMBAT_TRIALS = 384;
 const MAX_RARE_COMBAT_TRIALS = 2048;
 const PATHS_PER_TRIAL = 8;
 const Q_RELATIVE_TOLERANCE = 1e-11;
+// Fights that add a smaller share of the pending Q are not worth recommending.
+const MIN_FARM_GAIN = 0.01;
 // The whole-board route covers what single opponents and pairs cannot.
 const MIN_CLEAR_OPPONENTS = 3;
 const CLEAR_TRIALS = 8;
@@ -830,6 +832,10 @@ export function compareBoardQ(options, openLanes = serialLanes) {
     (!hasGoal || leading.goalChance === row.goalChance) &&
     comparePendingQuintessence(maximum, row.pendingQ, Q_RELATIVE_TOLERANCE) === 0) : [];
   let best = ties.sort(preferBoardRow)[0];
+  if (best && !hasGoal && comparePendingQuintessence(best.pendingQ, result.baseline, MIN_FARM_GAIN) === 0) {
+    best = undefined;
+    result.negligibleGain = true;
+  }
   if (run.redrawTiming) {
     const [rateWinner] = ranked.filter(row => row._redrawRate && !row._redrawRate.unsupported)
       .sort((a, b) => {
@@ -839,6 +845,7 @@ export function compareBoardQ(options, openLanes = serialLanes) {
     if (rateWinner) {
       best = rateWinner;
       result.improvesRedrawRate = true;
+      delete result.negligibleGain;
       const { horizonSeconds, pendingQuintessence, baselinePendingQuintessence, forecast } = rateWinner._redrawRate;
       if (horizonSeconds !== result.horizonSeconds) {
         result.recommended = { horizonSeconds, pendingQ: pendingQuintessence, baseline: baselinePendingQuintessence,
