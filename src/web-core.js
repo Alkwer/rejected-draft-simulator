@@ -18,6 +18,7 @@ import { planMeditation } from "./meditation-plan.js";
 import { meditationStatPool } from "./steam-meditation.js";
 import { planCreativePivot } from "./creative-pivot-plan.js";
 import { createPivotFarmOutlook } from "./pivot-farm-outlook.js";
+import { createBrushHints } from "./brush-hints.js";
 import { analyzeBuildAdvice } from "./build-advisor.js";
 import { projectVictories, simulateRoute } from "./route.js";
 import { parseRouteSpecs } from "./route-options.js";
@@ -548,6 +549,7 @@ export function createWebAnalysis({
   finishStage("board_tools");
   const artistOdds = artistDecides ? earlyArtistOdds : readArtistOdds();
   finishStage("artist");
+  const universe = describeUniverse(save, state, sketches, artistOdds, nextMoveGoal === "board" && pendingQGoal != null);
 
   return {
     ...(replayIdentity && { replayIdentity }),
@@ -573,7 +575,8 @@ export function createWebAnalysis({
     nextMoveGoal,
     nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
     boardTools,
-    universe: describeUniverse(save, state, sketches, artistOdds, nextMoveGoal === "board" && pendingQGoal != null),
+    universe,
+    brushHints: createBrushHints(state, { rows: activeSketches, sketches, toolCurrency: universe?.unlock?.currency }),
     strategicPlan,
     targetComparisons,
     comparisonMaxSeconds: configuredLimit,

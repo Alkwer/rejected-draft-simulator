@@ -23,7 +23,9 @@
 #stats dt { color: var(--muted-dark); font-size: 12px; line-height: 1.3; }
 #stats dd { margin: 2px 0 0; color: var(--ink); font-size: 18px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 #reasoning { padding: 10px 16px 12px; color: var(--muted-dark); font-size: 13px; }
-#stats:empty + #reasoning { padding-top: 0; }
+#stats:empty + #brushes:empty + #reasoning { padding-top: 0; }
+#brushes { padding: 10px 16px 0; font-size: 13px; }
+#stats:empty + #brushes { padding-top: 0; }
 #goal, #universe, #intro { padding: 10px 16px 0; font-size: 13px; }
 #universe { color: var(--muted-dark); }
 .overlay footer { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 10px 16px 12px; color: var(--muted-dark); font-size: 12px; }

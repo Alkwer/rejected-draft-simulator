@@ -1623,6 +1623,7 @@ function renderNextAction(analysis) {
   els.nextActionBody.innerHTML = `
     <h2>${escapeHtml(move.title)}</h2>
     ${move.reasoning ? `<span>${escapeHtml(move.reasoning)}</span>` : ""}
+    ${move.brushes ? `<p class="brush-hint">${escapeHtml(move.brushes)}</p>` : ""}
     ${move.assumptions ? `<p class="next-action-note">${escapeHtml(move.assumptions)}</p>` : ""}
   `;
   if (qPlan?.baseline != null) renderBoardQComparison(qPlan);

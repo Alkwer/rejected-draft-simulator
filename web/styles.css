@@ -1133,6 +1133,9 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--placeholder
 .next-action-body > div > span { max-width: 58ch; }
 .next-action-body .next-action-note { max-width: 58ch; margin: 6px 0 0; color: var(--muted-dark); font-size: 13px; line-height: 1.45; }
 .next-action-body button { margin-top: 12px; }
+/* A Brush that costs Q now. The mark keeps it apart from the other notes without relying on color. */
+.brush-hint { max-width: 58ch; margin: 8px 0 0; color: var(--caution); font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.brush-hint::before { content: ""; display: inline-block; width: .5em; height: .5em; margin: 0 .6em .1em .1em; border: 2px solid currentColor; transform: rotate(45deg); vertical-align: middle; }
 .next-action-body .farm-batch { max-width: 70ch; margin-top: 8px; line-height: 1.5; }
 .next-action-body details { max-width: 72ch; margin-top: 8px; }
 .next-action-body details summary { padding: 4px 0; cursor: pointer; }

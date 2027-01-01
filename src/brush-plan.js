@@ -28,7 +28,7 @@ export const isBrushMinutes = minutes => typeof minutes === "number" && Number.i
 export const isBrushSoftcaps = count => typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= MAX_BRUSH_SOFTCAPS;
 
 /** @param {Record<string, any>} state @param {string} perk */
-const hasPerk = (state, perk) => (state.gameMode === "easy" ? toNumber(state.easyArtistDefeats) > 0
+export const hasPerk = (state, perk) => (state.gameMode === "easy" ? toNumber(state.easyArtistDefeats) > 0
   : (state.multiverse?.firstClearPerkIds ?? []).includes(perk));
 
 /** Brushes in the inventory that change Q. @param {Record<string, any>} state @returns {Brush[]} */
@@ -214,7 +214,7 @@ function mergeSwaps({ plan, value }, total) {
 const present = item => item.brushes.map(({ id, tier, effects }) => ({ id, tier, effects: qEffects(effects) }));
 
 /** @param {Record<string, any>} state @param {Schedule} schedule @param {number} minutes @param {string} [pendingGoal] */
-function estimateSchedule(state, schedule, minutes, pendingGoal) {
+export function estimateSchedule(state, schedule, minutes, pendingGoal) {
   const collectibles = { ...state.multiverse.collectibles, equippedEffects: schedule[0].effects };
   return estimateSteamQuintessence({ ...state, multiverse: { ...state.multiverse, collectibles } }, {
     horizonSeconds: minutes * 60, milestonePolicy: "bridge", pendingGoal,

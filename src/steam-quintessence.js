@@ -127,7 +127,7 @@ export class Amount {
 const ZERO = new Amount(0);
 const ONE = new Amount(1);
 const TWO = new Amount(2);
-const MILESTONE_AMOUNTS = MILESTONE_THRESHOLDS.map((threshold) => Amount.from(threshold));
+export const MILESTONE_AMOUNTS = MILESTONE_THRESHOLDS.map((threshold) => Amount.from(threshold));
 const MILESTONE_PRODUCTION = MILESTONE_PRODUCTION_EXPONENTS.map((exponent) => new Amount(1, exponent));
 const SCALING_GENERATOR_RATE = new Amount(1, -4);
 
