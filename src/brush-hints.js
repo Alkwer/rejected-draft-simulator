@@ -129,14 +129,15 @@ function planMilestone(state, inventory, best, goalOf) {
 }
 
 /**
- * What to change about the worn Brushes now, and about the preset a redraw loads. Null when nothing clearly pays.
+ * What to change about the worn Brushes now, and about the preset a redraw loads. Null when nothing clearly pays, and
+ * without Advanced Brush Settings, because every swap would then be manual work.
  * @param {any} state
  * @param {{ rows: any[], sketches: Record<string, any>, toolCurrency?: string | null }} options
  *   rows: the board with its fight odds. toolCurrency: what the locked Artist tool costs.
  */
 export function createBrushHints(state, { rows, sketches, toolCurrency = null }) {
   const collectibles = state.multiverse?.collectibles;
-  if (!isFullSteamSave(state) || !collectibles || switchesBrushes(state)) return null;
+  if (!isFullSteamSave(state) || !collectibles || !hasPerk(state, "advanced-brush-settings") || switchesBrushes(state)) return null;
   const plan = planBrushes(state, { minutes: WEAR_MINUTES });
   if (!("single" in plan)) return null;
   /** @type {Brush[]} */

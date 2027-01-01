@@ -4,13 +4,14 @@ import { createBrushHints } from "../src/brush-hints.js";
 import { describeNextMove } from "../web/next-move.js";
 import { describeBrushHints } from "../web/run-journal-text.js";
 
+const PERK = "advanced-brush-settings";
 const CONCEPTS = ["Graphite", "Wax", "Charcoal", "Coffee", "Ink", "Marker", "Acrylic", "Spray", "Photon", "Gold Leaf"];
 const brush = (id, effects, extra) => ({ id, tier: 1, effects, ...extra });
 const Q = brush("q", { "reward:Graphite": 20, qe: 20 });
 const WAX = brush("wax", { "reward:Wax": 23.9 });
 const preset = (...brushIds) => ({ brushIds, battleCurrencies: [], milestoneCurrencies: [] });
 
-function state({ worn = WAX, brushes = [Q, WAX], presets = [], milestones = { Graphite: 1, Wax: 1 }, earned = {}, battle = earned, perks = [], universe = "mv-original", ...collectibles } = {}) {
+function state({ worn = WAX, brushes = [Q, WAX], presets = [], milestones = { Graphite: 1, Wax: 1 }, earned = {}, battle = earned, perks = [PERK], universe = "mv-original", ...collectibles } = {}) {
   const each = value => Object.fromEntries(CONCEPTS.map(name => [name, value]));
   return {
     saveProfile: "steam", lastOpenedGameVersion: "v0.9782", redrawCount: 5, totalQuintessenceGained: "1e6", pendingQuintessence: "10",
@@ -42,7 +43,7 @@ test("nothing is said when a change does not clearly pay", () => {
   assert.equal(hints(state({ universe: "mv-hard-3" })), null);
   assert.equal(hints(state({ brushes: [{ ...Q, toBeRecycled: true }, WAX] })), null);
   const automatic = { ...preset("q"), battleCurrencies: ["Graphite"] };
-  assert.equal(hints(state({ presets: [automatic], perks: ["advanced-brush-settings"] })), null);
+  assert.equal(hints(state({ presets: [automatic] })), null);
   assert.equal(describeBrushHints(null), "");
 });
 
@@ -91,15 +92,24 @@ test("a redraw preset that the next run needs for its milestone is left alone", 
   assert.equal(hints(saved("5000")).redraw.loads, 1);
   // With the perk the milestone survives the redraw.
   const kept = { ...saved("1000") };
-  kept.multiverse = { ...kept.multiverse, firstClearPerkIds: ["preserve-wax-charcoal-milestones"] };
+  kept.multiverse = { ...kept.multiverse, firstClearPerkIds: [PERK, "preserve-wax-charcoal-milestones"] };
   assert.equal(hints(kept).redraw.loads, 1);
 });
 
 test("presets that switch by themselves silence the milestone hint too", () => {
   const automatic = { ...preset("wax"), milestoneCurrencies: ["Wax"] };
   const start = { worn: Q, milestones: { Graphite: 1 }, presets: [preset("q"), automatic] };
-  assert.equal(hints(state(start), [row]).now.type, "milestone");
-  assert.equal(hints(state({ ...start, perks: ["advanced-brush-settings"] }), [row]), null);
+  assert.equal(hints(state({ ...start, presets: [preset("q"), preset("wax")] }), [row]).now.type, "milestone");
+  assert.equal(hints(state(start), [row]), null);
+});
+
+test("without Advanced Brush Settings no swap is suggested", () => {
+  const presets = [preset("wax"), preset("q")];
+  const swap = { presets, redrawPreset: 0, earned: { Wax: "500000" } };
+  const milestone = { worn: Q, milestones: { Graphite: 1 }, presets };
+  assert.ok(hints(state(swap)).now && hints(state(swap)).redraw && hints(state(milestone), [row]).now);
+  assert.equal(hints(state({ ...swap, perks: [] })), null);
+  assert.equal(hints(state({ ...milestone, perks: [] }), [row]), null);
 });
 
 test("collection time counts the end of Battle Speedup and every credit of a win", () => {
@@ -122,10 +132,10 @@ test("generators that lock again do not change the redraw preset", () => {
   const saved = { ...state({ worn: Q, brushes, presets, redrawPreset: 0, earned: { Wax: "5000" } }), conceptualBridgeUnlocked: true,
     maxReachedConceptMilestones: { Wax: 1 }, waxGeneratorUnlocked: true, fundamentals: { generatorMultiplier: 100 } };
   assert.equal(hints(saved)?.redraw ?? null, null);
-  const kept = { ...saved, multiverse: { ...saved.multiverse, firstClearPerkIds: ["preserve-generator-tools"] } };
+  const kept = { ...saved, multiverse: { ...saved.multiverse, firstClearPerkIds: [PERK, "preserve-generator-tools"] } };
   kept.multiverse.collectibles = { ...kept.multiverse.collectibles, presets: [preset("concept"), preset("q")] };
   assert.equal(hints(kept)?.redraw ?? null, null);
-  assert.equal(hints({ ...kept, multiverse: { ...kept.multiverse, firstClearPerkIds: [] } }).redraw.preset, 2);
+  assert.equal(hints({ ...kept, multiverse: { ...kept.multiverse, firstClearPerkIds: [PERK] } }).redraw.preset, 2);
 });
 
 test("the next move carries the line for the dashboard and the small window", () => {
