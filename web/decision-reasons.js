@@ -26,6 +26,7 @@ const descriptions = {
   win_interval_crosses_fight_threshold: "More trials are needed to tell whether this fight meets the win goal.",
   best_visible_sketch_has_good_odds: "Another visible opponent offers a favorable fight.",
   best_board_reward_rate: "Best estimated reward per second among opponents with similar win odds.",
+  artist_closer: "Brings the Artist closest for the time it takes among the opponents you can beat.",
   target_gain_per_minute: "Largest estimated gain in target win chance per minute among the tested farm batches.",
   recheck_target_farm: "Reload your save after the batch to update the target forecast.",
   buy_after_target_farm: "Buy the projected upgrades shown below, then reload your save.",

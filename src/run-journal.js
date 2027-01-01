@@ -171,10 +171,10 @@ export function writeJsonFile(file, value) {
  * @param {{ root: string, steamSaveDir?: string, getSketches?: () => Record<string, any>,
  *   getShopUpgrades?: () => Record<string, any> | null, getSkillTree?: () => Record<string, any> | null,
  *   forecast?: ((save: Record<string, any>, options: { signal: AbortSignal }) => Promise<ForecastPoint[]>) | null,
- *   onEvent?: (event: Record<string, any>) => unknown, onError?: (error: any) => void, now?: () => number,
+ *   redrawAlerts?: () => boolean, onEvent?: (event: Record<string, any>) => unknown, onError?: (error: any) => void, now?: () => number,
  *   readSave?: () => Record<string, any> | null, changed?: () => boolean }} options
  */
-export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), getShopUpgrades = () => null, getSkillTree = () => null, forecast = null, onEvent, onError = () => {},
+export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), getShopUpgrades = () => null, getSkillTree = () => null, forecast = null, redrawAlerts = () => true, onEvent, onError = () => {},
   now = Date.now, readSave = () => { const file = findActiveSteamSave(steamSaveDir); return file ? readSaveFile(file) : null; },
   changed = saveChangeCheck(steamSaveDir) }) {
   const catalogs = () => ({ shopUpgrades: getShopUpgrades(), skillTree: getSkillTree() });
@@ -306,7 +306,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
   }
 
   function checkTiming(saveFile) {
-    if (!onEvent || !current || current.notified || sendingAlert || !isFarm(current.last) || now() - checkedTimingAt < TIMING_MS) return;
+    if (!onEvent || !redrawAlerts() || !current || current.notified || sendingAlert || !isFarm(current.last) || now() - checkedTimingAt < TIMING_MS) return;
     // Recent wins mean the run still grows in ways the timing forecast leaves out.
     if (current.last.savedAt - current.activeAt < QUIET_MS) return;
     checkedTimingAt = now();

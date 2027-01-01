@@ -40,6 +40,8 @@ export function describeNextMove(analysis) {
     title: canCheckRoute ? "Check this board before farming" : action.title,
     tone: canCheckRoute ? "neutral" : decisionTone(action),
     reasoning,
+    /** How this run stands against the goal when the move itself does not say it. */
+    goalNote: action.goalNote ?? "",
     assumptions: action.assumptions ?? "",
     /** Caveats the reasoning does not already state. */
     evidence: [

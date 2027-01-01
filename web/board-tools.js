@@ -397,7 +397,7 @@ export function initBoardTools({ api, requestSettings }) {
       return;
     }
     panel.hidden = false;
-    const goalLabels = { target: `Goal: ${analysis.target?.name ?? "target"}`, board: "Goal: board farm", pending_q: "Goal: most Q" };
+    const goalLabels = { target: `Goal: ${analysis.target?.name ?? "target"}`, board: "Goal: board farm", artist: "Goal: beat the Artist", pending_q: "Goal: most Q" };
     context.textContent = goalLabels[analysis.nextMoveGoal] ?? "";
     renderMeditation(tools.meditation, {
       deep: false,

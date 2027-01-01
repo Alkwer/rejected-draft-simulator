@@ -56,6 +56,28 @@ export function artistGains(plan) {
   };
 }
 
+/** What one farm does for the Artist. @param {{ from: number, needed: number, seconds: number }} farm */
+export const describeArtistFarm = ({ from, needed, seconds }) =>
+  `It cuts the attack and max HP you still need for the Artist from ${factor(from)} to ${factor(needed)} in ${seconds < 60 ? "" : "about "}${duration(seconds)}.`;
+
+/** How this run stands against the Artist, for the goal to beat them. Empty when the next move already says it. @param {any} plan */
+export function artistGoalNote(plan) {
+  if (plan?.status === "beaten") return "You have beaten this universe's Artist, so this plays for Q. Reincarnate when you are ready.";
+  if (plan?.status === "locked") {
+    return !plan.unlock || plan.unlock.share >= 1 ? "" : `The Artist is still locked. The tool costs ${formatQ(plan.unlock.price)} ${plan.unlock.currency}, and you have ${ownedShare(plan.unlock)} of it.`;
+  }
+  if (plan?.status === "farm") {
+    const first = plan.outlook.find((/** @type {any} */ point) => point.worthwhile);
+    return `Do not redraw: if this run goes on for ${formatDuration(first.seconds)}, you would win about ${percent(first.winRate)} of fights against the Artist. Now: ${percent(plan.odds.winRate)}.`;
+  }
+  if (plan?.status === "build") {
+    const last = plan.outlook.at(-1);
+    return `${!(last?.winRate > 0) ? `This run is not expected to beat the Artist${last ? `, even after ${formatDuration(last.seconds)} more` : ""}`
+      : `Even ${formatDuration(last.seconds)} more would win only ${percent(last.winRate)} of fights against the Artist`}. Play for Q and buy permanent upgrades first. Rank skills under Skill Tree shows which ones bring the Artist closest.`;
+  }
+  return "";
+}
+
 const duration = (/** @type {number} */ seconds) => (seconds < 60 ? "under 1 min" : formatDuration(seconds));
 
 /**

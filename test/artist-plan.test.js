@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { artistFromState, currentArtistOdds, planArtist, scaleArtist, universeProgress } from "../src/artist-plan.js";
+import { planArtistGoal } from "../src/artist-goal.js";
 import { rankArtistGains } from "../src/artist-gains.js";
 import { projectVictories } from "../src/route.js";
 import { STEAM_ARTISTS } from "../src/combat/steam-artists.js";
@@ -11,7 +12,7 @@ import { runSimulationJob } from "../src/simulation-job-worker.js";
 import { nextSkillRanks } from "../src/steam-skill-tree.js";
 import { createCompanionAnalysis, createWebAnalysis } from "../src/web-core.js";
 import { describeNextMove } from "../web/next-move.js";
-import { artistGains, artistKeeps, artistSummary, universeChecklist } from "../web/artist-text.js";
+import { artistGains, artistGoalNote, artistKeeps, artistSummary, universeChecklist } from "../web/artist-text.js";
 
 function state({ universe = "mv-original", multiverse = {}, ...extra } = {}) {
   return { saveProfile: "steam", gameMode: "standard", fundamentals: {}, currencies: {}, skillLevels: {},
@@ -209,6 +210,45 @@ test("Next move recommends the Artist only when ready and only for the board goa
   const early = analyze({ maxHp: 1000, attack: 100, attackSpeed: 500 });
   assert.notEqual(early.recommendation.action, "fight_artist");
   assert.match(universeChecklist(early.universe).hint, /Next: beat the Artist, no win in 20 simulated fights yet$/);
+});
+
+test("the Artist goal weighs a try by the time until a win", () => {
+  const unlocked = state({ multiverse: { currentUniverseArtistUnlocked: true }, availableSketches: [] });
+  const plan = (baseStats, saved = unlocked) => planArtistGoal({ state: saved, baseStats, sketches: {}, seed: "x" });
+  const close = factor => plan({ ...weak, maxHp: 1e8 * factor, attack: 1.4e7 * factor });
+  // These fights take over 5 minutes. At about 85% a win still comes soon enough, at about 30% it does not.
+  const likely = close(5.7);
+  assert.equal(likely.status, "fight");
+  assert.ok(!likely.odds.ready && likely.secondsPerWin <= 600);
+  const rare = close(5.6);
+  assert.ok(rare.odds.winRate > 0.1 && rare.status !== "fight");
+  const hopeless = plan({ ...weak, maxHp: 10, attack: 1 }, { ...unlocked, playerStats: { ...weak, maxHp: 10, attack: 1 } });
+  assert.equal(hopeless.status, "build");
+  assert.deepEqual([hopeless.outlook.length, hopeless.outlook.at(-1).winRate], [4, 0]);
+  assert.match(artistGoalNote(hopeless), /^This run is not expected to beat the Artist, even after 4(\.0)? h more\. Play for Q/);
+  assert.equal(plan(weak, state({ multiverse: { currentUniverseArtistUnlocked: true, currentUniverseArtistDefeated: true } })).status, "beaten");
+  assert.equal(plan(weak, state({})).status, "locked");
+  assert.equal(plan(weak, state({ universe: "mv-unknown" })), null);
+  const note = artistGoalNote({ status: "farm", odds: { winRate: 0 }, outlook: [{ seconds: 3600, winRate: 0, worthwhile: false }, { seconds: 7200, winRate: 0.55, worthwhile: true }] });
+  assert.match(note, /^Do not redraw: if this run goes on for 2(\.0)? h, you would win about 55% of fights against the Artist\. Now: 0%\.$/);
+});
+
+test("the Artist goal leads the next move, or says why it follows Q for now", () => {
+  const sketches = { easy: { id: "easy", name: "Easy", rarity: "scrap", stats: { maxHp: 1, attack: 0, attackSpeed: 3000 }, rewards: [], currencyRewards: [{ name: "Graphite", amount: 10 }] } };
+  const analyze = (playerStats, multiverse = { currentUniverseArtistUnlocked: true }, nextMoveGoal = "artist") => createWebAnalysis({ sketches, targetId: "easy", trials: 4, maxSeconds: 5, nextMoveGoal,
+    save: { meta: { profile: "steam" }, version: 88, state: { ...state({ multiverse }), playerStats, redrawCount: 1,
+      availableSketches: ["easy"], sketchVictories: {}, fundamentals: { maxVictories: 5 } } } });
+  const fight = analyze({ ...weak, maxHp: 1e13, attack: 1e12 });
+  assert.deepEqual([fight.nextMoveGoal, fight.nextAction.title], ["artist", "Fight the Artist"]);
+  const young = { maxHp: 1000, attack: 100, attackSpeed: 500 };
+  const early = analyze(young);
+  const board = analyze(young, undefined, "board");
+  assert.equal(early.nextMoveGoal, "artist");
+  assert.equal(early.nextAction.title, board.nextAction.title);
+  assert.match(describeNextMove(early).goalNote, /^This run is not expected to beat the Artist/);
+  assert.equal(describeNextMove(board).goalNote, "");
+  assert.match(describeNextMove(analyze(young, {})).goalNote, /^The Artist is still locked\. The tool costs /);
+  assert.match(describeNextMove(analyze(young, { currentUniverseArtistUnlocked: true, currentUniverseArtistDefeated: true })).goalNote, /^You have beaten this universe's Artist/);
 });
 
 test("quick Artist odds near the goal grow until they agree with the full check", () => {

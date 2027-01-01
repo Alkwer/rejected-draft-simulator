@@ -103,25 +103,26 @@ export function universeProgress(state, sketches = null) {
 /**
  * Odds of the fight the player can start now, for every analysis, or null while the Artist is locked or already beaten.
  * The fights match the first ones of the full check in `planArtist`. A sample too close to the goal grows up to the size
- * of that check, so both give the same verdict. A fight without any early win stops soon, because those can be the slowest.
- * @param {{ state: any, baseStats: Record<string, any>, maxSeconds?: number, seed?: string }} options
+ * of that check, so both give the same verdict. A fight without any win in the first `minTrials` stops there, because
+ * those can be the slowest.
+ * @param {{ state: any, baseStats: Record<string, any>, maxSeconds?: number, seed?: string, minTrials?: number }} options
  */
-export function currentArtistOdds({ state, baseStats, maxSeconds = 600, seed = "artist" }) {
+export function currentArtistOdds({ state, baseStats, maxSeconds = 600, seed = "artist", minTrials = HOPELESS_TRIALS }) {
   const found = artistFromState(state);
   if (!found) return null;
   const { easy, beaten, unlocked } = artistStage(state, found.level);
   if (!unlocked || beaten) return null;
   const sample = createMonteCarloAccumulator({
     enemy: found.enemy, player: baseStats, assumptions: freshFarmAssumptions(state), maxSeconds, seed });
-  sample.advanceTo(HOPELESS_TRIALS);
+  sample.advanceTo(minTrials);
   if (sample.finish().wins > 0) {
     for (let trials = QUICK_TRIALS; trials <= FULL_TRIALS; trials += QUICK_TRIALS) {
       const { lower, upper } = sample.advanceTo(trials);
       if (lower >= ARTIST_GOAL || upper < ARTIST_GOAL) break;
     }
   }
-  const { winRate, winRateCi95, medianSeconds, medianCensored, trials: fights } = sample.finish();
-  return { ready: winRate >= ARTIST_GOAL, easy, winRate, winRateCi95, medianSeconds, medianCensored, trials: fights };
+  const { winRate, winRateCi95, medianSeconds, medianCensored, avgSeconds, timeoutRate, timeoutSeconds, trials: fights } = sample.finish();
+  return { ready: winRate >= ARTIST_GOAL, easy, winRate, winRateCi95, medianSeconds, medianCensored, avgSeconds, timeoutRate, timeoutSeconds, trials: fights };
 }
 
 /**

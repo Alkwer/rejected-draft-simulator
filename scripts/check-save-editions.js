@@ -1553,6 +1553,26 @@ async function checkOverlay(browser, url, dir) {
       const popup = dashboard.waitForEvent("popup");
       await dashboard.getByRole("link", { name: "Open small window" }).click();
       await (await popup).locator("#goal").getByText(/^Goal: beat /).waitFor();
+      // The Artist goal says how the run stands against them, in both windows.
+      await write({ lastOpenedGameVersion: "v0.9782", activeTime: 60, fundamentals: { maxVictories: 5 },
+        multiverse: { currentUniverseId: "mv-original", currentUniverseArtistUnlocked: true } });
+      const artist = dashboard.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await dashboard.getByLabel("Goal", { exact: true }).selectOption("artist");
+      assert.equal((await completedAnalysis(artist)).analysis.nextMoveGoal, "artist");
+      await dashboard.locator(".next-action-body .goal-note").getByText(/^This run is not expected to beat the Artist/).waitFor();
+      assert.equal(await dashboard.locator("#redrawWindow").isHidden(), true);
+      await page.locator("#goal").getByText("Goal: beat the Artist", { exact: true }).waitFor();
+      await page.locator("#reasoning").getByText(/This run is not expected to beat the Artist/).waitFor();
+      for (const width of [1280, 390, 320]) {
+        await dashboard.setViewportSize({ width, height: 900 });
+        assert.equal(await dashboard.evaluate(() => document.documentElement.scrollWidth), width);
+        if (process.env.AUDIT_SCREENSHOTS) await dashboard.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, `dashboard-artist-${width}.png`) });
+      }
+      await shot("overlay-artist.png");
+      const back = dashboard.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await dashboard.getByLabel("Goal", { exact: true }).selectOption("target");
+      await completedAnalysis(back);
+      await page.locator("#goal").getByText(/^Goal: beat (?!the Artist)/).waitFor();
     } finally {
       await dashboard.close();
     }
