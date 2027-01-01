@@ -14,7 +14,7 @@ The simulator reads the sketch drawings from your installed Steam game while it 
 
 **Try an example** on the start screen loads a made-up save, so you can look around without the game. A notice above every view marks it, and **Use my Steam slot** in that notice switches to your own save. The example is not added to the history. Goals and targets you choose in it are dropped when you leave it.
 
-After the first analysis, **How to read this** in **Now** explains the next move, the win chance and how to keep the numbers up to date while you play. **Hide tips** closes it for good. To bring it back, open **Tools → Shortcuts and glossary** and select **Show the tips in Now**.
+After the first analysis, three short tips point at the next move, the board odds and the goal. With a Steam slot loaded, one more explains how to keep the numbers up to date while you play. **Plan** and **Redraw & Q** each show a tip the first time you open them with a save loaded. Use the buttons or the left and right arrow keys to move between tips, and Esc to close one. **Skip all tips** turns them off for good. To see them again, open **Tools → Shortcuts and glossary** and select **Show tips again**.
 
 Until a save is loaded, **Plan** shows only the target.
 

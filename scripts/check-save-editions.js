@@ -2214,12 +2214,28 @@ async function checkStartScreen(browser, url, testDir) {
     await page.waitForFunction(() => document.querySelector("#targetSelect").value === "smudge");
     const example = page.getByRole("button", { name: "Try an example" });
     const notice = page.locator("#exampleNotice");
-    const tips = page.locator("#firstTips");
+    const tip = page.getByRole("dialog");
+    const titled = name => page.getByRole("dialog", { name }).waitFor();
+    const button = name => tip.getByRole("button", { name });
+    // The ring surrounds its anchor and the card stays on screen without covering it.
+    const pointsAt = async (selector, name) => {
+      for (const width of [320, 390, 768, 981, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForTimeout(50);
+        const [anchor, ring, card] = await Promise.all([selector, "#tipRing", "#tipCard"].map(item => page.locator(item).boundingBox()));
+        assert.ok(Math.abs(ring.x + 6 - anchor.x) < 1.5 && Math.abs(ring.y + 6 - anchor.y) < 1.5, `${name} ring is off at ${width}px`);
+        assert.ok(card.x >= 0 && card.y >= 0 && card.x + card.width <= width && card.y + card.height <= 900, `${name} card leaves the screen at ${width}px`);
+        assert.ok(anchor.y < 900 && (width > 720 || anchor.y + Math.min(anchor.height, 100) <= card.y), `${name} is out of sight at ${width}px`);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${name} overflows at ${width}px`);
+        if (process.env.AUDIT_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, `tip-${name}-${width}.png`) });
+      }
+    };
     assert.ok(await page.locator("#startPreview").isVisible());
-    assert.ok(await tips.isHidden());
+    assert.ok(await tip.isHidden());
     await fits("start");
     await showView(page, "plan");
     assert.ok(await page.locator("#planEmpty").isVisible());
+    assert.ok(await tip.isHidden());
     assert.ok(await page.locator("#plannerRoute").isHidden());
     assert.ok(await page.locator("#startPreview").isHidden());
     await fits("start-plan");
@@ -2238,13 +2254,41 @@ async function checkStartScreen(browser, url, testDir) {
     assert.equal(await page.locator("#saveSourceLabel").textContent(), "Example save");
     assert.ok(await notice.isVisible());
     assert.ok(await example.isHidden());
-    assert.ok(await tips.isVisible());
-    assert.ok(await page.locator("#tipsFollow").isHidden());
-    assert.ok(await page.locator("#nextActionBody").evaluate(element => element === document.activeElement));
+    await titled("Do this next");
+    assert.ok(await button("Next").evaluate(element => element === document.activeElement));
+    assert.ok(await button("Back").isHidden());
+    await pointsAt(".next-action-hero", "next-move");
+    await button("Next").press("Enter");
+    await titled("Your odds on this board");
+    await pointsAt("#boardPanel", "board");
+    // The page under a tip still works.
+    const opponent = page.locator("#boardRows button").first();
+    await opponent.click();
+    assert.equal(await page.locator("#boardRows button").first().getAttribute("aria-expanded"), "true");
+    await page.keyboard.press("ArrowLeft");
+    await titled("Do this next");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await titled("Choose your goal");
+    await pointsAt(".next-move-settings > label", "goal");
+    await button("Got it").press("Enter");
+    // The example has no slot to follow, so that tip waits.
+    assert.ok(await tip.isHidden());
+    assert.equal(await stored("rd-sim-tips"), "now");
     await fits("example");
     // Nothing chosen for the example reaches the player's own plans or history.
     assert.equal(await stored("rd-sim-history"), null);
     await showView(page, "plan");
+    await titled("Pick a sketch to beat");
+    await pointsAt(".target-picker", "plan");
+    await page.keyboard.press("Escape");
+    assert.ok(await tip.isHidden());
+    await showView(page, "redraw");
+    await titled("Time your redraw");
+    await pointsAt("#redrawSheet", "redraw");
+    await showView(page, "plan");
+    assert.ok(await tip.isHidden());
+    assert.equal(await stored("rd-sim-tips"), "now,plan,redraw");
     next = analyzed();
     await page.locator('#targetPicks [data-target="dumb_door"]').click();
     await next;
@@ -2278,25 +2322,31 @@ async function checkStartScreen(browser, url, testDir) {
     assert.equal(await page.locator("#saveSourceLabel").textContent(), "Steam · slot-1.json");
     assert.ok(await notice.isHidden());
     assert.notEqual(await stored("rd-sim-history"), null);
-    await page.getByRole("button", { name: "Turn on updates" }).press("Enter");
+    await titled("Keep this up to date");
+    await pointsAt("#slotFollow", "follow");
+    await page.locator("#slotFollowEnabled").click();
     assert.ok(await page.locator("#slotFollowEnabled").isChecked());
-    assert.ok(await page.locator("#tipsFollow").isHidden());
+    await button("Got it").click();
+    assert.ok(await tip.isHidden());
 
-    await tips.getByRole("button", { name: "Open the glossary" }).press("Enter");
-    assert.ok(await page.locator("#helpGlossary dl").isVisible());
+    // Leaving partway brings the tips back on the next visit. Skipping turns them off for good.
+    await openDetails(page, "#helpGlossary");
+    await page.getByRole("button", { name: "Show tips again" }).press("Enter");
+    await titled("Do this next");
+    await showView(page, "plan");
+    await titled("Pick a sketch to beat");
     await showView(page, "now");
-    await tips.getByRole("button", { name: "Hide tips" }).press("Enter");
-    assert.ok(await tips.isHidden());
+    await titled("Do this next");
+    await button("Skip all tips").press("Enter");
+    assert.ok(await tip.isHidden());
     await page.reload();
     next = analyzed();
     await page.locator("#startSteamButton").click();
     await next;
     await idle();
-    assert.ok(await tips.isHidden());
-    await openDetails(page, "#helpGlossary");
-    await page.getByRole("button", { name: "Show the tips in Now" }).press("Enter");
-    assert.ok(await tips.isVisible());
-    assert.ok(await page.locator("#firstTipsTitle").evaluate(element => element === document.activeElement));
+    assert.ok(await tip.isHidden());
+    await showView(page, "plan");
+    assert.ok(await tip.isHidden());
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
@@ -3339,6 +3389,10 @@ const concurrency = Math.max(1, Math.min(selected.length || 1,
     : Math.min(defaultMaxConcurrency, Math.max(1, os.availableParallelism()))));
 
 async function runScenario([name, run]) {
+  // Only the start screen checks a first visit. Elsewhere a tip would cover what the scenario uses.
+  const skipTips = async context => {
+    if (name !== "StartScreen") await context.addInitScript(() => { try { localStorage.setItem("rd-sim-tips", "hidden"); } catch { /* Storage is blocked. */ } });
+  };
   const testDir = await mkdtemp(path.join(os.tmpdir(), "rd-browser-"));
   const server = createWebServer({ dataPath: DEFAULT_DATA_PATH, updateDataOnImport: false, steamDir: testDir,
     fightLogDir: path.join(testDir, "fights"), steamSaveDir: testDir, slotFeedTiming: { pollMs: 100, gapMs: 0 },
@@ -3365,11 +3419,13 @@ async function runScenario([name, run]) {
     async newPage(...args) {
       const context = await browser.newContext(...args);
       ownedContexts.add(context);
+      await skipTips(context);
       return trackPage(await context.newPage(), context);
     },
     async newContext(...args) {
       const context = await browser.newContext(...args);
       ownedContexts.add(context);
+      await skipTips(context);
       const rawNewPage = context.newPage.bind(context);
       context.newPage = async (...pageArgs) => trackPage(await rawNewPage(...pageArgs));
       const rawClose = context.close.bind(context);

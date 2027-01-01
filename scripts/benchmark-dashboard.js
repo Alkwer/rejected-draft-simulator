@@ -44,6 +44,7 @@ async function measure(page, url, scenario) {
   }));
   // Hold the softcap reference time constant across measurements.
   await page.addInitScript(() => { Date.now = () => Date.UTC(2026, 5, 1, 12); });
+  await page.addInitScript(() => localStorage.setItem("rd-sim-tips", "hidden"));
   await page.goto(url);
   // The first click on a tab also opens its main section.
   await page.locator('[data-show-view="plan"]').click();
