@@ -222,6 +222,11 @@ test("the Artist goal weighs a try by the time until a win", () => {
   assert.ok(!likely.odds.ready && likely.secondsPerWin <= 600);
   const rare = close(5.6);
   assert.ok(rare.odds.winRate > 0.1 && rare.status !== "fight");
+  // Good odds alone do not end the outlook while the long wait after a loss still makes a win take too long.
+  const strong = { ...weak, maxHp: 5.7e8, attack: 7.98e7 };
+  const slow = plan(weak, { ...unlocked, saveProfile: undefined, playerStats: strong, fundamentals: { deathRecovery: 5000 } });
+  assert.deepEqual([slow.status, slow.outlook.length], ["build", 4]);
+  assert.ok(slow.outlook.every(point => point.winRate > 0.5 && !point.worthwhile));
   const hopeless = plan({ ...weak, maxHp: 10, attack: 1 }, { ...unlocked, playerStats: { ...weak, maxHp: 10, attack: 1 } });
   assert.equal(hopeless.status, "build");
   assert.deepEqual([hopeless.outlook.length, hopeless.outlook.at(-1).winRate], [4, 0]);

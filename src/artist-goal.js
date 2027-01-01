@@ -37,7 +37,7 @@ function runOutlook({ state, sketches, seed }) {
     const odds = currentArtistOdds({ state, baseStats: farm.stats, minTrials: ODDS_TRIALS });
     if (!odds) break;
     points.push({ seconds, winRate: odds.winRate, worthwhile: isWorthwhile(odds, state) });
-    if (odds.winRate >= 0.5) break;
+    if (points.at(-1)?.worthwhile && odds.winRate >= 0.5) break;
   }
   return points;
 }
