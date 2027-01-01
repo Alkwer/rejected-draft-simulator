@@ -20,7 +20,7 @@ npm.cmd run simulate -- --save latest --redraw-timing --closed-hours 48
 
 The timing keeps the Brushes equipped in the save for the whole forecast. When another Brush in your inventory could change Q, the panel says so. Preset timers exist only in the running game, so the simulator cannot see them.
 
-The next move, also in the small window, adds one line when a change of Brushes clearly pays, from about 1.5x the Q:
+The next move, also in the small window, adds one line when a change of Brushes clearly pays, from about 1.5x the Q. It needs the Advanced Brush Settings reward, because without it every swap is manual work:
 
 - Another Brush makes more Q over the next 10 minutes. The line stays away while the worn Brush collects currency for a Concept milestone within reach or for the locked Artist tool.
 - A reward Brush brings the next Concept milestone of its currency much sooner. The line says how long to wear it before you switch back. It counts only opponents on the board that you can already beat.

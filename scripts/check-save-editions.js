@@ -1511,7 +1511,7 @@ async function checkOverlay(browser, url, dir) {
     const concepts = value => ({ Graphite: value, Wax: value });
     await write({ lastOpenedGameVersion: "v0.9782", totalQuintessenceGained: "1e6", pendingQuintessence: "10", activeTime: 60, offlineTime: 0,
       concepts: concepts("1"), conceptMilestones: concepts(1), totalEarnedCurrencies: concepts("200000"), totalBattleEarnedCurrencies: concepts("200000"), fundamentals: {},
-      multiverse: { currentUniverseId: "mv-original", firstClearPerkIds: [], collectibles: { equipped: ["wax"], equippedEffects: { "reward:Wax": 23.9 }, recycled: {},
+      multiverse: { currentUniverseId: "mv-original", firstClearPerkIds: ["advanced-brush-settings"], collectibles: { equipped: ["wax"], equippedEffects: { "reward:Wax": 23.9 }, recycled: {},
         brushes: [{ id: "wax", tier: 1, effects: { "reward:Wax": 23.9 } }, { id: "q", tier: 2, effects: { "reward:Graphite": 20, qe: 20 } }],
         presets: [{ brushIds: ["wax"] }, { brushIds: ["q"] }], redrawPreset: 0, activeBrushPreset: 0 } } });
     const brushes = page.locator("#brushes");
