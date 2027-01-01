@@ -1,6 +1,7 @@
 import { chainedFightOdds } from "./fight-chain.js";
 import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { createHash } from "node:crypto";
+import { planArtistGoal } from "./artist-goal.js";
 import { currentArtistOdds, universeProgress } from "./artist-plan.js";
 import { createRunRecommendation, parseTrialsSetting, resolveTargetId, runCombatSimulation } from "./cli-convenience.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
@@ -35,7 +36,8 @@ import { describeDecisionReason } from "../web/decision-reasons.js";
 import { describeTargetFarm } from "../web/target-farm-summary.js";
 import { compareBoardQ, createPivotQOutlook } from "./framed-q-plan.js";
 import { planRedrawTiming } from "./redraw-timing.js";
-import { describeTimingWithoutSkips, formatQ, readySkipHeadline } from "../web/run-journal-text.js";
+import { artistGoalNote, describeArtistFarm } from "../web/artist-text.js";
+import { describeTimingWithoutSkips, formatDuration, formatQ, readySkipHeadline } from "../web/run-journal-text.js";
 import { describeBoardQ, describeUnevaluatedUnrevealed, ROUTES_INCOMPLETE } from "../web/framed-q-summary.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
@@ -257,11 +259,11 @@ export function createWebAnalysis({
   const currentTarget = analysis.run.active.target;
   const targetBoardStatus = describeBoardStatus(currentTarget, state.availableSketches);
   const currentTargetVisible = currentTarget && !currentTarget.hidden && !currentTarget.unrevealed && !currentTarget.defeatedThisRun;
-  const boardGoal = nextMoveGoal === "board" || nextMoveGoal === "pending_q";
+  const boardGoal = nextMoveGoal !== "target";
   const configuredLimit = normalizeMaxSeconds(maxSeconds);
   const forecastOptions = { target, player: finalStats, trialsSetting, maxSeconds: configuredLimit,
     seed: `${seed}:${resolvedTargetId}`, assumptions: combatAssumptions, includeSamples: interactiveDiagnostics };
-  const boardTrialsSetting = nextMoveGoal === "board" && refineBoard && trialsSetting.mode === "fixed"
+  const boardTrialsSetting = nextMoveGoal !== "pending_q" && boardGoal && refineBoard && trialsSetting.mode === "fixed"
     ? trialsSetting : auxiliaryTrialsSetting;
   const earlyForecast = boardGoal ? null : simulateTargetWithAdaptiveLimit(forecastOptions);
   const currentSimulation = earlyForecast && assumedRouteIds.length
@@ -277,17 +279,23 @@ export function createWebAnalysis({
     configuredTargetBaseline: sharedBaseline,
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
-  const comparesQ = nextMoveGoal === "pending_q" || (nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null));
-  const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext,
+  // Planning for the Artist can take a second or two, so show the fight odds first.
+  if (nextMoveGoal === "artist") onBoard?.(activeSketches);
+  const artistGoal = nextMoveGoal === "artist" && isFullSteamSave(state)
+    ? planArtistGoal({ state, baseStats, sketches, seed }) : null;
+  // A goal to beat the Artist follows the board plan while this run cannot get there.
+  const planGoal = nextMoveGoal !== "artist" ? nextMoveGoal : leadsToArtist(artistGoal) ? "artist" : "board";
+  const comparesQ = planGoal === "pending_q" || (planGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null));
+  const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, planGoal, redrawContext,
     activeSketches.some(row => !row.hidden && row.remainingToMax > 0 && row.winRate >= 0.5));
   // Comparing Q routes and fighting the Artist can take seconds, so show the fight odds first.
-  if (comparesQ) onBoard?.(activeSketches);
+  if (comparesQ && nextMoveGoal !== "artist") onBoard?.(activeSketches);
   const readArtistOdds = () => includeArtistOdds && isFullSteamSave(state) ? currentArtistOdds({ state, baseStats }) : null;
-  const artistDecides = nextMoveGoal === "board" && pendingQGoal == null;
-  const earlyArtistOdds = artistDecides ? readArtistOdds() : null;
+  const artistDecides = nextMoveGoal === "artist" || (nextMoveGoal === "board" && pendingQGoal == null);
+  const earlyArtistOdds = artistGoal?.odds ?? (artistDecides ? readArtistOdds() : null);
   // A redraw resets the stats that make this fight winnable, so it comes before any board plan.
-  const artistRecommendation = earlyArtistOdds?.ready
-    ? { action: "fight_artist", targetId: null, reason: "artist_ready", artist: earlyArtistOdds } : null;
+  const artistRecommendation = planGoal === "artist" ? recommendForArtist(artistGoal, () => createRunRecommendation(runOptions))
+    : earlyArtistOdds?.ready ? { action: "fight_artist", targetId: null, reason: "artist_ready", artist: earlyArtistOdds } : null;
   const unrevealedCount = analysis.run.active.unrevealed.length;
   const planBoard = () => {
     const rawQPlan = comparesQ && compareQ({
@@ -298,12 +306,12 @@ export function createWebAnalysis({
     });
     // In board mode, fall back smoothly to reward farming when Q synthesis is unsupported or produces no Q,
     // unless the user explicitly requested a pending Q goal.
-    const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
+    const qPlan = rawQPlan && (planGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
       ? rawQPlan : null;
     // The horizon is then the best moment to redraw, not a window the player or a default chose, or the 24 h limit.
     if (qPlan && redrawTiming?.status === "wait" && !redrawTiming.early && redrawTiming.best.seconds <= qHorizonSeconds) qPlan.redrawDue = true;
     // The start of a run pays through the wins that follow, which the Q forecast leaves out. Farm rewards until then.
-    const buildsRun = nextMoveGoal === "board" && pendingQGoal == null && redrawTiming?.early && qPlan?.improvesRedrawRate !== true
+    const buildsRun = planGoal === "board" && pendingQGoal == null && redrawTiming?.early && qPlan?.improvesRedrawRate !== true
       && !qPlan?.bestId;
     const qRecommendation = qPlan && !buildsRun
       ? (qPlan.improvesRedrawRate === false
@@ -320,14 +328,14 @@ export function createWebAnalysis({
           targetId: qPlan.routes?.find(route => route.id === qPlan.bestId)?.steps[0].id ?? qPlan.bestId, qPlan,
         })
       : null;
-    return { qPlan, recommendation: qRecommendation ?? (nextMoveGoal === "board" ? createRunRecommendation(runOptions) : null) };
+    return { qPlan, recommendation: qRecommendation ?? (planGoal === "pending_q" || planGoal === "target" ? null : createRunRecommendation(runOptions)) };
   };
   // The board tools still need the board plan when the Artist comes first. It then waits until the decision is on screen.
   let boardPlan = artistRecommendation ? null : planBoard();
-  const boardRecommendation = nextMoveGoal === "board" ? artistRecommendation ?? boardPlan.recommendation : null;
+  const boardRecommendation = planGoal === "board" || planGoal === "artist" ? artistRecommendation ?? boardPlan.recommendation : null;
   // A redraw can still become a wait-for-softcap decision in the completed plan.
   const boardDecision = boardRecommendation && boardRecommendation.action !== "redraw" ? {
-    nextMoveGoal, recommendation: boardRecommendation, nextAction: describeNextAction(boardRecommendation, activeSketches, target),
+    nextMoveGoal, recommendation: boardRecommendation, nextAction: withArtistGoal(describeNextAction(boardRecommendation, activeSketches, target), artistGoal),
   } : undefined;
   onBoard?.(activeSketches, boardDecision);
   const targetRecommendationOptions = {
@@ -342,13 +350,13 @@ export function createWebAnalysis({
   const result = targetSimulation.result;
   const targetMaxSeconds = targetSimulation.effectiveMaxSeconds;
   const report = createCombatReport({ target, player: finalStats, simulation: result });
-  const recommendationBoardStatus = nextMoveGoal === "board" ? null : targetBoardStatus;
+  const recommendationBoardStatus = planGoal === "board" || planGoal === "artist" ? null : targetBoardStatus;
   onPrimary?.({
     nextMoveGoal,
     activeSketches, unrevealedCount, recommendation,
     // A redraw decision can still change once the planner evaluates the softcap.
     nextAction: recommendation.targetId || recommendation.action !== "redraw"
-      ? describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus) : null,
+      ? withArtistGoal(describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus), artistGoal) : null,
     target: targetSummary(target), targetBoardStatus, statSource, baseStats, finalStats, result, report, assumedVictoryIds: assumedRouteIds,
     bundle: summarizeGameBundle({ sketches, dataMetadata }), warnings: analysis.warnings,
   });
@@ -479,7 +487,7 @@ export function createWebAnalysis({
     seed,
     assumptions: combatAssumptions,
   });
-  const farmChoice = nextMoveGoal === "board" && !assumedRouteIds.length ? boardAdvice : createRunRecommendation({
+  const farmChoice = boardGoal && nextMoveGoal !== "pending_q" && !assumedRouteIds.length ? boardAdvice : createRunRecommendation({
     targetId: null, currentRun: { targets: comparisonActive }, rewardContext: { state: rewardState, baseStats: finalStats, sketches },
   });
   const farmTarget = comparisonActive.find(row => row.id === farmChoice.targetId);
@@ -540,7 +548,7 @@ export function createWebAnalysis({
     save: { ...save, state: { ...save.state, hiddenSketches: [...hidden] } },
     sketches,
     targetId: resolvedTargetId,
-    nextMoveGoal,
+    nextMoveGoal: nextMoveGoal === "artist" ? "board" : nextMoveGoal,
     activeSketches,
     activeDeltas,
     rollWishlist,
@@ -583,7 +591,9 @@ export function createWebAnalysis({
     unrevealedCount,
     recommendation,
     nextMoveGoal,
-    nextAction: describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap),
+    nextAction: withArtistGoal(
+      describeNextAction(recommendation, activeSketches, target, recommendationBoardStatus, strategicPlan?.softcap), artistGoal),
+    ...(artistGoal && { artistGoal }),
     boardTools,
     universe,
     brushHints: createBrushHints(state, { rows: activeSketches, sketches, toolCurrency: universe?.unlock?.currency }),
@@ -1241,12 +1251,40 @@ function describeUniverse(save, state, sketches, artistOdds, pendingQFirst) {
   return progress && artistOdds ? { ...progress, artistOdds, ...(pendingQFirst && artistOdds.ready && { pendingQFirst }) } : progress;
 }
 
+/** Whether the goal to beat the Artist sets the next move itself. @param {ReturnType<typeof planArtistGoal>} plan */
+const leadsToArtist = plan => plan?.status === "fight" || plan?.status === "farm" || (plan?.status === "locked" && Number(plan.unlock?.share) >= 1);
+
+/** @param {any} plan @param {() => any} farmRewards */
+function recommendForArtist(plan, farmRewards) {
+  if (plan.status === "fight") return { action: "fight_artist", targetId: null, reason: "artist_likely", artist: plan.odds, secondsPerWin: plan.secondsPerWin };
+  if (plan.status === "locked") return { action: "unlock_artist", targetId: null, reason: "artist_locked", unlock: plan.unlock };
+  if (plan.farm) return { action: "finish_first", targetId: plan.farm.id, reason: "artist_closer", artistFarm: plan.farm };
+  // No single opponent stands out. Any win still pays for upgrades.
+  const rewards = farmRewards();
+  return rewards.targetId ? rewards : { action: "keep_for_artist", targetId: null, reason: "artist_needs_time" };
+}
+
+/** Adds how this run stands against the Artist. @param {any} action @param {ReturnType<typeof planArtistGoal>} plan */
+function withArtistGoal(action, plan) {
+  const note = artistGoalNote(plan);
+  return note ? { ...action, goalNote: note } : action;
+}
+
 function describeNextAction(recommendation, activeSketches, planningTarget, boardStatus, softcap) {
   if (recommendation.action === "fight_artist") {
-    const { artist } = recommendation;
+    const { artist, secondsPerWin } = recommendation;
     return { type: "fight_artist", title: "Fight the Artist",
       detail: `Win chance ${percentLabel(artist.winRate)} in ${artist.trials} simulated fights. Half of them end within ${
-        secondsLabel(artist.medianSeconds, artist.medianCensored)}. Fight before you redraw, because a redraw resets your stats.` };
+        secondsLabel(artist.medianSeconds, artist.medianCensored)}. ${artist.ready || secondsPerWin == null ? ""
+        : `Keep trying: expect a win after ${secondsPerWin < 60 ? "under 1 min" : `about ${formatDuration(secondsPerWin)}`}, and a loss costs only the wait after it. `}Fight before you redraw, because a redraw resets your stats.` };
+  }
+  if (recommendation.action === "unlock_artist") {
+    return { type: "unlock_artist", title: "Buy the tool that unlocks the Artist",
+      detail: `It costs ${formatQ(recommendation.unlock.price)} ${recommendation.unlock.currency}, and you have enough.` };
+  }
+  if (recommendation.action === "keep_for_artist") {
+    return { type: "keep_for_artist", title: "Keep this run going",
+      detail: "No visible opponent is worth farming now. The generators keep paying for stat upgrades." };
   }
   if (recommendation.qPlan) return describeBoardQ(recommendation.qPlan);
   if (recommendation.action === "redraw" && recommendation.reason === "redraw_rate_peaked") {
@@ -1297,6 +1335,7 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
       detail: showFarm ? farm.detail + (target ? ` Fight time (p90) is ${secondsLabel(row.p90Seconds, row.p90Censored)}.` : "")
         : `Win chance ${percentLabel(row.winRate)} · p90 ${secondsLabel(row.p90Seconds, row.p90Censored)}.`
         + (optionalRematch ? " Further farming has no projected net gain." : "")
+        + (recommendation.artistFarm ? ` ${describeArtistFarm(recommendation.artistFarm)}` : "")
         + (reveals || recommendation.reason === "best_board_reward_rate" ? " " + describeDecisionReason(recommendation.reason) : ""),
       ...(showFarm && { notes: farm.notes }),
     };

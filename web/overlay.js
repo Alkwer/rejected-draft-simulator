@@ -44,7 +44,7 @@ function show({ analysis, slotName, savedAt }) {
     element("title").dataset.tone = move.tone;
     write("batch", move.batch);
     write("brushes", move.brushes);
-    write("reasoning", [move.reasoning, ...move.evidence, move.assumptions].filter(Boolean).join(" "));
+    write("reasoning", [move.reasoning, move.goalNote, ...move.evidence, move.assumptions].filter(Boolean).join(" "));
     element("art").replaceChildren(...(move.subject?.id ? [sketchArt(move.subject, { eager: true })] : []));
     element("stats").replaceChildren(...move.stats.map(([label, value]) => {
       const pair = document.createElement("div");
@@ -55,7 +55,7 @@ function show({ analysis, slotName, savedAt }) {
   const goal = analysis.nextMoveGoal;
   element("goal").hidden = goal === "board" && Boolean(move);
   write("goal", !move ? "No move for this board. Open the dashboard for details."
-    : goal === "target" ? `Goal: beat ${analysis.target.name}` : "");
+    : goal === "target" ? `Goal: beat ${analysis.target.name}` : goal === "artist" ? "Goal: beat the Artist" : "");
   desktop?.showGoals({ goal, targetId: analysis.target.id,
     // The target can be off this board and still be the goal.
     targets: [...new Map([...analysis.activeSketches, ...(goal === "target" ? [analysis.target] : [])].map(({ id, name }) => [id, { id, name }])).values()]

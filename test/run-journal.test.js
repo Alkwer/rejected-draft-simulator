@@ -263,6 +263,22 @@ test("redraw alerts wait until the run stops winning and fire once per run", t =
   }
 });
 
+test("a run played for the Artist gets no redraw alert until the goal changes", t => {
+  const events = [];
+  let goal = "artist";
+  let clock = T0;
+  let save;
+  const journal = createRunJournal({ root: tempDir(t), onEvent: event => events.push(event.type), redrawAlerts: () => goal !== "artist",
+    readSave: () => save, changed: () => true, now: () => clock, onError: error => { throw error; } });
+  for (const [saved, expected] of [[60, 0], [76, 0], [90, 0], [100, 1]]) {
+    if (saved === 100) goal = "board";
+    clock = T0 + saved * 60_000;
+    save = saveAt({ redraw: 10, start: 0, pending: "1e300", victories: 500, saved });
+    journal.poll();
+    assert.equal(events.length, expected, String(saved));
+  }
+});
+
 test("a save that could not be read is read again although it did not change", t => {
   const root = tempDir(t);
   const errors = [];

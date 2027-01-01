@@ -148,6 +148,7 @@ test("a goal keeps the other settings and must name a known sketch", t => {
   const sketches = { wall: {} };
   const settings = { targetId: "x", autoTarget: true, nextMoveGoal: "board", trials: 500 };
   assert.deepEqual(withGoal(settings, { goal: "target", targetId: "wall" }, sketches), { targetId: "wall", nextMoveGoal: "target", trials: 500 });
+  assert.deepEqual(withGoal({ ...settings, autoTarget: false }, { goal: "artist" }, sketches), { ...settings, nextMoveGoal: "artist" });
   assert.deepEqual(withGoal({ ...settings, autoTarget: false }, { goal: "pending_q" }, sketches), { ...settings, nextMoveGoal: "pending_q" });
   for (const wrong of [{}, { goal: "win" }, { goal: "target" }, { goal: "target", targetId: "toString" }]) {
     assert.throws(() => withGoal(settings, wrong, sketches), error => error.status === 400);

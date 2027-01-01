@@ -42,6 +42,16 @@ The **Universe** row under the recommendation shows how far you are in the curre
 
 Once the Artist is unlocked, the row shows your win chance with the saved stats, from 200 simulated fights. When that sample is too close to 90% to decide, it grows to as many as 1,000 fights, and without a win in the first 20 it stops there. At 90% or more, **Next move** recommends **Fight the Artist** ahead of other board advice when the goal is **Farm the current board**. If you entered a **Pending Q goal**, that goal comes first and the open row says so. The other goals keep their own advice. **Open the Artist check** takes you to the full check with 1,000 fights and what still holds you back. It needs a full Steam save.
 
+### Beat the Artist
+
+Set **Goal** to **Beat the Artist** when you play a run for them rather than for Q. **Next move** then:
+
+- recommends **Fight the Artist** once a win should take at most 10 minutes of trying, even at a small chance. A lost fight costs only its time and the wait after it.
+- otherwise names the opponent that brings the Artist closest for its time, and says how long the run should go on and what chance that gives. It does not tell you to redraw.
+- plays for Q when even four more hours would not be enough, and says so. Permanent upgrades come first then. **Rank skills** under **Skill Tree** shows which ones bring the Artist closest.
+
+The outlook plays the same board anew for the longer time, with at least 200 fights against the Artist at each of up to four moments, so treat it as a rough estimate. While a window follows the active slot with this goal, the redraw alert stays off. **Redraw & Q** still shows the best moment for Q. The small window and the desktop menu offer the same goal.
+
 ### Follow the active slot
 
 **Update after each Steam save**, next to **Other save**, repeats the analysis when Steam writes a new save. The simulator checks the active slot every two seconds, reads it only when it has changed and updates at most every 15 seconds. The switch appears once a Steam slot is loaded, and your browser remembers it. The numbers change in one step when the new analysis is complete, and these updates are not added to the history.

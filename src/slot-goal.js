@@ -33,6 +33,6 @@ export function withGoal({ autoTarget, ...settings }, { goal, targetId }, sketch
     if (typeof targetId !== "string" || !Object.hasOwn(sketches, targetId)) throw requestError("Choose a sketch from the catalog.");
     return { ...settings, nextMoveGoal: goal, targetId };
   }
-  if (goal !== "board" && goal !== "pending_q") throw requestError("Choose the board, a sketch or Quintessence as the goal.");
+  if (goal !== "board" && goal !== "artist" && goal !== "pending_q") throw requestError("Choose the board, the Artist, a sketch or Quintessence as the goal.");
   return { ...settings, nextMoveGoal: goal, autoTarget: true };
 }

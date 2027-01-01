@@ -191,6 +191,7 @@ function goalMenu(current) {
     click: () => window.webContents.send("goal", { goal, targetId }) });
   return { label: "Goal", submenu: [
     item("Farm the current board", "board"),
+    item("Beat the Artist", "artist"),
     ...current.targets.map(({ id, name }) => item(`Beat ${name}`, "target", id)),
   ] };
 }

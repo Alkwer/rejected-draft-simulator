@@ -393,7 +393,7 @@ function bindEvents() {
     renderTargetPlan();
   });
   els.trialsSelect.addEventListener("change", () => {
-    state.refineBoard = els.nextMoveGoal.value === "board";
+    state.refineBoard = els.nextMoveGoal.value !== "target";
     scheduleAnalyze();
   });
   // The browser can restore a selected goal after a reload without a change event.
@@ -840,7 +840,7 @@ function forecastSettings({ loadSlot = false, autoTarget = false } = {}) {
     routeIds: loadSlot ? [] : state.routeIds.filter((id) => !state.hiddenSketchIds.has(id)),
     hiddenSketchIds: loadSlot ? [] : [...state.hiddenSketchIds],
     trials: els.trialsSelect.value,
-    ...(isBoard && state.refineBoard && { refineBoard: true }),
+    ...(els.nextMoveGoal.value !== "target" && state.refineBoard && { refineBoard: true }),
     maxSeconds: els.maxSecondsInput.valueAsNumber,
     observedOutcome: els.observedOutcomeSelect.value,
     traceSeconds: Number(els.traceSecondsInput.value || 60),
@@ -1619,6 +1619,7 @@ function renderNextAction(analysis) {
   els.nextActionBody.innerHTML = `
     <h2>${escapeHtml(move.title)}</h2>
     ${move.reasoning ? `<span>${escapeHtml(move.reasoning)}</span>` : ""}
+    ${move.goalNote ? `<p class="goal-note">${escapeHtml(move.goalNote)}</p>` : ""}
     ${move.brushes ? `<p class="brush-hint">${escapeHtml(move.brushes)}</p>` : ""}
     ${move.assumptions ? `<p class="next-action-note">${escapeHtml(move.assumptions)}</p>` : ""}
   `;
@@ -1669,7 +1670,7 @@ function renderNextAction(analysis) {
   button.textContent = `Run ${nextTrials} trials`;
   button.disabled = state.isBusy;
   button.addEventListener("click", () => {
-    if (analysis.nextMoveGoal === "board") state.refineBoard = true;
+    if (analysis.nextMoveGoal !== "target") state.refineBoard = true;
     else selectTarget(action.targetId, { explicit: false });
     els.trialsSelect.value = String(nextTrials);
     analyzeIfReady();
@@ -2179,7 +2180,7 @@ function choosePlanningTarget(id) {
   state.chosenPlanningTarget = id;
   state.restoredTargetId = null;
   if (state.platform && id && !state.example) storage.setItem(`rd-sim-target:${state.platform}`, id);
-  if (els.nextMoveGoal.value === "board") els.nextMoveGoal.value = "target";
+  els.nextMoveGoal.value = "target";
 }
 
 function selectTarget(id, { explicit = true } = {}) {

@@ -8,11 +8,11 @@ export async function completedAnalysis(pendingResponse) {
   const request = response.request().postDataJSON();
   const hasRoster = !request.expectedSaveHash && !request.expectedCatalogHash && !request.expectedModelVersion;
   const roster = hasRoster ? records.shift().roster : null;
-  // A Q comparison streams the fight odds once more before it has a decision.
+  // A Q comparison or a plan for the Artist streams the fight odds once more before it has a decision.
   const preview = records.length === 4 ? records.shift() : null;
   assert.equal(records.length, 3);
   if (preview) {
-    assert.ok(["board", "pending_q"].includes(request.nextMoveGoal));
+    assert.ok(["board", "artist", "pending_q"].includes(request.nextMoveGoal));
     assert.equal(preview.boardDecision, undefined);
     assert.deepEqual(preview.board, records[0].board);
   }
@@ -20,7 +20,7 @@ export async function completedAnalysis(pendingResponse) {
   assert.equal(complete.ok, true, complete.error);
   if (hasRoster) assert.deepEqual(roster.map(row => row.id).sort(), odds.board.map(row => row.id).sort());
   assert.deepEqual(odds.board, primary.activeSketches);
-  if (request.nextMoveGoal === "board" && primary.nextAction) {
+  if (["board", "artist"].includes(request.nextMoveGoal) && primary.nextAction) {
     assert.deepEqual(odds.boardDecision.nextAction, primary.nextAction);
     assert.deepEqual(odds.boardDecision.recommendation, primary.recommendation);
   }

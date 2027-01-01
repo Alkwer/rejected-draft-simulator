@@ -2,6 +2,8 @@
 const TONES_BY_TYPE = {
   target: "go",
   fight_artist: "go",
+  unlock_artist: "go",
+  keep_for_artist: "neutral",
   farm: "go",
   buy_upgrades: "go",
   farm_for_q: "go",

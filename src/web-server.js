@@ -109,6 +109,8 @@ export function createWebServer({
     try { return (await notifier.notify(event))?.ok ?? true; }
     catch (error) { logger?.warn(`Webhook alert failed: ${error.message}`); return false; }
   };
+  /** The goal of the followed slot. @type {unknown} */
+  let slotGoal = null;
   const journal = createRunJournal({
     root: journalDir, steamSaveDir,
     getSketches: () => readGameBundle(dataPath).sketches,
@@ -119,6 +121,8 @@ export function createWebServer({
       return runSimulationJob("board-curve", { sketches, shopUpgrades: shopUpgrades ?? null, skillTree: skillTree ?? null, save, board: rolledBoard(save.state),
         seed: `run-journal:${save.state.redrawCount}`, horizons: JOURNAL_HORIZONS }, { signal });
     },
+    // A run played for the Artist goes on past its best moment for Q.
+    redrawAlerts: () => slotGoal !== "artist",
     onEvent: event => {
       if (event.type !== "run-finished") return notify(event);
       logger?.info(`Run journal recorded redraw #${event.run.redraw}.`);
@@ -209,6 +213,8 @@ export function createWebServer({
     validateIdList(settings.hiddenSketchIds, "hiddenSketchIds");
     validateAnalysisSettings(settings, limits);
   };
+  const savedSlotSettings = slotSettingsPath ? readSlotSettings(slotSettingsPath, validateSlotSettings) : null;
+  slotGoal = savedSlotSettings?.nextMoveGoal;
   const slotFeed = createSlotFeed({
     latest: steamSlotFile,
     read: () => {
@@ -225,12 +231,13 @@ export function createWebServer({
       return { ok: true, analysis, ...source };
     },
     onSettings: settings => {
+      slotGoal = settings.nextMoveGoal;
       if (!slotSettingsPath) return;
       try { writeSlotSettings(slotSettingsPath, settings); }
       catch (error) { logger?.warn(`Could not save the goal of the small window: ${error.message}`); }
     },
     // Until a dashboard follows the slot, plan the current board like a dashboard opened for the first time.
-    defaults: (slotSettingsPath && readSlotSettings(slotSettingsPath, validateSlotSettings)) || { targetId: "duct_taped_banana", autoTarget: true, nextMoveGoal: "board", interactiveDiagnostics: true },
+    defaults: savedSlotSettings ?? { targetId: "duct_taped_banana", autoTarget: true, nextMoveGoal: "board", interactiveDiagnostics: true },
     onError: error => logger?.warn(`Following the Steam slot: ${error.message}`),
     ...slotFeedTiming,
   });
