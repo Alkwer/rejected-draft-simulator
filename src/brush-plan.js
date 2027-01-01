@@ -48,6 +48,14 @@ export function combinedBrushEffects(brushes) {
   return effects;
 }
 
+/** Whether the game changes the worn Brushes without the player. @param {Record<string, any>} state */
+export function switchesBrushes(state) {
+  const collectibles = state.multiverse?.collectibles;
+  return Boolean(collectibles) && !collectibles.brushAutoDisabled && hasPerk(state, "advanced-brush-settings") &&
+    (collectibles.presets ?? []).some((/** @type {any} */ preset) => preset?.brushIds &&
+      (preset.battleCurrencies?.length || preset.milestoneCurrencies?.length || preset.noRemainingSketches));
+}
+
 /**
  * What a forecast that keeps today's Brushes leaves out: null when nothing can change.
  * Timers live only in the running game, so the save cannot show them.
@@ -58,10 +66,7 @@ export function brushAssumption(state) {
   if (!collectibles || state.multiverse.currentUniverseId === "mv-hard-3") return null;
   const equipped = new Set(collectibles.equipped ?? []);
   if (!qBrushes(state).some(brush => !equipped.has(brush.id))) return null;
-  const automatic = !collectibles.brushAutoDisabled && hasPerk(state, "advanced-brush-settings") &&
-    (collectibles.presets ?? []).some((/** @type {any} */ preset) => preset?.brushIds &&
-      (preset.battleCurrencies?.length || preset.milestoneCurrencies?.length || preset.noRemainingSketches));
-  return { equippedEffects: qEffects(collectibles.equippedEffects ?? {}), automatic };
+  return { equippedEffects: qEffects(collectibles.equippedEffects ?? {}), automatic: switchesBrushes(state) };
 }
 
 /** @param {Record<string, any>} effects @returns {Record<string, number>} */

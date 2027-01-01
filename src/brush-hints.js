@@ -1,10 +1,12 @@
 // @ts-check
-import { brushAssumption, combinedBrushEffects, estimateSchedule, hasPerk, planBrushes } from "./brush-plan.js";
+import { combinedBrushEffects, estimateSchedule, hasPerk, planBrushes, switchesBrushes } from "./brush-plan.js";
 import { expectedSecondsPerWin } from "./farm-timing.js";
 import { steamCurrencyPerkWinsRemaining, steamSketchRewards } from "./reward-amounts.js";
 import { isFullSteamSave, toNumber } from "./save.js";
+import { STEAM_GENERATORS, steamFreeToolFlags, steamKeptGeneratorFlags } from "./steam-economy-data.js";
 import { Amount, conceptMilestonesAfterRedraw, estimateSteamQuintessence, MILESTONE_AMOUNTS } from "./steam-quintessence.js";
 import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
+import { victoryPayouts } from "./victory-payout.js";
 
 /** A smaller gain is not worth interrupting the run for. */
 const MIN_GAIN = 1.5;
@@ -20,7 +22,7 @@ const COLLECTING_SECONDS = 60 * 60;
 /**
  * @typedef {{ id: string, tier: number, effects: Record<string, number> }} Brush
  * @typedef {{ brushes: Brush[], preset: number | null }} Choice preset: the number of the saved preset that holds exactly these Brushes
- * @typedef {{ gain: number, seconds: number }} Win
+ * @typedef {{ gain: number, rate: number, seconds: (elapsed: number) => number }} Win
  * @typedef {{ missing: number, target: { level: number, amount: string }, seconds: (multiplier: number) => number }} Goal
  */
 
@@ -39,7 +41,7 @@ function choice(state, brushes) {
 }
 
 /**
- * Every win on this board that pays a currency, best pay per second first, without the worn Brushes.
+ * Every won fight on this board that pays a currency, best pay per second first, without the worn Brushes.
  * Later wins against the same sketch pay less, so this is also an order they can be fought in.
  * @param {any} state @param {any[]} rows @param {Record<string, any>} sketches @param {string} currency
  */
@@ -52,13 +54,17 @@ function winsPaying(state, rows, sketches, currency) {
     const rewards = (sketches[row.id]?.currencyRewards ?? []).filter((/** @type {any} */ reward) => reward.name === currency);
     const seconds = row.hidden || !rewards.length ? Infinity : expectedSecondsPerWin(row, state);
     if (!Number.isFinite(seconds)) continue;
-    for (let win = 0; win < row.remainingToMax; win += 1) {
-      const pay = steamSketchRewards({ state: bare, id: row.id, sketch: sketches[row.id], victoriesBefore: row.totalVictories + win, newWins: Infinity });
+    // Victory Lap and Overkill count one won fight several times.
+    const credits = Math.max(1, Math.round(victoryPayouts(state, row.id, row.winCreditCounts)
+      .reduce((sum, payout) => sum + payout.credits * payout.probability, 0)));
+    for (let win = 0; win < row.remainingToMax; win += credits) {
+      const pay = steamSketchRewards({ state: bare, id: row.id, sketch: sketches[row.id], victoriesBefore: row.totalVictories + win,
+        victoryCount: Math.min(credits, row.remainingToMax - win), newWins: Infinity });
       const gain = rewards.reduce((/** @type {number} */ sum, /** @type {any} */ reward) => sum + (pay?.currencyGain(reward) ?? 0), 0);
-      if (gain > 0) wins.push({ gain, seconds });
+      if (gain > 0) wins.push({ gain, rate: gain / seconds, seconds: elapsed => expectedSecondsPerWin(row, state, elapsed) });
     }
   }
-  return wins.sort((a, b) => b.gain / b.seconds - a.gain / a.seconds);
+  return wins.sort((a, b) => b.rate - a.rate);
 }
 
 /** @param {Win[]} wins @param {number} missing @param {number} multiplier @param {number} boostedWins wins that pay ten times as much */
@@ -66,7 +72,7 @@ function secondsToEarn(wins, missing, multiplier, boostedWins) {
   let seconds = 0;
   for (const [index, win] of wins.entries()) {
     missing -= win.gain * multiplier * (index < boostedWins ? 10 : 1);
-    seconds += win.seconds;
+    seconds += win.seconds(seconds);
     if (missing <= 0) return seconds;
   }
   return Infinity;
@@ -76,7 +82,8 @@ function secondsToEarn(wins, missing, multiplier, boostedWins) {
 function afterRedraw(state) {
   const milestones = conceptMilestonesAfterRedraw(state);
   const none = Object.fromEntries(Object.keys(milestones).map(currency => [currency, "0"]));
-  return { ...state, redrawCount: toNumber(state.redrawCount) + 1, activeTime: 0, offlineTime: 0, pendingQuintessence: "0",
+  const kept = new Set([...steamFreeToolFlags(state.fundamentals), ...steamKeptGeneratorFlags(state)]);
+  return { ...state, ...Object.fromEntries(STEAM_GENERATORS.map(([flag]) => [flag, kept.has(/** @type {string} */ (flag))])), redrawCount: toNumber(state.redrawCount) + 1, activeTime: 0, offlineTime: 0, pendingQuintessence: "0",
     totalQuintessenceGained: redrawCollectedQuintessence(state).nextLifetimeQuintessence.toString(),
     redrawVictories: 0, maxedSketchesThisRedraw: 0, quintessencePinnacleMultiplier: 1,
     conceptMilestones: milestones, concepts: Object.fromEntries(Object.entries(milestones).map(([currency, level]) => [currency, level > 0 ? "1" : "0"])),
@@ -129,7 +136,7 @@ function planMilestone(state, inventory, best, goalOf) {
  */
 export function createBrushHints(state, { rows, sketches, toolCurrency = null }) {
   const collectibles = state.multiverse?.collectibles;
-  if (!isFullSteamSave(state) || !collectibles || brushAssumption(state)?.automatic) return null;
+  if (!isFullSteamSave(state) || !collectibles || switchesBrushes(state)) return null;
   const plan = planBrushes(state, { minutes: WEAR_MINUTES });
   if (!("single" in plan)) return null;
   /** @type {Brush[]} */

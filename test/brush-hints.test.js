@@ -95,6 +95,39 @@ test("a redraw preset that the next run needs for its milestone is left alone", 
   assert.equal(hints(kept).redraw.loads, 1);
 });
 
+test("presets that switch by themselves silence the milestone hint too", () => {
+  const automatic = { ...preset("wax"), milestoneCurrencies: ["Wax"] };
+  const start = { worn: Q, milestones: { Graphite: 1 }, presets: [preset("q"), automatic] };
+  assert.equal(hints(state(start), [row]).now.type, "milestone");
+  assert.equal(hints(state({ ...start, perks: ["advanced-brush-settings"] }), [row]), null);
+});
+
+test("collection time counts the end of Battle Speedup and every credit of a win", () => {
+  const start = state({ worn: Q, milestones: { Graphite: 1 } });
+  const slow = { ...row, avgSeconds: 30 };
+  sketches.small = { name: "Small", rarity: "scrap", currencyRewards: [{ name: "Wax", amount: 150 }] };
+  const speedup = { multiplier: 2, remainingSeconds: 30 };
+  const plain = hints(start, [{ ...slow, id: "small", avgSeconds: 60 }]).now;
+  const sped = hints(start, [{ ...slow, id: "small", battleSpeedup: speedup }]).now;
+  // Only the first 30 s run at double speed.
+  assert.equal(plain.seconds - sped.seconds, 30);
+  sketches.lap = { name: "Lap", rarity: "scrap", currencyRewards: [{ name: "Wax", amount: 500 }] };
+  const lap = { ...start, victoryLapActive: true, fundamentals: { extraVictoriesPerWin: 18 } };
+  assert.equal(hints(lap, [{ ...slow, id: "lap" }]), null);
+});
+
+test("generators that lock again do not change the redraw preset", () => {
+  const presets = [preset("q"), preset("concept")];
+  const brushes = [Q, brush("concept", { "concept:Wax": 500 })];
+  const saved = { ...state({ worn: Q, brushes, presets, redrawPreset: 0, earned: { Wax: "5000" } }), conceptualBridgeUnlocked: true,
+    maxReachedConceptMilestones: { Wax: 1 }, waxGeneratorUnlocked: true, fundamentals: { generatorMultiplier: 100 } };
+  assert.equal(hints(saved)?.redraw ?? null, null);
+  const kept = { ...saved, multiverse: { ...saved.multiverse, firstClearPerkIds: ["preserve-generator-tools"] } };
+  kept.multiverse.collectibles = { ...kept.multiverse.collectibles, presets: [preset("concept"), preset("q")] };
+  assert.equal(hints(kept)?.redraw ?? null, null);
+  assert.equal(hints({ ...kept, multiverse: { ...kept.multiverse, firstClearPerkIds: [] } }).redraw.preset, 2);
+});
+
 test("the next move carries the line for the dashboard and the small window", () => {
   const analysis = { nextMoveGoal: "board", nextAction: { type: "redraw", title: "Redraw now", detail: "Now." }, activeSketches: [] };
   assert.equal(describeNextMove(analysis).brushes, "");
