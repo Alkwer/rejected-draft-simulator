@@ -331,6 +331,20 @@ test("a farm is recommended only when it adds at least 1% of the pending Q", () 
   assert.equal(at("9e8", { pendingQGoal: small.rows[0].pendingQ }).bestId, "idle");
 });
 
+test("the next move names the redraw time only when the forecast reaches it", () => {
+  const titleFor = totalQuintessenceGained => {
+    const state = { ...steam, redrawCount: 1, totalQuintessenceGained, activeTime: 60,
+      concepts: { Graphite: "1000", Wax: "1" }, conceptMilestones: { Graphite: 1, Wax: 1 } };
+    const { best } = planRedrawTiming(state);
+    return [best.seconds > 86400, analyzeBoard([sketch("idle")], state).nextAction.title];
+  };
+  const [late, lateTitle] = titleFor("1e8");
+  assert.deepEqual([late, lateTitle], [true, "Synthesize until redraw"]);
+  const [soonLate, soonTitle] = titleFor("1e5");
+  assert.equal(soonLate, false);
+  assert.match(soonTitle, /^Redraw in about 12\.5 min$/);
+});
+
 test("only eligible visible targets are compared, including rematches below the victory limit", () => {
   const board = ["rematch", "hidden", "row-hidden", "retired", "maxed", "off-board"].map(id => sketch(id));
   const result = compare(board, { availableSketches: ["rematch", "hidden", "row-hidden", "retired", "maxed"],
