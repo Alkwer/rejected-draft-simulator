@@ -60,6 +60,9 @@ const STEAM_VARNISH_EXEMPT_TAGS = new Set(["parry", "thorns", "recoil", "Curse",
 // Real fights stay far below this. Extreme imported stats (a near-zero attack delay or a huge
 // multistrike chance) could otherwise stall a worker indefinitely.
 export const MAX_FIGHT_EVENTS = 2_000_000;
+// Steam's game loop runs every 33 ms and resolves at most 250 combat events each time. Enemy Haste has no cap, so an
+// enemy that outpaces this leaves the fight ever further behind real time. Such a fight counts as unfinished at the limit.
+export const STEAM_MIN_EVENT_SECONDS = 0.033 / 250;
 const COMBAT_SIDES = ["player", "enemy"];
 const MAX_HP_SAMPLES = 400;
 const LEGACY_ON_HIT_STATUSES = Object.keys(STATUS_TO_STAT).filter((status) => status !== "Wound" && status !== "Paralysis");
@@ -403,6 +406,10 @@ function simulateFightTrial(prepared, rng, maxSeconds, traceRecorder, winRateOnl
       combat.nextEnemyAttack = Math.max(combat.time, lastEnemyAttack + attackDelay(
         combat.enemy, combat.enemyStatuses, speed, 1, true,
       ));
+      if (combat.enemyStatuses.Haste > 0 && attackDelay(combat.enemy, combat.enemyStatuses, speed, 1, true) < STEAM_MIN_EVENT_SECONDS) {
+        combat.time = maxSeconds;
+        return winRateOnly ? "timeout" : finish("timeout", "timeout_haste_runaway", combat, { timeoutDiagnosis: "haste_runaway" });
+      }
       combat.nextRegenTick = Math.max(combat.time, lastRegenTick + REGEN_TICK_SECONDS / speed);
       combat.nextStatusTick = Math.max(combat.time, lastStatusTick + STATUS_TICK_SECONDS / speed);
     }
