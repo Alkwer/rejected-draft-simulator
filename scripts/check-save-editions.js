@@ -1506,6 +1506,36 @@ async function checkOverlay(browser, url, dir) {
     await write({ playerStats: { maxHp: 10, attack: 1, attackSpeed: 800 } });
     await page.waitForFunction(() => document.querySelector("#title").dataset.tone !== "go");
     await shot("overlay-stop.png");
+    // A Brush that costs Q is named under the move, also in the narrowest window.
+    assert.equal(await page.locator("#brushes").isVisible(), false);
+    const concepts = value => ({ Graphite: value, Wax: value });
+    await write({ lastOpenedGameVersion: "v0.9782", totalQuintessenceGained: "1e6", pendingQuintessence: "10", activeTime: 60, offlineTime: 0,
+      concepts: concepts("1"), conceptMilestones: concepts(1), totalEarnedCurrencies: concepts("200000"), totalBattleEarnedCurrencies: concepts("200000"), fundamentals: {},
+      multiverse: { currentUniverseId: "mv-original", firstClearPerkIds: [], collectibles: { equipped: ["wax"], equippedEffects: { "reward:Wax": 23.9 }, recycled: {},
+        brushes: [{ id: "wax", tier: 1, effects: { "reward:Wax": 23.9 } }, { id: "q", tier: 2, effects: { "reward:Graphite": 20, qe: 20 } }],
+        presets: [{ brushIds: ["wax"] }, { brushIds: ["q"] }], redrawPreset: 0, activeBrushPreset: 0 } } });
+    const brushes = page.locator("#brushes");
+    await brushes.getByText(/^Load Brush preset 2 \(Q 20x, Graphite rewards 20x\): about .+x the Q in 10 min\. Set it for redraws too/).waitFor();
+    for (const width of [240, 380]) {
+      await page.setViewportSize({ width, height: 360 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      await shot(`overlay-brush-${width}.png`);
+    }
+    if (process.env.AUDIT_SCREENSHOTS) {
+      const wide = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      await wide.goto(url);
+      const loaded = wide.waitForResponse(r => r.url().endsWith("/api/analyze"));
+      await wide.locator("#startSteamButton").click();
+      await completedAnalysis(loaded);
+      await wide.locator(".next-action-body .brush-hint").waitFor();
+      for (const width of [1280, 390]) {
+        await wide.setViewportSize({ width, height: 900 });
+        await wide.screenshot({ path: path.join(process.env.AUDIT_SCREENSHOTS, `dashboard-brush-${width}.png`) });
+      }
+      await wide.close();
+    }
+    await write({ playerStats: { maxHp: 10, attack: 1, attackSpeed: 800 } });
+    await brushes.waitFor({ state: "hidden" });
     // A dashboard that follows the slot passes its goal on.
     const dashboard = await browser.newPage();
     try {

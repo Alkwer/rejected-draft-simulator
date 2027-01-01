@@ -5,6 +5,7 @@ import { isOnBoard } from "./board-status.js";
 import { decisionTone } from "./decision-tone.js";
 import { RARE_WINS_UNCERTAIN, ROUTES_INCOMPLETE } from "./framed-q-summary.js";
 import { formatNumber, percent, seconds } from "./number-format.js";
+import { describeBrushHints } from "./run-journal-text.js";
 
 /** The board row of the opponent named by the recommended action, if there is one. @param {any} analysis */
 export function actionFight({ nextAction, recommendation, activeSketches = [] }) {
@@ -50,6 +51,8 @@ export function describeNextMove(analysis) {
     subject: row ?? (meditation && action.title.endsWith(` ${meditation.name}`) ? meditation : null),
     stats,
     batch: action.batch ? describeBatch(action.batch) : "",
+    /** A change of Brushes that clearly pays. */
+    brushes: describeBrushHints(analysis.brushHints),
     canCheckRoute,
   };
 }

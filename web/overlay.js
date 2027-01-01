@@ -43,6 +43,7 @@ function show({ analysis, slotName, savedAt }) {
     write("title", move.title);
     element("title").dataset.tone = move.tone;
     write("batch", move.batch);
+    write("brushes", move.brushes);
     write("reasoning", [move.reasoning, ...move.evidence, move.assumptions].filter(Boolean).join(" "));
     element("art").replaceChildren(...(move.subject?.id ? [sketchArt(move.subject, { eager: true })] : []));
     element("stats").replaceChildren(...move.stats.map(([label, value]) => {

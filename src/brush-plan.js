@@ -28,7 +28,7 @@ export const isBrushMinutes = minutes => typeof minutes === "number" && Number.i
 export const isBrushSoftcaps = count => typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= MAX_BRUSH_SOFTCAPS;
 
 /** @param {Record<string, any>} state @param {string} perk */
-const hasPerk = (state, perk) => (state.gameMode === "easy" ? toNumber(state.easyArtistDefeats) > 0
+export const hasPerk = (state, perk) => (state.gameMode === "easy" ? toNumber(state.easyArtistDefeats) > 0
   : (state.multiverse?.firstClearPerkIds ?? []).includes(perk));
 
 /** Brushes in the inventory that change Q. @param {Record<string, any>} state @returns {Brush[]} */
@@ -48,6 +48,14 @@ export function combinedBrushEffects(brushes) {
   return effects;
 }
 
+/** Whether the game changes the worn Brushes without the player. @param {Record<string, any>} state */
+export function switchesBrushes(state) {
+  const collectibles = state.multiverse?.collectibles;
+  return Boolean(collectibles) && !collectibles.brushAutoDisabled && hasPerk(state, "advanced-brush-settings") &&
+    (collectibles.presets ?? []).some((/** @type {any} */ preset) => preset?.brushIds &&
+      (preset.battleCurrencies?.length || preset.milestoneCurrencies?.length || preset.noRemainingSketches));
+}
+
 /**
  * What a forecast that keeps today's Brushes leaves out: null when nothing can change.
  * Timers live only in the running game, so the save cannot show them.
@@ -58,10 +66,7 @@ export function brushAssumption(state) {
   if (!collectibles || state.multiverse.currentUniverseId === "mv-hard-3") return null;
   const equipped = new Set(collectibles.equipped ?? []);
   if (!qBrushes(state).some(brush => !equipped.has(brush.id))) return null;
-  const automatic = !collectibles.brushAutoDisabled && hasPerk(state, "advanced-brush-settings") &&
-    (collectibles.presets ?? []).some((/** @type {any} */ preset) => preset?.brushIds &&
-      (preset.battleCurrencies?.length || preset.milestoneCurrencies?.length || preset.noRemainingSketches));
-  return { equippedEffects: qEffects(collectibles.equippedEffects ?? {}), automatic };
+  return { equippedEffects: qEffects(collectibles.equippedEffects ?? {}), automatic: switchesBrushes(state) };
 }
 
 /** @param {Record<string, any>} effects @returns {Record<string, number>} */
@@ -214,7 +219,7 @@ function mergeSwaps({ plan, value }, total) {
 const present = item => item.brushes.map(({ id, tier, effects }) => ({ id, tier, effects: qEffects(effects) }));
 
 /** @param {Record<string, any>} state @param {Schedule} schedule @param {number} minutes @param {string} [pendingGoal] */
-function estimateSchedule(state, schedule, minutes, pendingGoal) {
+export function estimateSchedule(state, schedule, minutes, pendingGoal) {
   const collectibles = { ...state.multiverse.collectibles, equippedEffects: schedule[0].effects };
   return estimateSteamQuintessence({ ...state, multiverse: { ...state.multiverse, collectibles } }, {
     horizonSeconds: minutes * 60, milestonePolicy: "bridge", pendingGoal,

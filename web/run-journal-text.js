@@ -22,9 +22,34 @@ export function formatQ(value) {
 const times = ratio => (ratio == null || ratio >= 1000 ? "over 1000x" : ratio >= 10 ? `${ratio.toFixed(0)}x` : `${ratio.toFixed(2)}x`);
 
 const ROMAN = ["I", "II", "III", "IV", "V", "VI"];
-const brushEffects = effects => Object.entries(effects)
-  .map(([key, value]) => `${key === "qe" ? "Q" : `${key.replace("concept:", "")} Concepts`} ${times(value)}`).join(", ");
+const brushEffects = effects => Object.entries(effects).sort(([a], [b]) => Number(b === "qe") - Number(a === "qe"))
+  .map(([key, value]) => `${key === "qe" ? "Q" : key.startsWith("reward:") ? `${key.slice(7)} rewards` : `${key.replace("concept:", "")} Concepts`} ${times(value)}`).join(", ");
 const brushNames = brushes => brushes.map(({ tier, effects }) => `Tier ${ROMAN[tier - 1] ?? tier} Brush (${brushEffects(effects)})`).join(" and ");
+
+/** @param {{ brushes: { effects: Record<string, number> }[], preset: number | null }} choice */
+const brushChoice = ({ brushes, preset }) => {
+  const effects = brushes.map(brush => brushEffects(brush.effects)).join(" + ");
+  return preset == null ? `Equip the ${brushes.length === 1 ? "Brush" : "Brushes"} with ${effects}` : `Load Brush preset ${preset} (${effects})`;
+};
+
+/** One line on the Brush to wear now and the preset a redraw loads, or nothing when both are fine. */
+export function describeBrushHints(hints) {
+  const { now, redraw } = hints ?? {};
+  const lines = [];
+  if (now?.type === "wear") lines.push(`${brushChoice(now)}: about ${times(now.gain)} the Q in ${now.minutes} min.`);
+  if (now?.type === "milestone") {
+    lines.push(`${brushChoice(now)} until ${formatQ(now.amount)} ${now.currency} (about ${formatDuration(now.seconds)}), buy ${
+      now.currency} Concept milestone ${now.level}, then switch back: about ${times(now.gain)} the Q in ${now.minutes} min.`);
+  }
+  if (redraw && redraw.preset != null && now?.type === "wear" && redraw.preset === now.preset) {
+    lines.push(`Set it for redraws too, because a redraw loads preset ${redraw.loads}.`);
+  } else if (redraw) {
+    const loads = `A redraw loads Brush preset ${redraw.loads} (${redraw.loaded.map(brush => brushEffects(brush.effects)).join(" + ")}).`;
+    const better = redraw.brushes.map(brush => brushEffects(brush.effects)).join(" + ");
+    lines.push(`${loads} ${redraw.preset == null ? `Save ${better} in it` : `Set preset ${redraw.preset} (${better}) for redraws`}: about ${times(redraw.gain)} the Q in the first ${redraw.minutes} min.`);
+  }
+  return lines.join(" ");
+}
 
 /** What the redraw forecast assumes about Brushes. Nothing to say when no other Brush could change Q. */
 function brushNote(brushes) {
