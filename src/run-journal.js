@@ -280,6 +280,16 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     return summarizeRuns(records()).medianSearchSeconds ?? DEFAULT_REDRAW_OVERHEAD_SECONDS;
   }
 
+  /**
+   * The recorded forecast of the board in this save, for a run in progress or a finished one.
+   * @param {Pick<Observation, "scope" | "redraw" | "startedAt">} observation @param {Run[]} finished
+   */
+  function forecastFor(observation, finished) {
+    if (current === undefined) current = readJson(files.current, null);
+    const same = run => run.scope === observation.scope && run.redraw === observation.redraw && run.startedAt === observation.startedAt;
+    return current && same(current.last) ? current.forecast : finished.find(same)?.forecast ?? null;
+  }
+
   /** @param {CurrentRun} run @param {Record<string, any>} event */
   async function sendAlert(run, event) {
     sendingAlert = true;
@@ -337,9 +347,17 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
       writeJsonFile(files.labels, next);
     },
     known(loadout) { return typeof loadout === "string" && (records().some(run => run.loadout === loadout) || current?.first.loadout === loadout); },
+    /** What the journal knows for the redraw timing of a save. @param {Record<string, any>} saveFile */
+    timingContext(saveFile) {
+      const observation = observeRun(saveFile, getSketches(), catalogs());
+      if (!observation) return null;
+      const finished = records();
+      return { overheadSeconds: summarizeRuns(finished).medianSearchSeconds ?? DEFAULT_REDRAW_OVERHEAD_SECONDS, boardForecast: forecastFor(observation, finished) };
+    },
     /** @param {{ limit?: number, closedHours?: number, brushMinutes?: number, brushSoftcaps?: number }} [options] Brush plans are only made on request. */
     overview({ limit = 50, closedHours, brushMinutes, brushSoftcaps } = {}) {
-      const summary = summarizeRuns(records(), labels());
+      const finished = records();
+      const summary = summarizeRuns(finished, labels());
       /** @type {ReturnType<typeof planRedrawTiming> | null} */
       let timing = null;
       /** @type {ReturnType<typeof planClosedGame> | null} */
@@ -357,7 +375,8 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
           state = observeRun(saveFile, getSketches(), activeCatalogs);
           const projection = withSteamCatalogs(projectionStateFromSave(saveFile), activeCatalogs);
           closed = planClosedGame(projection, { hours: closedHours });
-          timing = planRedrawTiming(projection, { overheadSeconds: summary.medianSearchSeconds ?? undefined });
+          timing = planRedrawTiming(projection, { overheadSeconds: summary.medianSearchSeconds ?? undefined,
+            boardForecast: state && forecastFor(state, finished) });
           if (brushMinutes) brushPlan = planBrushes(projection, { minutes: brushMinutes });
           if (brushSoftcaps) softcapPlan = planBrushesToSoftcap(projection, { softcaps: brushSoftcaps });
         }

@@ -389,6 +389,14 @@ test("Steam dashboard replays with the original archived catalog and checks mode
   assert.equal(withNewTimestamp.analysis.replayIdentity.catalogHash, catalogHash);
   assert.notEqual(withNewTimestamp.analysis.replayIdentity.catalogRevision, catalogRevision);
 
+  // A replay keeps the redraw forecast it was made with instead of reading the journal again.
+  const redrawContext = { overheadSeconds: 40, boardForecast: [{ seconds: 2700, log10Q: 9 }] };
+  assert.deepEqual((await (await request({ ...replay, redrawContext })).json()).analysis.replayIdentity.redrawContext, redrawContext);
+  assert.equal((await (await request({ ...replay, redrawContext: null })).json()).analysis.replayIdentity.redrawContext, undefined);
+  for (const wrong of [{}, { overheadSeconds: -1 }, { overheadSeconds: 1, boardForecast: [{ seconds: 0 }] }]) {
+    assert.equal((await request({ ...replay, redrawContext: wrong })).status, 400);
+  }
+
   const archive = archiveCatalog(path.join(root, "data", "steam-catalog.json"), catalog);
   assert.equal(archive.id, catalogRevision);
   putCatalog({ ...catalog, sketches: { replacement: { ...target, id: "replacement" } } });

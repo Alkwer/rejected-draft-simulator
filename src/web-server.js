@@ -50,7 +50,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 // Run lengths the journal forecasts, in hours.
-const JOURNAL_HORIZONS = [0.25, 0.5, 1, 2, 4, 8, 12, 24, 48, 72].map(hours => hours * 3600);
+const JOURNAL_HORIZONS = [0.25, 0.5, 0.75, 1, 2, 4, 8, 12, 24, 48, 72].map(hours => hours * 3600);
 const APP_VERSION = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8")).version;
 
 /** Looks for a newer simulator on GitHub. SIMULATOR_UPDATE_CHECK=off turns it off. */
@@ -167,6 +167,11 @@ export function createWebServer({
     // Read the time first: a save written before its content is read then looks newer and is picked up by the next check.
     return file ? { file, slotName: path.basename(file), savedAt: fs.statSync(file).mtimeMs } : null;
   };
+  // The journal is a help here. An analysis works without it. A replay brings the context it was made with, or null.
+  const redrawContext = save => {
+    try { return journal.timingContext(save); }
+    catch (/** @type {any} */ error) { logger?.warn(`Run journal: ${error.message}`); return null; }
+  };
   /** @param {Record<string, any>} body @param {Record<string, any>} save @param {{ resetScenario: boolean, signal: AbortSignal, onPrimary?: any, onStart?: any, onBoard?: any }} options */
   const analyzeDashboard = (body, save, { resetScenario, signal, onPrimary, onStart, onBoard }) =>
     analysisRunner.run(isSteamSave(save) ? dataPath : legacyDataPath, {
@@ -187,7 +192,7 @@ export function createWebServer({
       strategyOptions: body.strategyOptions,
       nextMoveGoal: body.nextMoveGoal,
       refineBoard: body.refineBoard === true,
-      redrawInSeconds: body.redrawInSeconds, pendingQGoal: body.pendingQGoal || null,
+      redrawInSeconds: body.redrawInSeconds, redrawContext: body.redrawContext === undefined ? redrawContext(save) : body.redrawContext, pendingQGoal: body.pendingQGoal || null,
       routeIds: resetScenario ? [] : body.routeIds,
       hiddenSketchIds: resetScenario ? [] : body.hiddenSketchIds,
       observedOutcome: body.observedOutcome,

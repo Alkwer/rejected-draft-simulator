@@ -11,6 +11,8 @@ const MAX_HORIZON = HORIZONS[HORIZONS.length - 1];
 const MIN_GAIN = 1.02;
 export const DEFAULT_REDRAW_OVERHEAD_SECONDS = 300;
 
+/** Q of this board at several run lengths with its wins, or null. @typedef {{ seconds: number, log10Q: number | null }[] | null | undefined} BoardForecast */
+
 /** Holding charges must beat using them at once by more than rounding. */
 const HOLD_GAIN_LOG10 = 1e-9;
 
@@ -46,18 +48,35 @@ function nextTimeSkipSeconds(state) {
   return seconds > 0 && seconds < MAX_HORIZON ? seconds : null;
 }
 
+/** A board forecast is rough, so it must promise this much more Q per hour before it overrules the best moment. */
+const MIN_BOARD_GAIN = 1.25;
+
 /**
- * A run that has not regained a Concept earlier runs had, and that would pay less than the average redraw so far.
+ * A run that has not regained a Concept earlier runs had, and that earns more once it has won more fights.
  * Its next wins change the forecast far more than waiting does, so its best moment means nothing yet.
- * @param {Record<string, any>} state @param {number} logQ log10 of the best payout in the forecast
+ * The forecast of the board with its wins decides. Without one, the average payout so far stands in. That average
+ * is low after many short runs or while payouts grow quickly.
+ * @param {Record<string, any>} state
+ * @param {{ logQ: number, logRate: number, seconds: number }} top the best moment without further wins
+ * @param {{ elapsedSeconds: number, overheadSeconds: number, boardForecast: BoardForecast }} run
  */
-function earlyRun(state, logQ) {
+function earlyRun(state, top, { elapsedSeconds, overheadSeconds, boardForecast }) {
   const missing = Object.keys(state.maxReachedConceptMilestones ?? {})
     .find(currency => toNumber(state.maxReachedConceptMilestones[currency]) > 0 && !(toNumber(state.conceptMilestones?.[currency]) > 0));
+  if (!missing) return null;
+  const forecast = (boardForecast ?? []).flatMap(({ seconds, log10Q }) => (log10Q != null && Number.isFinite(log10Q)
+    ? [{ seconds, logQ: log10Q, logRate: log10Q - Math.log10((seconds + overheadSeconds) / HOUR) }] : []));
+  if (forecast.length) {
+    const later = forecast.filter(item => item.seconds > elapsedSeconds + top.seconds);
+    if (!later.length) return null;
+    const best = later.reduce((a, b) => (b.logRate > a.logRate ? b : a));
+    return 10 ** (best.logRate - top.logRate) >= MIN_BOARD_GAIN
+      ? { missing, board: { seconds: best.seconds, quintessence: fromLog10(best.logQ), perHour: fromLog10(best.logRate) } } : null;
+  }
   const redraws = toNumber(state.redrawCount);
-  if (!missing || !(redraws > 0)) return null;
+  if (!(redraws > 0)) return null;
   const average = log10(Amount.from(state.totalQuintessenceGained ?? 0)) - Math.log10(redraws);
-  return average > logQ ? { missing, averageQuintessence: fromLog10(average) } : null;
+  return average > top.logQ ? { missing, averageQuintessence: fromLog10(average) } : null;
 }
 
 /**
@@ -66,11 +85,11 @@ function earlyRun(state, logQ) {
  * Temporal Skips and softcap, and applies the redraw payout rules of the mode and universe.
  * It assumes no further wins or purchases, so an active run can only be better than shown.
  * Ready Temporal Skips are used at once, or held until the redraw where that pays more. `timeSkips: false`
- * leaves every charge unused.
+ * leaves every charge unused. `boardForecast` only tells whether the run is still early.
  * @param {Record<string, any>} state
- * @param {{ overheadSeconds?: number, timeSkips?: boolean }} [options]
+ * @param {{ overheadSeconds?: number, timeSkips?: boolean, boardForecast?: BoardForecast }} [options]
  */
-export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERHEAD_SECONDS, timeSkips = true } = {}) {
+export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERHEAD_SECONDS, timeSkips = true, boardForecast = null } = {}) {
   const elapsedSeconds = toNumber(state.activeTime) + toNumber(state.offlineTime);
   /** @param {number} seconds */
   const point = seconds => {
@@ -128,7 +147,7 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   const top = best();
   const gain = 10 ** (top.logRate - now.logRate);
   const status = !(gain >= MIN_GAIN) ? "now" : top.seconds >= MAX_HORIZON ? "rising" : "wait";
-  const early = status === "rising" ? null : earlyRun(state, top.logQ);
+  const early = status === "rising" ? null : earlyRun(state, top, { elapsedSeconds, overheadSeconds, boardForecast });
   return { ...base, readyTimeSkips, ...(early && { early }), ...(status !== "now" && top.forecast.timeSkipsHeld && { holdTimeSkips: true }),
     status, current: present(now), best: present(status === "now" ? now : top),
     gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present) };
