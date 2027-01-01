@@ -294,13 +294,7 @@ const clearBatchSweep = initBatchSweep({
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,
 });
 const clearSavePlans = () => { clearAllPercent(); clearSkillRanking(); clearArtist(); clearBatchSweep(); };
-const firstRun = initFirstRun({ storage, showNow: () => showView("now"), openGlossary: () => {
-  const help = document.querySelector("#helpGlossary");
-  help.open = true;
-  revealView(help);
-  help.scrollIntoView({ block: "nearest" });
-  help.querySelector("summary").focus({ preventScroll: true });
-} });
+const firstRun = initFirstRun({ storage, showNow: () => showView("now") });
 initShortcuts({
   reloadSteam: () => { if (!state.isBusy) void analyze({ loadSlot: true }); },
   setGoal: (goal) => {

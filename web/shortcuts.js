@@ -1,5 +1,5 @@
 // @ts-check
-function isEditableTarget(target) {
+export function isEditableTarget(target) {
   if (!target) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
