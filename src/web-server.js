@@ -167,7 +167,7 @@ export function createWebServer({
     // Read the time first: a save written before its content is read then looks newer and is picked up by the next check.
     return file ? { file, slotName: path.basename(file), savedAt: fs.statSync(file).mtimeMs } : null;
   };
-  // The journal is a help here. An analysis works without it.
+  // The journal is a help here. An analysis works without it. A replay brings the context it was made with, or null.
   const redrawContext = save => {
     try { return journal.timingContext(save); }
     catch (/** @type {any} */ error) { logger?.warn(`Run journal: ${error.message}`); return null; }
@@ -192,7 +192,7 @@ export function createWebServer({
       strategyOptions: body.strategyOptions,
       nextMoveGoal: body.nextMoveGoal,
       refineBoard: body.refineBoard === true,
-      redrawInSeconds: body.redrawInSeconds, redrawContext: redrawContext(save), pendingQGoal: body.pendingQGoal || null,
+      redrawInSeconds: body.redrawInSeconds, redrawContext: body.redrawContext === undefined ? redrawContext(save) : body.redrawContext, pendingQGoal: body.pendingQGoal || null,
       routeIds: resetScenario ? [] : body.routeIds,
       hiddenSketchIds: resetScenario ? [] : body.hiddenSketchIds,
       observedOutcome: body.observedOutcome,

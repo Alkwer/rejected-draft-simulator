@@ -42,7 +42,18 @@ export function validateFightSettings({ maxSeconds, traceSeconds }, { minSeconds
   }
 }
 
+function validateRedrawContext(context) {
+  if (context == null) return;
+  const { overheadSeconds, boardForecast } = context;
+  const amount = value => typeof value === "number" && Number.isFinite(value);
+  if (!amount(overheadSeconds) || overheadSeconds < 0 || (boardForecast != null && (!Array.isArray(boardForecast) || boardForecast.length > 50
+    || !boardForecast.every(point => amount(point?.seconds) && point.seconds > 0 && (point.log10Q == null || amount(point.log10Q)))))) {
+    throw requestError("The saved redraw forecast is not valid.");
+  }
+}
+
 export function validateAnalysisSettings(body, { assumedWins, routeSteps }) {
+  validateRedrawContext(body.redrawContext);
   validateTrials(body.trials ?? "auto", 4000, { allowAuto: true, allowText: true });
   validateIdList(body.routeIds, "routeIds", routeSteps);
   validateAssumedWins(body, assumedWins);

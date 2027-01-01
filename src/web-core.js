@@ -214,7 +214,8 @@ export function createWebAnalysis({
       throw Object.assign(new Error("The catalog has changed and the matching revision is unavailable. Run a new analysis instead."), { status: 409 });
     }
     save = JSON.parse(canonicalSave);
-    replayIdentity = { saveHash, catalogHash, ...(catalogRevision && { catalogRevision }), modelVersion: ANALYSIS_MODEL_VERSION };
+    replayIdentity = { saveHash, catalogHash, ...(catalogRevision && { catalogRevision }), modelVersion: ANALYSIS_MODEL_VERSION,
+      ...(redrawContext && { redrawContext }) };
   }
   const hidden = new Set([...normalizeIds(save.state.hiddenSketches), ...normalizeIds(hiddenSketchIds)]);
   const boardDefaultTargetId = autoTarget ? defaultBoardTargetId(save, sketches, hidden) : null;
@@ -277,7 +278,8 @@ export function createWebAnalysis({
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
   const comparesQ = nextMoveGoal === "pending_q" || (nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null));
-  const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext);
+  const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext,
+    activeSketches.some(row => !row.hidden && row.remainingToMax > 0 && row.winRate >= 0.5));
   // Comparing Q routes and fighting the Artist can take seconds, so show the fight odds first.
   if (comparesQ) onBoard?.(activeSketches);
   const readArtistOdds = () => includeArtistOdds && isFullSteamSave(state) ? currentArtistOdds({ state, baseStats }) : null;
@@ -302,7 +304,7 @@ export function createWebAnalysis({
     if (qPlan && redrawTiming?.status === "wait" && !redrawTiming.early && redrawTiming.best.seconds <= qHorizonSeconds) qPlan.redrawDue = true;
     // The start of a run pays through the wins that follow, which the Q forecast leaves out. Farm rewards until then.
     const buildsRun = nextMoveGoal === "board" && pendingQGoal == null && redrawTiming?.early && qPlan?.improvesRedrawRate !== true
-      && !qPlan?.bestId && activeSketches.some(row => !row.hidden && row.remainingToMax > 0 && row.winRate >= 0.5);
+      && !qPlan?.bestId;
     const qRecommendation = qPlan && !buildsRun
       ? (qPlan.improvesRedrawRate === false
         ? {
@@ -1216,10 +1218,12 @@ function hasProductiveQ(qPlan) {
   return [...(qPlan.rows ?? []), ...(qPlan.routes ?? [])].some(item => readAmount(item.pendingQ)?.m);
 }
 
-function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext) {
+function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext, canWin) {
   if (redrawInSeconds != null) return { horizonSeconds: redrawInSeconds, redrawTiming: null };
   if (nextMoveGoal === "board" && isFullSteamSave(state)) {
     const timing = planRedrawTiming(state, redrawContext ?? {});
+    // Without a winnable fight the wins of an early run will not come, so its best moment counts.
+    if (!canWin) delete timing.early;
     // An early run pays through its wins, so plan the board to the moment its own forecast names.
     if (timing.early?.board) {
       return { horizonSeconds: Math.min(86400, Math.max(60, Math.round(timing.early.board.seconds - timing.elapsedSeconds))), redrawTiming: timing };

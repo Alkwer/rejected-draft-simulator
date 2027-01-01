@@ -396,6 +396,14 @@ test("the board forecast, not the average payout, decides whether a run is still
   const title = redrawContext => analyzeBoard(board, state, { redrawContext }).nextAction.title;
   assert.match(title(null), /^Redraw/);
   assert.doesNotMatch(title({ boardForecast: forecast(2) }), /^Redraw/);
+  // Without a winnable fight the forecast's wins will not come, so the advice stays the same as without it.
+  const wall = [sketch("wall", "scrap", 1e12)];
+  const late = { ...state, activeTime: 600, pendingQuintessence: "1e9" };
+  const stuck = planRedrawTiming(late, { boardForecast: forecast(1e15) });
+  assert.deepEqual([stuck.status, stuck.early.missing], ["now", "Wax"]);
+  for (const boardForecast of [null, forecast(1e15)]) {
+    assert.equal(analyzeBoard(wall, late, { redrawContext: { boardForecast } }).nextAction.title, "Redraw now");
+  }
 });
 
 test("only eligible visible targets are compared, including rematches below the victory limit", () => {

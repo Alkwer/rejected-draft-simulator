@@ -963,6 +963,8 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
       expectedSaveHash: replay?.saveHash, expectedCatalogHash: replay?.catalogHash,
       expectedCatalogRevision: replay?.catalogRevision,
       expectedModelVersion: replay?.modelVersion,
+      // Null repeats an analysis made without a journal forecast. Left out, the server reads the current one.
+      redrawContext: replay ? replay.redrawContext ?? null : undefined,
     };
     let sourceAccepted = false;
     function acceptSource(data) {
