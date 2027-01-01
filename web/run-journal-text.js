@@ -78,7 +78,10 @@ export const timingAssumptions = ({ overheadSeconds, brushes, readyTimeSkips = 0
 ];
 
 /** Why the best moment of an early run is no advice yet. */
-const earlyReason = ({ early, best }) => `It has no ${early.missing} Concept yet and would pay ${formatQ(best.quintessence)} Q, against ${
+const earlyReason = ({ early, best }) => early.board
+  ? `It has no ${early.missing} Concept yet. With the wins still to come, the forecast for this board is ${formatQ(early.board.quintessence)} Q after ${
+    formatDuration(early.board.seconds)}, or ${formatQ(early.board.perHour)} Q per hour, against ${formatQ(best.perHour)} at its best without them. Redraw only if you can no longer win here.`
+  : `It has no ${early.missing} Concept yet and would pay ${formatQ(best.quintessence)} Q, against ${
   formatQ(early.averageQuintessence)} Q for your average redraw. The forecast leaves out the wins still to come. Redraw only if you can no longer win here.`;
 
 /** The game saves more often than this while it runs. An older save no longer tells how the run is doing now. */

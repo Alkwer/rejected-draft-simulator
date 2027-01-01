@@ -487,6 +487,24 @@ test("journal and alert routes are local, guarded and hide the webhook address",
   assert.equal((await post("/api/notifications", { action: "launch" })).status, 400);
 });
 
+test("the journal gives a save the forecast of its own board", async t => {
+  const points = [{ seconds: 2700, log10Q: 50 }];
+  let save = saveAt({ redraw: 10, start: 0, saved: 1, pending: "1e10", victories: 50 });
+  const root = tempDir(t);
+  const journal = createRunJournal({ root, forecast: async () => points, readSave: () => save });
+  assert.equal(journal.timingContext(save).boardForecast, null);
+  journal.observe(save);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(journal.timingContext(save), { overheadSeconds: 300, boardForecast: points });
+  const first = save;
+  save = saveAt({ redraw: 11, start: 61, saved: 61.1, lifetime: "1e100" });
+  journal.observe(save);
+  assert.equal(journal.timingContext(save).boardForecast, null);
+  // A replay of an older save still finds its board, also after a restart.
+  assert.deepEqual(createRunJournal({ root }).timingContext(first).boardForecast, points);
+  assert.equal(journal.timingContext({ state: {} }), null);
+});
+
 test("a run recorded without its Q keeps the journal readable", t => {
   const root = tempDir(t);
   const journal = createRunJournal({ root, readSave: () => null });

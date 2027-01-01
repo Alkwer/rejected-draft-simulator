@@ -366,6 +366,38 @@ test("the start of a run farms on instead of naming a redraw time", () => {
   }
 });
 
+test("the board forecast, not the average payout, decides whether a run is still early", () => {
+  // Many short runs keep the average payout below what this run already pays.
+  const state = { ...steam, redrawCount: 1000, totalQuintessenceGained: "1", activeTime: 3,
+    concepts: { Graphite: "1" }, conceptMilestones: { Graphite: 1 }, maxReachedConceptMilestones: { Graphite: 1, Wax: 1 },
+    fundamentals: { maxVictories: 20 }, multiverse: { currentUniverseId: "mv-easy-5" } };
+  const plain = planRedrawTiming(state);
+  assert.equal(plain.early, undefined);
+  const bestLog = Math.log10(Number(plain.best.perHour));
+  // Q that earns `times` the best rate without further wins, at one run length.
+  const forecast = (times, seconds = 2700) => [{ seconds: 900, log10Q: null },
+    { seconds, log10Q: bestLog + Math.log10(times) + Math.log10((seconds + plain.overheadSeconds) / 3600) }];
+  const early = planRedrawTiming(state, { boardForecast: forecast(2) });
+  assert.equal(early.early.missing, "Wax");
+  assert.equal(early.early.board.seconds, 2700);
+  assert.ok(Math.abs(Number(early.early.board.perHour) / Number(plain.best.perHour) - 2) < 1e-6);
+  assert.equal(redrawVerdict(early, 0, 0).headline, "Keep playing this run");
+  assert.match(timingSummary(early)[0], /no Wax Concept yet\. With the wins still to come, the forecast for this board is .+ Q after 45 min/);
+  // Short runs that earn about as much, a passed moment or a regained Concept keep the redraw time.
+  assert.equal(planRedrawTiming(state, { boardForecast: forecast(1.1) }).early, undefined);
+  assert.equal(planRedrawTiming({ ...state, activeTime: 3000 }, { boardForecast: forecast(50) }).early, undefined);
+  assert.equal(planRedrawTiming({ ...state, conceptMilestones: { Graphite: 1, Wax: 1 } }, { boardForecast: forecast(2) }).early, undefined);
+  // The forecast also overrules a high average, so short runs that pay best stay short.
+  const rich = { ...state, redrawCount: 10, totalQuintessenceGained: "1e30" };
+  assert.ok(planRedrawTiming(rich).early);
+  assert.equal(planRedrawTiming(rich, { boardForecast: forecast(1.1) }).early, undefined);
+
+  const board = [sketch("idle", "scrap", 1, [{ name: "Graphite", amount: 5 }])];
+  const title = redrawContext => analyzeBoard(board, state, { redrawContext }).nextAction.title;
+  assert.match(title(null), /^Redraw/);
+  assert.doesNotMatch(title({ boardForecast: forecast(2) }), /^Redraw/);
+});
+
 test("only eligible visible targets are compared, including rematches below the victory limit", () => {
   const board = ["rematch", "hidden", "row-hidden", "retired", "maxed", "off-board"].map(id => sketch(id));
   const result = compare(board, { availableSketches: ["rematch", "hidden", "row-hidden", "retired", "maxed"],

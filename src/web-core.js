@@ -188,6 +188,7 @@ export function createWebAnalysis({
   nextMoveGoal = "target",
   refineBoard = false,
   redrawInSeconds = null,
+  redrawContext = null,
   pendingQGoal,
   routeIds = [],
   hiddenSketchIds = [],
@@ -276,7 +277,7 @@ export function createWebAnalysis({
   });
   const runOptions = { currentRun: { targets: activeSketches }, rewardContext: { state, baseStats, sketches } };
   const comparesQ = nextMoveGoal === "pending_q" || (nextMoveGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null));
-  const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal);
+  const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext);
   // Comparing Q routes and fighting the Artist can take seconds, so show the fight odds first.
   if (comparesQ) onBoard?.(activeSketches);
   const readArtistOdds = () => includeArtistOdds && isFullSteamSave(state) ? currentArtistOdds({ state, baseStats }) : null;
@@ -289,14 +290,16 @@ export function createWebAnalysis({
   const planBoard = () => {
     const rawQPlan = comparesQ && compareQ({
       state, sketches, baseStats, rows: activeSketches, assumptions: combatAssumptions, farmSeconds: qHorizonSeconds, pendingQGoal,
-      trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed, redrawTiming,
+      trials: auxiliaryTrials, maxSeconds: normalizeMaxSeconds(maxSeconds), seed,
+      // Beating the rate of redrawing now says little while the run is early, so compare the boards at its horizon.
+      redrawTiming: redrawTiming?.early?.board ? null : redrawTiming,
     });
     // In board mode, fall back smoothly to reward farming when Q synthesis is unsupported or produces no Q,
     // unless the user explicitly requested a pending Q goal.
     const qPlan = rawQPlan && (nextMoveGoal === "pending_q" || pendingQGoal != null || hasProductiveQ(rawQPlan))
       ? rawQPlan : null;
     // The horizon is then the best moment to redraw, not a window the player or a default chose, or the 24 h limit.
-    if (qPlan && redrawTiming?.status === "wait" && redrawTiming.best.seconds <= qHorizonSeconds) qPlan.redrawDue = true;
+    if (qPlan && redrawTiming?.status === "wait" && !redrawTiming.early && redrawTiming.best.seconds <= qHorizonSeconds) qPlan.redrawDue = true;
     // The start of a run pays through the wins that follow, which the Q forecast leaves out. Farm rewards until then.
     const buildsRun = nextMoveGoal === "board" && pendingQGoal == null && redrawTiming?.early && qPlan?.improvesRedrawRate !== true
       && !qPlan?.bestId && activeSketches.some(row => !row.hidden && row.remainingToMax > 0 && row.winRate >= 0.5);
@@ -308,7 +311,7 @@ export function createWebAnalysis({
           ...(qPlan.routesComplete === false && { qPlanRoutesComplete: false }),
           // The current rate already counts the ready charges, so show what the run earns without spending them.
           ...(redrawTiming?.readyTimeSkips > 0 && { timeSkips: { ready: redrawTiming.readyTimeSkips,
-            perHour: redrawTiming.current.perHour, without: planRedrawTiming(state, { timeSkips: false }) } }),
+            perHour: redrawTiming.current.perHour, without: planRedrawTiming(state, { overheadSeconds: redrawTiming.overheadSeconds, timeSkips: false }) } }),
         }
         : {
           action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
@@ -1213,10 +1216,14 @@ function hasProductiveQ(qPlan) {
   return [...(qPlan.rows ?? []), ...(qPlan.routes ?? [])].some(item => readAmount(item.pendingQ)?.m);
 }
 
-function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal) {
+function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext) {
   if (redrawInSeconds != null) return { horizonSeconds: redrawInSeconds, redrawTiming: null };
   if (nextMoveGoal === "board" && isFullSteamSave(state)) {
-    const timing = planRedrawTiming(state);
+    const timing = planRedrawTiming(state, redrawContext ?? {});
+    // An early run pays through its wins, so plan the board to the moment its own forecast names.
+    if (timing.early?.board) {
+      return { horizonSeconds: Math.min(86400, Math.max(60, Math.round(timing.early.board.seconds - timing.elapsedSeconds))), redrawTiming: timing };
+    }
     if ((timing.status === "wait" || timing.status === "rising") && timing.best?.seconds > 0) {
       return { horizonSeconds: Math.min(86400, Math.max(60, Math.round(timing.best.seconds))), redrawTiming: timing };
     }
