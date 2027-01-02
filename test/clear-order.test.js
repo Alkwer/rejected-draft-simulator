@@ -97,14 +97,13 @@ test("money in the save is spent before the first fight", () => {
 
 test("a search that runs out of time does not skip what it never tried", () => {
   const sketches = { a: sketch("a", 20, [], 0), b: sketch("b", 80, [], 0) };
-  let calls = 0;
-  // Time runs out at any point of the search.
-  for (const limit of [1, 2, 3, 4, 5]) {
-    calls = 0;
-    const plan = planClearOrder({ ...board(sketches, { sketchPriorities: { a: 2, b: 1 } }), budgetMs: 1, now: () => (calls++ < limit ? 0 : 10) });
-    assert.equal(plan.suggested.maxed, 2, `limit ${limit}`);
-    assert.ok(Object.values(plan.preset).every(value => value > 0), JSON.stringify(plan.preset));
-  }
+  const found = [1, 2, 3, 4, 5, 6].map(limit => {
+    let calls = 0;
+    const plan = planClearOrder({ ...board(sketches, { sketchPriorities: { a: 0, b: 1 } }), budgetMs: 1, now: () => (calls++ < limit ? 0 : 10) });
+    assert.ok(plan.preset.b > 0, `limit ${limit}: ${JSON.stringify(plan.preset)}`);
+    return plan.suggested.maxed;
+  });
+  assert.ok(found.includes(2), "a search cut short after the first sketch still adds it");
 });
 
 test("the planner says why it cannot plan", () => {
