@@ -4,6 +4,7 @@ import { createFightTrace } from "../src/fight-trace.js";
 import { createWebAnalysis } from "../src/web-core.js";
 import { pairedMeanChange, pairedRateChange } from "../src/paired-comparison.js";
 import { planNeededStats, planStatCurve, rankStats, readStartBuffs } from "../src/stat-curve.js";
+import { boardBuffedNote } from "../web/board-odds.js";
 import { axisTicks, endedBy, valueAt } from "../web/charts.js";
 import { followPause, followStatus } from "../web/slot-follow.js";
 import { buffSummary, curveSummary, neededSummary, rankingSummary } from "../web/stat-curve.js";
@@ -90,7 +91,10 @@ test("starting buffs follow the limits this save has", () => {
   assert.throws(() => planNeededStats({ save: raised, sketches, targetId: "wall", goal: 0.9, startBuffs: { Inspiration: 1101 } }), { status: 400 });
   assert.throws(() => planNeededStats({ save, sketches, targetId: "wall", goal: 0.9, startBuffs }), { status: 400 });
   const { startBuffLimits } = createWebAnalysis({ save: raised, sketches, targetId: "wall", trials: 20, maxSeconds: 30 });
-  assert.deepEqual(startBuffLimits, { Haste: 1500, Inspiration: 1100, Leap: 1000, EnergyWave: 1000 });
+  assert.deepEqual(startBuffLimits, { Haste: 1500, Inspiration: 1100, Leap: 1000, EnergyWave: 1000, Thorns: 1_000_000 });
+  assert.deepEqual(readStartBuffs({ Thorns: 5000 }), { Thorns: 5000 });
+  assert.equal(boardBuffedNote({ winRate: 0.1, buffed: { winRate: 0.75 } }), "Buffed 75.0%");
+  assert.equal(boardBuffedNote({ winRate: 0.1, buffed: { winRate: 0.2 } }), "");
 });
 
 test("an unfinished search is reported as enough, not as needed", () => {

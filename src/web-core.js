@@ -1,4 +1,5 @@
 import { chainedFightOdds } from "./fight-chain.js";
+import { buildMaxCappedBuffs } from "./buffstack-plan.js";
 import { readAmount, reportAmount } from "./quintessence-amount.js";
 import { createHash } from "node:crypto";
 import { planArtistGoal } from "./artist-goal.js";
@@ -15,7 +16,7 @@ import { createRedrawBoardSampler } from "./redraw-boards.js";
 import { planRedrawFarm } from "./redraw-farm-plan.js";
 import { checkLongFarmRoute, freshFarmAssumptions, getLongFarmBoosterOptions, hasDeferredRunPotential, planLongFarm, sketchAvailabilityReason, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { planFirstWin } from "./first-win-plan.js";
-import { runMonteCarlo } from "./combat.js";
+import { createWinTrial, runMonteCarlo } from "./combat.js";
 import { planMeditation } from "./meditation-plan.js";
 import { meditationStatPool } from "./steam-meditation.js";
 import { planCreativePivot } from "./creative-pivot-plan.js";
@@ -769,10 +770,29 @@ function simulateBoardRow(options, allowExtended, configuredBaseline = null) {
   return { ...extended, extendedMaxSeconds: bestMaxSeconds };
 }
 
+const BUFFED_BOARD_TRIALS = 32;
+const BUFFED_BOARD_MIN_GAIN = 0.15;
+
+function buffedBoardOdds({ state, row, remaining, hidden, baseStats, enemy, maxSeconds, seed, assumptions, maxBuffs }) {
+  if (hidden || !(remaining > 0) || !(row?.winRate < 0.5) || !maxBuffs || !Object.keys(maxBuffs).length) return null;
+  if (!isFullSteamSave({ state }) || state?.autoChallengeUnlocked !== true) return null;
+  const won = createWinTrial({ player: baseStats, enemy, seed: `${seed}:buffed`, maxSeconds, assumptions, startStatuses: maxBuffs });
+  let wins = 0;
+  for (let trial = 0; trial < BUFFED_BOARD_TRIALS; trial += 1) {
+    if (won(trial)) wins += 1;
+  }
+  const winRate = wins / BUFFED_BOARD_TRIALS;
+  if (winRate - row.winRate < BUFFED_BOARD_MIN_GAIN) return null;
+  return { winRate, trials: BUFFED_BOARD_TRIALS, startBuffs: maxBuffs };
+}
+
 function createActiveSketchRows({
   state, active, sketches, baseStats, trialsSetting, maxSeconds, seed, assumptions, targetId,
   currentTargetResult, configuredTargetBaseline = null, allowExtended = true,
 }) {
+  const maxBuffs = isFullSteamSave({ state }) && state?.autoChallengeUnlocked === true
+    ? buildMaxCappedBuffs(baseStats, startBuffLimits(assumptions.steam?.buffStackCapBonuses))
+    : null;
   const rows = [];
   for (const item of availableBoardItems(active, sketches)) {
     const sketch = sketches[item.id];
@@ -781,8 +801,13 @@ function createActiveSketchRows({
       || simulateBoardRow(options, allowExtended, item.id === targetId ? configuredTargetBaseline : null);
     const extendedMaxSeconds = result.extendedMaxSeconds
       ?? (result.timeLimit?.extended ? result.timeLimit.effectiveMaxSeconds : null);
+    const enemy = enemyFromSketch(sketch);
     const chained = chainedFightOdds({ state, row: result, remaining: item.rewardProgress?.remainingToMax, player: baseStats,
-      enemy: enemyFromSketch(sketch), maxSeconds: extendedMaxSeconds ?? maxSeconds, seed: `${seed}:${item.id}`, assumptions });
+      enemy, maxSeconds: extendedMaxSeconds ?? maxSeconds, seed: `${seed}:${item.id}`, assumptions });
+    const buffed = buffedBoardOdds({
+      state, row: result, remaining: item.rewardProgress?.remainingToMax, hidden: item.hidden, baseStats,
+      enemy, maxSeconds: extendedMaxSeconds ?? maxSeconds, seed: `${seed}:${item.id}`, assumptions, maxBuffs,
+    });
     rows.push({
       id: item.id,
       name: sketch.name ?? item.name ?? item.id,
@@ -796,6 +821,7 @@ function createActiveSketchRows({
       winRateCi95: result.winRateCi95,
       avgSeconds: result.avgSeconds,
       ...(chained && { chained }),
+      ...(buffed && { buffed }),
       ...(result.battleSpeedup && { battleSpeedup: result.battleSpeedup }),
       ...(result.timeoutSeconds && { timeoutSeconds: result.timeoutSeconds }),
       wins: result.wins,

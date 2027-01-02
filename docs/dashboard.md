@@ -66,7 +66,8 @@ Choose a target under **Plan**, then open **Target forecast**. It needs a full S
 - **Find what I need** looks for the smallest raise that reaches the win chance you choose: in attack and max HP together, and in each alone. The chance in the table comes from new fights, so it can land slightly off the goal.
 - **Draw curve** shows the odds as one stat grows from half to 32 times its value. The shaded area is the 95% range.
 - **Compare all stats** gives each stat 10% more, one at a time, and lists those that clearly help. Against an opponent you never beat, it goes by the health the opponent keeps. Attack speed and stats at 0 are left out.
-- **Starting buffs** sets the Haste, Inspiration, Leap and Energy Wave stacks you hold when a fight begins. Use it to see whether building up stacks with Auto Challenge is worth the time. It applies to the last three comparisons and not to the board odds. **Find what I need** also shows the chance from a fresh start.
+- **Starting buffs** sets the Haste, Inspiration, Leap, Energy Wave and Thorns stacks you hold when a fight begins. Use it to see whether building up stacks with Auto Challenge is worth the time. It applies to the last three comparisons and not to the board odds. **Find what I need** also shows the chance from a fresh start.
+- **Buff stacking** plans an Auto-Advance chain of safe sketches (0% death risk, no debuffs) to carry Haste, Inspiration, Leap and Thorns through Portfolio Review into the selected target. It compares Victory Lap off vs on, warns about Clean Slate buff loss or missing buff sources, and exports a `priorities.json` preset. On the board table, difficult opponents that become much easier with capped buffs show a `Buffed` note.
 - **Fight details** shows when the simulated fights ended. **Tools → Diagnostics → Fight trace** replays a typical one.
 
 ## Farm for a target

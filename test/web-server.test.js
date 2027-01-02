@@ -200,6 +200,12 @@ test("needed stats and the fight order validate their input and answer for a ful
   assert.ok(Object.keys(plan.preset).every(id => board.includes(id)));
   assert.equal((await request("/api/clear-order", { maxSeconds: -1 })).status, 400);
   assert.equal((await request("/api/clear-order", {}, {})).status, 422);
+  const { plan: buffPlan } = await (await request("/api/buffstack", { targetId: board[0] })).json();
+  assert.equal(buffPlan.status, "ok");
+  assert.equal(buffPlan.target.id, board[0]);
+  assert.equal((await request("/api/buffstack", { targetId: "" })).status, 400);
+  assert.equal((await request("/api/buffstack", { targetId: board[0], maxSeconds: -1 })).status, 400);
+  assert.equal((await request("/api/buffstack", { targetId: board[0] }, {})).status, 422);
 });
 
 test("long-farm requests follow the active Steam run and reject stale boards and invalid settings", async t => {

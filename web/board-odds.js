@@ -33,6 +33,11 @@ export function boardChainNote({ winRate, chained } = {}) {
   return chained && Math.abs(winRate - chained.winRate) >= 0.05 ? `Auto Challenge ${percent(chained.winRate)}` : "";
 }
 
+// Shown when stacking the build's capped buffs meaningfully opens up a difficult opponent.
+export function boardBuffedNote({ winRate, buffed } = {}) {
+  return buffed && buffed.winRate - winRate >= 0.15 ? `Buffed ${percent(buffed.winRate)}` : "";
+}
+
 // Rounds up, so a near miss never reads as an enemy without health.
 export function healthShare(value) {
   if (value > 0 && value <= 0.001) return "<0.1%";

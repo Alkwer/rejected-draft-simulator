@@ -1656,17 +1656,20 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
 .chart .chart-readout { min-height: 3em; margin-top: 8px; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .chart-table { min-width: 0; }
 .trace-chart { margin-inline: 16px; }
-#statCurvePanel { margin: 16px 0; border-top: 1px solid var(--line); padding-top: 12px; }
+#statCurvePanel, #buffstackPanel { margin: 16px 0; border-top: 1px solid var(--line); padding-top: 12px; }
+#buffstackPanel > p { max-width: 68ch; margin: 8px 0; }
+#buffstackStatus { margin: 8px 0; }
 .stat-curve-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; margin-top: 8px; }
 .stat-curve-controls label { display: grid; gap: 4px; }
 #statCurveStatus { margin: 8px 0; }
-:is(#statCurveStatus, #statRankingStatus, #neededStatsStatus, #slotFollowStatus):empty { display: none; }
+:is(#statCurveStatus, #statRankingStatus, #neededStatsStatus, #buffstackStatus, #slotFollowStatus):empty { display: none; }
 :is(#statCurveResult, #statRankingResult, #neededStatsResult) small { color: var(--muted-dark); }
-:is(#statCurveResult, #statRankingResult, #neededStatsResult) .table-wrap { padding-inline: 0; }
+:is(#statCurveResult, #statRankingResult, #neededStatsResult, #buffstackResult) .table-wrap { padding-inline: 0; }
 :is(#statCurveResult, #statRankingResult) details { margin-top: 12px; }
-#clearOrderResult :is(th, td) { overflow-wrap: normal; }
-:is(#clearOrderResult, #startBuffs) .tool-actions { margin-top: 12px; }
-#clearOrderResult .order-changed { color: var(--mint); font-weight: 600; }
+:is(#clearOrderResult, #buffstackResult) :is(th, td) { overflow-wrap: normal; }
+:is(#clearOrderResult, #buffstackResult, #startBuffs) .tool-actions { margin-top: 12px; }
+:is(#clearOrderResult, #buffstackResult) .order-changed { color: var(--mint); font-weight: 600; }
+#buffstackResult p { max-width: 68ch; margin: 8px 0; }
 .stat-ranking, .needed-stats { margin-top: 20px; }
 .needed-stats { margin-bottom: 24px; }
 #startBuffs { margin-top: 8px; }

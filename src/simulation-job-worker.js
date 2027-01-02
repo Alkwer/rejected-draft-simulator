@@ -2,6 +2,7 @@
 import { planArtist } from "./artist-plan.js";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { planAllPercent } from "./all-percent-plan.js";
+import { planBuffstack } from "./buffstack-plan.js";
 import { planClearOrder } from "./clear-order.js";
 import { judgeFights } from "./fight-journal-model.js";
 import { generateAutoPreset } from "./preset-generator.js";
@@ -76,6 +77,11 @@ const JOBS = {
     if (shopUpgrades) options.state[STEAM_SHOP_CATALOG] = shopUpgrades;
     if (skillTree) options.state[STEAM_SKILL_CATALOG] = skillTree;
     return planClearOrder(options);
+  },
+  buffstack: ({ skillTree, shopUpgrades, ...options }) => {
+    if (shopUpgrades) options.state[STEAM_SHOP_CATALOG] = shopUpgrades;
+    if (skillTree) options.state[STEAM_SKILL_CATALOG] = skillTree;
+    return planBuffstack(options);
   },
   "judge-fights": payload => judgeFights(payload),
   "board-q": payload => evaluateRedrawnBoardQ(payload),
