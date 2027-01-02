@@ -41,6 +41,7 @@ const feed = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 await new Promise(resolve => feed.listen(0, "127.0.0.1", resolve));
+let app;
 try {
   assert.equal(spawnSync(setup(values.old), ["/S"]).status, 0);
   const exe = await until("installation", installed);
@@ -54,13 +55,14 @@ try {
   // This copy asks the local feed in place of GitHub. A prerelease describes itself in a file named after its channel.
   const channel = path.basename(fs.readdirSync(values.new).find(name => name.endsWith(".yml") && name !== "builder-debug.yml"), ".yml");
   fs.writeFileSync(updateConfig, `provider: generic\nurl: http://127.0.0.1:${feed.address().port}\nchannel: ${channel}\nupdaterCacheDirName: ${cacheName}\n`);
-  const app = await _electron.launch({ executablePath: exe, args: [`--user-data-dir=${profile}`], env: { ...process.env, APPDATA: profile, PORT: "5399" } });
+  app = await _electron.launch({ executablePath: exe, args: [`--user-data-dir=${profile}`], env: { ...process.env, APPDATA: profile, PORT: "5399" } });
   const catalog = path.join(profile, "data", "steam-catalog.json");
   await until("own simulator", () => fs.existsSync(catalog));
   const pending = path.join(process.env.LOCALAPPDATA, cacheName, "pending", "update-info.json");
   await until("download", () => fs.existsSync(pending));
   // The update installs itself after a normal quit.
   await app.close();
+  app = undefined;
   await until("update", () => isNew(versionOf(installed())));
   assert.ok(requested.includes(path.basename(setup(values.new))));
   assert.ok(fs.existsSync(catalog), "The data survives an update.");
@@ -72,6 +74,7 @@ try {
   await until("removal", () => !installed());
   console.log(`PASS installer: ${oldVersion} updated itself to ${newVersion} and was removed`);
 } finally {
+  await app?.close().catch(() => {});
   feed.closeAllConnections();
   await new Promise(resolve => feed.close(resolve));
   fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5 });

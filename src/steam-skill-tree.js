@@ -751,6 +751,19 @@ function runBuyAllMode({ mode, percentBuyAmount, nodes, byId, requiredAncestor, 
       cost: purchase.totalCost.toString(),
       priority: nodePriority(priorities, node.id, filterEnabled),
     });
+    if (node.id === "fund-buy-all-filter" && !filterEnabled) {
+      filterEnabled = true;
+      const pending = [];
+      for (const priority of [1, 2, 3]) {
+        while (heads[priority] < queues[priority].length) pending.push(queues[priority][heads[priority]++]);
+        queues[priority] = [];
+        heads[priority] = 0;
+      }
+      for (const pendingNode of pending) {
+        const priority = nodePriority(priorities, pendingNode.id, filterEnabled);
+        if (priority !== 0) queues[priority].push(pendingNode);
+      }
+    }
     for (const depId of dependents.get(node.id) ?? []) enqueue(byId[depId]);
   }
   return { remaining, entries };

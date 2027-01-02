@@ -10,7 +10,9 @@ export function createAnalysisHistory({ storage, state, list, analyze, openTarge
       assumedCount: analysis.assumedVictoryIds.length,
       replay,
     });
-    storage.setItem("rd-sim-history", JSON.stringify(history.slice(0, 12)));
+    try {
+      storage.setItem("rd-sim-history", JSON.stringify(history.slice(0, 12)));
+    } catch { /* Storage can be unavailable or full. */ }
   }
 
   function renderHistory(currentReplay) {

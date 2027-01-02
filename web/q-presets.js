@@ -20,7 +20,7 @@ function downloadJson(filename, data) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function initAllPercent(getSavePayload) {
+export function initAllPercent(getSavePayload, { trackPlan = fn => fn() } = {}) {
   const budget = document.querySelector("#allPercentBudget");
   const button = document.querySelector("#planAllPercent");
   const status = document.querySelector("#allPercentStatus");
@@ -88,11 +88,13 @@ export function initAllPercent(getSavePayload) {
     button.disabled = true;
     status.textContent = "Checking ALL % sequences…";
     try {
-      const response = await fetch("/api/all-percent", {
-        method: "POST", headers: { "content-type": "application/json" }, signal,
-        body: JSON.stringify({ ...save, afterRedraw: budget.value === "redraw" }),
+      const data = await trackPlan(async () => {
+        const response = await fetch("/api/all-percent", {
+          method: "POST", headers: { "content-type": "application/json" }, signal,
+          body: JSON.stringify({ ...save, afterRedraw: budget.value === "redraw" }),
+        });
+        return readJsonResponse(response, "Could not plan purchases.");
       });
-      const data = await readJsonResponse(response, "Could not plan purchases.");
       if (!data.ok) throw new Error(data.error ?? "Could not plan purchases.");
       if (!signal.aborted) show(data.plan);
     } catch (error) {
@@ -104,7 +106,7 @@ export function initAllPercent(getSavePayload) {
   return clear;
 }
 
-export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
+export function initQPresets({ getSavePayload, getTargetId, onUseMinimums, trackPlan = fn => fn() }) {
   const root = document.querySelector("#qPresetsDetails");
   if (!root) return { refresh() {} };
 
@@ -144,20 +146,27 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
     if (options.some(option => option.value === previous)) optimizeSource.value = previous;
   }
 
+  let filesGeneration = 0;
   filesInput?.addEventListener("change", async () => {
+    const current = ++filesGeneration;
     uploadedPresets = [];
     optimizeSource.value = "save";
     listSources();
     const files = [...(filesInput.files ?? [])].slice(0, 12);
+    const nextPresets = [];
     for (const file of files) {
       try {
         const loadout = JSON.parse(await file.text());
-        uploadedPresets.push({ name: file.name.replace(/\.json$/i, ""), loadout });
+        if (current !== filesGeneration) return;
+        nextPresets.push({ name: file.name.replace(/\.json$/i, ""), loadout });
       } catch (error) {
+        if (current !== filesGeneration) return;
         statusEl.textContent = `Could not parse ${file.name}: ${error.message}`;
         return;
       }
     }
+    if (current !== filesGeneration) return;
+    uploadedPresets = nextPresets;
     listSources();
     statusEl.textContent = uploadedPresets.length
       ? `Loaded ${uploadedPresets.length} preset file(s): ${uploadedPresets.map(p => p.name).join(", ")}.`
@@ -182,6 +191,7 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
       : ["Preset", "Minimums", "Chance", "Maxed", "vs Best", "95% range", "Action"];
     for (const label of headers) {
       const th = document.createElement("th");
+      th.scope = "col";
       th.textContent = label;
       headRow.append(th);
     }
@@ -246,24 +256,26 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
     statusEl.textContent = "Running Q redraw preset simulations…";
     try {
       const presets = extraPresets ?? (uploadedPresets.length ? uploadedPresets : [{ name: "save", loadout: {} }]);
-      const response = await fetch("/api/q-presets", {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          ...savePayload,
-          presets,
-          boards: Number(boardsInput.value || 8),
-          qHorizonHours: Number(horizonInput.value || 24),
-          candidates: candidatesInput.value.trim() || undefined,
-        }),
+      const result = await trackPlan(async () => {
+        const response = await fetch("/api/q-presets", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            ...savePayload,
+            presets,
+            boards: Number(boardsInput.value || 8),
+            qHorizonHours: Number(horizonInput.value || 24),
+            candidates: candidatesInput.value.trim() || undefined,
+          }),
+        });
+        return readAnalysisResponse(response, (record) => {
+          if (record.progress) {
+            const { completed, total, preset, minimums } = record.progress;
+            statusEl.textContent = `Simulated ${completed}/${total}: ${preset} (${minimums})…`;
+          }
+        }, undefined, "plan");
       });
-      const result = await readAnalysisResponse(response, (record) => {
-        if (record.progress) {
-          const { completed, total, preset, minimums } = record.progress;
-          statusEl.textContent = `Simulated ${completed}/${total}: ${preset} (${minimums})…`;
-        }
-      }, undefined, "plan");
       if (!result?.ok) throw new Error(result?.error ?? "Preset comparison failed.");
       if (result.warnings?.length) {
         for (const warning of result.warnings) {
@@ -337,12 +349,14 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
     optimizeOutput.replaceChildren();
     optimizeStatus.textContent = "Starting the preset search…";
     try {
-      const response = await fetch("/api/optimize-preset", {
-        method: "POST", headers: { "content-type": "application/json", accept: "application/x-ndjson" }, signal,
-        body: JSON.stringify({ ...savePayload, preset, minutes: optimizeMinutes.valueAsNumber,
-          qHorizonHours: Number(horizonInput.value || 24), minimums: optimizeMinimums.value.trim() || undefined }),
+      const data = await trackPlan(async () => {
+        const response = await fetch("/api/optimize-preset", {
+          method: "POST", headers: { "content-type": "application/json", accept: "application/x-ndjson" }, signal,
+          body: JSON.stringify({ ...savePayload, preset, minutes: optimizeMinutes.valueAsNumber,
+            qHorizonHours: Number(horizonInput.value || 24), minimums: optimizeMinimums.value.trim() || undefined }),
+        });
+        return readAnalysisResponse(response, ({ progress }) => { optimizeStatus.textContent = optimizerProgress(progress); }, undefined, "optimized");
       });
-      const data = await readAnalysisResponse(response, ({ progress }) => { optimizeStatus.textContent = optimizerProgress(progress); }, undefined, "optimized");
       showOptimized(data.optimized);
     } catch (error) {
       optimizeStatus.textContent = signal.aborted ? "Preset search canceled." : error.message;
@@ -366,16 +380,18 @@ export function initQPresets({ getSavePayload, getTargetId, onUseMinimums }) {
     genOutput.replaceChildren();
     try {
       const goal = genGoalSelect?.value === "target" ? "target" : "most_q";
-      const response = await fetch("/api/generate-preset", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ...savePayload,
-          goal,
-          targetId: goal === "target" ? getTargetId() : null,
-        }),
+      const data = await trackPlan(async () => {
+        const response = await fetch("/api/generate-preset", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            ...savePayload,
+            goal,
+            targetId: goal === "target" ? getTargetId() : null,
+          }),
+        });
+        return readJsonResponse(response, "Preset generation failed.");
       });
-      const data = await readJsonResponse(response, "Preset generation failed.");
       if (!data.ok) throw new Error(data.error ?? "Preset generation failed.");
       generatedPreset = data.generated;
       listSources();

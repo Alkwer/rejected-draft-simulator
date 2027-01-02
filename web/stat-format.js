@@ -9,6 +9,7 @@ const statLabels = {
   maxDamage: "Max damage",
   critChance: "Crit chance",
   critDamage: "Crit damage",
+  critDmg: "Crit damage",
 };
 
 export function statLabel(key) {
@@ -19,8 +20,15 @@ export function statLabel(key) {
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .trim()
     .toLowerCase()
-    .replace(/\bhp\b/g, "HP");
+    .replace(/\bhp\b/g, "HP")
+    .replace(/\bdmg\b/g, "damage");
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Lowercase inline form of `statLabel` for embedding inside sentences (e.g. "max HP", "leap chance"). */
+export function statLabelInline(key) {
+  const label = statLabel(key);
+  return /^HP\b/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
 }
 
 const grouped = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });

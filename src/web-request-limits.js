@@ -13,6 +13,9 @@ export const DEFAULT_REQUEST_LIMITS = {
   routeSteps: 32,
 };
 
+export const MAX_Q_PRESET_CANDIDATE_CHARS = 4096;
+export const MAX_Q_PRESET_CANDIDATES = 32;
+
 export function requestError(message, status = 400) {
   return Object.assign(new Error(message), { status });
 }

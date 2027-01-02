@@ -242,13 +242,12 @@ function applyMeditation({ loadout, save, sketches, targetId, state, seed, maxSe
   if (selection.stats.length !== candidate.drawCount || selection.stats.some(stat => !candidate.stats.includes(stat))) {
     return { error: `Choose exactly ${candidate.drawCount} eligible meditation stats (${candidate.stats.join(", ")}).` };
   }
-  createSteamStatProjection(state, player).clearMeditation();
   const multiplier = selection.zone === "gold" ? check.multiplier : steamMeditationMultiplier(state, selection.zone);
-  const unbuffed = { ...state, activeMeditationBuffs: [] };
-  const projection = createSteamStatProjection(unbuffed, player);
+  const projection = createSteamStatProjection(state, player);
+  projection.clearMeditation();
   for (const stat of selection.stats) projection.addMeditation(stat, multiplier);
   const activeMeditationBuffs = selection.stats.map(stat => ({ stat, multiplier }));
-  return { player, state: { ...unbuffed, ...projection.statePatch(), activeMeditationBuffs },
+  return { player, state: { ...state, ...projection.statePatch(), activeMeditationBuffs },
     meditation: { ...selection, multiplier, eligibleStats: candidate.stats, cooldownSeconds: check.cooldownSeconds } };
 }
 

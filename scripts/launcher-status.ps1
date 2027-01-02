@@ -102,7 +102,7 @@ function Wait-ForAddress {
     Start-Sleep -Milliseconds 100
   }
   Update-Log
-  if (!$state.address) { throw "No address reported. Exit code $($process.ExitCode). $($logs.Text)" }
+  if (!$state.address) { throw "No address reported. Exit code $(if ($process.HasExited) { $process.ExitCode } else { 'running' }). $($logs.Text)" }
 }
 function Assert-StandaloneServer {
   if (!$StandaloneAddress) { return }

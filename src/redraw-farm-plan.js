@@ -43,6 +43,7 @@ export function nextRedrawStart(saved, fallbackStats, {
     multiverse: source.multiverse, glossaryUnlocks: source.glossaryUnlocks, seppukuConfig: source.seppukuConfig,
     skillLevels: source.skillLevels, conceptVictoryBoostCounts: source.conceptVictoryBoostCounts,
     currentUniverseConceptVictoryBoostCounts: source.currentUniverseConceptVictoryBoostCounts,
+    currentUniverseBoostedCurrencyWins: source.currentUniverseBoostedCurrencyWins,
     redrawCount: toNumber(source.redrawCount) + (alreadyRedrawn ? 0 : 1), streamlinedSearchRetries: source.streamlinedSearchRetries,
     sketchVictories: {}, sketchRunVictories: {}, activeMeditationBuffs: [],
     currencies: steamCarriedCurrencies(source), shopLevels: {},

@@ -41,9 +41,10 @@ export function checkLongFarmRoute(options) {
   return runLongFarm(options, true);
 }
 
-function steamToolCost(tool, fundamentals = {}) {
-  const discount = Math.max(0, Math.min(100, toNumber(fundamentals?.[`${currencyFundamentalKey(tool.currency)}UpgradeCost`])));
-  return scaleAmount(readAmount(tool.cost), 1 - discount / 100);
+function steamToolCost(tool, state = {}) {
+  const discount = Math.max(0, Math.min(100, toNumber(state?.fundamentals?.[`${currencyFundamentalKey(tool.currency)}UpgradeCost`])));
+  const effect = Math.max(0, toNumber(state?.multiverse?.resolvedEffects?.toolCostMultiplier));
+  return scaleAmount(readAmount(tool.cost), (1 - discount / 100) / (1 + effect));
 }
 
 function hasActiveGenerator(state) {
@@ -109,7 +110,7 @@ function unlockAffordableRunTools(rawState, baseStats, sketches, board, targetId
     let currencies = null;
     for (const tool of STEAM_RUN_TOOLS) {
       if (state[tool.flag] !== false) continue;
-      const cost = steamToolCost(tool, state.fundamentals);
+      const cost = steamToolCost(tool, state);
       const balance = readAmount((currencies ?? state.currencies)[tool.currency] ?? 0);
       if (balance == null || cost == null || balance.compare(cost) < 0) continue;
       if (state === rawState) state = { ...rawState };
@@ -168,7 +169,7 @@ function potentiallyUnlockableTools(state, sketches, board, targetId, retired) {
   const candidates = [];
   for (const tool of STEAM_RUN_TOOLS) {
     if (state[tool.flag] !== false) continue;
-    const cost = steamToolCost(tool, state.fundamentals);
+    const cost = steamToolCost(tool, state);
     const balance = readAmount(state.currencies[tool.currency] ?? 0);
     const affordableNow = balance != null && cost != null && balance.compare(cost) >= 0;
     if (affordableNow || earnable.has(tool.currency)) candidates.push(tool);

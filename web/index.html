@@ -74,7 +74,7 @@
       <!-- One tip at a time beside the part of the page it explains. Steps with the same data-tip follow each other. -->
       <div id="tipLayer" class="tip-layer" hidden>
         <div id="tipRing" class="tip-ring"></div>
-        <div id="tipCard" class="tip-card" role="dialog" aria-describedby="tipText">
+        <div id="tipCard" class="tip-card" role="dialog" aria-label="Tip" aria-describedby="tipText">
           <div id="tipText" aria-live="polite">
             <div data-tip="now" data-anchor=".next-action-hero" data-sides="bottom left" hidden>
               <h2 id="tipNextMove">Do this next</h2>
@@ -990,13 +990,13 @@
                         <table>
                           <thead>
                             <tr>
-                              <th>Source</th>
-                              <th>Target</th>
-                              <th>Rarity</th>
-                              <th>Win</th>
-                              <th>CI</th>
-                              <th>p90</th>
-                              <th>Main blocker</th>
+                              <th scope="col">Source</th>
+                              <th scope="col">Target</th>
+                              <th scope="col">Rarity</th>
+                              <th scope="col">Win</th>
+                              <th scope="col">CI</th>
+                              <th scope="col">p90</th>
+                              <th scope="col">Main blocker</th>
                             </tr>
                           </thead>
                           <tbody id="fullCompareTable"></tbody>
@@ -1007,7 +1007,7 @@
                     <section class="panel history-panel">
                       <div class="section-head">
                         <h2>History</h2>
-                        <button id="clearHistoryButton" type="button" class="icon-only" title="Clear history" data-tooltip="Clear history">
+                        <button id="clearHistoryButton" type="button" class="icon-only" aria-label="Clear history" title="Clear history" data-tooltip="Clear history">
                           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                         </button>
                       </div>
@@ -1124,12 +1124,12 @@
                         <table>
                           <thead>
                             <tr>
-                              <th>Variant</th>
-                              <th>Win</th>
-                              <th>Delta</th>
-                              <th>Timeout</th>
-                              <th>p90</th>
-                              <th>Main blocker</th>
+                              <th scope="col">Variant</th>
+                              <th scope="col">Win</th>
+                              <th scope="col">Delta</th>
+                              <th scope="col">Timeout</th>
+                              <th scope="col">p90</th>
+                              <th scope="col">Main blocker</th>
                             </tr>
                           </thead>
                           <tbody id="assumptionComparisonTable"></tbody>

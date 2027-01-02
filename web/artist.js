@@ -31,7 +31,7 @@ export function initUniverse() {
 }
 
 /** Panel for the Artist check. Returns a function that clears it when the save changes. */
-export function initArtist(getSavePayload) {
+export function initArtist(getSavePayload, { trackPlan = fn => fn() } = {}) {
   const button = document.querySelector("#checkArtist");
   const result = document.querySelector("#artistResult");
   let controller;
@@ -84,10 +84,12 @@ export function initArtist(getSavePayload) {
     button.disabled = true;
     result.textContent = "Simulating the fight…";
     try {
-      const response = await fetch("/api/artist", {
-        method: "POST", headers: { "content-type": "application/json" }, signal, body: JSON.stringify(save),
+      const data = await trackPlan(async () => {
+        const response = await fetch("/api/artist", {
+          method: "POST", headers: { "content-type": "application/json" }, signal, body: JSON.stringify(save),
+        });
+        return readJsonResponse(response, "Could not check the Artist.");
       });
-      const data = await readJsonResponse(response, "Could not check the Artist.");
       if (!data.ok) throw new Error(data.error ?? "Could not check the Artist.");
       if (!signal.aborted) show(data.plan);
     } catch (error) {

@@ -5,7 +5,7 @@ export default [
   { ignores: ["**/node_modules/**", ".local/**", "tmp/**"] },
   js.configs.recommended,
   {
-    files: ["**/*.{js,mjs}"],
+    files: ["**/*.{js,mjs,cjs}"],
     rules: {
       "no-undef": ["error", { typeof: true }],
       "no-unused-vars": ["error", {

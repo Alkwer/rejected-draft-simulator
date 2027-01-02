@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
 import { MIN_WIDTH, OPACITIES, normalizeGoals, placeWindow, readSettings, writeSettings } from "./settings.js";
-import { connectSimulator } from "./simulator.js";
+import { connectSimulator, parsePort } from "./simulator.js";
 import { watchUpdates } from "./updates.js";
 
 // Function keys, because Ctrl+Alt types letters on many keyboards.
@@ -26,7 +26,7 @@ let window;
 let tray;
 let simulator;
 let updates;
-let simulatorUrl = `http://127.0.0.1:${process.env.PORT ?? 5173}`;
+let simulatorUrl = `http://127.0.0.1:${parsePort(process.env.PORT)}`;
 let failed = false;
 let quitting = false;
 /** @type {ReturnType<typeof setTimeout> | null} */
@@ -42,8 +42,12 @@ const taken = new Set();
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => { if (window) setVisible(true); });
-  app.whenReady().then(start);
+  app.on("second-instance", () => { if (window && !window.isDestroyed()) setVisible(true); });
+  app.whenReady().then(start).catch(error => {
+    const message = error instanceof Error ? error.message : String(error);
+    dialog.showErrorBox("Rejected Draft Simulator failed to start", message);
+    app.quit();
+  });
 }
 
 async function start() {
@@ -53,9 +57,18 @@ async function start() {
   createWindow();
   tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 32, height: 32 }));
   tray.setToolTip("Rejected Draft: next move");
-  tray.on("click", () => setVisible(!window.isVisible()));
-  if (!globalShortcut.register(SHOW_KEY, () => setVisible(!window.isVisible()))) taken.add(SHOW_KEY);
-  if (!globalShortcut.register(CLICK_KEY, () => setClickThrough(!settings.clickThrough))) taken.add(CLICK_KEY);
+  tray.on("click", () => {
+    if (!window || window.isDestroyed()) return;
+    setVisible(!window.isVisible());
+  });
+  if (!globalShortcut.register(SHOW_KEY, () => {
+    if (!window || window.isDestroyed()) return;
+    setVisible(!window.isVisible());
+  })) taken.add(SHOW_KEY);
+  if (!globalShortcut.register(CLICK_KEY, () => {
+    if (!window || window.isDestroyed()) return;
+    setClickThrough(!settings.clickThrough);
+  })) taken.add(CLICK_KEY);
   updateMenu();
   if (!settings.introduced) {
     tray.displayBalloon?.({ iconType: "none", title: "The next move is above your game",
@@ -64,8 +77,10 @@ async function start() {
   }
   if (app.isPackaged && process.env.SIMULATOR_UPDATE_CHECK !== "off") {
     const { default: { autoUpdater } } = await import("electron-updater");
+    if (quitting) return;
     updates = watchUpdates({ updater: autoUpdater, onReady: announceUpdate, onError: error => console.error(`Update: ${error.message}`) });
   }
+  if (quitting) return;
   simulator = await connectSimulator({ url: simulatorUrl, options: app.isPackaged ? installedServer() : undefined,
     onUrl(url) {
       failed = false;
@@ -77,6 +92,10 @@ async function start() {
       updateMenu();
       dialog.showErrorBox("The simulator could not start", `${error.message}\n\nQuit from the tray icon and start the app again.`);
     } });
+  if (quitting) {
+    void simulator.stop();
+    return;
+  }
 }
 
 /** The installed app keeps its data outside its folder, which every update replaces, and updates itself. */
@@ -194,6 +213,7 @@ function flushPlace() {
 }
 
 function setVisible(visible) {
+  if (!window || window.isDestroyed()) return;
   // The game keeps the keyboard.
   if (visible) window.showInactive();
   else window.hide();
@@ -201,17 +221,25 @@ function setVisible(visible) {
 }
 
 function setClickThrough(clickThrough) {
+  if (!window || window.isDestroyed()) return;
   window.setIgnoreMouseEvents(clickThrough);
   save({ clickThrough });
   updateMenu();
 }
 
 function setOpacity(opacity) {
+  if (!window || window.isDestroyed()) return;
   window.setOpacity(opacity);
   save({ opacity });
 }
 
 function resetPlace() {
+  if (!window || window.isDestroyed()) return;
+  if (placeTimer) {
+    clearTimeout(placeTimer);
+    placeTimer = null;
+  }
+  pendingPlace = null;
   save({ x: null, y: null });
   window.setBounds(placeWindow(settings, window.getSize()[1], screens()));
   setVisible(true);
@@ -221,7 +249,10 @@ function goalMenu(current) {
   const activeGoal = current.goal === "pending_q" ? "board" : current.goal;
   const item = (label, goal, targetId) => ({ label: label.replaceAll("&", "&&"), type: "radio",
     checked: activeGoal === goal && (goal !== "target" || current.targetId === targetId),
-    click: () => window.webContents.send("goal", { goal, targetId }) });
+    click: () => {
+      if (!window || window.isDestroyed()) return;
+      window.webContents.send("goal", { goal, targetId });
+    } });
   return { label: "Goal", submenu: [
     item("Farm the current board", "board"),
     item("Beat the Artist", "artist"),
@@ -252,6 +283,7 @@ function updateMenu() {
 app.on("before-quit", event => {
   if (quitting) return;
   quitting = true;
+  globalShortcut.unregisterAll();
   if (reloadTimer) {
     clearTimeout(reloadTimer);
     reloadTimer = null;

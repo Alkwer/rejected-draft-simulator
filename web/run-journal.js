@@ -61,6 +61,7 @@ export function initRunJournal({ api }) {
   const expanded = new Set();
   let timer;
   let generation = 0;
+  let closedGeneration = 0;
 
   // An invalid entry falls back to the last valid one, so the timing and journal keep updating.
   let hours = closedHours.value;
@@ -161,7 +162,10 @@ export function initRunJournal({ api }) {
     if (!loadouts.contains(document.activeElement) && !document.hidden) {
       try {
         const journal = await api(journalUrl());
-        if (current === generation && !loadouts.contains(document.activeElement)) show(journal);
+        if (current === generation && !loadouts.contains(document.activeElement)) {
+          closedGeneration += 1;
+          show(journal);
+        }
       } catch (error) {
         if (current === generation) {
           timing.fail(error.message);
@@ -182,9 +186,13 @@ export function initRunJournal({ api }) {
     if (!closedHours.reportValidity()) return;
     hours = closedHours.value;
     syncPresets();
+    const request = ++closedGeneration;
     try {
-      showClosed((await api(journalUrl())).closed);
-    } catch (error) { closedResult.textContent = error.message; }
+      const { closed } = await api(journalUrl());
+      if (request === closedGeneration) showClosed(closed);
+    } catch (error) {
+      if (request === closedGeneration) closedResult.textContent = error.message;
+    }
   });
   // A disabled field is left out of the form's validation. The browser can restore the goal without a change event.
   const syncBrushGoal = () => {
@@ -225,6 +233,7 @@ export function initAlertSettings({ api }) {
   const events = [...panel.querySelectorAll("[data-alert-event]")];
   const placeholders = { discord: "https://discord.com/api/webhooks/…", ntfy: "https://ntfy.sh/your-topic", json: "https://example.com/hook" };
   let config = { configured: false };
+  let requestGeneration = 0;
 
   function render(message) {
     const saved = config.configured && config.type === type.value;
@@ -234,17 +243,24 @@ export function initAlertSettings({ api }) {
       ? `Last alert failed. ${config.last.error}` : `Alerts go to ${config.address}.`);
   }
   async function send(body, message) {
+    const current = ++requestGeneration;
     for (const button of [save, test, remove]) button.disabled = true;
     try {
-      config = await api("/api/notifications", body ? post(body) : {});
+      const next = await api("/api/notifications", body ? post(body) : {});
+      if (current !== requestGeneration) return;
+      config = next;
       if (body?.action !== "test" && config.configured) {
         type.value = config.type;
         for (const box of events) box.checked = config.events.includes(box.dataset.alertEvent);
       }
       if (body?.action === "save" || body?.action === "remove") url.value = "";
       render(message);
-    } catch (error) { render(error.message); }
-    save.disabled = false;
+    } catch (error) {
+      if (current !== requestGeneration) return;
+      render(error.message);
+    } finally {
+      if (current === requestGeneration) save.disabled = false;
+    }
   }
   type.addEventListener("change", () => render());
   save.addEventListener("click", () => send({ action: "save", type: type.value, url: url.value,

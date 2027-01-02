@@ -103,8 +103,8 @@ if (!isMainThread && workerData?.tag === WORKER_TAG && parentPort) {
  */
 export function runSimulationJob(job, payload, { signal = null } = {}) {
   if (!Object.hasOwn(JOBS, job)) return Promise.reject(new Error(`Unknown simulation job: ${job}`));
-  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     let settled = false;
     const worker = new Worker(new URL(import.meta.url), {
       workerData: { tag: WORKER_TAG, job, payload },

@@ -36,16 +36,21 @@ export function renameFileWithRetry(src, dest, {
  * removing the temp file on failure.
  * @param {string} file
  * @param {string} contents
- * @param {{ renameSync?: typeof fs.renameSync, sleepMs?: (ms: number) => void }} [options]
+ * @param {{ renameSync?: typeof fs.renameSync, rmSync?: typeof fs.rmSync, sleepMs?: (ms: number) => void }} [options]
  */
 export function writeTextFileAtomic(file, contents, options = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  const rmSync = options.rmSync ?? fs.rmSync;
   try {
     fs.writeFileSync(temporary, contents, { flag: "wx" });
     renameFileWithRetry(temporary, file, options);
   } finally {
-    fs.rmSync(temporary, { force: true });
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // Ignore cleanup errors (e.g. EBUSY/EPERM on Windows) so the original error is not masked.
+    }
   }
 }
 

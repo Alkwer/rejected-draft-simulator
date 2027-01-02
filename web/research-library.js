@@ -179,14 +179,17 @@ function observationSource(observation) {
   details.append(text("summary", "Source record"));
   const body = text("pre", "");
   details.append(body);
+  let loading = false;
   details.addEventListener("toggle", async () => {
-    if (!details.open || details.dataset.loaded) return;
+    if (!details.open || details.dataset.loaded || loading) return;
+    loading = true;
     body.textContent = "Loading source record…";
     try {
       const { source } = await request(urlQuery("/observation", { id: observation.id }));
       body.textContent = JSON.stringify(source, null, 2);
       details.dataset.loaded = "true";
     } catch (error) { body.textContent = error.message; }
+    finally { loading = false; }
   });
   return details;
 }
@@ -406,6 +409,7 @@ handle(el("compareForm"), async () => {
   invalidateComparison();
   const left = snapshots.find(s => s.id === el("left").value);
   const right = snapshots.find(s => s.id === el("right").value);
+  if (!left || !right) return;
   const targetId = el("targetChoice").value;
   if (!targetId && el("opponent").value.trim() && !el("opponent").disabled) {
     comparisonStatus("Choose a target from the results or clear the search to compare saved fields only.", true);

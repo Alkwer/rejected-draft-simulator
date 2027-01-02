@@ -19,7 +19,7 @@
     "combat-parity": "node src/extract-combat-parity-map.js",
     "dev": "node src/dev-server.js",
     "dev:open": "node src/dev-server.js --open",
-    "desktop": "npm --prefix desktop install --no-audit --no-fund && npm --prefix desktop start",
+    "desktop": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');if(!fs.existsSync('desktop/node_modules/electron')){const r=cp.spawnSync('npm',['--prefix','desktop','ci','--no-audit','--no-fund'],{stdio:'inherit',shell:process.platform==='win32'});if(r.status!==0)process.exit(r.status??1);}\" && npm --prefix desktop start",
     "build:desktop": "node scripts/build-desktop.js",
     "test:desktop": "node scripts/check-desktop.js"
   },

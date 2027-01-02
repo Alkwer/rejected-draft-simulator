@@ -1,4 +1,5 @@
 import { formatZeroBuffNote } from "./board-tools.js";
+import { statLabelInline as statLabel } from "./stat-format.js";
 
 const percent = value => (value * 100).toFixed(1) + "%";
 
@@ -6,10 +7,6 @@ function element(tag, text) {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
-}
-
-function statLabel(stat) {
-  return stat.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
 }
 
 function statsLabel(item, profile) {

@@ -27,18 +27,29 @@ const AUDIT_PAUSE_MS = 2000;
 
 export function readRedrawSlot(dir = defaultSteamSaveDir()) {
   const marker = path.join(dir, "last-slot.txt");
-  const slot = fs.readFileSync(marker, "utf8").trim();
-  if (!/^[1-6]$/.test(slot)) throw Error("Select an active Steam slot in the game.");
-  const save = readSaveFile(path.join(dir, `slot-${slot}.json`));
-  const s = save.state;
-  const board = sketchIds(s.availableSketches);
-  const minimums = rarities.map(r => s.targetedRedrawMins?.[r]);
+  let slot;
+  try {
+    slot = fs.readFileSync(marker, "utf8").trim();
+  } catch (error) {
+    if (error?.code === "ENOENT") throw requestError("Select an active Steam slot in the game.", 409);
+    throw error;
+  }
+  if (!/^[1-6]$/.test(slot)) throw requestError("Select an active Steam slot in the game.", 409);
+  let save;
+  try {
+    save = readSaveFile(path.join(dir, `slot-${slot}.json`));
+  } catch {
+    throw requestError("Waiting for a complete save from the active Steam slot.", 409);
+  }
+  const s = save?.state;
+  const board = sketchIds(s?.availableSketches);
+  const minimums = rarities.map(r => s?.targetedRedrawMins?.[r]);
   // The available counts fall as the player farms. These totals describe the rolled board.
-  const counts = rarities.map(r => s.runTotalSketchCountsByRarity?.[r]);
+  const counts = rarities.map(r => s?.runTotalSketchCountsByRarity?.[r]);
   if (fs.readFileSync(marker, "utf8").trim() !== slot || !isSteamSave(save)
     || s.currentSaveSlot !== Number(slot) || save.meta?.slot !== Number(slot)
     || !board || !integers([...counts, ...minimums, s.redrawCount, s.lastRedrawTime, save.meta.savedAt])) {
-    throw Error("Waiting for a complete save from the active Steam slot.");
+    throw requestError("Waiting for a complete save from the active Steam slot.", 409);
   }
   const beaten = Object.keys(s.sketchRunVictories ?? {}).filter(id => s.sketchRunVictories[id] > 0);
   return {
@@ -64,7 +75,7 @@ async function acquireGame() {
 }
 
 function launchPowerShellWorker(exe) {
-  const shell = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
+  const shell = path.join(process.env.SystemRoot || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
   return spawn(shell, [
     "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
     "-File", script, "-Persistent", "-ExpectedExe", exe,

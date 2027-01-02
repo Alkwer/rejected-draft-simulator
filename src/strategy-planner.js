@@ -998,22 +998,28 @@ function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeig
       const steamRewards = steam && estimateSteamPayout({ sketch, state, baseStats, perkWinsRemaining, victoryCount });
       const payout = new Map();
       for (const reward of steamRewards?.currencyRewards ?? sketch.currencyRewards ?? []) {
-        const rewardAmount = steamRewards ? reward.amount : currencyRewardAmount({
+        const rawAmount = steamRewards ? reward.amount : currencyRewardAmount({
           name: reward.name,
           amount: toNumber(reward.amount) * multiplier,
           fundamentals: state.fundamentals ?? {},
         });
+        const rewardAmount = typeof rawAmount === "number" && !Number.isFinite(rawAmount) ? null : rawAmount;
+        if (rewardAmount == null) continue;
         const afterPerk = reward.amountWithoutPerk ?? rewardAmount;
         const amounts = payout.get(reward.name) ?? { regular: 0, perk: 0 };
-        amounts.regular += afterPerk;
-        amounts.perk += rewardAmount;
+        amounts.regular = addNumericOrAmount(amounts.regular, afterPerk);
+        amounts.perk = addNumericOrAmount(amounts.perk, rewardAmount);
         payout.set(reward.name, amounts);
-        const expected = probability * (afterPerk * (routeWinRate - perkWinRate) + rewardAmount * perkWinRate);
-        const expectedInWindow = probability * (afterPerk * (timelyWinRate - timelyPerkWinRate) + rewardAmount * timelyPerkWinRate);
-        expectedCurrencies[reward.name] = toNumber(expectedCurrencies[reward.name]) + expected;
+        const regularExpected = scaleNumericOrAmount(afterPerk, probability * (routeWinRate - perkWinRate));
+        const perkExpected = scaleNumericOrAmount(rewardAmount, probability * perkWinRate);
+        const expected = addNumericOrAmount(regularExpected, perkExpected);
+        const regularInWindow = scaleNumericOrAmount(afterPerk, probability * (timelyWinRate - timelyPerkWinRate));
+        const perkInWindow = scaleNumericOrAmount(rewardAmount, probability * timelyPerkWinRate);
+        const expectedInWindow = addNumericOrAmount(regularInWindow, perkInWindow);
+        expectedCurrencies[reward.name] = addNumericOrAmount(expectedCurrencies[reward.name] ?? 0, expected);
         const item = currencies[reward.name] ??= { battleExpectedPerRun: 0, battleWindowExpected: 0 };
-        item.battleExpectedPerRun += expected;
-        item.battleWindowExpected += expectedInWindow;
+        item.battleExpectedPerRun = addNumericOrAmount(item.battleExpectedPerRun, expected);
+        item.battleWindowExpected = addNumericOrAmount(item.battleWindowExpected, expectedInWindow);
       }
       for (const [name, amounts] of payout) {
         const outcomes = currencyOutcomes[name] ??= [];
@@ -1034,7 +1040,7 @@ function estimateRunEV({ sketches, state, baseStats, currentRows, targetStatWeig
       ...(schedule && { routeWinRate: roundNumber(routeWinRate) }),
       seconds,
       secondsCensored: row.p90Censored,
-      expectedCurrencies: Object.fromEntries(Object.entries(expectedCurrencies).map(([name, amount]) => [name, roundNumber(amount)])),
+      expectedCurrencies: Object.fromEntries(Object.entries(expectedCurrencies).map(([name, amount]) => [name, reportAmount(readAmount(amount), roundNumber)])),
       currencyOutcomes,
       expectedStatScore: roundNumber(expectedStatScore * routeWinRate),
     });
@@ -1716,11 +1722,29 @@ function estimateCurrencyRewardValue({ rewards = [], state = {}, goalCurrencies 
   return score;
 }
 
+function addNumericOrAmount(current, added) {
+  if (typeof current === "number" && typeof added === "number" && Number.isFinite(current + added)) {
+    return current + added;
+  }
+  const total = addAmounts(readAmount(current ?? 0), readAmount(added ?? 0));
+  return total ? reportAmount(total) : current;
+}
+
+function scaleNumericOrAmount(value, factor) {
+  if (typeof value === "number" && Number.isFinite(value) && Number.isFinite(factor)) {
+    const product = value * factor;
+    if (Number.isFinite(product)) return product;
+  }
+  const scaled = scaleAmount(readAmount(value ?? 0), factor);
+  return scaled ? reportAmount(scaled) : 0;
+}
+
 function bestCurrencyReward(rewards = []) {
   return [...rewards ?? []]
-    .filter((reward) => toNumber(reward.amount) > 0)
-    .map((reward) => ({ name: reward.name, amount: roundNumber(toNumber(reward.amount)) }))
-    .sort((a, b) => b.amount - a.amount)[0] ?? null;
+    .map((reward) => ({ name: reward.name, amountObj: readAmount(reward.amount) }))
+    .filter((item) => item.amountObj?.m > 0)
+    .sort((a, b) => b.amountObj.compare(a.amountObj))
+    .map(({ name, amountObj }) => ({ name, amount: reportAmount(amountObj, roundNumber) }))[0] ?? null;
 }
 
 function bestStatRewards(rewards = [], targetStatWeights = {}) {
@@ -1801,12 +1825,17 @@ function estimateSteamPayout({ sketch, state, baseStats, perkWinsRemaining = 0, 
       statRewards = [];
     }
   }
+  const resolveCurrencyGain = (source, reward) => {
+    const value = source.currencyGain(reward);
+    if (Number.isFinite(value)) return value;
+    return typeof source.currencyGainAmount === "function" ? reportAmount(source.currencyGainAmount(reward)) : null;
+  };
   return {
     statRewards,
     currencyRewards: (sketch.currencyRewards ?? []).map((reward) => ({
       ...reward,
-      amount: rewards.currencyGain(reward),
-      ...(afterPerk && { amountWithoutPerk: afterPerk.currencyGain(reward) }),
+      amount: resolveCurrencyGain(rewards, reward),
+      ...(afterPerk && { amountWithoutPerk: resolveCurrencyGain(afterPerk, reward) }),
     })),
   };
 }
@@ -1819,17 +1848,19 @@ function estimateCurrencyEV({ currencies, rates, routeSeconds, windowSeconds }) 
     const passiveExpected = scaleAmount(passivePerSecond, windowSeconds);
     const passiveExpectedPerRun = routeSeconds == null && passivePerSecond?.m !== 0 ? null
       : scaleAmount(passivePerSecond, routeSeconds ?? 0);
-    const battlePerSecond = battleExpectedPerRun === 0 ? 0 : routeSeconds > 0 ? battleExpectedPerRun / routeSeconds : null;
+    const battlePerRunAmount = readAmount(battleExpectedPerRun);
+    const battlePerSecond = !battlePerRunAmount?.m ? 0
+      : routeSeconds > 0 ? scaleNumericOrAmount(battleExpectedPerRun, 1 / routeSeconds) : null;
     return [name, {
       expected: reportAmount(addAmounts(readAmount(battleWindowExpected), passiveExpected), roundNumber),
-      battleWindowExpected: roundNumber(battleWindowExpected),
+      battleWindowExpected: reportAmount(readAmount(battleWindowExpected), roundNumber),
       passiveExpected: reportAmount(passiveExpected, roundNumber),
       expectedPerRun: passivePerSecond == null ? null
-        : reportAmount(addAmounts(readAmount(battleExpectedPerRun), passiveExpectedPerRun ?? readAmount(0)), roundNumber),
-      battleExpectedPerRun: roundNumber(battleExpectedPerRun),
+        : reportAmount(addAmounts(battlePerRunAmount, passiveExpectedPerRun ?? readAmount(0)), roundNumber),
+      battleExpectedPerRun: reportAmount(battlePerRunAmount, roundNumber),
       passiveExpectedPerRun: reportAmount(passiveExpectedPerRun, roundNumber),
       perSecond: reportAmount(addAmounts(readAmount(battlePerSecond ?? 0), passivePerSecond), roundNumber),
-      battlePerSecond: battlePerSecond == null ? null : roundNumber(battlePerSecond),
+      battlePerSecond: battlePerSecond == null ? null : reportAmount(readAmount(battlePerSecond), roundNumber),
     }];
   }));
 }

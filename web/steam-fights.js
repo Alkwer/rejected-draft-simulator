@@ -160,7 +160,7 @@ function showFight(fight, monitorStatus, preserveDraft = false) {
     definition.textContent = value;
     return [term, definition];
   }));
-  byId("downloadSave").href = `${endpoint}/${fight.id}/save`;
+  byId("downloadSave").href = `${endpoint}/${encodeURIComponent(fight.id)}/save`;
   if (!preserveDraft) {
     byId("resultOutcome").value = observation?.outcome ?? "";
     byId("resultElapsed").value = observation?.elapsedSeconds ?? "";
@@ -246,7 +246,7 @@ async function loadFight(id, preserveDraft = false) {
   retry.hidden = true;
   if (pending) status("resultStatus", "Finishing the forecast from your saved pre-fight state…");
   try {
-    const { fight, monitorStatus } = await api(`${endpoint}/${id}`);
+    const { fight, monitorStatus } = await api(`${endpoint}/${encodeURIComponent(id)}`);
     if (version !== selectionVersion) return;
     showFight(fight, monitorStatus, preserveDraft);
     status("resultStatus", "");
@@ -279,7 +279,7 @@ async function refreshObservation() {
   }
   refreshing = true;
   try {
-    const { fight, monitorStatus } = await api(`${endpoint}/${previous.id}`);
+    const { fight, monitorStatus } = await api(`${endpoint}/${encodeURIComponent(previous.id)}`);
     if (current !== previous || byId("fightPicker").disabled) return;
     if (fight.revision !== previous.revision) {
       showFight(fight, monitorStatus, resultEdited);
@@ -463,7 +463,7 @@ byId("resultForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!current) return;
   busy(true);
-  const url = `${endpoint}/${current.id}`;
+  const url = `${endpoint}/${encodeURIComponent(current.id)}`;
   try {
     const { fight } = await api(`${url}/observation`, "PUT", {
       revision: current.revision, outcome: byId("resultOutcome").value, elapsedSeconds: byId("resultElapsed").valueAsNumber,

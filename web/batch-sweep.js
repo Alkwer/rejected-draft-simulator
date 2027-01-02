@@ -12,7 +12,7 @@ function downloadJson(filename, data) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function initBatchSweep({ getSavePayload, getTargetId }) {
+export function initBatchSweep({ getSavePayload, getTargetId, trackPlan = fn => fn() }) {
   const root = document.querySelector("#batchSweepContent");
   if (!root) return () => {};
   const configInput = root.querySelector("#batchSweepConfig");
@@ -60,6 +60,7 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
     const head = table.createTHead().insertRow();
     for (const label of ["Rank", "Loadout", "Mean win rate", "Rank range", "Samples"]) {
       const th = document.createElement("th");
+      th.scope = "col";
       th.textContent = label;
       head.append(th);
     }
@@ -107,24 +108,26 @@ export function initBatchSweep({ getSavePayload, getTargetId }) {
     cancelButton.hidden = false;
     statusEl.textContent = "Running multi-worker batch sweep…";
     try {
-      const response = await fetch("/api/batch-loadouts", {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
-        signal,
-        body: JSON.stringify({
-          ...savePayload,
-          targetId,
-          config,
-          seconds: Number(secondsInput.value || 15),
-          replicates: Number(replicatesInput.value || 2),
-          trials: Number(trialsInput.value || 128),
-        }),
+      const result = await trackPlan(async () => {
+        const response = await fetch("/api/batch-loadouts", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+          signal,
+          body: JSON.stringify({
+            ...savePayload,
+            targetId,
+            config,
+            seconds: Number(secondsInput.value || 15),
+            replicates: Number(replicatesInput.value || 2),
+            trials: Number(trialsInput.value || 128),
+          }),
+        });
+        return readAnalysisResponse(response, (record) => {
+          if (!signal.aborted && record.progress) {
+            statusEl.textContent = `Completed ${record.progress.completed}/${record.progress.total} replicate samples…`;
+          }
+        }, undefined, "batch");
       });
-      const result = await readAnalysisResponse(response, (record) => {
-        if (!signal.aborted && record.progress) {
-          statusEl.textContent = `Completed ${record.progress.completed}/${record.progress.total} replicate samples…`;
-        }
-      }, undefined, "batch");
       if (signal.aborted) return;
       if (!result?.ok) throw new Error(result?.error ?? "Batch sweep failed.");
       renderResult(result.batch);

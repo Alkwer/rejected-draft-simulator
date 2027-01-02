@@ -7,6 +7,7 @@ export function isEditableTarget(target) {
 
 export function initShortcuts({ reloadSteam, setGoal, focusTargetFilter, openHelp }) {
   document.addEventListener("keydown", (event) => {
+    if (document.querySelector("dialog[open]")) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (isEditableTarget(event.target)) return;
     if (event.key === "r" || event.key === "R") {

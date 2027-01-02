@@ -273,10 +273,10 @@ const updateDecisionExport = initDecisionExport({
   getAnalysis: () => state.lastAnalysis,
   onStatus: (text) => showMessage(text, "ok"),
 });
-const clearAllPercent = initAllPercent(savePayloadForTools);
-const clearArtist = initArtist(savePayloadForTools);
+const clearAllPercent = initAllPercent(savePayloadForTools, { trackPlan });
+const clearArtist = initArtist(savePayloadForTools, { trackPlan });
 const renderUniverse = initUniverse();
-const clearSkillRanking = initSkillRanking(savePayloadForTools);
+const clearSkillRanking = initSkillRanking(savePayloadForTools, { trackPlan });
 const checkGameBuild = initGameBuild({ api, refresh: () => { if (!state.isBusy) void importBundle(); }, checked: () => {
   showMessage("Quintessence production matches the game. Forecasts are on.", "ok");
   analyzeIfReady();
@@ -288,10 +288,12 @@ initQPresets({
   getSavePayload: savePayloadForTools,
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,
   onUseMinimums: (minimumsText) => redrawWatch.applyAutoRedrawMinimums(minimumsText),
+  trackPlan,
 });
 const clearBatchSweep = initBatchSweep({
   getSavePayload: savePayloadForTools,
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,
+  trackPlan,
 });
 const clearSavePlans = () => { clearAllPercent(); clearSkillRanking(); clearArtist(); clearBatchSweep(); };
 const firstRun = initFirstRun({ storage, showNow: () => showView("now") });
@@ -933,12 +935,11 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
     if (planningTarget) {
       if (!state.targetOptions.some(target => target.id === planningTarget)) throw new Error("This watched target is unavailable in the Steam catalog.");
       selectTarget(planningTarget);
-      els.nextMoveGoal.value = "target";
-      els.redrawWindow.hidden = true;
+      setGoal("target");
     } else if (loadSlot && !state.manuallySelectedGoal && state.chosenPlanningTarget !== state.forecastTargetId) {
       const watched = redrawWatch.soleWatchedTarget();
       if (watched) selectTarget(watched, { explicit: false });
-      els.nextMoveGoal.value = watched ? "target" : "board";
+      setGoal(watched ? "target" : "board");
     }
     if ((loadSlot || importing) && !hasSelectedTarget()) {
       els.targetFilterInput.value = "";
@@ -1214,11 +1215,11 @@ function renderActiveSketches(items) {
     row.innerHTML = `
       <button type="button" class="sketch-main" aria-controls="sketchDeltaPanel" aria-label="Inspect rewards for ${escapeHtml(item.name)}">
         <strong>${escapeHtml(item.name)}</strong>
-        <span>${boardWinChance(item)} win chance · ${maxCount} wins left</span>
+        <span>${escapeHtml(boardWinChance(item))} win chance · ${Number(maxCount)} wins left</span>
       </button>
       <span class="kill-controls">
         <span aria-hidden="true">Extra wins</span>
-        <input class="kill-count" type="number" min="0" max="${maxCount}" step="1" value="${count}" aria-label="Extra victories against ${escapeHtml(item.name)}" aria-describedby="assumedBudget">
+        <input class="kill-count" type="number" min="0" max="${Number(maxCount)}" step="1" value="${Number(count)}" aria-label="Extra victories against ${escapeHtml(item.name)}" aria-describedby="assumedBudget">
         <button class="mini-button" type="button" data-tooltip="Use the available victory budget">Max</button>
       </span>
       <span class="quick-actions">
@@ -1382,7 +1383,7 @@ function renderBoardInspector() {
     <dt>Timeout</dt><dd>${percent(item.timeoutRate)}</dd>
     ${attempts.rows.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`).join("")}
     ${rewardText(item.id) ? `<dt>Reward per victory</dt><dd>${escapeHtml(rewardText(item.id))}</dd>` : ""}</dl>
-    <p>${item.trials} simulated fights with the current build.${item.chained ? " Auto Challenge starts the fight after a win with your remaining health and statuses. Farm times use its win chance." : ""}${attempts.note ? ` ${escapeHtml(attempts.note)}` : ""}</p>` : "";
+    <p>${Number(item.trials) || 0} simulated fights with the current build.${item.chained ? " Auto Challenge starts the fight after a win with your remaining health and statuses. Farm times use its win chance." : ""}${attempts.note ? ` ${escapeHtml(attempts.note)}` : ""}</p>` : "";
 }
 
 function renderResult(analysis) {
@@ -1433,7 +1434,7 @@ function renderBreakdown(items) {
   for (const item of items.slice(0, 6)) {
     const row = document.createElement("div");
     row.className = "breakdown-item";
-    row.innerHTML = `<strong>${escapeHtml(compactDecision(item.code))}</strong><span>${item.count} · ${percent(item.rate)}</span>`;
+    row.innerHTML = `<strong>${escapeHtml(compactDecision(item.code))}</strong><span>${Number(item.count) || 0} · ${percent(item.rate)}</span>`;
     els.failureBreakdown.append(row);
   }
 }
@@ -2180,7 +2181,7 @@ function choosePlanningTarget(id) {
   state.chosenPlanningTarget = id;
   state.restoredTargetId = null;
   if (state.platform && id && !state.example) storage.setItem(`rd-sim-target:${state.platform}`, id);
-  els.nextMoveGoal.value = "target";
+  setGoal("target");
 }
 
 function selectTarget(id, { explicit = true } = {}) {
@@ -2246,14 +2247,18 @@ function applyDensityMode(mode) {
   storage.setItem("rd-sim-density", normalized);
 }
 
-async function api(url, options = {}) {
-  if (options.method !== "POST") return request(url, options);
+async function trackPlan(operation) {
   runningPlans += 1;
   try {
-    return await request(url, options);
+    return await operation();
   } finally {
     runningPlans -= 1;
   }
+}
+
+async function api(url, options = {}) {
+  if (options.method !== "POST") return request(url, options);
+  return trackPlan(() => request(url, options));
 }
 
 async function request(url, options) {
@@ -2419,8 +2424,7 @@ function restoreAnalysisSettings(settings) {
   selectTarget(settings.targetId);
   state.manuallySelectedGoal = true;
   const restoredGoal = normalizeGoal(settings.nextMoveGoal ?? "target");
-  els.nextMoveGoal.value = restoredGoal;
-  els.redrawWindow.hidden = restoredGoal !== "board";
+  setGoal(restoredGoal);
   els.pendingQGoal.value = settings.pendingQGoal ?? "";
   els.redrawMinutes.value = settings.redrawInSeconds == null ? "" : settings.redrawInSeconds / 60;
   if (restoredGoal === "board" && (els.pendingQGoal.value || els.redrawMinutes.value)) els.redrawWindow.open = true;
@@ -2450,5 +2454,6 @@ function escapeHtml(value) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }

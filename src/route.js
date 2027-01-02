@@ -11,6 +11,7 @@ import { COMBAT_DURATIONS, routeOutcome, summarizeRouteOutcomes } from "./route-
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
 import { getPlannerPlayerStats } from "./save-analysis.js";
 import { meditationStatPool, steamMeditationMultiplier } from "./steam-meditation.js";
+import { Amount, InvalidProjection } from "./steam-quintessence.js";
 import { applySteamVictoryAvailability, steamCapRemovesSketch } from "./steam-route-availability.js";
 import {
   areStatUpgradesAvailable, canAffordUpgrade, missingUpgradeSkill, SECRET_STASH_COST, SECRET_STASH_ID, shopUpgradesForState,
@@ -197,7 +198,10 @@ function applyLossPenalty({ ledger, state, sketch, id, boosted, count }) {
   }
   const losses = [];
   for (const reward of sketch.currencyRewards ?? []) {
-    const loss = readAmount(penalty.currency(reward) * count);
+    const rawLoss = penalty.currency(reward) * count;
+    const loss = Number.isFinite(rawLoss)
+      ? readAmount(rawLoss)
+      : (typeof penalty.currencyAmount === "function" ? scaleAmount(penalty.currencyAmount(reward), count) : null);
     const balance = readAmount(ledger.currencies[reward.name] ?? 0);
     if (!loss || !balance) throw new RewardProjectionError(`Projected ${reward.name} exceeds the numeric range.`);
     if (!loss.m || !balance.m) continue;
@@ -818,8 +822,10 @@ function applyMeditation({ stats, projection, sketch, meditation, fundamentals, 
     activeMeditationBuffs: selectedStats.map((stat) => ({ stat, multiplier })),
     multiplier: roundNumber(multiplier),
     cooldownSeconds: roundNumber(
-      toNumber(fundamentals.meditationCooldownMax, 300)
-      * Math.max(0, 1 - toNumber(fundamentals.meditationCooldownReduction) / 100),
+      steam
+        ? toNumber(fundamentals.meditationCooldownMax, 300)
+        : toNumber(fundamentals.meditationCooldownMax, 300)
+          * Math.max(0, 1 - toNumber(fundamentals.meditationCooldownReduction) / 100),
     ),
   };
 }
@@ -1012,17 +1018,65 @@ function applyCurrencyRewards({
 }) {
   const applied = [];
   for (const reward of rewards ?? []) {
-    const amount = steamRewards ? steamRewards.currencyGain(reward) : currencyRewardAmount({
+    const rawAmount = steamRewards ? steamRewards.currencyGain(reward) : currencyRewardAmount({
       name: reward.name,
       amount: toNumber(reward.amount) * multiplier,
       fundamentals,
     });
+    const amount = Number.isFinite(rawAmount)
+      ? rawAmount
+      : (steamRewards && typeof steamRewards.currencyGainAmount === "function"
+        ? steamRewards.currencyGainAmount(reward)
+        : currencyRewardBigAmount({
+          name: reward.name,
+          amount: toNumber(reward.amount) * multiplier,
+          fundamentals,
+        }));
+    if (amount == null) throw new RewardProjectionError(`Projected ${reward.name} exceeds the numeric range.`);
     addCurrency({ bag: currencies, name: reward.name, amount });
     addCurrency({ bag: totalEarnedCurrencies, name: reward.name, amount });
     addCurrency({ bag: totalBattleEarnedCurrencies, name: reward.name, amount });
-    applied.push({ name: reward.name, amount: roundNumber(amount), finalValue: roundNumber(currencies[reward.name]) });
+    const reported = amount instanceof Amount ? reportAmount(amount, roundNumber) : roundNumber(amount);
+    applied.push({ name: reward.name, amount: reported, finalValue: roundNumber(currencies[reward.name]) });
   }
   return applied;
+}
+
+function powAmount(amount, power) {
+  if (!amount || !amount.m) return Amount.from(0);
+  if (power === 1) return amount;
+  if (!Number.isFinite(power) || power < 0) return null;
+  const log10 = (Math.log10(amount.m) + amount.e) * power;
+  if (!Number.isFinite(log10)) return null;
+  const exponent = Math.floor(log10);
+  if (!Number.isSafeInteger(exponent)) return null;
+  try {
+    return new Amount(10 ** (log10 - exponent), exponent);
+  } catch (error) {
+    if (error instanceof InvalidProjection) return null;
+    throw error;
+  }
+}
+
+function currencyRewardBigAmount({ name, amount, fundamentals }) {
+  const key = currencyFundamentalKey(name);
+  if (!(amount > 0)) return Amount.from(0);
+  let result = readAmount(amount);
+  result = scaleAmount(result, Math.max(0, 1 + toNumber(fundamentals.rewardMultiplier) / 100));
+  result = scaleAmount(result, Math.max(0, 1 + toNumber(fundamentals[`${key}RewardMultiplier`]) / 100));
+  result = scaleAmount(result, Math.max(0, toNumber(fundamentals.featMedalMultiplier, 1)));
+  result = scaleAmount(result, Math.max(0, toNumber(fundamentals[`${key}MedalMultiplier`], 1)));
+  result = scaleAmount(result, Math.max(0, toNumber(fundamentals[`${key}RefinementMultiplier`], 1)));
+  result = scaleAmount(result, Math.max(0, toNumber(fundamentals[`${key}ResonanceMultiplier`], 1)));
+  result = scaleAmount(result, Math.max(0, toNumber(fundamentals[`${key}DegenMultiplier`], 1)));
+  if (name === "Gold Leaf" || name === "Photon" && toNumber(fundamentals.underdogCommissionPhoton) > 0) {
+    result = scaleAmount(result, Math.max(0, toNumber(fundamentals.underdogCommissionMultiplier, 1)));
+  }
+  const exponent = toNumber(fundamentals[`${key}RewardExponent`]);
+  if (result && exponent > 0 && result.compare(Amount.from(1)) > 0) {
+    result = powAmount(result, 1 + exponent);
+  }
+  return result;
 }
 
 export function currencyRewardAmount({ name, amount, fundamentals }) {
@@ -1046,13 +1100,26 @@ export function currencyRewardAmount({ name, amount, fundamentals }) {
 
 function addCurrency({ bag, name, amount }) {
   const balance = Object.hasOwn(bag, name) ? bag[name] : 0;
-  if (typeof balance === "number" && Number.isFinite(balance + amount)) {
-    bag[name] = balance + amount;
-  } else {
-    const previous = readAmount(balance);
-    const change = readAmount(Math.abs(amount));
-    bag[name] = reportAmount(amount < 0 ? subtractAmounts(previous, change) : addAmounts(previous, change));
+  if (typeof amount === "number") {
+    if (!Number.isFinite(amount)) {
+      throw new RewardProjectionError(`Projected ${name} exceeds the numeric range.`);
+    }
+    if (typeof balance === "number" && Number.isFinite(balance + amount)) {
+      bag[name] = balance + amount;
+      return;
+    }
   }
+  const previous = readAmount(balance);
+  const negative = typeof amount === "number" && amount < 0;
+  const change = amount instanceof Amount ? amount : readAmount(negative ? Math.abs(amount) : amount);
+  if (previous == null || change == null) {
+    throw new RewardProjectionError(`Projected ${name} exceeds the numeric range.`);
+  }
+  const total = negative ? subtractAmounts(previous, change) : addAmounts(previous, change);
+  if (total == null) {
+    throw new RewardProjectionError(`Projected ${name} exceeds the numeric range.`);
+  }
+  bag[name] = reportAmount(total);
 }
 
 // Every projected victory copies all balances, but changes only a few of them.

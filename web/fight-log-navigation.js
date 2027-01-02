@@ -4,6 +4,14 @@ const dialog = document.getElementById("fightLogDialog");
 link.setAttribute("aria-haspopup", "dialog");
 
 let returningToDashboard = false;
+let slowTimer = null;
+
+function clearSlowTimer() {
+  if (slowTimer !== null) {
+    window.clearTimeout(slowTimer);
+    slowTimer = null;
+  }
+}
 
 function isPlainClick(event) {
   return !event.defaultPrevented && event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
@@ -47,9 +55,10 @@ function showFightLog() {
     url.searchParams.set("fight", detail);
     history.replaceState(history.state, "", url);
   });
-  const slow = window.setTimeout(() => showFallback(frame, "The Steam fight log is taking too long to open."), 10000);
+  clearSlowTimer();
+  slowTimer = window.setTimeout(() => showFallback(frame, "The Steam fight log is taking too long to open."), 10000);
   frame.addEventListener("load", () => {
-    window.clearTimeout(slow);
+    clearSlowTimer();
     // Bind navigation before exposing the log so a fast click cannot navigate inside the frame.
     const log = frame.contentDocument;
     const backLink = log?.getElementById("returnToDashboard");
@@ -79,6 +88,7 @@ function showFightLog() {
 link.addEventListener("click", (event) => {
   if (!isPlainClick(event)) return;
   event.preventDefault();
+  if (dialog.open) return;
   // Keep dashboard state and imported files in the original document while the log is open.
   history.pushState({ steamFightLog: true }, "", link.href);
   showFightLog();
@@ -89,11 +99,14 @@ dialog.addEventListener("cancel", (event) => {
   returnToDashboard();
 });
 
+dialog.addEventListener("close", clearSlowTimer);
+
 window.addEventListener("popstate", () => {
   returningToDashboard = false;
   if (history.state?.steamFightLog) {
     if (!dialog.open) showFightLog();
   } else if (dialog.open) {
+    clearSlowTimer();
     dialog.close();
     dialog.replaceChildren();
     document.title = dashboardTitle;

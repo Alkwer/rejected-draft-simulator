@@ -189,6 +189,10 @@ function startingFarmState(start, saved, loadout, board, sketches) {
     // Auto Challenge is the first tool in the shop and costs a few Graphite, so a saved switch works from the start.
     autoChallengeUnlocked: saved.autoChallengeUnlocked === true,
     autoChallengeActive: saved.autoChallengeActive === true,
+    ...(free.has("cleanSlateUnlocked") && {
+      cleanSlateUnlocked: true,
+      cleanSlateActive: saved.cleanSlateActive === true,
+    }),
     ...loadout,
     availableSketches: board,
     availableSketchCountsByRarity: boardCountsByRarity(board, sketches),
@@ -476,9 +480,17 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
       const actualFights = credited > 0 ? Math.min(fights, Math.ceil(credited / Math.max(1, payout))) : fights;
       const time = farmSeconds(row, state, actualFights);
       const income = addFarmGeneratorIncome({ state: won.state, stats: won.stats, seconds: time, ratesFrom: state });
-      const bought = shop(income.state, won.stats);
-      state = bought.state;
-      stats = bought.stats;
+      let nextState = income.state;
+      let nextStats = won.stats;
+      try {
+        const bought = shop(income.state, won.stats);
+        nextState = bought.state;
+        nextStats = bought.stats;
+      } catch (error) {
+        if (!(error instanceof RewardProjectionError)) throw error;
+      }
+      state = nextState;
+      stats = nextStats;
       seconds += time;
       const earlier = fought.get(id);
       fought.set(id, { id, wins: (earlier?.wins ?? 0) + actualFights, credits: (earlier?.credits ?? 0) + credited });
@@ -521,9 +533,13 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
     }
     const wait = Math.min(waitSeconds, deadlineSeconds - seconds);
     if (!waited && wait > 0) {
-      const bought = shop(state, stats, wait);
-      state = bought.state;
-      stats = bought.stats;
+      try {
+        const bought = shop(state, stats, wait);
+        state = bought.state;
+        stats = bought.stats;
+      } catch (error) {
+        if (!(error instanceof RewardProjectionError)) throw error;
+      }
       seconds += wait;
       phases.push({ seconds: wait });
       unlockTools();
