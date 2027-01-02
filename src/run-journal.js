@@ -310,7 +310,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     // Recent wins mean the run still grows in ways the timing forecast leaves out.
     if (current.last.savedAt - current.activeAt < QUIET_MS) return;
     checkedTimingAt = now();
-    const timing = planRedrawTiming(withSteamCatalogs(projectionStateFromSave(saveFile), catalogs()), { overheadSeconds: overhead() });
+    const timing = planRedrawTiming(withSteamCatalogs(projectionStateFromSave(saveFile), catalogs()), { overheadSeconds: overhead(), sketches: getSketches() });
     if (timing.status !== "now") return;
     void sendAlert(current, { type: "redraw-due", number: current.last.redraw, timing });
   }
@@ -376,7 +376,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
           const projection = withSteamCatalogs(projectionStateFromSave(saveFile), activeCatalogs);
           closed = planClosedGame(projection, { hours: closedHours });
           timing = planRedrawTiming(projection, { overheadSeconds: summary.medianSearchSeconds ?? undefined,
-            boardForecast: state && forecastFor(state, finished) });
+            boardForecast: state && forecastFor(state, finished), sketches: getSketches() });
           if (brushMinutes) brushPlan = planBrushes(projection, { minutes: brushMinutes });
           if (brushSoftcaps) softcapPlan = planBrushesToSoftcap(projection, { softcaps: brushSoftcaps });
         }

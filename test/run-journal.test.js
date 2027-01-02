@@ -11,6 +11,8 @@ import { planClosedGame, planRedrawTiming } from "../src/redraw-timing.js";
 import { createRunJournal, forecastAt, rolledBoard, summarizeRuns } from "../src/run-journal.js";
 import { evaluateRedrawnBoardCurve, evaluateRedrawnBoardQ } from "../src/simulation-job-worker.js";
 import { estimateSteamQuintessence } from "../src/steam-quintessence.js";
+import { STEAM_SKILL_CATALOG } from "../src/steam-skill-catalog.js";
+import { createWebAnalysis } from "../src/web-core.js";
 import { createWebServer } from "../src/web-server.js";
 import { closedGameSummary, describeTimingWithoutSkips, formatDuration, formatQ, redrawVerdict, timingAssumptions, timingSummary } from "../web/run-journal-text.js";
 import { rangeFor, rateShares } from "../web/redraw-timing.js";
@@ -561,4 +563,83 @@ test("redraw timing can leave Temporal Skips unused and says when to keep them",
   assert.equal(describeTimingWithoutSkips(wait), "Without Temporal Skips: 1.00e6 Q per hour now, peaking at 2.00e6 in about 10 min.");
   assert.equal(describeTimingWithoutSkips({ ...wait, status: "now" }), "Without Temporal Skips: 1.00e6 Q per hour, and waiting does not raise it.");
   assert.equal(describeTimingWithoutSkips({ status: "unsupported" }), "");
+});
+
+test("redraw timing recommends redrawing early and saving Temporal Skips when post-redraw skills beat waiting", () => {
+  const strongCatalog = {
+    "archive-1": {
+      id: "archive-1",
+      name: "Essence Refinement",
+      effectType: "QUINTESSENCE_GAIN",
+      baseCost: "1e3",
+      costMultiplier: "10",
+      maxLevel: 10,
+      effectPerLevel: 5000,
+      parentId: null,
+      category: "archive",
+    },
+  };
+  const weakCatalog = {
+    "archive-1": {
+      id: "archive-1",
+      name: "Essence Refinement",
+      effectType: "QUINTESSENCE_GAIN",
+      baseCost: "1e3",
+      costMultiplier: "1e9",
+      maxLevel: 1,
+      effectPerLevel: 1,
+      parentId: null,
+      category: "archive",
+    },
+  };
+  const baseSave = saveAt({
+    redraw: 5,
+    start: 0,
+    saved: 120,
+    pending: "1e8",
+    lifetime: "1e6",
+    timeSkipCharges: 2,
+    availableSketches: Object.keys(sketches),
+    skillLevels: {},
+    concepts: { ...fixtureState.concepts, Graphite: "1e4", Wax: "1e2", Charcoal: "1", Coffee: "0", Ink: "0" },
+    conceptMilestones: { ...fixtureState.conceptMilestones, Graphite: 1, Wax: 1, Charcoal: 1, Coffee: 0, Ink: 0 },
+    maxReachedConceptMilestones: { Graphite: 1, Wax: 1, Charcoal: 1, Coffee: 0, Ink: 0 },
+    fundamentals: { ...fixtureState.fundamentals, timeSkipsUnlocked: 1, timeSkipDurationMinutes: 30, timeSkipChargeHours: 6, maxTimeSkips: 4 },
+  });
+  const strongState = { ...baseSave.state, [STEAM_SKILL_CATALOG]: strongCatalog };
+  const withoutCatalog = planRedrawTiming(baseSave.state);
+  assert.notEqual(withoutCatalog.status, "now");
+  assert.equal(withoutCatalog.readyTimeSkips, 2);
+
+  // A large skill jump overrules waiting and saves ready Temporal Skips for the stronger next run.
+  const upgraded = planRedrawTiming(strongState, { sketches });
+  assert.equal(upgraded.status, "now");
+  assert.ok(upgraded.skillUpgrades && upgraded.skillUpgrades.levels >= 5);
+  assert.equal(upgraded.readyTimeSkips, 0);
+  assert.equal(upgraded.saveTimeSkips, 2);
+  assert.equal(redrawVerdict(upgraded, T0, T0).headline, "Redraw now");
+  assert.match(redrawVerdict(upgraded, T0, T0).lead, /Redrawing buys \d+ skill levels across 1 skill.*Save your 2 ready Temporal Skips for the next run\./);
+  assert.match(timingSummary(upgraded)[0], /^Redraw now\. Redrawing buys \d+ skill levels/);
+  assert.match(timingAssumptions(upgraded).join(" "), /Keeps 2 ready Temporal Skips for the next run\./);
+  const alert = alertFor({ type: "redraw-due", number: 5, timing: upgraded });
+  assert.equal(alert.title, "Time to redraw");
+  assert.match(alert.message, /Save your 2 ready Temporal Skips for the next run\. Redraw #5 can buy \d+ skill levels/);
+
+  // Board next-move recommendation also switches to Redraw now instead of a long farm on the old board.
+  const web = createWebAnalysis({
+    save: { ...baseSave, state: strongState },
+    sketches,
+    targetId: Object.keys(sketches)[0],
+    nextMoveGoal: "board",
+    trials: 20,
+  });
+  assert.equal(web.nextAction.type, "redraw");
+  assert.equal(web.nextAction.title, "Redraw now");
+  assert.match(web.nextAction.detail, /Redrawing buys \d+ skill levels.*Save your 2 ready Temporal Skips for the next run\./);
+
+  // A tiny upgrade that barely changes the next run does not interrupt waiting.
+  const weakState = { ...baseSave.state, [STEAM_SKILL_CATALOG]: weakCatalog };
+  const weak = planRedrawTiming(weakState, { sketches });
+  assert.notEqual(weak.status, "now");
+  assert.equal(weak.skillUpgrades, undefined);
 });
