@@ -26,9 +26,8 @@ The board lists the opponents the game has revealed. Select a name for its odds,
 
 **Goal** decides what **Next move** recommends:
 
-- **Farm the current board** picks among the safest opponents the one with the best rewards for its time. It suggests up to 25 wins, then reload the save.
+- **Farm the current board** picks among the safest opponents the one with the best rewards for its time. It suggests up to 25 wins, then reload the save. It also plans the Q you have at your redraw. See [Q before your redraw](#q-before-your-redraw).
 - **Beat the selected target** finds the farm or purchases that improve your chance against one opponent. If short farms do not help, it checks longer routes, and recommends a redraw when nothing wins.
-- **Most Q this run** compares ways to spend the time until your redraw. See [below](#most-q-this-run).
 - **Beat the Artist** plays the run for the Artist. See [The Artist](#the-artist).
 
 The same save and settings always give the same odds. Under **Tools**, **Draw new sample** rolls new fights and a higher trial count narrows the range. **Why this result?** explains the forecast.
@@ -90,9 +89,9 @@ Choose a target under **Plan**, then open **Target forecast**. It needs a full S
 
 The planner skips sketches you win less than 1 time in 10, because they would hold up Auto-Advance. The game accepts numbers only for sketches you have beaten before, so if a new one blocks the run, hide it in the game. Meditation, Creative Pivot and waiting for income are not included.
 
-## Most Q this run
+## Q before your redraw
 
-Choose this goal and enter the minutes until your planned redraw. The table compares synthesis alone, repeating one opponent, switching between two and clearing the board, by pending Q at the redraw. Enter a **Pending Q goal** to rank them by the chance of reaching it. Fights that add less than 1% are not recommended. **Clear the board** is a rougher estimate than the others.
+With the goal **Farm the current board**, open **Redraw & Q options** and enter the minutes until your planned redraw, or leave the field blank for the optimal time. **Compare pending Q at redraw** then compares synthesis alone, repeating one opponent, switching between two and clearing the board, by pending Q at the redraw. Enter a **Pending Q goal** to rank them by the chance of reaching it. Fights that add less than 1% are not recommended. **Clear the board** is a rougher estimate than the others.
 
 ## Redraw watch
 
