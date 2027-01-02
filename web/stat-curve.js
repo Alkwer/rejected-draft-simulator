@@ -1,7 +1,7 @@
 // @ts-check
 import { shareChart } from "./charts.js";
 import { CURVE_STATS } from "./curve-stats.js";
-import { START_BUFFS } from "./start-buffs.js";
+import { startBuffLimits } from "./start-buffs.js";
 import { formatAmount, statLabel, statLabelInline } from "./stat-format.js";
 
 /** @typedef {{ factor: number, value: number, winRate: number, lower: number, upper: number }} CurvePoint */
@@ -106,7 +106,7 @@ function renderRanking(ranking) {
 }
 
 /** @typedef {{ winRate: number, lower: number, upper: number }} Odds */
-/** @typedef {{ stats: string[], status: string, factor?: number, values?: { stat: string, now: number, needed: number }[] } & Partial<Odds>} NeededGroup */
+/** @typedef {{ stats: string[], status: string, factor?: number, exact?: boolean, values?: { stat: string, now: number, needed: number }[] } & Partial<Odds>} NeededGroup */
 /** @typedef {{ status: string, reason?: string, targetName: string, goal: number, reached: boolean, trials: number, maxSeconds: number, now: Odds, fresh?: Odds, startBuffs?: Record<string, number>, groups: NeededGroup[] }} NeededStats */
 
 /** "1,000 Haste and 100 Inspiration", or "none". @param {Record<string, number>} buffs */
@@ -123,6 +123,7 @@ export function neededSummary({ goal, reached, now, fresh, groups }) {
   const share = `${goal * 100}%`;
   if (reached) return `${odds}, which already meets the ${share} goal.${after}`;
   const both = groups.find(({ stats, status }) => stats.length > 1 && status === "ok");
+  if (both?.exact === false) return `${odds}. ${times(both.factor ?? 1)} both attack and max HP is enough for ${share}, but the search ran out of time, so less may do.${after}`;
   if (both) return `${odds}. For ${share} you need about ${times(both.factor ?? 1)} both attack and max HP.${after}`;
   if (groups.some(({ status }) => status === "out_of_time")) return `${odds}. The fights were too slow to finish the search. Try a lower goal.${after}`;
   return `${odds}. More attack and max HP alone do not reach ${share}.${after}`;
@@ -137,10 +138,10 @@ function renderNeeded(needed) {
   const note = Object.assign(document.createElement("small"), {
     textContent: `${trials} fights per win chance with a ${maxSeconds} s limit. Other stats stay as saved. Assumed victories are not included.` });
   if (!groups.length) return [summary, note];
-  return [summary, valueTable("Raises that reach the goal", ["Raise", "By", "To", "Win chance"], groups.map(({ stats, status, factor, values, winRate, lower, upper }) => {
+  return [summary, valueTable("Raises that reach the goal", ["Raise", "By", "To", "Win chance"], groups.map(({ stats, status, factor, exact, values, winRate, lower, upper }) => {
     const name = stats.map((stat, index) => (index ? statLabelInline(stat) : statLabel(stat))).join(" and ");
     if (status !== "ok" || !values) return [name, missedGoal[status] ?? "Not reached", "", ""];
-    return [name, times(factor ?? 1), values.map(value => formatAmount(value.needed)).join(" and "), `${percent(winRate ?? 0)} (${percent(lower ?? 0)} to ${percent(upper ?? 0)})`];
+    return [name, `${exact === false ? "At most " : ""}${times(factor ?? 1)}`, values.map(value => formatAmount(value.needed)).join(" and "), `${percent(winRate ?? 0)} (${percent(lower ?? 0)} to ${percent(upper ?? 0)})`];
   })), note];
 }
 
@@ -160,13 +161,22 @@ export function initStatCurve({ api, requestSettings }) {
   const neededButton = /** @type {HTMLButtonElement} */ (document.querySelector("#findNeededStats"));
   const neededStatus = /** @type {HTMLElement} */ (document.querySelector("#neededStatsStatus"));
   const neededOutput = /** @type {HTMLElement} */ (document.querySelector("#neededStatsResult"));
-  const buffInputs = Object.entries(START_BUFFS).map(([name, max]) => {
-    const input = Object.assign(document.createElement("input"), { type: "number", min: "0", max: String(max), step: "1", value: "0", name });
+  const buffInputs = Object.keys(startBuffLimits()).map(name => {
+    const input = Object.assign(document.createElement("input"), { type: "number", min: "0", step: "1", value: "0", name });
     const label = document.createElement("label");
-    label.append(`${statLabel(name)} (max ${formatAmount(max)})`, input);
+    label.append(document.createElement("span"), input);
     buffFields.append(label);
     return input;
   });
+  /** @param {Record<string, number>} [limits] */
+  function setLimits(limits = startBuffLimits()) {
+    for (const input of buffInputs) {
+      input.max = String(limits[input.name]);
+      const text = input.previousElementSibling;
+      if (text) text.textContent = `${statLabel(input.name)} (max ${formatAmount(limits[input.name])})`;
+    }
+    showBuffs();
+  }
   /** @type {AbortController | null} */
   let neededController = null;
   /** @type {AbortController | null} */
@@ -204,10 +214,14 @@ export function initStatCurve({ api, requestSettings }) {
   const readBuffs = () => Object.fromEntries(buffInputs.filter(input => input.value !== "" && input.validity.valid && input.valueAsNumber > 0)
     .map(input => [input.name, input.valueAsNumber]));
 
-  /** Results so far used the old buffs. */
-  function buffsChanged() {
+  function showBuffs() {
     const invalid = buffInputs.find(input => !input.validity.valid);
     buffsNow.textContent = invalid ? "check the values" : buffSummary(readBuffs());
+  }
+
+  /** Results so far used the old buffs. */
+  function buffsChanged() {
+    showBuffs();
     reset();
     resetRanking();
     resetNeeded();
@@ -232,9 +246,10 @@ export function initStatCurve({ api, requestSettings }) {
     buffsChanged();
   };
 
-  /** Offers the stats this build has. @param {{ id: string, name: string } | null} next @param {Record<string, any>} [stats] */
-  function setTarget(next, stats = {}) {
+  /** Offers the stats this build has. @param {{ id: string, name: string } | null} next @param {Record<string, any>} [stats] @param {Record<string, number>} [limits] */
+  function setTarget(next, stats = {}, limits) {
     target = next;
+    if (next) setLimits(limits);
     const chosen = select.value;
     const available = next ? CURVE_STATS.filter(stat => Number(stats[stat]) > 0) : [];
     select.replaceChildren(...available.map(stat => Object.assign(document.createElement("option"), { value: stat, textContent: statLabel(stat) })));
@@ -245,6 +260,7 @@ export function initStatCurve({ api, requestSettings }) {
     reset();
   }
 
+  setLimits();
   for (const input of buffInputs) input.addEventListener("input", buffsChanged);
   document.querySelector("#maxStartBuffs")?.addEventListener("click", () => setBuffs(input => (["Haste", "Inspiration"].includes(input.name) ? input.max : input.value)));
   document.querySelector("#clearStartBuffs")?.addEventListener("click", () => setBuffs(() => "0"));

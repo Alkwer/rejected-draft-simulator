@@ -6,7 +6,7 @@ import { enemyFromSketch } from "./combat/steam-encounter.js";
 import { pairedMeanChange, pairedRateChange } from "./paired-comparison.js";
 import { isFullSteamSave, normalizeStats, toNumber } from "./save.js";
 import { CURVE_STATS } from "../web/curve-stats.js";
-import { START_BUFFS } from "../web/start-buffs.js";
+import { startBuffLimits } from "../web/start-buffs.js";
 
 /** Half to thirty-two times the saved value, in steps of the square root of two. Stats grow by multiples in this game. */
 const FACTORS = Array.from({ length: 13 }, (_, index) => 2 ** ((index - 2) / 2));
@@ -30,15 +30,15 @@ const NEEDED_GROUPS = [["attack", "maxHp"], ["attack"], ["maxHp"]];
 
 /**
  * The stacks to start every fight with, or null for a fresh start.
- * @param {any} value
+ * @param {any} value @param {Record<string, number>} [limits]
  * @returns {Record<string, number> | null}
  */
-export function readStartBuffs(value) {
+export function readStartBuffs(value, limits = startBuffLimits()) {
   if (value == null) return null;
   const invalid = () => Object.assign(new Error("Choose starting buffs from the list, within the game's limits."), { status: 400 });
   if (typeof value !== "object" || Array.isArray(value)) throw invalid();
   const buffs = Object.entries(value).map(([name, stacks]) => {
-    if (!Object.hasOwn(START_BUFFS, name) || !Number.isInteger(stacks) || stacks < 0 || stacks > START_BUFFS[/** @type {keyof typeof START_BUFFS} */ (name)]) throw invalid();
+    if (!Object.hasOwn(limits, name) || !Number.isInteger(stacks) || stacks < 0 || stacks > limits[name]) throw invalid();
     return [name, stacks];
   }).filter(([, stacks]) => stacks > 0);
   return buffs.length ? Object.fromEntries(buffs) : null;
@@ -47,12 +47,13 @@ export function readStartBuffs(value) {
 /** The checks and fight setup every comparison here shares. @param {{ save: any, sketches: Record<string, any>, targetId: string, maxSeconds: number, seed: string, startBuffs: any }} input */
 function prepareTarget({ save, sketches, targetId, maxSeconds, seed, startBuffs }) {
   if (!Object.hasOwn(sketches, targetId)) throw Object.assign(new Error("Choose a target from this save's catalog."), { status: 400 });
-  const startStatuses = readStartBuffs(startBuffs);
+  const assumptions = combatAssumptionsFromSave(save);
+  const startStatuses = readStartBuffs(startBuffs, startBuffLimits(assumptions.steam?.buffStackCapBonuses));
   const target = { targetId, targetName: sketches[targetId].name ?? targetId, ...(startStatuses && { startBuffs: startStatuses }) };
   if (!isFullSteamSave(save)) return { target, reason: "Load a full Steam save to compare stats." };
   const player = /** @type {Record<string, any>} */ (normalizeStats(save.state.playerStats));
   if (!(toNumber(player.maxHp) > 0 && toNumber(player.attackSpeed) > 0)) return { target, reason: "The save has incomplete player stats." };
-  return { target, player, fight: { enemy: enemyFromSketch(sketches[targetId], targetId), assumptions: combatAssumptionsFromSave(save), maxSeconds,
+  return { target, player, fight: { enemy: enemyFromSketch(sketches[targetId], targetId), assumptions, maxSeconds,
     seed: `${seed}:${targetId}`, startStatuses } };
 }
 

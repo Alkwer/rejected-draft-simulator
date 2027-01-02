@@ -1124,7 +1124,7 @@ function restoreFocus(element) {
 function renderAnalysis(analysis, queueWaitMs) {
   longFarm.setAnalysis(analysis);
   meditation.setTarget(analysis.target);
-  statCurve.setTarget(analysis.longFarmBoosters ? analysis.target : null, analysis.baseStats);
+  statCurve.setTarget(analysis.longFarmBoosters ? analysis.target : null, analysis.baseStats, analysis.startBuffLimits);
   boardTools.setAnalysis(analysis);
   renderUniverse(analysis.universe);
   renderBundle(analysis.bundle);

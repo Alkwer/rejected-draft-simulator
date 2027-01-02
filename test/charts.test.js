@@ -83,6 +83,23 @@ test("the needed raise says when no search is possible or required", () => {
   assert.equal(planNeededStats({ save: { state: save.state }, sketches, targetId: "wall", goal: 0.5 }).status, "unavailable");
 });
 
+test("starting buffs follow the limits this save has", () => {
+  const raised = { ...save, state: { ...save.state, fundamentals: { inspirationCapBonus: 1000 }, multiverse: { resolvedEffects: { hasteStackCapBonus: 500 } } } };
+  const startBuffs = { Haste: 1500, Inspiration: 1100 };
+  assert.deepEqual(planNeededStats({ save: raised, sketches, targetId: "wall", goal: 0.9, maxSeconds: 60, startBuffs }).startBuffs, startBuffs);
+  assert.throws(() => planNeededStats({ save: raised, sketches, targetId: "wall", goal: 0.9, startBuffs: { Inspiration: 1101 } }), { status: 400 });
+  assert.throws(() => planNeededStats({ save, sketches, targetId: "wall", goal: 0.9, startBuffs }), { status: 400 });
+  const { startBuffLimits } = createWebAnalysis({ save: raised, sketches, targetId: "wall", trials: 20, maxSeconds: 30 });
+  assert.deepEqual(startBuffLimits, { Haste: 1500, Inspiration: 1100, Leap: 1000, EnergyWave: 1000 });
+});
+
+test("an unfinished search is reported as enough, not as needed", () => {
+  const group = { stats: ["attack", "maxHp"], status: "ok", factor: 65536 };
+  const summary = exact => neededSummary({ goal: 0.9, reached: false, now: { winRate: 0 }, groups: [{ ...group, exact }] });
+  assert.match(summary(true), /you need about ×/);
+  assert.match(summary(false), /is enough for 90%, but the search ran out of time, so less may do\.$/);
+});
+
 test("the needed raise tries the largest multiple and narrow ranges", () => {
   const harmless = { wall: { ...sketches.wall, stats: { maxHp: 1e25, attack: 0, attackSpeed: 1000 } } };
   const build = (/** @type {object} */ playerStats) => ({ ...save, state: { ...save.state, playerStats: { minDamage: 100, maxDamage: 100, attackSpeed: 1000, ...playerStats } } });
