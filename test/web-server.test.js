@@ -176,6 +176,32 @@ test("meditation advice follows the selected edition, board and target", async t
   assert.equal(locked.plan.reason, "locked");
 });
 
+test("needed stats and the fight order validate their input and answer for a full Steam save", async t => {
+  const server = createWebServer();
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const board = ["stick man", "smudge"];
+  const state = { availableSketches: board, glossaryUnlocks: board, sketchVictories: {}, sketchRunVictories: {}, shopLevels: {}, currencies: {},
+    fundamentals: { maxVictories: 5, rewardDecay: 1, lookahead: 5 }, portfolioPriorityUnlocked: true, sketchPriorities: { "stick man": 0, smudge: 0 },
+    playerStats: { attack: 20, maxHp: 100, attackSpeed: 1000, minDamage: 100, maxDamage: 100 } };
+  const request = (route, fields, meta = { profile: "steam" }) => fetch(`http://127.0.0.1:${server.address().port}${route}`, { method: "POST",
+    body: JSON.stringify({ saveText: JSON.stringify({ meta, state }), targetId: "smudge", maxSeconds: 30, ...fields }) });
+  const startBuffs = { Haste: 1000 };
+  const { needed } = await (await request("/api/needed-stats", { goal: 0.5, startBuffs })).json();
+  assert.equal(needed.status, "ok");
+  assert.deepEqual(needed.startBuffs, startBuffs);
+  assert.ok(needed.now.winRate >= needed.fresh.winRate);
+  assert.equal((await request("/api/needed-stats", { goal: 2 })).status, 400);
+  for (const route of ["/api/needed-stats", "/api/stat-curve", "/api/stat-ranking"]) {
+    assert.equal((await request(route, { goal: 0.5, stat: "attack", startBuffs: { Haste: 1001 } })).status, 400, route);
+  }
+  const { plan } = await (await request("/api/clear-order", {})).json();
+  assert.equal(plan.status, "ok");
+  assert.ok(Object.keys(plan.preset).every(id => board.includes(id)));
+  assert.equal((await request("/api/clear-order", { maxSeconds: -1 })).status, 400);
+  assert.equal((await request("/api/clear-order", {}, {})).status, 422);
+});
+
 test("long-farm requests follow the active Steam run and reject stale boards and invalid settings", async t => {
   const steamSaveDir = fs.mkdtempSync(path.join(os.tmpdir(), "rd-long-farm-"));
   t.after(() => fs.rmSync(steamSaveDir, { recursive: true, force: true }));

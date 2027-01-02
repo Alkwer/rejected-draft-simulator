@@ -7,7 +7,7 @@ const projectRoot = path.resolve(import.meta.dirname, "..");
 
 test("web UI selects auto trials by default", () => {
   const html = fs.readFileSync(path.join(projectRoot, "web", "index.html"), "utf8");
-  const selectedOption = html.match(/<option\s+value="([^"]+)"\s+selected>/);
+  const selectedOption = html.match(/<select[^>]*\bid="trialsSelect"[^>]*>(?:(?!<\/select>)[\s\S])*?<option\s+value="([^"]+)"\s+selected>/);
 
   assert.equal(selectedOption?.[1], "auto");
 });

@@ -637,6 +637,50 @@ async function checkArtist(browser, url) {
   }
 }
 
+async function checkClearOrder(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const shots = process.env.AUDIT_SCREENSHOTS;
+  try {
+    await page.goto(url);
+    const board = ["smudge", "stick man", "dumb_door", "stick_knight", "danger_noodle", "deep_diver"];
+    const state = {
+      playerStats: { maxHp: 180000, attack: 5200, attackSpeed: 900, minDamage: 70, maxDamage: 130 }, currencies: { Graphite: "0" },
+      availableSketches: board, glossaryUnlocks: board, sketchVictories: {}, sketchRunVictories: {}, shopLevels: {},
+      fundamentals: { maxVictories: 20, rewardDecay: 1, portfolioPriorityMax: 3, lookahead: 10 },
+      portfolioPriorityUnlocked: true, autoAdvanceUnlocked: true, autoAdvanceActive: false, sketchPriorities: Object.fromEntries(board.map(id => [id, 0])),
+    };
+    await openDetails(page, "#otherSave");
+    await page.locator("#saveInput").fill(JSON.stringify({ meta: { profile: "steam" }, state }));
+    await openDetails(page, "#clearOrderDetails");
+    const find = page.getByRole("button", { name: "Find the best order" });
+    await page.route("**/api/clear-order", route => route.fulfill({ status: 503, json: { ok: false, error: "Please retry." } }), { times: 1 });
+    await find.press("Enter");
+    const result = page.locator("#clearOrderResult");
+    await result.getByText("Please retry.").waitFor();
+    await find.press("Enter");
+    // Every sketch was set to be skipped, so any order that fights is better.
+    await result.locator("strong").getByText(/^With new priorities the run maxes [1-6] sketch.* With your current ones it maxes no sketch\.$/).waitFor();
+    await result.getByText("Turn on Auto-Advance in the game.").waitFor();
+    assert.ok(await result.locator("tbody tr").count() >= 1);
+    const download = page.waitForEvent("download");
+    await result.getByRole("button", { name: "Download priorities.json" }).press("Enter");
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "priorities.json");
+    const preset = JSON.parse(await readFile(await file.path(), "utf8"));
+    assert.ok(Object.entries(preset).every(([id, number]) => board.includes(id) && Number.isInteger(number) && number >= 0 && number <= 3));
+    assert.ok(Object.values(preset).some(number => number > 0));
+    for (const width of [320, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (shots) await page.locator("#clearOrderDetails").screenshot({ path: path.join(shots, `clear-order-${width}.png`) });
+    }
+    await page.locator("#saveInput").fill("");
+    assert.equal(await result.textContent(), "");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkUniverse(browser, url, dir) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
@@ -1443,6 +1487,28 @@ async function checkCharts(browser, url) {
     assert.ok(await panel.locator("#statRankingResult tbody tr").count() > 5);
     if (shots) await panel.locator(".stat-ranking").screenshot({ path: path.join(shots, "charts-ranking.png") });
     assert.ok(await panel.getByRole("img", { name: /^Attack now: / }).isVisible(), "the curve stays next to the ranking");
+    await page.route("**/api/needed-stats", route => route.fulfill({ status: 503, json: { ok: false, error: "Search failed." } }), { times: 1 });
+    const need = panel.getByRole("button", { name: "Find what I need" });
+    await need.press("Enter");
+    await panel.getByText("Search failed.").waitFor();
+    await need.press("Enter");
+    const needed = panel.locator("#neededStatsResult");
+    await needed.locator(".stat-ranking-summary").getByText(/^You win .* now\./).waitFor();
+    await panel.locator("#startBuffs > summary").press("Enter");
+    const haste = panel.getByLabel("Haste (max 1,000)");
+    await haste.fill("2000");
+    await need.press("Enter");
+    assert.ok(await haste.evaluate(input => input === document.activeElement), "a value over the limit gets the focus");
+    await panel.getByRole("button", { name: "Max Haste and Inspiration" }).press("Enter");
+    assert.equal(await haste.inputValue(), "1000");
+    assert.equal(await panel.locator("#startBuffsNow").innerText(), "1,000 Haste and 100 Inspiration");
+    assert.equal(await needed.innerText(), "", "results from the old start are cleared");
+    assert.equal(await panel.locator("#statCurveResult").innerText(), "");
+    await need.press("Enter");
+    await needed.locator(".stat-ranking-summary").getByText(/^With these buffs you win .* From a fresh start you win /).waitFor();
+    if (shots) await panel.screenshot({ path: path.join(shots, "charts-needed.png") });
+    await draw.press("Enter");
+    await panel.getByRole("img", { name: /^Attack now: / }).waitFor();
     await openDetails(page, ".forecast-details");
     const times = page.locator("#fightTimeChart");
     assert.match(await times.getByRole("img").getAttribute("aria-label"), /^Of \d+ fights, /);
@@ -3386,6 +3452,7 @@ const scenarios = [
   ["Meditation", (browser, _server, url) => checkMeditation(browser, url)],
   ["FramedQ", (browser, _server, url) => checkFramedQ(browser, url)],
   ["Artist", (browser, _server, url) => checkArtist(browser, url)],
+  ["ClearOrder", (browser, _server, url) => checkClearOrder(browser, url)],
   ["Universe", (browser, _server, url, testDir) => checkUniverse(browser, url, testDir)],
   ["FightJournal", (browser, _server, url, testDir) => checkFightJournal(browser, url, testDir)],
   ["AllPercent", (browser, _server, url) => checkAllPercent(browser, url)],

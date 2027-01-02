@@ -1,4 +1,5 @@
 import { initArtist, initUniverse } from "./artist.js";
+import { initClearOrder } from "./clear-order.js";
 import { createAnalysisHistory } from "./analysis-history.js";
 import { readJsonResponse } from "./http-json.js";
 import { initWhatIf } from "./what-if.js";
@@ -275,6 +276,7 @@ const updateDecisionExport = initDecisionExport({
 });
 const clearAllPercent = initAllPercent(savePayloadForTools, { trackPlan });
 const clearArtist = initArtist(savePayloadForTools, { trackPlan });
+const clearFightOrder = initClearOrder(savePayloadForTools, { trackPlan });
 const renderUniverse = initUniverse();
 const clearSkillRanking = initSkillRanking(savePayloadForTools, { trackPlan });
 const checkGameBuild = initGameBuild({ api, refresh: () => { if (!state.isBusy) void importBundle(); }, checked: () => {
@@ -295,7 +297,7 @@ const clearBatchSweep = initBatchSweep({
   getTargetId: () => state.lastAnalysis?.target?.id ?? els.targetSelect.value,
   trackPlan,
 });
-const clearSavePlans = () => { clearAllPercent(); clearSkillRanking(); clearArtist(); clearBatchSweep(); };
+const clearSavePlans = () => { clearAllPercent(); clearSkillRanking(); clearArtist(); clearFightOrder(); clearBatchSweep(); };
 const firstRun = initFirstRun({ storage, showNow: () => showView("now") });
 initShortcuts({
   reloadSteam: () => { if (!state.isBusy) void analyze({ loadSlot: true }); },
