@@ -4,6 +4,7 @@ import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { projectAutoSwaps } from "./creative-pivot-plan.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { addFarmGeneratorIncome, farmSeconds } from "./farm-timing.js";
+import { fightPriority } from "./fight-priority.js";
 import { freshFarmAssumptions, prepareFarmTools, visibleFarmSketchIds } from "./long-farm-plan.js";
 import { guaranteedGoldMeditations, projectGoldMeditation } from "./meditation-plan.js";
 import { pairedInterval } from "./paired-comparison.js";
@@ -69,6 +70,13 @@ export function presetFightPriorities(preset = {}, sketches = {}) {
     }
   }
   return count > 0 ? priorities : null;
+}
+
+/** The numbers a run fights with after loading a preset: as in Steam, the saved ones stay where the preset has none. */
+export function mergedFightPriorities(state, preset, sketches) {
+  const saved = state.portfolioPriorityUnlocked ? presetFightPriorities(state.sketchPriorities, sketches) : null;
+  const own = presetFightPriorities(preset, sketches);
+  return saved || own ? { ...saved, ...own } : null;
 }
 
 /** Validate a parsed preset JSON file and report unknown sketch IDs or malformed fields. */
@@ -304,7 +312,7 @@ function tryGuaranteedMeditation({ state, stats, sketches, order, cappedSlowIds,
   const visible = visibleFarmSketchIds(state, sketches);
   const unbeaten = order.filter(id =>
     !cappedSlowIds.has(id)
-    && (!priorities || (priorities[id] ?? 1) > 0)
+    && fightPriority(priorities, id) > 0
     && visible.has(id)
     && remainingSketchVictories(state, id) > 0
     && getSketchFightEligibility(sketches[id], state).eligible);
@@ -355,7 +363,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
   const reorder = () => {
     const catalogOrder = Object.keys(sketches).filter(id => activeBoard.includes(id));
     order = priorities
-      ? [...catalogOrder].sort((a, b) => (priorities[a] ?? 1) - (priorities[b] ?? 1)
+      ? [...catalogOrder].sort((a, b) => fightPriority(priorities, a) - fightPriority(priorities, b)
         || catalogOrder.indexOf(a) - catalogOrder.indexOf(b))
       : catalogOrder;
   };
@@ -380,7 +388,7 @@ export function farmFreshBoard({ sketches, start, saved, loadout = {}, board, pr
   const partial = [];
   const fought = new Map();
   const cappedSlowIds = new Set();
-  const isEnabled = id => !(priorities && Object.hasOwn(priorities, id) && priorities[id] === 0);
+  const isEnabled = id => fightPriority(priorities, id) > 0;
   const stages = auditStages(audit, maxSketchVictories(state), order.some(id => isEnabled(id) && sketches[id]?.rarity === "opus"));
   let stage = 0;
   const phases = [];
@@ -691,7 +699,7 @@ export function evaluatePresetSetting({
 }) {
   const threshold = toNumber(state.fundamentals?.targetedRedrawMinChance, 0);
   const loadout = presetLoadout(state, preset.loadout);
-  const priorities = presetFightPriorities(preset.loadout, sketches);
+  const priorities = mergedFightPriorities(state, preset.loadout, sketches);
   const minimums = { scrap: 0, rough: 0, framed: 0, opus: 0, masterpiece: 0, ...candidate.minimums };
   const configured = presetState(state, loadout, minimums);
   const limits = analyzeTargetedRedrawLimits({ sketches, state: configured, minimums });

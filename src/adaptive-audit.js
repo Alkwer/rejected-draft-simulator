@@ -45,7 +45,7 @@ export function auditProgress(board, sketches, settings, previousStage, { previo
   const enabled = remaining.filter(isEnabled);
   const skipped = remaining.filter(id => !isEnabled(id)).map(id => sketches[id].name ?? id);
   const opuses = enabled.filter(id => sketches[id].rarity === "opus");
-  // Ununlocked (unscrambled) Opuses default to priority 1 even when unbeatable; do not hold the short threshold for them.
+  // Ununlocked (unscrambled) Opuses are not skipped by default even when unbeatable; do not hold the short threshold for them.
   const trackedOpuses = glossary ? opuses.filter(id => glossary.has(id) || victories(id) > 0) : opuses;
   const below = trackedOpuses.filter(id => victories(id) < opus);
   const resumedAboveOpus = previousStage === "opus" && s.reviewAuditLimit === opus && previousVictories != null

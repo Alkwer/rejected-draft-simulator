@@ -5,7 +5,7 @@ import { presetSlots, rankPresetSketches } from "./preset-generator.js";
 import { normalizePreset, optimizePreset, proposePresetMoves } from "./preset-optimizer.js";
 import {
   allowedMinimumFrontier, buildPresetTasks, DEFAULT_Q_HORIZON_SECONDS, evaluatePresetSetting, finalizeRedrawQPresets,
-  presetFightPriorities, presetLoadout,
+  mergedFightPriorities, presetLoadout,
 } from "./redraw-q-presets.js";
 import { isFullSteamSave, toNumber } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
@@ -200,9 +200,8 @@ export async function optimizePresetParallel({
   const slots = presetSlots(effectiveState, sketches);
   // Without a preset file the search starts from the save, including its fight priorities.
   const initial = normalizePreset({
-    ...(state.portfolioPriorityUnlocked ? presetFightPriorities(state.sketchPriorities, sketches) : null),
     ...presetLoadout(effectiveState, preset ?? {}),
-    ...presetFightPriorities(preset ?? {}, sketches),
+    ...mergedFightPriorities(state, preset ?? {}, sketches),
   });
   const frontierFor = loadout => allowedMinimumFrontier({ sketches, state: { ...effectiveState, ...presetLoadout(effectiveState, loadout) } });
   const pool = createPresetPool({

@@ -41,7 +41,7 @@ Add a Discord webhook, an [ntfy](https://ntfy.sh) topic or any JSON endpoint to 
 
 ## Compare presets and Targeted Redraw settings
 
-**Redraw & Q → Redraw presets** farms the same number of sampled boards with each setting and ranks them by Q. A preset file replaces the guarantees, banishes, auto boosters and auto erasers it defines. Without one, your save's loadout is used.
+**Redraw & Q → Redraw presets** farms the same number of sampled boards with each setting and ranks them by Q. A preset file replaces the guarantees, banishes, auto boosters, auto erasers and sketch priorities it defines. The rest comes from your save.
 
 ```powershell
 npm.cmd run simulate -- --save latest --plan-q-presets --preset-files "Auto-Max-Q.json~old=Auto-Teslah.json" --boards 12

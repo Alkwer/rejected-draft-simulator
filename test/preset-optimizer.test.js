@@ -105,6 +105,16 @@ test("proposed changes respect slots, exclusivity and the portfolio unlock", () 
   assert.ok(proposePresetMoves({ preset: loadout, minimums: { rough: 4 }, ranked, slots, state, frontier }).some(move => move.label === "Minimums: 6/2/0/0"));
 });
 
+test("the preset search treats a sketch without a number as last", () => {
+  const { ranked, slots, state } = moveInputs({ portfolioPriorityUnlocked: true });
+  const labels = (/** @type {Record<string, number>} */ numbers) => proposePresetMoves({ preset: { ...presetLoadout(state), ...numbers }, ranked, slots, state })
+    .map(move => move.label).filter(label => label.startsWith("Priorities"));
+  const none = labels({});
+  assert.ok(none.some(label => label.endsWith("in the first group")), "moving one ahead changes the order");
+  assert.ok(!none.includes("Priorities: catalog order"), "the order already follows the catalog");
+  assert.ok(labels({ [ranked[0].id]: 1 }).includes("Priorities: catalog order"));
+});
+
 // A synthetic objective: every board has its own luck, and each setting adds a known log10 gain.
 function objective(gainOf, noise = 0.3) {
   const calls = [];
