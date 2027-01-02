@@ -685,3 +685,18 @@ test("journal overview uses async planTiming worker without blocking the server 
   assert.equal(second.timing.saveTimeSkips, 2);
   assert.equal(second.timing.skillUpgrades.levels, 5);
 });
+
+test("webhook validation accepts IPv4-mapped loopback and ignores tampered config files on disk", async t => {
+  const { createNotifier, validateWebhook } = await import("../src/notifications.js");
+  assert.equal(
+    validateWebhook({ type: "json", url: "http://[::ffff:127.0.0.1]:8080/hook", events: ["matched"] }).url,
+    "http://[::ffff:7f00:1]:8080/hook",
+  );
+  const file = path.join(tempDir(t), "notifications.json");
+  fs.writeFileSync(file, JSON.stringify({ type: "json", url: "http://example.com/insecure", events: ["matched"] }));
+  let called = false;
+  const notifier = createNotifier({ file, fetchImpl: async () => { called = true; return new Response(null, { status: 200 }); } });
+  assert.deepEqual(notifier.get(), { configured: false, last: null });
+  assert.equal(await notifier.notify({ type: "matched", number: 1, hits: [] }), null);
+  assert.equal(called, false);
+});

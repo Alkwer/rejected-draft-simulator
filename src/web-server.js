@@ -172,8 +172,14 @@ export function createWebServer({
   const heavyJobs = createHeavyJobLimiter({ maxConcurrent: 1, maxQueued: maxQueuedHeavyJobs });
   const steamSlotFile = () => {
     const file = findActiveSteamSave(steamSaveDir);
+    if (!file) return null;
     // Read the time first: a save written before its content is read then looks newer and is picked up by the next check.
-    return file ? { file, slotName: path.basename(file), savedAt: fs.statSync(file).mtimeMs } : null;
+    try {
+      return { file, slotName: path.basename(file), savedAt: fs.statSync(file).mtimeMs };
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }
   };
   // The journal is a help here. An analysis works without it. A replay brings the context it was made with, or null.
   const redrawContext = save => {
@@ -564,10 +570,12 @@ export function createWebServer({
       }
       if (url.pathname === "/api/sketch-art" && req.method === "GET") {
         res.setHeader("cache-control", "no-store");
+        if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to view sketch drawings." }, 403);
         const ids = [dataPath, legacyDataPath].flatMap(file => Object.keys(readGameBundle(file).sketches));
         return sendJson(res, { ok: true, ids: sketchArt.available(ids) });
       }
       if (url.pathname.startsWith("/api/sketch-art/") && req.method === "GET") {
+        if (!isLocalRequest(req)) return sendJson(res, { ok: false, error: "Open the simulator on localhost to view sketch drawings." }, 403);
         let id;
         try { id = decodeURIComponent(url.pathname.slice("/api/sketch-art/".length)); }
         catch { throw requestError("Invalid sketch ID."); }
@@ -637,7 +645,10 @@ export function createWebServer({
         }
 
         if (url.pathname === "/api/generate-preset") {
-          const goal = body.goal === "target" ? "target" : "most_q";
+          const goal = body.goal == null ? "most_q" : body.goal;
+          if (goal !== "most_q" && goal !== "target") {
+            throw requestError('Choose goal "most_q" or "target".');
+          }
           const targetId = goal === "target" && typeof body.targetId === "string" ? body.targetId : null;
           if (goal === "target" && (!targetId || !Object.hasOwn(bundle.sketches, targetId))) {
             throw requestError("Choose a valid target sketch for preset generation.");
@@ -1055,7 +1066,7 @@ function isLocalRequest(req) {
   const host = req.headers.host ?? "";
   const loopback = ["::1", "127.0.0.1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
   return loopback && /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) &&
-    (!req.headers.origin || req.headers.origin === `http://${host}`);
+    (!req.headers.origin || req.headers.origin.toLowerCase() === `http://${host.toLowerCase()}`);
 }
 
 /** Names the folder without the account name, because players paste this text into bug reports. */
@@ -1075,7 +1086,7 @@ function isTrustedApiRequest(req, pathname) {
   const host = req.headers.host ?? "";
   if (!LOCAL_HOST_HEADER.test(host)) return false;
   const origin = req.headers.origin;
-  if (origin == null || origin === `http://${host}`) return true;
+  if (origin == null || origin.toLowerCase() === `http://${host.toLowerCase()}`) return true;
   const companionPath = pathname === "/api/health" || pathname.startsWith("/api/companion/");
   return companionPath && (COMPANION_ALLOWED_ORIGINS.has(origin) || EXTENSION_ORIGIN.test(origin));
 }

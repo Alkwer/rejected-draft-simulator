@@ -2,7 +2,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from "electron";
-import { MIN_WIDTH, OPACITIES, placeWindow, readSettings, writeSettings } from "./settings.js";
+import { MIN_WIDTH, OPACITIES, normalizeGoals, placeWindow, readSettings, writeSettings } from "./settings.js";
 import { connectSimulator } from "./simulator.js";
 import { watchUpdates } from "./updates.js";
 
@@ -29,6 +29,12 @@ let updates;
 let simulatorUrl = `http://127.0.0.1:${process.env.PORT ?? 5173}`;
 let failed = false;
 let quitting = false;
+/** @type {ReturnType<typeof setTimeout> | null} */
+let reloadTimer = null;
+/** @type {ReturnType<typeof setTimeout> | null} */
+let placeTimer = null;
+/** @type {{ x: number, y: number, width: number } | null} */
+let pendingPlace = null;
 /** What the page can plan for, once it has read a save. @type {{ goal: string, targetId?: string, targets: Array<{ id: string, name: string }> } | null} */
 let goals = null;
 /** Shortcuts that another program already uses. */
@@ -104,19 +110,28 @@ function createWindow() {
   window.webContents.on("did-finish-load", () => { void window.webContents.insertCSS(WINDOW_CSS); });
   // The server can be a moment late after a restart.
   window.webContents.on("did-fail-load", (_event, code, _text, _url, isMainFrame) => {
-    if (isMainFrame && code !== -3 && !quitting) setTimeout(load, 2000);
+    if (isMainFrame && code !== -3 && !quitting) {
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        reloadTimer = null;
+        load();
+      }, 2000);
+    }
   });
   // The window is as tall as its contents, capped to the current display's work area.
-  ipcMain.on("content-height", (_event, height) => {
+  ipcMain.on("content-height", (event, height) => {
+    if (!window || window.isDestroyed() || event.sender !== window.webContents) return;
     if (!Number.isInteger(height) || height <= 0) return;
     const bounds = window.getBounds();
     const maxHeight = Math.max(60, screen.getDisplayMatching(bounds).workArea.height);
     const clamped = Math.min(maxHeight, Math.max(60, height));
     if (clamped !== bounds.height) window.setSize(bounds.width, clamped);
   });
-  ipcMain.on("goals", (_event, received) => {
-    if (JSON.stringify(received) === JSON.stringify(goals)) return;
-    goals = received;
+  ipcMain.on("goals", (event, received) => {
+    if (!window || window.isDestroyed() || event.sender !== window.webContents) return;
+    const normalized = normalizeGoals(received);
+    if (!normalized || JSON.stringify(normalized) === JSON.stringify(goals)) return;
+    goals = normalized;
     updateMenu();
   });
   window.once("ready-to-show", () => setVisible(true));
@@ -130,7 +145,11 @@ function createWindow() {
 }
 
 function load() {
-  if (!quitting && !failed) window.loadURL(`${simulatorUrl}/overlay`).catch(() => {}); // did-fail-load tries again.
+  if (reloadTimer) {
+    clearTimeout(reloadTimer);
+    reloadTimer = null;
+  }
+  if (!quitting && !failed && window && !window.isDestroyed()) window.loadURL(`${simulatorUrl}/overlay`).catch(() => {}); // did-fail-load tries again.
 }
 
 function isOwnPage(url) {
@@ -156,8 +175,22 @@ function save(changes) {
 }
 
 function rememberPlace() {
+  if (!window || window.isDestroyed()) return;
   const { x, y, width } = window.getBounds();
-  save({ x, y, width });
+  pendingPlace = { x, y, width };
+  if (placeTimer) clearTimeout(placeTimer);
+  placeTimer = setTimeout(flushPlace, 250);
+}
+
+function flushPlace() {
+  if (placeTimer) {
+    clearTimeout(placeTimer);
+    placeTimer = null;
+  }
+  if (!pendingPlace) return;
+  const next = pendingPlace;
+  pendingPlace = null;
+  save(next);
 }
 
 function setVisible(visible) {
@@ -197,7 +230,7 @@ function goalMenu(current) {
 }
 
 function updateMenu() {
-  if (!tray) return;
+  if (!tray || !window || window.isDestroyed()) return;
   const shortcut = accelerator => (taken.has(accelerator) ? {} : { accelerator });
   const update = updates?.ready();
   const template = [
@@ -219,6 +252,11 @@ function updateMenu() {
 app.on("before-quit", event => {
   if (quitting) return;
   quitting = true;
+  if (reloadTimer) {
+    clearTimeout(reloadTimer);
+    reloadTimer = null;
+  }
+  flushPlace();
   if (!simulator) return;
   event.preventDefault();
   // A server that does not answer must not keep the app open.

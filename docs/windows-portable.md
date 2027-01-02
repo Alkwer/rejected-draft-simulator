@@ -4,7 +4,7 @@ Extract the entire ZIP into a writable folder. Choose one launcher. **Start Simu
 
 ## Analyze a Steam save
 
-Choose **Use active Steam slot** on the dashboard or import a save export. Select an opponent and inspect its forecast, assumptions and game build. In **Next move**, choose the current board, a target, or Quintessence. **Tools** includes loadout comparisons, saved observations and the research library.
+Choose **Use active Steam slot** on the dashboard or import a save export. Select an opponent and inspect its forecast, assumptions and game build. In **Next move**, choose the current board, the Artist, or a specific target. **Tools** includes loadout comparisons, saved observations and the research library.
 
 The simulator keeps your observations and refreshed catalog in the extracted folder's `.local` directory. Keep that folder when upgrading. Steam slots are read-only. The dashboard asks GitHub at most once a day for a newer release. Set `SIMULATOR_UPDATE_CHECK=off` to turn that off.
 

@@ -69,6 +69,7 @@ function listen(port) {
   server.once("error", (error) => {
     // Windows reserves whole port blocks (EACCES); past the nearby ports, let the OS pick a free one.
     if ((error.code === "EADDRINUSE" || error.code === "EACCES") && port !== 0) {
+      server.close();
       listen(port < startPort + 20 && port < 65535 ? port + 1 : 0);
       return;
     }
@@ -99,6 +100,10 @@ function listen(port) {
     }
     process.once("SIGINT", () => shutdown("Received SIGINT"));
     process.once("SIGTERM", () => shutdown("Received SIGTERM"));
+    if (process.env.SIMULATOR_EXIT_ON_STDIN_EOF === "1") {
+      process.stdin.resume();
+      process.stdin.once("end", () => shutdown("The launcher closed"));
+    }
     // The desktop window starts this server and stops it by closing the channel, also when the window itself crashes.
     if (process.send) {
       process.once("disconnect", () => shutdown("The desktop window closed"));

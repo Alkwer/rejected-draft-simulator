@@ -1160,4 +1160,23 @@ test("web server serves Q presets, preset generator, batch loadouts and extensio
   assert.equal(batchBody.ok, true);
   assert.equal(batchBody.batch.targetId, "f1");
   assert.equal(batchBody.batch.coverage.combinations, 1);
+
+  const badGoal = await fetch(`${base}/api/generate-preset`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ saveText, goal: "artist" }),
+  });
+  assert.equal(badGoal.status, 400);
+  assert.match((await badGoal.json()).error, /most_q.*target/);
+
+  const foreignArt = await fetch(`${base}/api/sketch-art`, {
+    headers: { origin: "https://example.com" },
+  });
+  assert.equal(foreignArt.status, 403);
+
+  const serverPort = new URL(base).port;
+  const upperHost = await fetch(`http://localhost:${serverPort}/api/health`, {
+    headers: { host: `LOCALHOST:${serverPort}`, origin: `http://localhost:${serverPort}` },
+  });
+  assert.equal(upperHost.status, 200);
 });

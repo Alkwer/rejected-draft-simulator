@@ -42,8 +42,10 @@ $process.StartInfo.Arguments = '"src/dev-server.js"'
 $process.StartInfo.WorkingDirectory = $root
 $process.StartInfo.UseShellExecute = $false
 $process.StartInfo.CreateNoWindow = $true
+$process.StartInfo.RedirectStandardInput = $true
 $process.StartInfo.RedirectStandardOutput = $true
 $process.StartInfo.RedirectStandardError = $true
+$process.StartInfo.EnvironmentVariables['SIMULATOR_EXIT_ON_STDIN_EOF'] = '1'
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 150
 $state = @{ streams = @(); address = $null }
@@ -73,7 +75,14 @@ function Update-Log {
   }
 }
 function Stop-OwnedServer {
-  if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+  if ($process.HasExited) { return }
+  try { $process.StandardInput.Close() } catch {}
+  if ($process.WaitForExit(3500)) { return }
+  try { & taskkill.exe /PID $process.Id /T /F 2>$null | Out-Null } catch {}
+  if (!$process.HasExited) {
+    try { $process.Kill() } catch {}
+    $process.WaitForExit()
+  }
 }
 function Start-OwnedServer {
   $state.address = $null
