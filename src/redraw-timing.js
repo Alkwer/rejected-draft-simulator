@@ -142,8 +142,9 @@ function evaluatePostRedrawSkillJump(state, { sketches, overheadSeconds, readyTi
     const withCarried = /** @type {any} */ (estimateFarmQuintessence(purchased.state, farm, {
       sketches: /** @type {any} */ (sketches), horizonSeconds: best.seconds, timeSkips: /** @type {any} */ ("hold"), carryTimeSkipCharges: true,
     }));
-    const withoutCarried = /** @type {any} */ (estimateFarmQuintessence(purchased.state, farm, {
-      sketches: /** @type {any} */ (sketches), horizonSeconds: best.seconds, timeSkips: /** @type {any} */ ("hold"), carryTimeSkipCharges: false,
+    const remainingCharges = Math.max(0, toNumber(purchased.state.timeSkipCharges) - readyTimeSkips);
+    const withoutCarried = /** @type {any} */ (estimateFarmQuintessence({ ...purchased.state, timeSkipCharges: remainingCharges }, farm, {
+      sketches: /** @type {any} */ (sketches), horizonSeconds: best.seconds, timeSkips: /** @type {any} */ ("hold"), carryTimeSkipCharges: true,
     }));
     if (withCarried?.projectedPendingQuintessence != null && withoutCarried?.projectedPendingQuintessence != null) {
       const nextWith = nextCollected(best.seconds, withCarried.projectedPendingQuintessence);
@@ -269,6 +270,11 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
     }
   }
 
+  let plottedPoints = points;
+  if (saveTimeSkips > 0) {
+    plottedPoints = points.map(item => point(item.seconds, false) ?? item);
+  }
+
   return {
     ...base, readyTimeSkips: finalReadyTimeSkips,
     ...(saveTimeSkips > 0 && { saveTimeSkips }),
@@ -276,7 +282,7 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
     ...(early && { early }),
     ...(status !== "now" && top.forecast.timeSkipsHeld && { holdTimeSkips: true }),
     status, current: present(currentPoint), best: present(status === "now" ? currentPoint : top),
-    gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present),
+    gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: plottedPoints.map(present),
   };
 }
 

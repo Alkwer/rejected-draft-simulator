@@ -171,10 +171,11 @@ export function writeJsonFile(file, value) {
  * @param {{ root: string, steamSaveDir?: string, getSketches?: () => Record<string, any>,
  *   getShopUpgrades?: () => Record<string, any> | null, getSkillTree?: () => Record<string, any> | null,
  *   forecast?: ((save: Record<string, any>, options: { signal: AbortSignal }) => Promise<ForecastPoint[]>) | null,
+ *   planTiming?: ((state: Record<string, any>, options: Record<string, any>, control: { signal: AbortSignal }) => Promise<ReturnType<typeof planRedrawTiming>>) | null,
  *   redrawAlerts?: () => boolean, onEvent?: (event: Record<string, any>) => unknown, onError?: (error: any) => void, now?: () => number,
  *   readSave?: () => Record<string, any> | null, changed?: () => boolean }} options
  */
-export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), getShopUpgrades = () => null, getSkillTree = () => null, forecast = null, redrawAlerts = () => true, onEvent, onError = () => {},
+export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}), getShopUpgrades = () => null, getSkillTree = () => null, forecast = null, planTiming = null, redrawAlerts = () => true, onEvent, onError = () => {},
   now = Date.now, readSave = () => { const file = findActiveSteamSave(steamSaveDir); return file ? readSaveFile(file) : null; },
   changed = saveChangeCheck(steamSaveDir) }) {
   const catalogs = () => ({ shopUpgrades: getShopUpgrades(), skillTree: getSkillTree() });
@@ -184,6 +185,10 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
   /** @type {Record<string, any> | null} */
   let freshSave = null;
   let forecastAttempts = 0;
+  /** @type {{ key: string, timing: ReturnType<typeof planRedrawTiming> } | null} */
+  let cachedTiming = null;
+  /** @type {string | null} */
+  let pendingTimingKey = null;
   /** @type {NodeJS.Timeout | null} */
   let timer = null;
   let checkedTimingAt = 0;
@@ -305,14 +310,51 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     sendingAlert = false;
   }
 
+  /**
+   * @param {string} key
+   * @param {Record<string, any>} projection
+   * @param {Record<string, any>} options
+   * @param {((result: ReturnType<typeof planRedrawTiming>) => void) | null} [onResult]
+   */
+  function requestTiming(key, projection, options, onResult = null) {
+    if (!planTiming || pendingTimingKey === key) return;
+    pendingTimingKey = key;
+    const { signal } = controller;
+    Promise.resolve().then(() => planTiming(projection, options, { signal })).then(result => {
+      if (pendingTimingKey === key) pendingTimingKey = null;
+      if (signal.aborted || !result) return;
+      cachedTiming = { key, timing: result };
+      onResult?.(result);
+    }).catch(error => {
+      if (pendingTimingKey === key) pendingTimingKey = null;
+      if (!signal.aborted) onError(error);
+    });
+  }
+
   function checkTiming(saveFile) {
     if (!onEvent || !redrawAlerts() || !current || current.notified || sendingAlert || !isFarm(current.last) || now() - checkedTimingAt < TIMING_MS) return;
     // Recent wins mean the run still grows in ways the timing forecast leaves out.
     if (current.last.savedAt - current.activeAt < QUIET_MS) return;
     checkedTimingAt = now();
-    const timing = planRedrawTiming(withSteamCatalogs(projectionStateFromSave(saveFile), catalogs()), { overheadSeconds: overhead(), sketches: getSketches() });
+    const run = current;
+    const overheadSeconds = overhead();
+    const projection = projectionStateFromSave(saveFile);
+    if (planTiming) {
+      const key = `${run.last.scope}/${run.last.redraw}/${run.last.savedAt}/${overheadSeconds}/alert`;
+      if (cachedTiming?.key === key) {
+        if (cachedTiming.timing.status === "now") void sendAlert(run, { type: "redraw-due", number: run.last.redraw, timing: cachedTiming.timing });
+        return;
+      }
+      requestTiming(key, projection, { overheadSeconds }, result => {
+        if (current === run && !run.notified && !sendingAlert && result.status === "now") {
+          void sendAlert(run, { type: "redraw-due", number: run.last.redraw, timing: result });
+        }
+      });
+      return;
+    }
+    const timing = planRedrawTiming(withSteamCatalogs(projection, catalogs()), { overheadSeconds });
     if (timing.status !== "now") return;
-    void sendAlert(current, { type: "redraw-due", number: current.last.redraw, timing });
+    void sendAlert(run, { type: "redraw-due", number: run.last.redraw, timing });
   }
 
   function poll() {
@@ -373,10 +415,18 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
         if (saveFile && isFullSteamSave(saveFile)) {
           const activeCatalogs = catalogs();
           state = observeRun(saveFile, getSketches(), activeCatalogs);
-          const projection = withSteamCatalogs(projectionStateFromSave(saveFile), activeCatalogs);
+          const rawProjection = projectionStateFromSave(saveFile);
+          const projection = withSteamCatalogs(rawProjection, activeCatalogs);
           closed = planClosedGame(projection, { hours: closedHours });
-          timing = planRedrawTiming(projection, { overheadSeconds: summary.medianSearchSeconds ?? undefined,
-            boardForecast: state && forecastFor(state, finished), sketches: getSketches() });
+          const overheadSeconds = summary.medianSearchSeconds ?? undefined;
+          const boardForecast = state && forecastFor(state, finished);
+          const timingKey = state ? `${state.scope}/${state.redraw}/${state.savedAt}/${overheadSeconds ?? DEFAULT_REDRAW_OVERHEAD_SECONDS}/${boardForecast?.length ?? 0}` : null;
+          if (planTiming && timingKey && cachedTiming?.key === timingKey) {
+            timing = cachedTiming.timing;
+          } else {
+            timing = planRedrawTiming(projection, { overheadSeconds, boardForecast });
+            if (planTiming && timingKey) requestTiming(timingKey, rawProjection, { overheadSeconds, boardForecast });
+          }
           if (brushMinutes) brushPlan = planBrushes(projection, { minutes: brushMinutes });
           if (brushSoftcaps) softcapPlan = planBrushesToSoftcap(projection, { softcaps: brushSoftcaps });
         }

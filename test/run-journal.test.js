@@ -617,6 +617,9 @@ test("redraw timing recommends redrawing early and saving Temporal Skips when po
   assert.ok(upgraded.skillUpgrades && upgraded.skillUpgrades.levels >= 5);
   assert.equal(upgraded.readyTimeSkips, 0);
   assert.equal(upgraded.saveTimeSkips, 2);
+  // Plotted points match the no-skip current payout when ready skips are saved for the next run.
+  assert.equal(upgraded.points[0].quintessence, upgraded.current.quintessence);
+  assert.equal(upgraded.points[0].perHour, upgraded.current.perHour);
   assert.equal(redrawVerdict(upgraded, T0, T0).headline, "Redraw now");
   assert.match(redrawVerdict(upgraded, T0, T0).lead, /Redrawing buys \d+ skill levels across 1 skill.*Save your 2 ready Temporal Skips for the next run\./);
   assert.match(timingSummary(upgraded)[0], /^Redraw now\. Redrawing buys \d+ skill levels/);
@@ -624,6 +627,12 @@ test("redraw timing recommends redrawing early and saving Temporal Skips when po
   const alert = alertFor({ type: "redraw-due", number: 5, timing: upgraded });
   assert.equal(alert.title, "Time to redraw");
   assert.match(alert.message, /Save your 2 ready Temporal Skips for the next run\. Redraw #5 can buy \d+ skill levels/);
+
+  // Fractional skip charge progress is preserved in the spend-now comparison baseline.
+  const fractional = planRedrawTiming({ ...strongState, timeSkipCharges: 2.9 }, { sketches });
+  assert.equal(fractional.status, "now");
+  assert.equal(fractional.saveTimeSkips, 2);
+  assert.equal(fractional.points[0].quintessence, fractional.current.quintessence);
 
   // Board next-move recommendation also switches to Redraw now instead of a long farm on the old board.
   const web = createWebAnalysis({
@@ -642,4 +651,37 @@ test("redraw timing recommends redrawing early and saving Temporal Skips when po
   const weak = planRedrawTiming(weakState, { sketches });
   assert.notEqual(weak.status, "now");
   assert.equal(weak.skillUpgrades, undefined);
+});
+
+test("journal overview uses async planTiming worker without blocking the server thread", async t => {
+  const root = tempDir(t);
+  const save = saveAt({ redraw: 5, start: 0, saved: 120, pending: "1e8", lifetime: "1e6", victories: 20 });
+  let calls = 0;
+  const workerTiming = {
+    status: "now",
+    elapsedSeconds: 7200,
+    overheadSeconds: 300,
+    brushes: null,
+    readyTimeSkips: 0,
+    saveTimeSkips: 2,
+    skillUpgrades: { levels: 5, skills: 1, nextRun: { seconds: 3600, quintessence: "1e13", perHour: "1e13" }, gain: 100 },
+    current: { seconds: 0, quintessence: "1e8", perHour: "5e7" },
+    best: { seconds: 0, quintessence: "1e8", perHour: "5e7" },
+    gain: 1,
+    points: [{ seconds: 0, quintessence: "1e8", perHour: "5e7" }],
+  };
+  const journal = createRunJournal({
+    root,
+    readSave: () => save,
+    planTiming: async () => { calls += 1; return workerTiming; },
+  });
+  const first = journal.overview();
+  assert.equal(first.timing.skillUpgrades, undefined);
+  assert.equal(first.timing.saveTimeSkips, undefined);
+  await new Promise(resolve => setImmediate(resolve));
+  const second = journal.overview();
+  assert.equal(calls, 1);
+  assert.equal(second.timing.status, "now");
+  assert.equal(second.timing.saveTimeSkips, 2);
+  assert.equal(second.timing.skillUpgrades.levels, 5);
 });

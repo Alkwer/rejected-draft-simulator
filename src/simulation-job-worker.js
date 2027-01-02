@@ -6,6 +6,7 @@ import { judgeFights } from "./fight-journal-model.js";
 import { generateAutoPreset } from "./preset-generator.js";
 import { nextRedrawStart } from "./redraw-farm-plan.js";
 import { amountLog10, estimateFarmQuintessence, farmFreshBoard, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
+import { planRedrawTiming } from "./redraw-timing.js";
 import { isFullSteamSave, normalizeStats, projectionStateFromSave } from "./save.js";
 import { STEAM_SHOP_CATALOG } from "./steam-shop-catalog.js";
 import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
@@ -73,6 +74,11 @@ const JOBS = {
   "judge-fights": payload => judgeFights(payload),
   "board-q": payload => evaluateRedrawnBoardQ(payload),
   "board-curve": payload => evaluateRedrawnBoardCurve(payload),
+  "redraw-timing": ({ shopUpgrades, skillTree, state, ...options }) => {
+    if (shopUpgrades && state) state[STEAM_SHOP_CATALOG] = shopUpgrades;
+    if (skillTree && state) state[STEAM_SKILL_CATALOG] = skillTree;
+    return planRedrawTiming(state, options);
+  },
   "generate-preset": ({ shopUpgrades, skillTree, ...options }) => {
     if (shopUpgrades && options.state) options.state[STEAM_SHOP_CATALOG] = shopUpgrades;
     if (skillTree && options.state) options.state[STEAM_SKILL_CATALOG] = skillTree;
