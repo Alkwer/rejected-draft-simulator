@@ -18,10 +18,23 @@ $testDir = Join-Path $testRoot ('rd-targeted-redraw-test-' + [Guid]::NewGuid().T
 [void] [IO.Directory]::CreateDirectory($testDir)
 $process = $null
 $worker = $null
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$targetCondition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'target')
 
 function Assert-Equal($Actual, $Expected, [string] $Check) {
     if ($Actual -ne $Expected) {
         throw "$Check expected '$Expected', observed '$Actual'."
+    }
+}
+
+function Test-FixtureReady([IntPtr] $Handle) {
+    if ($Handle -eq [IntPtr]::Zero) { return $false }
+    try {
+        $button = [Windows.Automation.AutomationElement]::FromHandle($Handle).FindFirst(
+            [Windows.Automation.TreeScope]::Descendants, $targetCondition)
+        return $null -ne $button -and !$button.Current.IsOffscreen
+    } catch [Windows.Automation.ElementNotAvailableException] {
+        return $false
     }
 }
 
@@ -35,14 +48,16 @@ function Start-Fixture([string] $File, [string] $ProfileName) {
         '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion'
     ) -WindowStyle Hidden -PassThru
 
+    # Chromium shows its window before the page reaches the accessibility tree, which takes longer on a busy machine.
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         Start-Sleep -Milliseconds 100
         $started.Refresh()
         if ($started.HasExited) { throw 'The test Chromium process exited before opening its fixture.' }
-    } while ($started.MainWindowHandle -eq [IntPtr]::Zero -and $deadline.ElapsedMilliseconds -lt 10000)
+        if (Test-FixtureReady $started.MainWindowHandle) { return $started }
+    } while ($deadline.ElapsedMilliseconds -lt 30000)
     if ($started.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Chromium did not open the isolated fixture window.' }
-    return $started
+    throw 'Chromium did not expose the fixture page to accessibility tools.'
 }
 
 function Stop-Fixture($Started) {
