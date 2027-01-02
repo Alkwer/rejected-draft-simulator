@@ -72,6 +72,13 @@ export function presetFightPriorities(preset = {}, sketches = {}) {
   return count > 0 ? priorities : null;
 }
 
+/** The numbers a run fights with after loading a preset: as in Steam, the saved ones stay where the preset has none. */
+export function mergedFightPriorities(state, preset, sketches) {
+  const saved = state.portfolioPriorityUnlocked ? presetFightPriorities(state.sketchPriorities, sketches) : null;
+  const own = presetFightPriorities(preset, sketches);
+  return saved || own ? { ...saved, ...own } : null;
+}
+
 /** Validate a parsed preset JSON file and report unknown sketch IDs or malformed fields. */
 export function validatePresetLoadout(raw, sketches = null, label = "preset") {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -692,7 +699,7 @@ export function evaluatePresetSetting({
 }) {
   const threshold = toNumber(state.fundamentals?.targetedRedrawMinChance, 0);
   const loadout = presetLoadout(state, preset.loadout);
-  const priorities = presetFightPriorities(preset.loadout, sketches);
+  const priorities = mergedFightPriorities(state, preset.loadout, sketches);
   const minimums = { scrap: 0, rough: 0, framed: 0, opus: 0, masterpiece: 0, ...candidate.minimums };
   const configured = presetState(state, loadout, minimums);
   const limits = analyzeTargetedRedrawLimits({ sketches, state: configured, minimums });

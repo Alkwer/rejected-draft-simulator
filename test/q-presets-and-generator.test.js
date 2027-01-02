@@ -47,6 +47,19 @@ test("a fresh board fights sketches without a number last, as Steam does", () =>
   assert.deepEqual(maxed(null), ["r1", "r2", "f1"], "without any number the catalog order stays");
 });
 
+test("comparing redraw settings uses the fight priorities in the save", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const skipAll = Object.fromEntries(Object.keys(sketches).map(id => [id, 0]));
+  const maxed = (/** @type {object} */ extra, loadout = {}) => planRedrawQPresets({ sketches, state: { ...state, ...extra }, baseStats: state.playerStats,
+    presets: [{ name: "save", loadout }], candidates: [{ minimums: { rough: 2, framed: 1 } }], boards: 2, trials: 8, maxSeconds: 5, waitSeconds: 0 }).rows[0].maxed;
+  const saved = { portfolioPriorityUnlocked: true, sketchPriorities: skipAll };
+  assert.ok(maxed({}) > 0);
+  assert.equal(maxed(saved), 0);
+  assert.equal(maxed({ ...saved, portfolioPriorityUnlocked: false }), maxed({}), "numbers do nothing before the skill is bought");
+  const numbered = Object.fromEntries(Object.keys(sketches).map(id => [id, 1]));
+  assert.equal(maxed(saved, numbered), maxed({}), "a preset replaces the numbers it has");
+});
+
 test("validatePresetLoadout rejects non-objects and warns about unknown sketch IDs", () => {
   const { sketches } = redrawQPresetsFixture();
   assert.throws(() => validatePresetLoadout([], sketches, "bad"), /JSON object/);
