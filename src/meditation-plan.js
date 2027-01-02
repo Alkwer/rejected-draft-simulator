@@ -107,10 +107,10 @@ export function planMeditation({
   const budget = Math.max(1, Math.floor(toNumber(maxTotalFights, TOTAL_FIGHT_BUDGET)));
   const count = Math.max(1, Math.min(Math.floor(trials), 2048, Math.floor(budget / (1 + candidates.length))));
   const current = normalizeStats(state.playerStats);
-  const clean = { ...current };
-  createSteamStatProjection(state, clean).clearMeditation();
-  const boosted = { ...clean };
-  const projection = createSteamStatProjection({ ...state, activeMeditationBuffs: [] }, boosted);
+  const boosted = { ...current };
+  const projection = createSteamStatProjection(state, boosted);
+  projection.clearMeditation();
+  const clean = { ...boosted };
   for (const stat of new Set(candidates.flatMap(item => item.stats))) projection.addMeditation(stat, multiplier);
 
   const configuredMaxSeconds = Math.max(1, toNumber(maxSeconds, 300));

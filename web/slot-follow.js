@@ -37,13 +37,27 @@ export async function listenToSlot(body, signal, onMessage) {
   if (!response.ok) await readJsonResponse(response, "Could not follow the slot.");
   if (!response.body) throw new Error("Could not follow the slot.");
   let buffer = "";
+  const parseLine = (/** @type {string} */ line) => {
+    try {
+      return JSON.parse(line);
+    } catch {
+      throw new Error("Could not read update from the simulator.");
+    }
+  };
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) return;
+    if (done) {
+      const trailing = buffer.trim();
+      if (trailing) onMessage(parseLine(trailing));
+      return;
+    }
     const lines = (buffer + value).split("\n");
     buffer = lines.pop() ?? "";
-    for (const line of lines) if (line) onMessage(JSON.parse(line));
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (trimmed) onMessage(parseLine(trimmed));
+    }
   }
 }
 
@@ -56,7 +70,10 @@ export function initSlotFollow({ storage, loaded, situation, settings, show }) {
   const panel = /** @type {HTMLElement} */ (document.querySelector("#slotFollow"));
   const toggle = /** @type {HTMLInputElement} */ (document.querySelector("#slotFollowEnabled"));
   const status = /** @type {HTMLElement} */ (document.querySelector("#slotFollowStatus"));
-  toggle.checked = storage.getItem(PREF) === "on";
+  /** @type {string | null} */
+  let savedPref = null;
+  try { savedPref = storage.getItem(PREF); } catch { /* Storage can be unavailable. */ }
+  toggle.checked = savedPref === "on";
   /** @type {number | undefined} */
   let timer;
   /** @type {{ key: string, controller: AbortController } | null} */
@@ -65,6 +82,8 @@ export function initSlotFollow({ storage, loaded, situation, settings, show }) {
   let yielded = null;
   let retryAt = 0;
   let showing = false;
+  /** Latest result received while a previous `show()` is still running. @type {{ data: Record<string, any>, key: string } | null} */
+  let pendingResult = null;
 
   const say = (/** @type {string} */ text) => { if (status.textContent !== text) status.textContent = text; };
   const active = () => toggle.checked && loaded().slotName != null;
@@ -72,6 +91,28 @@ export function initSlotFollow({ storage, loaded, situation, settings, show }) {
   function disconnect() {
     connection?.controller.abort();
     connection = null;
+  }
+
+  function presentResult(/** @type {Record<string, any>} */ data, /** @type {string} */ key) {
+    showing = true;
+    void Promise.resolve().then(() => show(data)).then(
+      done => { if (yielded !== key) say(followStatus({ state: done ? "current" : "failed" })); },
+      error => {
+        if (yielded !== key) {
+          say(error instanceof Error && error.message ? error.message : followStatus({ state: "failed" }));
+        }
+      },
+    ).finally(() => {
+      showing = false;
+      const next = pendingResult;
+      pendingResult = null;
+      if (!next || !active() || yielded === next.key) return;
+      if (followPause(situation()) || JSON.stringify(settings()) !== next.key) {
+        disconnect();
+        return;
+      }
+      presentResult(next.data, next.key);
+    });
   }
 
   async function connect(/** @type {Record<string, any>} */ wanted, /** @type {string} */ key) {
@@ -87,9 +128,11 @@ export function initSlotFollow({ storage, loaded, situation, settings, show }) {
         }
         // The page changed after it asked. Listening again brings this analysis back when it still fits.
         if (followPause(situation()) || JSON.stringify(settings()) !== key) { disconnect(); return; }
-        showing = true;
-        void show(message.data).then(done => { if (yielded !== key) say(followStatus({ state: done ? "current" : "failed" })); })
-          .finally(() => { showing = false; });
+        if (showing) {
+          pendingResult = { data: message.data, key };
+          return;
+        }
+        presentResult(message.data, key);
       });
     } catch (error) {
       // A failed connection reports a TypeError with a different text in every browser.
@@ -126,7 +169,8 @@ export function initSlotFollow({ storage, loaded, situation, settings, show }) {
   }
 
   toggle.addEventListener("change", () => {
-    storage.setItem(PREF, toggle.checked ? "on" : "off");
+    try { storage.setItem(PREF, toggle.checked ? "on" : "off"); } catch { /* Storage can be unavailable or full. */ }
+    if (!toggle.checked) pendingResult = null;
     yielded = null;
     retryAt = 0;
     say("");

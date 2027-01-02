@@ -110,7 +110,9 @@ function createPresetPool({ shared, workers: size, signal = null }) {
   const workers = [];
   let current = null;
   let failure = null;
+  let closed = false;
   const close = () => {
+    closed = true;
     signal?.removeEventListener("abort", onAbort);
     for (const worker of workers) void worker.terminate();
     workers.length = 0;
@@ -131,26 +133,39 @@ function createPresetPool({ shared, workers: size, signal = null }) {
   };
   const shopCatalog = shared.state?.[STEAM_SHOP_CATALOG] ?? shared.start?.state?.[STEAM_SHOP_CATALOG] ?? null;
   const skillCatalog = shared.state?.[STEAM_SKILL_CATALOG] ?? shared.start?.state?.[STEAM_SKILL_CATALOG] ?? null;
-  for (let i = 0; i < size; i++) {
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: { tag: WORKER_TAG, shared, shopCatalog, skillCatalog },
-      execArgv: [],
-    });
-    workers.push(worker);
-    worker.on("message", ({ index, row, error }) => {
-      if (!current) return;
-      if (error) return fail(new Error(error));
-      const { tasks, rows, onRow, resolve } = current;
-      rows[index] = row;
-      current.completed++;
-      onRow?.(row, { completed: current.completed, total: tasks.length });
-      if (current?.completed === tasks.length) {
-        current = null;
-        resolve(rows);
-      } else assign(worker);
-    });
-    worker.on("error", fail);
-    worker.on("exit", (code) => { if (code !== 0 && workers.includes(worker)) fail(new Error(`Q presets worker exited with code ${code}.`)); });
+  try {
+    for (let i = 0; i < size; i++) {
+      const worker = new Worker(new URL(import.meta.url), {
+        workerData: { tag: WORKER_TAG, shared, shopCatalog, skillCatalog },
+        execArgv: [],
+      });
+      workers.push(worker);
+      worker.on("message", ({ index, row, error }) => {
+        if (!current) return;
+        if (error) return fail(new Error(error));
+        const { tasks, rows, onRow, resolve } = current;
+        rows[index] = row;
+        current.completed++;
+        try {
+          onRow?.(row, { completed: current.completed, total: tasks.length });
+        } catch (callbackError) {
+          return fail(callbackError);
+        }
+        if (current?.completed === tasks.length) {
+          current = null;
+          resolve(rows);
+        } else assign(worker);
+      });
+      worker.on("error", fail);
+      worker.on("exit", (code) => {
+        if (!closed && workers.includes(worker) && (code !== 0 || current != null)) {
+          fail(new Error(`Q presets worker exited with code ${code}.`));
+        }
+      });
+    }
+  } catch (error) {
+    close();
+    throw error;
   }
   return {
     close,

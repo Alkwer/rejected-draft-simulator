@@ -9,7 +9,7 @@ import { createObservationImporter } from "./research-library-import-worker.js";
 import { checkpointInfo, readFarmCheckpoint, writeFarmCheckpoint } from "./farm-checkpoint.js";
 import { serializeSave, createBoardRoster, createTargetOptions, summarizeGameBundle } from "./web-core.js";
 import { createAnalysisRunner } from "./analysis-worker.js";
-import { runBatchLoadouts } from "./batch-loadouts.js";
+import { loadBatchCandidates, runBatchLoadouts } from "./batch-loadouts.js";
 import { diffSteamCombatMechanics } from "./combat-mechanics-snapshot.js";
 import { ANALYSIS_MODEL_VERSION, LAST_NATIVE_VALIDATED_BUILD, LAST_NATIVE_VALIDATED_MODEL } from "./model-version.js";
 import { optimizePresetParallel, planRedrawQPresetsParallel, rankSkillsParallel } from "./q-presets-worker.js";
@@ -43,8 +43,8 @@ import { VALID_SKILL_BUY_STRATEGIES } from "./steam-skill-tree.js";
 import { validateSteamFightForecastInput } from "./steam-fight-forecast.js";
 import { createSteamFightMonitor, handleSteamFightRequest, prepareSteamArchive, previewSteamArchive } from "./steam-fight-log.js";
 import {
-  DEFAULT_REQUEST_LIMITS, requestError, validateAnalysisSettings, validateFightSettings, validateIdList,
-  validateRequestIdentity, validateTrials,
+  DEFAULT_REQUEST_LIMITS, MAX_Q_PRESET_CANDIDATES, MAX_Q_PRESET_CANDIDATE_CHARS, requestError,
+  validateAnalysisSettings, validateFightSettings, validateIdList, validateRequestIdentity, validateTrials,
 } from "./web-request-limits.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -255,6 +255,7 @@ export function createWebServer({
   /** @type {Promise<boolean> | null} */
   let productionCheck = null;
   const serverShutdown = new AbortController();
+  const analysisSignal = res => createAnalysisSignal(res, serverShutdown.signal);
   const pendingCaptures = new Map();
   const importObservations = createObservationImporter(libraryDir);
   const server = http.createServer(async (req, res) => {
@@ -728,8 +729,21 @@ export function createWebServer({
             return { name, loadout };
           });
           let candidates = null;
-          if (typeof body.candidates === "string" && body.candidates.trim()) {
-            candidates = parseCandidateSettings(body.candidates.trim());
+          if (body.candidates != null && body.candidates !== "") {
+            if (typeof body.candidates !== "string" || body.candidates.length > MAX_Q_PRESET_CANDIDATE_CHARS) {
+              throw requestError(`Candidate settings must be text of at most ${MAX_Q_PRESET_CANDIDATE_CHARS.toLocaleString("en-US")} characters.`);
+            }
+            const trimmed = body.candidates.trim();
+            if (trimmed) {
+              try {
+                candidates = parseCandidateSettings(trimmed);
+              } catch (error) {
+                throw requestError(error.message, 400);
+              }
+              if (candidates.length > MAX_Q_PRESET_CANDIDATES) {
+                throw requestError(`Choose up to ${MAX_Q_PRESET_CANDIDATES} candidate settings at once.`);
+              }
+            }
           }
           const streaming = req.headers.accept === "application/x-ndjson";
           const sendProgress = (record) => {
@@ -764,25 +778,24 @@ export function createWebServer({
         if (!Number.isSafeInteger(trials) || trials < 1 || trials > 512) throw requestError("Choose from 1 to 512 fight trials.");
         if (!Number.isSafeInteger(redrawTrials) || redrawTrials < 1 || redrawTrials > 2000) throw requestError("Choose from 1 to 2000 redraw trials.");
         if (!Number.isInteger(maxSeconds) || maxSeconds < 5 || maxSeconds > 1800) throw requestError("Choose a fight limit from 5 to 1800 seconds.");
+        try {
+          loadBatchCandidates(body.config, 512);
+        } catch (error) {
+          throw requestError(error.message, 400);
+        }
         const streaming = req.headers.accept === "application/x-ndjson";
         const sendProgress = (record) => {
           if (res.destroyed) return;
           if (!res.headersSent) res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
           res.write(JSON.stringify(record) + "\n");
         };
-        let result;
-        try {
-          result = await heavyJobs.run(jobSignal => runBatchLoadouts({
-            save, bundle, targetId, config: body.config, seconds, replicates, trials, redrawTrials, maxSeconds,
-            maxCombinations: 512,
-            seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "batch-loadouts",
-            signal: jobSignal,
-            onProgress: streaming ? (progress) => sendProgress({ progress }) : null,
-          }), { signal });
-        } catch (error) {
-          if (error.status) throw error;
-          throw requestError(error.message, 400);
-        }
+        const result = await heavyJobs.run(jobSignal => runBatchLoadouts({
+          save, bundle, targetId, config: body.config, seconds, replicates, trials, redrawTrials, maxSeconds,
+          maxCombinations: 512,
+          seed: typeof body.seed === "string" && body.seed.trim() ? body.seed.trim().slice(0, 120) : "batch-loadouts",
+          signal: jobSignal,
+          onProgress: streaming ? (progress) => sendProgress({ progress }) : null,
+        }), { signal });
         if (res.destroyed) return;
         logInfo(`POST /api/batch-loadouts target=${targetId} combos=${result.coverage.combinations} ok ${formatDurationMs(performance.now() - startedAt)}`);
         const payload = { ok: true, batch: result };
@@ -1005,18 +1018,29 @@ export function createWebServer({
   if (watchRunsOnStart) server.once("listening", () => { journal.start(); fightJournal.start(); });
   // An open feed or active background job would keep the server from closing.
   const closeServer = server.close.bind(server);
-  server.close = callback => {
+  let stopped = false;
+  const stopBackground = () => {
+    if (stopped) return;
+    stopped = true;
+    closed = true;
     slotFeed.close();
     heavyJobs.close();
     importObservations.close();
     serverShutdown.abort(new Error("Simulator server closed."));
+    autoRedrawController.stop();
+    monitor.stop();
+    journal.stop();
+    fightJournal.stop();
+    analysisRunner.close();
+    forecastRunner.close();
+  };
+  server.close = callback => {
+    stopBackground();
     const result = closeServer(callback);
     server.closeIdleConnections?.();
     return result;
   };
-  server.once("close", () => { closed = true; autoRedrawController.stop(); monitor.stop(); journal.stop(); fightJournal.stop(); });
-  server.once("close", () => analysisRunner.close());
-  server.once("close", () => forecastRunner.close());
+  server.once("close", stopBackground);
   return server;
 }
 
@@ -1140,11 +1164,11 @@ function sendJson(res, payload, status = 200, headers = {}) {
   res.end(JSON.stringify(payload));
 }
 
-function analysisSignal(res) {
+function createAnalysisSignal(res, shutdownSignal = null) {
   const controller = new AbortController();
   if (res.destroyed) controller.abort();
   else res.once("close", () => { if (!res.writableFinished) controller.abort(); });
-  return controller.signal;
+  return shutdownSignal ? AbortSignal.any([controller.signal, shutdownSignal]) : controller.signal;
 }
 
 function decodeRequestSave(saveText) {

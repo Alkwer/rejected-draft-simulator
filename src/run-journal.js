@@ -152,12 +152,35 @@ export function summarizeRuns(records, labels = {}) {
   return { runs, loadouts, medianSearchSeconds: median(runs.map(run => run.search?.seconds)) };
 }
 
-function readJson(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, "utf8")) ?? fallback; }
-  catch (/** @type {any} */ error) {
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isValidCurrentRun(value) {
+  return isPlainObject(value) && isPlainObject(value.first) && isPlainObject(value.last);
+}
+
+/** @param {string} file @param {any} fallback @param {((value: any) => boolean) | null} [validate] */
+function readJson(file, fallback, validate = null) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (parsed == null) return fallback;
+    if (validate && !validate(parsed)) return fallback;
+    return parsed;
+  } catch (/** @type {any} */ error) {
     if (error.code === "ENOENT" || error instanceof SyntaxError) return fallback;
     throw error;
   }
+}
+
+function cleanupOrphanTempFiles(dir) {
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith(".tmp")) {
+        try { fs.rmSync(path.join(dir, entry.name), { force: true }); } catch { /* ignore */ }
+      }
+    }
+  } catch { /* ignore missing or unreadable directory */ }
 }
 
 export function writeJsonFile(file, value) {
@@ -208,7 +231,8 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
       try { const run = JSON.parse(line); return run?.startedAt && run.loadout ? [run] : []; } catch { return []; }
     });
   }
-  const labels = () => readJson(files.labels, {});
+  const labels = () => readJson(files.labels, {}, isPlainObject);
+  const readCurrent = () => readJson(files.current, null, isValidCurrentRun);
   const save = () => writeJsonFile(files.current, current);
 
   function append(run) {
@@ -250,7 +274,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
   function observe(saveFile) {
     const observation = observeRun(saveFile, getSketches(), catalogs());
     if (!observation) return null;
-    if (current === undefined) current = readJson(files.current, null);
+    if (current === undefined) current = readCurrent();
     const last = current?.last;
     /** @type {Run | null} */
     let finished = null;
@@ -290,7 +314,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
    * @param {Pick<Observation, "scope" | "redraw" | "startedAt">} observation @param {Run[]} finished
    */
   function forecastFor(observation, finished) {
-    if (current === undefined) current = readJson(files.current, null);
+    if (current === undefined) current = readCurrent();
     const same = run => run.scope === observation.scope && run.redraw === observation.redraw && run.startedAt === observation.startedAt;
     return current && same(current.last) ? current.forecast : finished.find(same)?.forecast ?? null;
   }
@@ -375,6 +399,7 @@ export function createRunJournal({ root, steamSaveDir, getSketches = () => ({}),
     observe, poll,
     start() {
       if (timer) return;
+      cleanupOrphanTempFiles(root);
       controller = new AbortController();
       timer = setInterval(poll, POLL_MS);
       timer.unref();

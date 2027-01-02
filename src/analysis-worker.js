@@ -110,11 +110,21 @@ export function createAnalysisRunner({ maxQueued = 2, onWorkerError } = {}) {
         instance.on("message", ({ id, board, boardDecision, primary, analysis, error, status, cacheHit }) => {
           if (worker !== instance || id !== active?.id) return;
           if (board) {
-            active.onBoard(board, boardDecision);
+            try {
+              active.onBoard(board, boardDecision);
+            } catch (callbackError) {
+              finish(active, callbackError);
+              dispatch();
+            }
             return;
           }
           if (primary) {
-            active.onPrimary(primary);
+            try {
+              active.onPrimary(primary);
+            } catch (callbackError) {
+              finish(active, callbackError);
+              dispatch();
+            }
             return;
           }
           if (typeof cacheHit === "boolean") {

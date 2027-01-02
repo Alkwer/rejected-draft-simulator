@@ -40,7 +40,7 @@ The Electron app in `desktop` has its own `package.json`, so the simulator and i
 
 ## Type checks
 
-`npm run typecheck` runs TypeScript over the files in `src` and `web` that start with `// @ts-check`. Nothing is compiled. Add the line to a file once it passes, and describe shared shapes with JSDoc `@typedef`.
+`npm run typecheck` runs TypeScript over the files in `src`, `web` and `desktop` that start with `// @ts-check`. Nothing is compiled. Add the line to a file once it passes, and describe shared shapes with JSDoc `@typedef`.
 
 ## Release a Windows package
 

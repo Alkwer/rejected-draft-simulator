@@ -45,9 +45,18 @@ export function createObservationImporter(root) {
         if (closed) return reject(new Error("Simulator server closed."));
         if (combinedSignal.aborted) return reject(combinedSignal.reason ?? new DOMException("Aborted", "AbortError"));
         active = true;
-        const worker = new Worker(new URL(import.meta.url), {
-          execArgv: [], workerData: { type: "library-observation-import", root, body },
-        });
+        /** @type {Worker} */
+        let worker;
+        try {
+          worker = new Worker(new URL(import.meta.url), {
+            execArgv: [], workerData: { type: "library-observation-import", root, body },
+          });
+        } catch (/** @type {any} */ error) {
+          active = false;
+          reject(error);
+          pump();
+          return;
+        }
         activeWorker = worker;
         let settled = false;
         const finish = (fn, value) => {

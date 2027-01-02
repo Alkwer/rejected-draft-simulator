@@ -1,5 +1,6 @@
 import { isOnBoard } from "./board-status.js";
 import { duration, formatPendingQ } from "./framed-q-summary.js";
+import { statLabelInline as statLabel } from "./stat-format.js";
 
 const percent = value => `${(value * 100).toFixed(1)}%`;
 
@@ -8,14 +9,6 @@ function element(tag, text, className) {
   if (text != null) node.textContent = text;
   if (className) node.className = className;
   return node;
-}
-
-function statLabel(stat) {
-  return String(stat)
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .replace(/\bhp\b/g, "HP")
-    .replace(/\bdmg\b/g, "damage");
 }
 
 function rarityLabel(rarity) {

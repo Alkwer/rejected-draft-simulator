@@ -76,7 +76,7 @@ The app uses the simulator already running on port 5173, or starts one and stops
 
 - Drag the window to move it, and drag its side edges to change the width. Its height follows the contents. The app remembers the place and width.
 - **Ctrl+Shift+F9** hides and shows the window. **Ctrl+Shift+F10** lets clicks through to the game, and pressing it again makes the window clickable. If another program uses a shortcut, the tray menu shows the command without it.
-- **Goal** in the menu of the tray icon switches between the current board, the most Q this run and beating a sketch from the board. A dashboard that follows the slot with another goal then stops following, and takes over again when you return to it.
+- **Goal** in the menu of the tray icon switches between **Farm the current board**, **Beat the Artist** and beating a sketch from the board. A dashboard that follows the slot with another goal then stops following, and takes over again when you return to it.
 - The tray icon has the same commands, and also opacity, a return to the top right corner, the dashboard and **Quit**. Closing the window only hides it.
 
 The installed app asks GitHub for a new release when it starts and once a day, downloads it in the background and installs it when you quit. The tray menu offers to restart with it at once. Set `SIMULATOR_UPDATE_CHECK=off` to turn this off.

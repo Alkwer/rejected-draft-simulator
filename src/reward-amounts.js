@@ -1,7 +1,25 @@
 import { steamUniverse } from "./combat/steam-encounter.js";
 import { STEAM_DECAY_IMMUNE_STATS } from "./combat/steam-universes.js";
+import { readAmount, scaleAmount } from "./quintessence-amount.js";
 import { isFullSteamSave, toNumber } from "./save.js";
+import { Amount, InvalidProjection } from "./steam-quintessence.js";
 import { RewardProjectionError } from "./steam-stat-projection.js";
+
+function powAmount(amount, power) {
+  if (!amount || !amount.m) return Amount.from(0);
+  if (power === 1) return amount;
+  if (!Number.isFinite(power) || power < 0) return null;
+  const log10 = (Math.log10(amount.m) + amount.e) * power;
+  if (!Number.isFinite(log10)) return null;
+  const exponent = Math.floor(log10);
+  if (!Number.isSafeInteger(exponent)) return null;
+  try {
+    return new Amount(10 ** (log10 - exponent), exponent);
+  } catch (error) {
+    if (error instanceof InvalidProjection) return null;
+    throw error;
+  }
+}
 
 export function applyStatReward(statName, currentValue, amount) {
   const nextValue = currentValue + amount;
@@ -49,6 +67,16 @@ export function steamLossPenalty({ state, sketch, victories, boosted = false }) 
         * multiverseRewardMultiplier(multiverse, currencyRewardEffect(name))
         * decay * booster * (universe.currencyRewardMultiplier ?? 1) * all;
     },
+    currencyAmount({ name, amount }) {
+      let value = baseCurrencyRewardAmount({ name, amount: Math.abs(toNumber(amount)), universe, fundamentals });
+      if (!value?.m) return value;
+      value = scaleAmount(value, multiverseRewardMultiplier(multiverse, currencyRewardEffect(name)));
+      value = scaleAmount(value, decay);
+      value = scaleAmount(value, booster);
+      value = scaleAmount(value, universe.currencyRewardMultiplier ?? 1);
+      value = scaleAmount(value, all);
+      return value;
+    },
   };
 }
 
@@ -66,6 +94,26 @@ function baseCurrencyReward({ name, amount, universe, fundamentals }) {
   const exponent = toNumber(fundamentals[`${key}RewardExponent`]);
   if (base > 1 && exponent > 0) base **= 1 + exponent;
   return Math.max(0, base);
+}
+
+function baseCurrencyRewardAmount({ name, amount, universe, fundamentals }) {
+  if (universe.currencyRewardOnly && !universe.currencyRewardOnly.includes(name)) return Amount.from(0);
+  if (universe.currencyRewardDisabled?.includes(name)) return Amount.from(0);
+  const key = name === "Gold Leaf" ? "goldLeaf" : name.toLowerCase();
+  const rawAmount = Math.max(0, toNumber(amount));
+  if (!rawAmount) return Amount.from(0);
+  let base = readAmount(rawAmount);
+  base = scaleAmount(base, Math.max(1, 1 + toNumber(fundamentals[`${key}RewardMultiplier`]) / 100));
+  base = scaleAmount(base, Math.max(1, toNumber(fundamentals.featMedalMultiplier, 1)));
+  const underdogCurrency = name === "Gold Leaf"
+    || (name === "Photon" && toNumber(fundamentals.underdogCommissionPhoton) > 0)
+    || (name === "Spray" && toNumber(fundamentals.underdogCommissionSpray) > 0);
+  if (underdogCurrency) base = scaleAmount(base, Math.max(1, toNumber(fundamentals.underdogCommissionMultiplier, 1)));
+  const exponent = toNumber(fundamentals[`${key}RewardExponent`]);
+  if (base && exponent > 0 && base.compare(Amount.from(1)) > 0) {
+    base = powAmount(base, 1 + exponent);
+  }
+  return base;
 }
 
 function currencyRewardEffect(name) {
@@ -135,6 +183,18 @@ export function steamSketchRewards({
       const recycled = toNumber(multiverse.collectibles?.recycled?.[`reward:${name}`]);
       const equipped = toNumber(multiverse.collectibles?.equippedEffects?.[`reward:${name}`], 1);
       return base * (perk + recycled) * equipped * decay * currencyFactor;
+    },
+    currencyGainAmount({ name, amount }) {
+      let value = baseCurrencyRewardAmount({ name, amount, universe, fundamentals });
+      if (!value?.m) return value;
+      const perk = multiverseRewardMultiplier(multiverse, currencyRewardEffect(name));
+      const recycled = toNumber(multiverse.collectibles?.recycled?.[`reward:${name}`]);
+      const equipped = toNumber(multiverse.collectibles?.equippedEffects?.[`reward:${name}`], 1);
+      value = scaleAmount(value, Math.max(0, perk + recycled));
+      value = scaleAmount(value, Math.max(0, equipped));
+      value = scaleAmount(value, decay);
+      value = scaleAmount(value, currencyFactor);
+      return value;
     },
   };
 }

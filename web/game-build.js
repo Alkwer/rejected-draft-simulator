@@ -66,9 +66,20 @@ export async function initAppUpdate({ api }) {
   let release;
   try { ({ release } = await api("/api/app-update")); } catch { return; }
   if (!release) return;
+  let releaseUrl;
+  try {
+    releaseUrl = new URL(release.url);
+  } catch {
+    notice.hidden = true;
+    return;
+  }
+  if (releaseUrl.protocol !== "https:") {
+    notice.hidden = true;
+    return;
+  }
   try { if (window.localStorage.getItem(HIDDEN_KEY) === release.version) return; } catch { /* Without storage the line returns next time. */ }
   document.querySelector("#appUpdateMessage").textContent = `Simulator ${release.version} is available.`;
-  document.querySelector("#appUpdateLink").href = release.url;
+  document.querySelector("#appUpdateLink").href = releaseUrl.href;
   document.querySelector("#appUpdateHide").addEventListener("click", () => {
     notice.hidden = true;
     try { window.localStorage.setItem(HIDDEN_KEY, release.version); } catch { /* See above. */ }

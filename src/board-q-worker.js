@@ -79,14 +79,27 @@ if (workerData === WORKER_NAME && parentPort) parentPort.on("message", helpCompa
 export function createBoardQPool({ concurrency = forecastThreads(), startupThresholdMs = 60, helperTimeoutMs = HELPER_TIMEOUT_MS } = {}) {
   /** @type {Set<Worker>} */
   const workers = new Set();
+  /** @type {Map<Worker, { counters: Int32Array, slot: number }>} */
+  const activeSlots = new Map();
+
+  function releaseWorkerSlot(worker) {
+    const active = activeSlots.get(worker);
+    if (!active) return;
+    activeSlots.delete(worker);
+    leave(active.counters, active.slot);
+  }
 
   function startWorkers() {
     while (workers.size < concurrency - 1) {
       try {
         const worker = new Worker(new URL(import.meta.url), { workerData: WORKER_NAME, execArgv: [] });
         workers.add(worker);
-        worker.on("error", () => workers.delete(worker));
-        worker.on("exit", () => workers.delete(worker));
+        const onWorkerDone = () => {
+          workers.delete(worker);
+          releaseWorkerSlot(worker);
+        };
+        worker.on("error", onWorkerDone);
+        worker.on("exit", onWorkerDone);
       } catch (/** @type {any} */ error) {
         if (error.code !== "ERR_WORKER_INIT_FAILED") throw error;
         return;
@@ -96,6 +109,7 @@ export function createBoardQPool({ concurrency = forecastThreads(), startupThres
 
   function retireWorker(worker) {
     workers.delete(worker);
+    releaseWorkerSlot(worker);
     void worker.terminate();
   }
 
@@ -110,12 +124,17 @@ export function createBoardQPool({ concurrency = forecastThreads(), startupThres
       const deadline = performance.now() + helperTimeoutMs;
       for (const lane of activeLanes) {
         while (Atomics.load(counters, lane.slot) !== 0) {
+          if (!workers.has(lane.worker)) {
+            releaseWorkerSlot(lane.worker);
+            break;
+          }
           const remaining = Math.max(0, Math.ceil(deadline - performance.now()));
           if (remaining === 0 || Atomics.wait(counters, lane.slot, 1, remaining) === "timed-out") {
             retireWorker(lane.worker);
             break;
           }
         }
+        activeSlots.delete(lane.worker);
       }
       for (const lane of activeLanes) {
         for (let received = receiveMessageOnPort(lane.port); received; received = receiveMessageOnPort(lane.port)) {
@@ -142,11 +161,13 @@ export function createBoardQPool({ concurrency = forecastThreads(), startupThres
               const slot = index + 1;
               const { port1, port2 } = new MessageChannel();
               Atomics.store(counters, slot, 1);
+              activeSlots.set(worker, { counters, slot });
               try {
                 worker.postMessage({ options: packed, counters, slot, port: port2 }, [port2]);
                 lanes.push({ worker, port: port1, slot });
               } catch {
-                Atomics.store(counters, slot, 0);
+                activeSlots.delete(worker);
+                leave(counters, slot);
                 port1.close();
                 port2.close();
                 retireWorker(worker);
@@ -175,11 +196,13 @@ export function createBoardQPool({ concurrency = forecastThreads(), startupThres
         for (const [lane, share] of shares) {
           if (!lane) continue;
           Atomics.store(counters, lane.slot, 1);
+          activeSlots.set(lane.worker, { counters, slot: lane.slot });
           try {
             lane.port.postMessage({ suggestions: share, trialBudget });
             activeLanes.push(lane);
           } catch {
-            Atomics.store(counters, lane.slot, 0);
+            activeSlots.delete(lane.worker);
+            leave(counters, lane.slot);
             own.push(...share);
           }
         }
@@ -187,7 +210,12 @@ export function createBoardQPool({ concurrency = forecastThreads(), startupThres
         receive(activeLanes, ({ index, route }) => { routes[index] = route; });
         return suggestions.map((suggestion, index) => routes[index] ?? run.route(suggestion, trialBudget));
       },
-      close() { for (const lane of lanes) lane.port.close(); },
+      close() {
+        for (const lane of lanes) {
+          activeSlots.delete(lane.worker);
+          lane.port.close();
+        }
+      },
     };
   }
 

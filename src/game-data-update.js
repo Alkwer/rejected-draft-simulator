@@ -213,7 +213,29 @@ async function fetchText(fetchImpl, url) {
   }
   const declaredLength = Number(response.headers?.get?.("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_WEB_ASSET_BYTES) {
+    await response.body?.cancel?.().catch(() => {});
     throw new Error(`Remote asset ${url} exceeds the ${MAX_WEB_ASSET_BYTES} byte size limit.`);
+  }
+  if (response.body && typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : Buffer.from(value);
+        totalBytes += chunk.byteLength;
+        if (totalBytes > MAX_WEB_ASSET_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Remote asset ${url} exceeds the ${MAX_WEB_ASSET_BYTES} byte size limit.`);
+        }
+        chunks.push(chunk);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, totalBytes).toString("utf8");
   }
   const text = await response.text();
   if (Buffer.byteLength(text, "utf8") > MAX_WEB_ASSET_BYTES) {

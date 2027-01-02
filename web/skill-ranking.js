@@ -2,7 +2,7 @@ import { readAnalysisResponse } from "./analysis-response.js";
 import { skillRankingText } from "./skill-ranking-text.js";
 
 /** Panel that ranks Skill Tree levels. Returns a function that clears it when the save changes. */
-export function initSkillRanking(getSavePayload) {
+export function initSkillRanking(getSavePayload, { trackPlan = fn => fn() } = {}) {
   const form = document.querySelector("#skillRankingForm");
   const hours = document.querySelector("#skillRankingHours");
   const button = document.querySelector("#rankSkills");
@@ -57,13 +57,15 @@ export function initSkillRanking(getSavePayload) {
     cancel.hidden = false;
     status.textContent = "Simulating the next run…";
     try {
-      const response = await fetch("/api/skill-ranking", {
-        method: "POST", headers: { "content-type": "application/json" }, signal,
-        body: JSON.stringify({ ...save, qHorizonHours: hours.valueAsNumber }),
+      const { plan } = await trackPlan(async () => {
+        const response = await fetch("/api/skill-ranking", {
+          method: "POST", headers: { "content-type": "application/json" }, signal,
+          body: JSON.stringify({ ...save, qHorizonHours: hours.valueAsNumber }),
+        });
+        return readAnalysisResponse(response, ({ progress }) => {
+          if (!signal.aborted) status.textContent = `Simulated ${progress.completed} of ${progress.total} builds…`;
+        }, undefined, "plan");
       });
-      const { plan } = await readAnalysisResponse(response, ({ progress }) => {
-        if (!signal.aborted) status.textContent = `Simulated ${progress.completed} of ${progress.total} builds…`;
-      }, undefined, "plan");
       if (!signal.aborted) show(plan);
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message;
