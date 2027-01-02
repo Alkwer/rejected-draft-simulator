@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { normalizeSettings, placeWindow, readSettings, writeSettings } from "../desktop/settings.js";
+import { normalizeGoals, normalizeSettings, placeWindow, readSettings, writeSettings } from "../desktop/settings.js";
 import { watchUpdates } from "../desktop/updates.js";
 import { connectSimulator, isSimulator, startSimulator } from "../desktop/simulator.js";
 
@@ -27,6 +27,30 @@ test("the desktop window keeps valid settings and repairs damaged ones", t => {
   fs.writeFileSync(file, "{");
   assert.deepEqual(readSettings(file), defaults);
   assert.deepEqual(normalizeSettings({ x: 5, y: "1", width: 5, opacity: 0, clickThrough: "yes" }), { ...defaults, width: 240 });
+});
+
+test("the desktop tray validates goal payloads from the overlay page", () => {
+  assert.equal(normalizeGoals(null), null);
+  assert.equal(normalizeGoals([]), null);
+  assert.equal(normalizeGoals({ goal: "board", targets: "not-an-array" }), null);
+  assert.equal(normalizeGoals({ goal: "", targets: [] }), null);
+  assert.deepEqual(
+    normalizeGoals({
+      goal: "target",
+      targetId: "rose_window",
+      targets: [
+        { id: "rose_window", name: "Rose Window" },
+        { id: "", name: "Blank ID" },
+        { id: "bad", name: 42 },
+        null,
+      ],
+    }),
+    { goal: "target", targetId: "rose_window", targets: [{ id: "rose_window", name: "Rose Window" }] },
+  );
+  assert.deepEqual(
+    normalizeGoals({ goal: "artist", targetId: 123, targets: [] }),
+    { goal: "artist", targets: [] },
+  );
 });
 
 test("the desktop window returns to its place unless that screen is gone", () => {

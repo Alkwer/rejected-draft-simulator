@@ -83,8 +83,7 @@
   .log-table th, .log-table td { padding-inline: 8px; }
   .archive-pagination button, #fightSearch, #fightPicker { min-height: 44px; }
   .log-panel :is(input:not([type="checkbox"], [type="radio"]), select, button) { min-height: 44px; }
-  .research-library .log-panel summary { min-height: 44px; }
-  .research-library .log-panel summary { line-height: 44px; }
+  .research-library .log-panel summary { display: flex; align-items: center; min-height: 44px; line-height: 1.35; }
   .research-library .library-data { overflow: visible; }
   .research-library .library-data :is(table, tbody) { display: block; min-width: 0; }
   .research-library .library-data thead { clip-path: inset(50%); position: absolute; width: 1px; height: 1px; overflow: hidden; }

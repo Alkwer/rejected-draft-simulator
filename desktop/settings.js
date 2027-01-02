@@ -57,6 +57,26 @@ export function writeSettings(file, settings) {
 }
 
 /**
+ * Validates the goals message sent by the overlay page before building the tray menu.
+ * @param {any} raw
+ * @returns {{ goal: string, targetId?: string, targets: Array<{ id: string, name: string }> } | null}
+ */
+export function normalizeGoals(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (typeof raw.goal !== "string" || !raw.goal || !Array.isArray(raw.targets)) return null;
+  const targets = raw.targets
+    .filter((/** @type {any} */ item) => item && typeof item === "object"
+      && typeof item.id === "string" && item.id.length > 0
+      && typeof item.name === "string" && item.name.length > 0)
+    .map((/** @type {any} */ item) => ({ id: item.id, name: item.name }));
+  return {
+    goal: raw.goal,
+    ...(typeof raw.targetId === "string" && raw.targetId ? { targetId: raw.targetId } : {}),
+    targets,
+  };
+}
+
+/**
  * Where to put the window: its last place if that is still on a screen, otherwise the top right corner of the main one.
  * @param {Pick<Settings, "x" | "y" | "width">} settings @param {number} height @param {Area[]} screens The main screen comes first.
  */

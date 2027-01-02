@@ -11,8 +11,18 @@ const TIMEOUT_MS = 10_000;
 const MAX_TEXT = 1500;
 
 function isPrivateHost(hostname) {
-  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  let host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (host === "localhost" || host === "::1") return true;
+  const mappedDotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(host);
+  if (mappedDotted) host = mappedDotted[1];
+  else {
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      const lo = parseInt(mappedHex[2], 16);
+      host = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+    }
+  }
   if (isIP(host) === 6) return /^f[cd]|^fe[89ab]/.test(host);
   if (isIP(host) !== 4) return false;
   const [a, b] = host.split(".").map(Number);
@@ -90,11 +100,10 @@ export function createNotifier({ file, nameFor, onError = () => {}, fetchImpl = 
   function read() {
     try {
       const config = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (!config || typeof config.url !== "string" || typeof config.type !== "string" || !Array.isArray(config.events)) return null;
-      new URL(config.url);
-      return config;
+      if (!config || typeof config !== "object" || Array.isArray(config)) return null;
+      return validateWebhook(config);
     } catch (/** @type {any} */ error) {
-      if (error.code === "ENOENT" || error instanceof SyntaxError || error instanceof TypeError) return null;
+      if (error.code === "ENOENT" || error instanceof SyntaxError || error instanceof TypeError || error.status === 400) return null;
       throw error;
     }
   }

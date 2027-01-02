@@ -1,5 +1,32 @@
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+.skip-link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 50;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  padding: 8px 14px;
+  border: 1px solid var(--cyan);
+  border-radius: var(--radius);
+  background: var(--charcoal-2);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
 :root {
   color-scheme: dark;
   /* Theme token checklist: page paper, paper grid, ink, dark panels, muted text, linework, semantic accents, focus and danger states. */
@@ -1051,17 +1078,6 @@ body[data-density="dense"] td {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
-    transition-duration: .01ms !important;
-  }
-}
-
 .redraw-watch { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; padding: 13px 20px 8px; overflow-wrap: anywhere; }
 .redraw-watch > details[open], .watch-heading { flex-basis: 100%; }
 .watch-heading h3 { margin: 0; }
@@ -1662,3 +1678,18 @@ ol.picked-sketches li::before { content: counter(pick) "."; margin-right: 6px; c
 .slot-follow:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
 .slot-follow .text-button { display: flex; align-items: center; }
 .slot-follow small { color: var(--muted-dark); font-size: 13px; }
+
+/* Keep reduced-motion overrides at the end of the sheet so they win over later base transition rules. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  button,
+  .board-chevron,
+  .odds-track span,
+  [data-tooltip]::after {
+    transition-property: opacity, border-color, background-color, color;
+    transition-duration: .08s;
+  }
+}

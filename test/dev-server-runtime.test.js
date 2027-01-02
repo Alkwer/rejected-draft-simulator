@@ -204,3 +204,38 @@ test("Windows launcher starts the dev server with browser opening enabled", asyn
   assert.match(launcher, /Starting Rejected Draft Simulator/);
   assert.doesNotMatch(launcher, /Nie znaleziono|Startuje|Serwer zostal|Kod bledu/i);
 });
+
+test("dev-server shuts down cleanly when SIMULATOR_EXIT_ON_STDIN_EOF=1 and stdin closes", async (t) => {
+  const devServerPath = fileURLToPath(new URL("../src/dev-server.js", import.meta.url));
+  const child = spawn(process.execPath, [devServerPath], {
+    env: { ...process.env, HOST: "127.0.0.1", PORT: "0", SIMULATOR_UPDATE_CHECK: "off", SIMULATOR_EXIT_ON_STDIN_EOF: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  t.after(() => {
+    if (child.exitCode === null) child.kill();
+  });
+
+  let stdout = "";
+  let stderr = "";
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for dev-server.\nstdout:\n${stdout}\nstderr:\n${stderr}`)), 10000);
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString("utf8");
+      if (stdout.includes("Rejected Draft Simulator UI:")) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`dev-server exited early (${code}).\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+    });
+  });
+
+  const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+  child.stdin.end();
+  const { code, signal } = await exited;
+  assert.equal(code, 0);
+  assert.equal(signal, null);
+});
