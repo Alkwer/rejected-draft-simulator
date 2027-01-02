@@ -4,6 +4,7 @@ import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { addFarmGeneratorIncome, farmSeconds } from "./farm-timing.js";
 import { chainedFightOdds } from "./fight-chain.js";
 import { freshFarmAssumptions, prepareFarmTools, unavailableReason, visibleFarmSketchIds } from "./long-farm-plan.js";
+import { fightPriority } from "./fight-priority.js";
 import { RewardProjectionError } from "./rewards.js";
 import { projectRouteEconomy, projectVictories } from "./route.js";
 import { sketchIds, toNumber } from "./save.js";
@@ -11,8 +12,6 @@ import { steamShopUpgrades } from "./steam-economy-data.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
 import { maxSketchVictories, remainingSketchVictories } from "./victory-limit.js";
 
-/** The game's number for a sketch without one. It sorts after every number a player can set. */
-const UNNUMBERED = 9;
 /** Auto Retry keeps fighting the same sketch, so an opponent below this win chance holds up the whole run. */
 export const MIN_WIN_RATE = 0.1;
 const TRIALS = 32;
@@ -35,7 +34,7 @@ const auditLimit = state => (state.reviewAuditUnlocked && state.autoAdvanceUnloc
  */
 export function nextByPriority(ids, priorities, state) {
   const limit = auditLimit(state);
-  const key = (/** @type {string} */ id) => [toNumber(state.sketchVictories?.[id]) < limit ? 0 : 1, priorities[id] ?? UNNUMBERED];
+  const key = (/** @type {string} */ id) => [toNumber(state.sketchVictories?.[id]) < limit ? 0 : 1, fightPriority(priorities, id)];
   /** @type {string | null} */
   let best = null;
   for (const id of ids) {
@@ -241,7 +240,7 @@ export function planClearOrder({ state, baseStats, sketches, maxSeconds = 300, s
     let numbers = priorities;
     let run = replay(numbers, SEARCH_TRIALS, seed);
     while (run.stuckAt && settable.has(run.stuckAt) && now() < deadline) {
-      const number = numbers[run.stuckAt] ?? UNNUMBERED;
+      const number = fightPriority(numbers, run.stuckAt);
       numbers = { ...numbers, [run.stuckAt]: number < levels ? number + 1 : 0 };
       run = replay(numbers, SEARCH_TRIALS, seed);
     }
@@ -264,7 +263,7 @@ export function planClearOrder({ state, baseStats, sketches, maxSeconds = 300, s
     for (const id of settable) {
       for (const step of [-1, 1]) {
         if (now() > deadline) break;
-        const number = best.numbers[id] ?? UNNUMBERED;
+        const number = fightPriority(best.numbers, id);
         const moved = number === 0 ? (step < 0 ? levels : 0) : Math.min(levels, number + step);
         if (moved < 1 || moved === number) continue;
         const numbers = { ...best.numbers, [id]: moved };

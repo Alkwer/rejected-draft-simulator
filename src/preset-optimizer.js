@@ -1,4 +1,5 @@
 // @ts-check
+import { fightPriority } from "./fight-priority.js";
 import { pairedInterval } from "./paired-comparison.js";
 import { nextRunToolState } from "./preset-generator.js";
 import { createRng } from "./rng.js";
@@ -84,9 +85,10 @@ export function proposePresetMoves({ preset, minimums = null, ranked, slots, sta
     worst.filter(item => !banished.has(item.id) && !guaranteed.has(item.id) && !item.isParagon).map(item => item.id));
 
   if (state.portfolioPriorityUnlocked) {
-    const priority = item => (typeof base[item.id] === "number" ? base[item.id] : 1);
+    const priority = item => fightPriority(base, item.id);
     const all = value => next => { for (const item of ranked) next[item.id] = priority(item) === 0 ? 0 : value(item); };
-    if (ranked.some(item => priority(item) > 1)) add("Priorities: catalog order", all(() => 1));
+    // Equal numbers already follow the catalog.
+    if (new Set(ranked.map(priority).filter(value => value > 0)).size > 1) add("Priorities: catalog order", all(() => 1));
     add("Priorities: lower rarities first", all(item => RARITIES.indexOf(item.rarity) + 1));
     const enabled = playable.filter(item => priority(item) > 0);
     // Slow or unbeatable sketches cost time; the strongest payers may be worth fighting first.

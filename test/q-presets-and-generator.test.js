@@ -36,6 +36,17 @@ test("presetFightPriorities skips priority 0 sketches and orders lower priority 
   assert.deepEqual(farm.maxed, ["f1", "r2"]);
 });
 
+test("a fresh board fights sketches without a number last, as Steam does", () => {
+  const { sketches, state } = redrawQPresetsFixture();
+  const start = nextRedrawStart(state, state.playerStats);
+  const maxed = (/** @type {Record<string, number> | null} */ priorities) => farmFreshBoard({
+    sketches, start, saved: state, board: ["r1", "r2", "f1"], priorities, maxSeconds: 5, waitSeconds: 0,
+  }).maxed;
+  assert.deepEqual(maxed({ f1: 3 }), ["f1", "r1", "r2"]);
+  assert.deepEqual(maxed({ r2: 2, f1: 1 }), ["f1", "r2", "r1"]);
+  assert.deepEqual(maxed(null), ["r1", "r2", "f1"], "without any number the catalog order stays");
+});
+
 test("validatePresetLoadout rejects non-objects and warns about unknown sketch IDs", () => {
   const { sketches } = redrawQPresetsFixture();
   assert.throws(() => validatePresetLoadout([], sketches, "bad"), /JSON object/);
