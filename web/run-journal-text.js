@@ -61,6 +61,14 @@ function brushNote(brushes) {
 
 export const readySkipHeadline = count => (count === 1 ? "Use Temporal Skip, then redraw" : `Use ${count} Temporal Skips, then redraw`);
 
+const saveSkipsSentence = count => (count > 0
+  ? ` Save your ${count === 1 ? "ready Temporal Skip" : `${count} ready Temporal Skips`} for the next run.`
+  : "");
+
+const skillJumpSentence = ({ levels, skills, nextRun }) => `Redrawing buys ${levels} skill ${
+  levels === 1 ? "level" : "levels"} across ${skills} ${skills === 1 ? "skill" : "skills"}, raising the next run to about ${
+  formatQ(nextRun.perHour)} Q per hour in ${formatDuration(nextRun.seconds)} (same board).`;
+
 /** When to redraw if the ready Temporal Skips stay unused, or nothing when that forecast is missing. */
 export function describeTimingWithoutSkips(timing) {
   if (!timing?.best) return "";
@@ -71,9 +79,10 @@ export function describeTimingWithoutSkips(timing) {
 }
 
 /** What the redraw forecast counts and leaves out. */
-export const timingAssumptions = ({ overheadSeconds, brushes, readyTimeSkips = 0, holdTimeSkips = false }) => [
+export const timingAssumptions = ({ overheadSeconds, brushes, readyTimeSkips = 0, holdTimeSkips = false, saveTimeSkips = 0 }) => [
   `Counts ${formatDuration(overheadSeconds)} to find the next board. Assumes no further wins, upgrades or manual Concept milestones in this run.`,
   ...(readyTimeSkips > 0 ? [`Includes ${readyTimeSkips === 1 ? "1 ready Temporal Skip" : `${readyTimeSkips} ready Temporal Skips`}${holdTimeSkips ? ", kept until the redraw" : ""}.`] : []),
+  ...(saveTimeSkips > 0 ? [`Keeps ${saveTimeSkips === 1 ? "1 ready Temporal Skip" : `${saveTimeSkips} ready Temporal Skips`} for the next run.`] : []),
   ...brushNote(brushes),
 ];
 
@@ -94,13 +103,19 @@ const LIVE_SAVE_MS = 10 * 60_000;
 export function redrawVerdict(timing, savedAt, now) {
   if (!timing?.best) return { headline: "When to redraw", lead: timingSummary(timing)[0] };
   if (timing.early) return { headline: "Keep playing this run", lead: earlyReason(timing) };
-  const { status, current, best, gain, readyTimeSkips = 0, holdTimeSkips = false } = timing;
+  const { status, current, best, gain, readyTimeSkips = 0, holdTimeSkips = false, saveTimeSkips = 0, skillUpgrades = null } = timing;
   const rate = `${formatQ(current.perHour)} to ${formatQ(best.perHour)} Q per hour, ${times(gain)} the current rate`;
   if (status === "now") {
+    if (skillUpgrades) {
+      return {
+        headline: readyTimeSkips > 0 ? readySkipHeadline(readyTimeSkips) : "Redraw now",
+        lead: `${skillJumpSentence(skillUpgrades)}${saveSkipsSentence(saveTimeSkips)}`,
+      };
+    }
     return readyTimeSkips > 0
       ? { headline: readySkipHeadline(readyTimeSkips),
         lead: `Waiting after using ${readyTimeSkips === 1 ? "it" : "them"} no longer raises Q per hour. This run earns ${formatQ(current.perHour)} Q per hour.` }
-      : { headline: "Redraw now", lead: `Waiting no longer raises Q per hour. This run earns ${formatQ(current.perHour)} Q per hour.` };
+      : { headline: "Redraw now", lead: `Waiting no longer raises Q per hour. This run earns ${formatQ(current.perHour)} Q per hour.${saveSkipsSentence(saveTimeSkips)}` };
   }
   if (status === "rising") return { headline: "Keep this run", lead: `Q per hour still rises ${formatDuration(best.seconds)} from now, from ${rate}.` };
   const age = now - savedAt;
@@ -116,11 +131,13 @@ export function timingSummary(timing) {
   if (!timing) return ["Open the game once so its active Steam slot can be read."];
   if (timing.status === "unsupported") return ["Redraw timing is not available for this save."];
   if (timing.status === "no_q") return ["This run has no Quintessence yet, so keep playing it."];
-  const { current, best, elapsedSeconds, readyTimeSkips = 0 } = timing;
+  const { current, best, elapsedSeconds, readyTimeSkips = 0, saveTimeSkips = 0, skillUpgrades = null } = timing;
   const headline = timing.early ? `Keep playing this run. ${earlyReason(timing)}` : {
-    now: readyTimeSkips > 0
-      ? `${readySkipHeadline(readyTimeSkips)}. Waiting no longer raises Q per hour.`
-      : "Redraw now. Waiting no longer raises Q per hour.",
+    now: skillUpgrades
+      ? `${readyTimeSkips > 0 ? readySkipHeadline(readyTimeSkips) : "Redraw now"}. ${skillJumpSentence(skillUpgrades)}${saveSkipsSentence(saveTimeSkips)}`
+      : readyTimeSkips > 0
+        ? `${readySkipHeadline(readyTimeSkips)}. Waiting no longer raises Q per hour.`
+        : `Redraw now. Waiting no longer raises Q per hour.${saveSkipsSentence(saveTimeSkips)}`,
     wait: `Redraw in about ${formatDuration(best.seconds)}.`,
     rising: `Keep this run. Q per hour still rises ${formatDuration(best.seconds)} from now.`,
   }[timing.status];

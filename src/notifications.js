@@ -61,12 +61,17 @@ export function alertFor(event, nameFor = id => id) {
   if (event.type === "audit-complete") return { event: "audit", title: "Audit complete", message: event.message || "Audit complete." };
   if (event.type === "error") return { event: "error", title: event.auditing ? "Audit stopped" : "Redraw stopped", message: event.message };
   if (event.type === "redraw-due") {
-    const { current, elapsedSeconds, readyTimeSkips = 0 } = event.timing;
+    const { current, elapsedSeconds, readyTimeSkips = 0, saveTimeSkips = 0, skillUpgrades = null } = event.timing;
     const action = readyTimeSkips > 0
       ? `Use ${readyTimeSkips === 1 ? "your Temporal Skip" : `${readyTimeSkips} Temporal Skips`} before redrawing. `
-      : "";
+      : saveTimeSkips > 0
+        ? `Save your ${saveTimeSkips === 1 ? "ready Temporal Skip" : `${saveTimeSkips} ready Temporal Skips`} for the next run. `
+        : "";
+    const reason = skillUpgrades
+      ? `Redraw #${event.number} can buy ${skillUpgrades.levels} skill ${skillUpgrades.levels === 1 ? "level" : "levels"}: `
+      : `Redraw #${event.number} has peaked: `;
     return { event: "redrawDue", title: readyTimeSkips > 0 ? "Use Temporal Skip, then redraw" : "Time to redraw",
-      message: `${action}Redraw #${event.number} has peaked: ${formatQ(current.quintessence)} Q after ${formatDuration(elapsedSeconds)}, ${formatQ(current.perHour)} Q per hour.` };
+      message: `${action}${reason}${formatQ(current.quintessence)} Q after ${formatDuration(elapsedSeconds)}, ${formatQ(current.perHour)} Q per hour.` };
   }
   return null;
 }

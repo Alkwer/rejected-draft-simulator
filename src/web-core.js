@@ -287,7 +287,7 @@ export function createWebAnalysis({
   const planGoal = nextMoveGoal !== "artist" ? nextMoveGoal : leadsToArtist(artistGoal) ? "artist" : "board";
   const comparesQ = planGoal === "pending_q" || (planGoal === "board" && (isFullSteamSave(state) || pendingQGoal != null));
   const { horizonSeconds: qHorizonSeconds, redrawTiming } = resolveBoardQHorizon(state, redrawInSeconds, planGoal, redrawContext,
-    activeSketches.some(row => !row.hidden && row.remainingToMax > 0 && row.winRate >= 0.5));
+    activeSketches.some(row => !row.hidden && row.remainingToMax > 0 && row.winRate >= 0.5), sketches);
   // Comparing Q routes and fighting the Artist can take seconds, so show the fight odds first.
   if (comparesQ && nextMoveGoal !== "artist") onBoard?.(activeSketches);
   const readArtistOdds = () => includeArtistOdds && isFullSteamSave(state) ? currentArtistOdds({ state, baseStats }) : null;
@@ -322,6 +322,8 @@ export function createWebAnalysis({
           // The current rate already counts the ready charges, so show what the run earns without spending them.
           ...(redrawTiming?.readyTimeSkips > 0 && { timeSkips: { ready: redrawTiming.readyTimeSkips,
             perHour: redrawTiming.current.perHour, without: planRedrawTiming(state, { overheadSeconds: redrawTiming.overheadSeconds, timeSkips: false }) } }),
+          ...(redrawTiming?.saveTimeSkips > 0 && { saveTimeSkips: redrawTiming.saveTimeSkips }),
+          ...(redrawTiming?.skillUpgrades && { skillUpgrades: redrawTiming.skillUpgrades }),
         }
         : {
           action: qPlan.status !== "ok" || qPlan.goalDecisionAvailable === false ? "q_forecast_unavailable" : qPlan.bestId ? "farm_for_q" : "synthesis_only",
@@ -1228,10 +1230,10 @@ function hasProductiveQ(qPlan) {
   return [...(qPlan.rows ?? []), ...(qPlan.routes ?? [])].some(item => readAmount(item.pendingQ)?.m);
 }
 
-function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext, canWin) {
+function resolveBoardQHorizon(state, redrawInSeconds, nextMoveGoal, redrawContext, canWin, sketches = null) {
   if (redrawInSeconds != null) return { horizonSeconds: redrawInSeconds, redrawTiming: null };
   if (nextMoveGoal === "board" && isFullSteamSave(state)) {
-    const timing = planRedrawTiming(state, redrawContext ?? {});
+    const timing = planRedrawTiming(state, { ...(redrawContext ?? {}), sketches });
     // Without a winnable fight the wins of an early run will not come, so its best moment counts.
     if (!canWin) delete timing.early;
     // An early run pays through its wins, so plan the board to the moment its own forecast names.
@@ -1293,13 +1295,21 @@ function describeNextAction(recommendation, activeSketches, planningTarget, boar
       ...(unrevealedNote ? [unrevealedNote] : []),
       ...(recommendation.qPlanComplete === false && (!unrevealedNote || recommendation.qPlanRoutesComplete === false) ? [ROUTES_INCOMPLETE] : []),
     ];
-    const { timeSkips } = recommendation;
+    const { timeSkips, saveTimeSkips = 0, skillUpgrades = null } = recommendation;
+    const saveNote = saveTimeSkips > 0
+      ? ` Save your ${saveTimeSkips === 1 ? "ready Temporal Skip" : `${saveTimeSkips} ready Temporal Skips`} for the next run.`
+      : "";
+    const detail = skillUpgrades
+      ? `Redrawing buys ${skillUpgrades.levels} skill ${skillUpgrades.levels === 1 ? "level" : "levels"} across ${
+        skillUpgrades.skills} ${skillUpgrades.skills === 1 ? "skill" : "skills"}, raising the next run to about ${
+        formatQ(skillUpgrades.nextRun.perHour)} Q per hour in ${formatDuration(skillUpgrades.nextRun.seconds)} (same board).${saveNote} No evaluated fight on this board beats that rate.`
+      : timeSkips
+        ? `Using ${timeSkips.ready === 1 ? "it" : "them"} now brings this run to ${formatQ(timeSkips.perHour)} Q per hour, and no evaluated fight on this board improves Q per hour.`
+        : `Q per hour has already peaked and no evaluated fight on this board improves Q per hour.${saveNote}`;
     return {
       type: "redraw",
       title: timeSkips ? readySkipHeadline(timeSkips.ready) : "Redraw now",
-      detail: timeSkips
-        ? `Using ${timeSkips.ready === 1 ? "it" : "them"} now brings this run to ${formatQ(timeSkips.perHour)} Q per hour, and no evaluated fight on this board improves Q per hour.`
-        : "Q per hour has already peaked and no evaluated fight on this board improves Q per hour.",
+      detail,
       ...(timeSkips && { assumptions: describeTimingWithoutSkips(timeSkips.without) }),
       ...(evidence.length && { evidence }),
     };

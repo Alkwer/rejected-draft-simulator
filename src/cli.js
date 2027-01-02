@@ -275,7 +275,7 @@ if (args["redraw-timing"]) {
     process.exit(1);
   }
   const projection = projectionStateFromSave(save);
-  const timing = planRedrawTiming(projection);
+  const timing = planRedrawTiming(projection, { sketches });
   const closed = args["closed-hours"] ? planClosedGame(projection, { hours: Number(args["closed-hours"]) }) : null;
   const brushPlan = args["brush-minutes"] ? planBrushes(projection, { minutes: Number(args["brush-minutes"]) }) : null;
   const softcapPlan = args["brush-softcaps"] ? planBrushesToSoftcap(projection, { softcaps: Number(args["brush-softcaps"]) }) : null;

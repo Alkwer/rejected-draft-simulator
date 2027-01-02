@@ -1,14 +1,22 @@
 // @ts-check
 import { Amount, TIME_SKIP_DEFAULTS, averageSteamQuintessence, estimateSteamQuintessence } from "./steam-quintessence.js";
 import { brushAssumption } from "./brush-plan.js";
-import { toNumber } from "./save.js";
-import { redrawCollectedQuintessence } from "./steam-skill-tree.js";
+import { nextRedrawStart } from "./redraw-farm-plan.js";
+import { estimateFarmQuintessence, farmFreshBoard, presetFightPriorities, presetLoadout } from "./redraw-q-presets.js";
+import { isFullSteamSave, sketchIds, toNumber } from "./save.js";
+import { STEAM_SKILL_CATALOG } from "./steam-skill-catalog.js";
+import { projectPostRedrawSkillPurchases, redrawCollectedQuintessence } from "./steam-skill-tree.js";
 
 const HOUR = 3600;
 const HORIZONS = [0, 60, 180, 300, 600, 900, 1800, HOUR, 2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR, 8 * HOUR, 12 * HOUR, 18 * HOUR, 24 * HOUR, 36 * HOUR, 48 * HOUR, 72 * HOUR];
+const NEXT_RUN_HORIZONS = [1800, HOUR, 2 * HOUR, 4 * HOUR, 8 * HOUR, 24 * HOUR];
 const MAX_HORIZON = HORIZONS[HORIZONS.length - 1];
 /** Waiting for less than this relative gain is not worth a recommendation. */
 const MIN_GAIN = 1.02;
+/** Next-run Q per hour after buying skills must beat this run's peak by this factor to advise redrawing early. */
+const MIN_SKILL_JUMP_GAIN = 1.5;
+/** Ready Temporal Skips are saved for the next run when they add at least this much more Q there. */
+const MIN_SKIP_SAVE_GAIN = 1.25;
 export const DEFAULT_REDRAW_OVERHEAD_SECONDS = 300;
 
 /** Q of this board at several run lengths with its wins, or null. @typedef {{ seconds: number, log10Q: number | null }[] | null | undefined} BoardForecast */
@@ -79,6 +87,87 @@ function earlyRun(state, top, { elapsedSeconds, overheadSeconds, boardForecast }
   return average > top.logQ ? { missing, averageQuintessence: fromLog10(average) } : null;
 }
 
+/** The sketches rolled on this board: still open, already beaten or removed by a first win. @param {Record<string, any>} state */
+function rolledBoardIds(state) {
+  const beaten = Object.keys(state.sketchRunVictories ?? {}).filter(id => state.sketchRunVictories[id] > 0);
+  return [...new Set([...(sketchIds(state.availableSketches) ?? []), ...beaten, ...(sketchIds(state.sketchesRemovedByFirstVictory) ?? [])])];
+}
+
+/**
+ * Forecasts replaying the current board right after redrawing and buying the cheapest skills, so
+ * a large skill jump can overrule waiting in a weak run and keep ready Temporal Skips for the next one.
+ * @param {Record<string, any>} state
+ * @param {{ sketches: Record<string, any> | null, overheadSeconds: number, readyTimeSkips: number, nowNoSkipQ: string, nowWithSkipQ: string }} options
+ */
+function evaluatePostRedrawSkillJump(state, { sketches, overheadSeconds, readyTimeSkips, nowNoSkipQ, nowWithSkipQ }) {
+  if (!sketches || !/** @type {any} */ (state)?.[STEAM_SKILL_CATALOG] || !isFullSteamSave(state)) return null;
+  const purchased = projectPostRedrawSkillPurchases(state, { sketches: /** @type {any} */ (sketches), strategy: "cheapest" });
+  if (!purchased?.summary?.applied || !(purchased.summary.totalLevels > 0)) return null;
+  const board = rolledBoardIds(state);
+  if (!board.length) return null;
+  /** @param {Record<string, any>} sourceState @param {string} seed */
+  const bestNextRun = (sourceState, seed) => {
+    const start = nextRedrawStart(sourceState);
+    const farm = farmFreshBoard({
+      sketches, start, saved: sourceState, loadout: presetLoadout(sourceState), board,
+      priorities: /** @type {any} */ (presetFightPriorities(sourceState.sketchPriorities ?? {}, sketches)),
+      trials: 8, maxSeconds: 60, waitSeconds: HOUR, seed,
+    });
+    /** @param {number} seconds @param {string} pending */
+    const nextCollected = (seconds, pending) => redrawCollectedQuintessence(
+      { ...start.state, pendingQuintessence: "0", activeTime: seconds, offlineTime: 0 },
+      { extraPendingQuintessence: /** @type {any} */ (pending) },
+    ).collectedQuintessence;
+
+    /** @type {{ seconds: number, logQ: number, logRate: number, collected: Amount } | null} */
+    let best = null;
+    for (const seconds of NEXT_RUN_HORIZONS) {
+      const estimate = /** @type {any} */ (estimateFarmQuintessence(sourceState, farm, { sketches: /** @type {any} */ (sketches), horizonSeconds: seconds, timeSkips: false }));
+      if (!estimate || estimate.projectedPendingQuintessence == null) continue;
+      const collected = nextCollected(seconds, estimate.projectedPendingQuintessence);
+      const logQ = log10(collected);
+      if (!Number.isFinite(logQ)) continue;
+      const logRate = logQ - Math.log10((seconds + overheadSeconds) / HOUR);
+      if (!best || logRate > best.logRate) best = { seconds, logQ, logRate, collected };
+    }
+    return best ? { best, farm, nextCollected } : null;
+  };
+
+  const upgraded = bestNextRun(purchased.state, "redraw-timing-skill-jump");
+  if (!upgraded) return null;
+  const { best, farm, nextCollected } = upgraded;
+
+  let saveTimeSkips = 0;
+  if (readyTimeSkips > 0) {
+    const withCarried = /** @type {any} */ (estimateFarmQuintessence(purchased.state, farm, {
+      sketches: /** @type {any} */ (sketches), horizonSeconds: best.seconds, timeSkips: /** @type {any} */ ("hold"), carryTimeSkipCharges: true,
+    }));
+    const remainingCharges = Math.max(0, toNumber(purchased.state.timeSkipCharges) - readyTimeSkips);
+    const withoutCarried = /** @type {any} */ (estimateFarmQuintessence({ ...purchased.state, timeSkipCharges: remainingCharges }, farm, {
+      sketches: /** @type {any} */ (sketches), horizonSeconds: best.seconds, timeSkips: /** @type {any} */ ("hold"), carryTimeSkipCharges: true,
+    }));
+    if (withCarried?.projectedPendingQuintessence != null && withoutCarried?.projectedPendingQuintessence != null) {
+      const nextWith = nextCollected(best.seconds, withCarried.projectedPendingQuintessence);
+      const nextWithout = nextCollected(best.seconds, withoutCarried.projectedPendingQuintessence);
+      const nowDelta = Amount.from(nowWithSkipQ).minus(Amount.from(nowNoSkipQ));
+      const nextDelta = nextWith.minus(nextWithout);
+      if (nextDelta.m > 0 && (nowDelta.m <= 0 || log10(nextDelta) - log10(nowDelta) >= Math.log10(MIN_SKIP_SAVE_GAIN))) {
+        saveTimeSkips = readyTimeSkips;
+      }
+    }
+  }
+  return {
+    levels: purchased.summary.totalLevels,
+    skills: purchased.summary.skillsPurchased,
+    nextRun: best,
+    saveTimeSkips,
+    beatsUnupgraded: () => {
+      const baseline = bestNextRun(state, "redraw-timing-skill-jump");
+      return !baseline || best.logRate - baseline.best.logRate >= Math.log10(MIN_SKILL_JUMP_GAIN);
+    },
+  };
+}
+
 /**
  * When to redraw for the most Quintessence per hour of the whole run, including the time spent
  * finding the next board. The forecast covers synthesis, the milestones Steam buys by itself,
@@ -86,19 +175,20 @@ function earlyRun(state, top, { elapsedSeconds, overheadSeconds, boardForecast }
  * It assumes no further wins or purchases, so an active run can only be better than shown.
  * Ready Temporal Skips are used at once, or held until the redraw where that pays more. `timeSkips: false`
  * leaves every charge unused. `boardForecast` only tells whether the run is still early.
+ * When `sketches` is provided, also checks whether buying skills after redrawing beats waiting in this run.
  * @param {Record<string, any>} state
- * @param {{ overheadSeconds?: number, timeSkips?: boolean, boardForecast?: BoardForecast }} [options]
+ * @param {{ overheadSeconds?: number, timeSkips?: boolean, boardForecast?: BoardForecast, sketches?: Record<string, any> | null }} [options]
  */
-export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERHEAD_SECONDS, timeSkips = true, boardForecast = null } = {}) {
+export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERHEAD_SECONDS, timeSkips = true, boardForecast = null, sketches = null } = {}) {
   const elapsedSeconds = toNumber(state.activeTime) + toNumber(state.offlineTime);
-  /** @param {number} seconds */
-  const point = seconds => {
+  /** @param {number} seconds @param {boolean} [useSkips] */
+  const point = (seconds, useSkips = timeSkips) => {
     const project = (/** @type {boolean | "hold"} */ order) =>
       estimateSteamQuintessence(state, { horizonSeconds: seconds, timeSkips: order, milestonePolicy: "bridge" });
-    let forecast = project(timeSkips);
+    let forecast = project(useSkips);
     if (forecast.status === "unsupported") return null;
     let logQ = collectedLog10(state, seconds, forecast.projectedPendingQuintessence);
-    if (timeSkips && seconds > 0 && canHoldTimeSkips(state)) {
+    if (useSkips && seconds > 0 && canHoldTimeSkips(state)) {
       const held = project("hold");
       const heldLogQ = held.status === "unsupported" ? -Infinity : collectedLog10(state, seconds, held.projectedPendingQuintessence);
       if (heldLogQ > logQ + HOLD_GAIN_LOG10) [forecast, logQ] = [held, heldLogQ];
@@ -146,11 +236,54 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   }
   const top = best();
   const gain = 10 ** (top.logRate - now.logRate);
-  const status = !(gain >= MIN_GAIN) ? "now" : top.seconds >= MAX_HORIZON ? "rising" : "wait";
+  let status = !(gain >= MIN_GAIN) ? "now" : top.seconds >= MAX_HORIZON ? "rising" : "wait";
   const early = status === "rising" ? null : earlyRun(state, top, { elapsedSeconds, overheadSeconds, boardForecast });
-  return { ...base, readyTimeSkips, ...(early && { early }), ...(status !== "now" && top.forecast.timeSkipsHeld && { holdTimeSkips: true }),
-    status, current: present(now), best: present(status === "now" ? now : top),
-    gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: points.map(present) };
+
+  let finalReadyTimeSkips = readyTimeSkips;
+  let saveTimeSkips = 0;
+  let currentPoint = now;
+  /** @type {{ levels: number, skills: number, nextRun: { seconds: number, quintessence: string, perHour: string }, gain: number | null } | null} */
+  let skillUpgrades = null;
+  if (!early && sketches && (status === "wait" || status === "rising" || (status === "now" && readyTimeSkips > 0))) {
+    const nowNoSkip = readyTimeSkips > 0 ? (point(0, false) ?? now) : now;
+    const jump = evaluatePostRedrawSkillJump(state, {
+      sketches, overheadSeconds, readyTimeSkips,
+      nowNoSkipQ: fromLog10(nowNoSkip.logQ), nowWithSkipQ: fromLog10(now.logQ),
+    });
+    if (jump) {
+      if ((status === "wait" || status === "rising")
+        && jump.nextRun.logRate - top.logRate >= Math.log10(MIN_SKILL_JUMP_GAIN)
+        && jump.beatsUnupgraded()) {
+        const jumpGain = 10 ** (jump.nextRun.logRate - top.logRate);
+        status = "now";
+        skillUpgrades = {
+          levels: jump.levels, skills: jump.skills,
+          nextRun: { seconds: jump.nextRun.seconds, quintessence: fromLog10(jump.nextRun.logQ), perHour: fromLog10(jump.nextRun.logRate) },
+          gain: Number.isFinite(jumpGain) ? jumpGain : null,
+        };
+      }
+      if (status === "now" && jump.saveTimeSkips > 0) {
+        saveTimeSkips = jump.saveTimeSkips;
+        finalReadyTimeSkips = 0;
+        currentPoint = nowNoSkip;
+      }
+    }
+  }
+
+  let plottedPoints = points;
+  if (saveTimeSkips > 0) {
+    plottedPoints = points.map(item => point(item.seconds, false) ?? item);
+  }
+
+  return {
+    ...base, readyTimeSkips: finalReadyTimeSkips,
+    ...(saveTimeSkips > 0 && { saveTimeSkips }),
+    ...(skillUpgrades && { skillUpgrades }),
+    ...(early && { early }),
+    ...(status !== "now" && top.forecast.timeSkipsHeld && { holdTimeSkips: true }),
+    status, current: present(currentPoint), best: present(status === "now" ? currentPoint : top),
+    gain: status === "now" ? 1 : Number.isFinite(gain) ? gain : null, points: plottedPoints.map(present),
+  };
 }
 
 const POST_FIGHT_HORIZONS = [2 * HOUR, 6 * HOUR, 24 * HOUR, MAX_HORIZON];
@@ -183,6 +316,10 @@ export function improvesRedrawRate(state, timing, {
     baselinePendingQuintessence: baselinePendingQuintessence == null ? null : String(baselinePendingQuintessence) };
   const currentRate = log10(Amount.from(timing.current.perHour ?? 0));
   if (!Number.isFinite(currentRate)) return projected;
+  const nextRunRate = timing.skillUpgrades?.nextRun?.perHour
+    ? log10(Amount.from(timing.skillUpgrades.nextRun.perHour))
+    : -Infinity;
+  const rateToBeat = Number.isFinite(nextRunRate) ? Math.max(currentRate, nextRunRate) : currentRate;
 
   /** @type {{ horizonSeconds: number, pendingQuintessence: string, baselinePendingQuintessence: string, logRate: number, forecast?: Record<string, any> } | null} */
   let best = null;
@@ -204,7 +341,7 @@ export function improvesRedrawRate(state, timing, {
     if (!Number.isFinite(projectedLogQ) || !(totalHours > 0)) return;
     const logRate = projectedLogQ - Math.log10(totalHours);
     const baseLogRate = collectedLog10(state, seconds, baseline) - Math.log10(totalHours);
-    if (!(10 ** (logRate - Math.max(currentRate, baseLogRate)) >= MIN_GAIN)) return;
+    if (!(10 ** (logRate - Math.max(rateToBeat, baseLogRate)) >= MIN_GAIN)) return;
     if (!best || logRate > best.logRate) {
       best = { horizonSeconds: seconds, pendingQuintessence: pending, baselinePendingQuintessence: baseline, logRate,
         ...(forecast && { forecast }) };

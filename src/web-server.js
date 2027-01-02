@@ -121,6 +121,10 @@ export function createWebServer({
       return runSimulationJob("board-curve", { sketches, shopUpgrades: shopUpgrades ?? null, skillTree: skillTree ?? null, save, board: rolledBoard(save.state),
         seed: `run-journal:${save.state.redrawCount}`, horizons: JOURNAL_HORIZONS }, { signal });
     },
+    planTiming: (state, options, { signal }) => {
+      const { sketches, shopUpgrades, skillTree } = readGameBundle(dataPath);
+      return runSimulationJob("redraw-timing", { state, sketches, shopUpgrades: shopUpgrades ?? null, skillTree: skillTree ?? null, ...options }, { signal });
+    },
     // A run played for the Artist goes on past its best moment for Q.
     redrawAlerts: () => slotGoal !== "artist",
     onEvent: event => {
