@@ -128,8 +128,19 @@ export function planClearOrder({ state, baseStats, sketches, maxSeconds = 300, s
     return done < limit ? limit - done : remainingSketchVictories(current, id);
   };
 
-  /** Odds and time for one sketch until Auto-Advance moves on. */
-  function measure(/** @type {any} */ current, /** @type {any} */ stats, /** @type {string} */ id, /** @type {number} */ trials, /** @type {string} */ runSeed) {
+  /** Buys every shop upgrade and tool the wallet covers. @param {any} current @param {any} stats @returns {{ state: any, stats: any }} */
+  function spend(current, stats) {
+    try {
+      const bought = projectRouteEconomy({ state: current, baseStats: stats, waitSeconds: 0, buyUpgradeIds: /** @type {any} */ (shopIds) });
+      return prepareFarmTools(bought.state, bought.stats, sketches, sketchIds(bought.state.availableSketches));
+    } catch (error) {
+      if (!(error instanceof RewardProjectionError)) throw error;
+      return { state: current, stats };
+    }
+  }
+
+  /** Odds and victories per win with the build of this moment. */
+  function measure(/** @type {any} */ current, /** @type {any} */ stats, /** @type {string} */ id, /** @type {number} */ needed, /** @type {number} */ trials, /** @type {string} */ runSeed) {
     const assumptions = freshFarmAssumptions(current);
     const enemy = buildSteamEnemy(enemyFromSketch(sketches[id]), assumptions.steam);
     const fightSeed = `${runSeed}:${id}`;
@@ -137,92 +148,91 @@ export function planClearOrder({ state, baseStats, sketches, maxSeconds = 300, s
     let row = runMonteCarlo({ player: stats, enemy, assumptions, maxSeconds, trials, seed: fightSeed });
     const wins = Object.entries(row.winCreditCounts ?? {});
     const payout = wins.length ? Math.max(1, Math.floor(wins.reduce((sum, [credits, count]) => sum + Number(credits) * count, 0) / row.wins)) : 1;
-    const needed = victoriesToNext(current, id);
     const chained = chainedFightOdds({ state: current, row, remaining: needed, player: stats, enemy, assumptions, maxSeconds, seed: fightSeed });
     if (chained) row = { ...row, chained };
-    const fights = Math.ceil(needed / payout);
-    return { row, payout, fights, beatable: row.winRate >= MIN_WIN_RATE, seconds: row.winRate >= MIN_WIN_RATE ? farmSeconds(row, current, fights) : Infinity };
+    return { row, payout };
   }
 
-  /** The state after those fights, with generator income, shop upgrades and newly affordable tools. */
-  function advance(/** @type {any} */ current, /** @type {any} */ stats, /** @type {string} */ id, /** @type {ReturnType<typeof measure>} */ { row, payout, fights, seconds }) {
-    const won = projectVictories(/** @type {any} */ ({ state: current, baseStats: stats, sketches, ids: Array(fights).fill(id), requireAvailability: false,
-      steamVictoriesPerFight: payout, fights: { [id]: row } }));
-    const income = addFarmGeneratorIncome({ state: won.state, stats: won.stats, seconds, ratesFrom: current });
-    /** @type {{ state: any, stats: any }} */
-    let next = { state: income.state, stats: won.stats };
-    try {
-      next = projectRouteEconomy({ state: next.state, baseStats: next.stats, waitSeconds: 0, buyUpgradeIds: /** @type {any} */ (shopIds) });
-      next = prepareFarmTools(next.state, next.stats, sketches, sketchIds(next.state.availableSketches));
-    } catch (error) {
-      if (!(error instanceof RewardProjectionError)) throw error;
+  /**
+   * Fights one sketch until Auto-Advance moves on. Rewards and purchases strengthen the later fights, so the odds are
+   * sampled again after 1, 2, 4… fights. Gives up once it takes longer than `limit`.
+   * @param {any} from @param {any} baseline @param {string} id @param {number} trials @param {string} runSeed @param {number} [limit]
+   */
+  function fightOut(from, baseline, id, trials, runSeed, limit = Infinity) {
+    const victories = (/** @type {any} */ current) => toNumber(current.sketchVictories?.[id]);
+    const goal = victories(from) + victoriesToNext(from, id);
+    let current = from;
+    let stats = baseline;
+    let seconds = 0;
+    const result = (/** @type {boolean} */ done) => ({ state: current, stats, seconds, gained: victories(current) - victories(from), done });
+    for (let batch = 1; victories(current) < goal; batch *= 2) {
+      const needed = goal - victories(current);
+      const { row, payout } = measure(current, stats, id, needed, trials, runSeed);
+      if (row.winRate < MIN_WIN_RATE) return result(false);
+      const fights = Math.min(batch, Math.ceil(needed / payout));
+      const spent = farmSeconds(row, current, fights);
+      const before = victories(current);
+      try {
+        const won = projectVictories(/** @type {any} */ ({ state: current, baseStats: stats, sketches, ids: Array(fights).fill(id), requireAvailability: false,
+          steamVictoriesPerFight: payout, fights: { [id]: row } }));
+        const income = addFarmGeneratorIncome({ state: won.state, stats: won.stats, seconds: spent, ratesFrom: current });
+        ({ state: current, stats } = spend(income.state, won.stats));
+      } catch (error) {
+        if (!(error instanceof RewardProjectionError)) throw error;
+        return result(false);
+      }
+      seconds += spent;
+      if (!(victories(current) > before) || seconds > limit) return result(false);
     }
-    return next;
+    return result(true);
   }
 
-  const credited = (/** @type {any} */ after, /** @type {any} */ before, /** @type {string} */ id) =>
-    toNumber(after.sketchVictories?.[id]) - toNumber(before.sketchVictories?.[id]);
+  // The plan assumes every affordable upgrade is bought, so that includes the money in the save.
+  const start = spend(state, baseStats);
 
   /** @param {Priorities} priorities @param {number} trials @param {string} runSeed @returns {Replay} */
   function replay(priorities, trials, runSeed) {
-    let current = state;
-    let stats = baseStats;
+    let { state: current, stats } = start;
     const numbers = { ...priorities };
     /** @type {Replay} */
     const run = { steps: [], maxed: 0, credits: 0, seconds: 0, stuckAt: null };
     for (;;) {
       const id = nextByPriority(candidates(current), numbers, current);
       if (!id) return run;
-      const fight = measure(current, stats, id, trials, runSeed);
-      if (!fight.beatable) return { ...run, stuckAt: id };
-      let next;
-      try {
-        next = advance(current, stats, id, fight);
-      } catch (error) {
-        if (!(error instanceof RewardProjectionError)) throw error;
-        return { ...run, stuckAt: id };
+      const fight = fightOut(current, stats, id, trials, runSeed);
+      if (fight.gained > 0) {
+        const maxed = remainingSketchVictories(fight.state, id) === 0;
+        run.steps.push({ id, seconds: fight.seconds, maxed });
+        run.maxed += Number(maxed);
+        run.credits += fight.gained;
+        run.seconds += fight.seconds;
       }
-      const gained = credited(next.state, current, id);
-      if (!(gained > 0)) return { ...run, stuckAt: id };
-      const maxed = remainingSketchVictories(next.state, id) === 0;
-      run.steps.push({ id, seconds: fight.seconds, maxed });
-      run.maxed += Number(maxed);
-      run.credits += gained;
-      run.seconds += fight.seconds;
+      if (!fight.done) return { ...run, stuckAt: id };
       // The first win against a new sketch gives it the highest number the player has.
       if (!known.has(id)) numbers[id] ??= levels;
-      ({ state: current, stats } = next);
+      ({ state: current, stats } = fight);
     }
   }
 
-  /** Always takes the sketch that is finished soonest with the stats of that moment. */
+  /** Always takes the sketch that is finished soonest with the stats of that moment. `complete` is false when time ran out. */
   function quickestFirst() {
-    let current = state;
-    let stats = baseStats;
+    let { state: current, stats } = start;
     /** @type {Map<string, { id: string, seconds: number }>} */
     const order = new Map();
     for (;;) {
-      if (now() > deadline) return [...order.values()];
-      /** @type {{ id: string, fight: ReturnType<typeof measure> } | null} */
+      /** @type {{ id: string, fight: ReturnType<typeof fightOut> } | null} */
       let best = null;
       for (const id of candidates(current)) {
-        const fight = measure(current, stats, id, SEARCH_TRIALS, seed);
-        const quickest = /** @type {{ id: string, fight: ReturnType<typeof measure> } | null} */ (best);
-        if (fight.beatable && (!quickest || fight.seconds < quickest.fight.seconds)) best = { id, fight };
+        if (now() > deadline) return { order: [...order.values()], complete: false };
+        const quickest = /** @type {{ id: string, fight: ReturnType<typeof fightOut> } | null} */ (best);
+        const fight = fightOut(current, stats, id, SEARCH_TRIALS, seed, quickest?.fight.seconds);
+        if (fight.done && (!quickest || fight.seconds < quickest.fight.seconds)) best = { id, fight };
       }
-      if (!best) return [...order.values()];
-      let next;
-      try {
-        next = advance(current, stats, best.id, best.fight);
-      } catch (error) {
-        if (!(error instanceof RewardProjectionError)) throw error;
-        return [...order.values()];
-      }
-      if (!(credited(next.state, current, best.id) > 0)) return [...order.values()];
+      if (!best) return { order: [...order.values()], complete: true };
       const earlier = order.get(best.id)?.seconds ?? 0;
       // With Review Audit a sketch comes up twice. Its first place decides its number.
       order.set(best.id, { id: best.id, seconds: earlier + best.fight.seconds });
-      ({ state: current, stats } = next);
+      ({ state: current, stats } = best.fight);
     }
   }
 
@@ -238,11 +248,13 @@ export function planClearOrder({ state, baseStats, sketches, maxSeconds = 300, s
     return { numbers, run };
   }
 
-  const order = quickestFirst().filter(({ id }) => settable.has(id));
+  const search = quickestFirst();
+  const order = search.order.filter(({ id }) => settable.has(id));
   const placed = new Set(order.map(({ id }) => id));
   const numbered = { ...saved, ...groupOrder(order, catalog, levels) };
-  // Sketches nothing on this board makes beatable would hold up the run.
-  for (const id of settable) if (!placed.has(id)) numbered[id] = 0;
+  // Sketches nothing on this board makes beatable would hold up the run. Those the search had no time for go last,
+  // unless the player already skips them.
+  for (const id of settable) if (!placed.has(id)) numbered[id] = search.complete || saved[id] === 0 ? 0 : levels;
   let best = unblock(numbered);
   const own = { numbers: saved, run: replay(saved, SEARCH_TRIALS, seed) };
   if (compareRuns(own.run, best.run) < 0) best = own;

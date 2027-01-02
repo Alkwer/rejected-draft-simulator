@@ -79,6 +79,34 @@ test("Review Audit brings a sketch up twice without losing victories", () => {
   assert.match(clearOrderSummary(plan)[0], /^Keep your priorities\./);
 });
 
+test("rewards speed up the later fights against the same sketch", () => {
+  const plan = planClearOrder(board({ gift: sketch("gift", 300, [{ statName: "attack", amount: 100 }], 0) }, { sketchPriorities: { gift: 1 } }));
+  // Thirty hits for the first win, then three, two and one. The first build alone would need 300 seconds.
+  assert.equal(plan.current.maxed, 1);
+  assert.ok(plan.current.seconds < 100, String(plan.current.seconds));
+});
+
+test("money in the save is spent before the first fight", () => {
+  const weak = { ...player, maxHp: 100 };
+  const sketches = { guard: sketch("guard", 150, [], 10) };
+  const plan = (/** @type {object} */ extra) => planClearOrder({ ...board(sketches, { playerStats: weak, sketchPriorities: { guard: 1 }, ...extra }), baseStats: weak });
+  assert.equal(plan({}).current.stuckAt.id, "guard");
+  const rich = plan({ currencies: { Graphite: 1e8 } });
+  assert.deepEqual([rich.current.maxed, rich.current.stuckAt], [1, undefined]);
+});
+
+test("a search that runs out of time does not skip what it never tried", () => {
+  const sketches = { a: sketch("a", 20, [], 0), b: sketch("b", 80, [], 0) };
+  let calls = 0;
+  // Time runs out at any point of the search.
+  for (const limit of [1, 2, 3, 4, 5]) {
+    calls = 0;
+    const plan = planClearOrder({ ...board(sketches, { sketchPriorities: { a: 2, b: 1 } }), budgetMs: 1, now: () => (calls++ < limit ? 0 : 10) });
+    assert.equal(plan.suggested.maxed, 2, `limit ${limit}`);
+    assert.ok(Object.values(plan.preset).every(value => value > 0), JSON.stringify(plan.preset));
+  }
+});
+
 test("the planner says why it cannot plan", () => {
   const sketches = { one: sketch("one", 50) };
   assert.equal(planClearOrder(board(sketches, { portfolioPriorityUnlocked: false })).reason, "priorities_locked");

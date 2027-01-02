@@ -24,6 +24,8 @@ const NEEDED_CHECK_TRIALS = 400;
 /** The search stops once the multiple is known to within 5%. */
 const NEEDED_PRECISION = 1.05;
 const MAX_NEEDED_FACTOR = 1e30;
+/** Below this multiple the search tries every 5% step. */
+const NEEDED_SCAN_LIMIT = 32;
 const NEEDED_GROUPS = [["attack", "maxHp"], ["attack"], ["maxHp"]];
 
 /**
@@ -143,36 +145,65 @@ export function planNeededStats({ save, sketches, targetId, goal, maxSeconds = 3
     return { winRate: wins / NEEDED_CHECK_TRIALS, ...confidenceInterval95(wins / NEEDED_CHECK_TRIALS, NEEDED_CHECK_TRIALS) };
   };
   /** Stops as soon as the goal is certain or out of reach. Null when time runs out. */
-  const reaches = (/** @type {Record<string, any>} */ build) => {
+  const reaches = (/** @type {Record<string, any>} */ build, stopAt = deadline) => {
     const won = createWinTrial({ ...fight, player: build });
     const needed = Math.ceil(goal * NEEDED_TRIALS - 1e-9);
     for (let trial = 0, wins = 0; ; trial += 1) {
       if (wins >= needed) return true;
       if (wins + NEEDED_TRIALS - trial < needed) return false;
-      if (performance.now() > deadline) return null;
+      if (performance.now() > stopAt) return null;
       if (won(trial)) wins += 1;
     }
   };
-  /** @param {string[]} stats */
-  const search = stats => {
+  /** @param {string[]} stats @param {number} index */
+  const search = (stats, index) => {
     if (!stats.every(stat => toNumber(saved[stat]) > 0)) return { stats, status: "zero" };
+    // A slow group must not use up the time of the ones after it.
+    const stopAt = deadline - budgetMs * (1 - (index + 1) / NEEDED_GROUPS.length);
+    const test = (/** @type {number} */ factor) => reaches(raise(stats, factor), stopAt);
+    const ceiling = Math.min(MAX_NEEDED_FACTOR, ...stats.map(stat => Number.MAX_VALUE / toNumber(saved[stat])));
     let low = 1;
-    let high = 2;
-    for (let result = reaches(raise(stats, high)); result !== true; result = reaches(raise(stats, high))) {
-      if (result === null) return { stats, status: "out_of_time" };
+    let high = Math.min(2, ceiling);
+    let result = test(high);
+    while (result === false && high < ceiling) {
       low = high;
-      high *= high;
-      if (high > MAX_NEEDED_FACTOR || !stats.every(stat => Number.isFinite(toNumber(saved[stat]) * high))) return { stats, status: "unreachable" };
+      high = Math.min(high * high, ceiling);
+      result = test(high);
     }
-    while (high / low > NEEDED_PRECISION) {
-      const middle = Math.sqrt(low * high);
-      const result = reaches(raise(stats, middle));
+    if (result === null) return { stats, status: "out_of_time" };
+    /** @type {number | null} */
+    let factor = null;
+    let exact = false;
+    if (result) {
       // `high` already reaches the goal, so running out of time only makes the answer less exact.
-      if (result === null) break;
-      if (result) high = middle;
-      else low = middle;
+      while (high / low > NEEDED_PRECISION) {
+        const middle = Math.sqrt(low * high);
+        const reachesGoal = test(middle);
+        if (reachesGoal === null) break;
+        if (reachesGoal) high = middle;
+        else low = middle;
+      }
+      factor = high;
+      exact = high / low <= NEEDED_PRECISION;
     }
-    return { stats, status: "ok", factor: high, exact: high / low <= NEEDED_PRECISION, values: stats.map(stat => ({ stat, now: toNumber(saved[stat]), needed: toNumber(saved[stat]) * high })), ...sample(raise(stats, high)) };
+    // More attack can also hurt, for example when the opponent reflects it. A smaller raise may then win where the
+    // larger ones above failed, so every step up to the scan limit gets its own try.
+    for (let step = NEEDED_PRECISION; step < Math.min(factor ?? ceiling, NEEDED_SCAN_LIMIT); step *= NEEDED_PRECISION) {
+      const reachesGoal = test(step);
+      if (reachesGoal === null) {
+        if (factor === null) return { stats, status: "out_of_time" };
+        exact = false;
+        break;
+      }
+      if (reachesGoal) {
+        factor = step;
+        exact = true;
+        break;
+      }
+    }
+    if (factor === null) return { stats, status: "unreachable" };
+    const multiple = factor;
+    return { stats, status: "ok", factor, exact, values: stats.map(stat => ({ stat, now: toNumber(saved[stat]), needed: toNumber(saved[stat]) * multiple })), ...sample(raise(stats, multiple)) };
   };
   const reached = reaches(saved);
   return { status: "ok", ...target, goal, maxSeconds, trials: NEEDED_CHECK_TRIALS, now: sample(saved),

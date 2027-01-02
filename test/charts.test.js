@@ -83,6 +83,19 @@ test("the needed raise says when no search is possible or required", () => {
   assert.equal(planNeededStats({ save: { state: save.state }, sketches, targetId: "wall", goal: 0.5 }).status, "unavailable");
 });
 
+test("the needed raise tries the largest multiple and narrow ranges", () => {
+  const harmless = { wall: { ...sketches.wall, stats: { maxHp: 1e25, attack: 0, attackSpeed: 1000 } } };
+  const build = (/** @type {object} */ playerStats) => ({ ...save, state: { ...save.state, playerStats: { minDamage: 100, maxDamage: 100, attackSpeed: 1000, ...playerStats } } });
+  const huge = planNeededStats({ save: build({ maxHp: 100, attack: 1 }), sketches: harmless, targetId: "wall", goal: 0.9, maxSeconds: 5 });
+  assert.deepEqual(huge.groups.slice(0, 2).map(({ status }) => status), ["ok", "ok"]);
+  // One hit wins from x1.5, and from x1.6 a single parry is lethal.
+  const parry = { wall: { ...sketches.wall, stats: { maxHp: 15, attack: 0, attackSpeed: 1000, parry: 10, parryDamage: 100 } } };
+  const narrow = planNeededStats({ save: build({ maxHp: 16, attack: 10, attackSpeed: 2000 }), sketches: parry, targetId: "wall", goal: 0.95, maxSeconds: 5 });
+  const attack = narrow.groups.find(({ stats }) => stats.join() === "attack");
+  assert.equal(attack.status, "ok");
+  assert.ok(attack.factor >= 1.5 && attack.factor < 1.6, String(attack.factor));
+});
+
 test("starting buffs change every comparison and keep the game's limits", () => {
   const startBuffs = { Haste: 1000, Inspiration: 100 };
   const needed = planNeededStats({ save, sketches, targetId: "wall", goal: 0.9, maxSeconds: 60, startBuffs });
