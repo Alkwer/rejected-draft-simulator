@@ -1,174 +1,143 @@
 # Dashboard guide
 
-How to read the local dashboard and use its planners. [Quintessence and redraws](quintessence.md) covers presets, redraw timing and the run journal.
+[Quintessence and redraws](quintessence.md) covers redraw timing, presets and the run journal.
 
-## Views and drawings
+## Views
 
-The tabs in the header split the dashboard into four views. **Now** holds the next move and the current board. The other three start with one answer or form, then list their tools in named groups. Select a row to open its tool. **Plan** starts with your target, its drawing and whether you are ready to fight it. When a short farm improves the odds, its steps follow. Select a step to see the win chance after it. The opponents on your board are listed beside it, and the filter finds any other sketch. **Redraw & Q** starts with when to redraw and a chart of the other moments. **Tools** starts with the simulation settings. Watched matches and a running search or audit stay visible above every view. Loading a save returns to **Now**.
+- **Now**: the next move and the current board.
+- **Plan**: your target, whether you are ready to fight it, and the planners.
+- **Redraw & Q**: when to redraw, and the tools for finding boards and earning Quintessence.
+- **Tools**: settings, comparisons, other pages and diagnostics.
 
-On the board, opponents without a sampled win fold into one row when there are at least eight of them. Select that row to list them. **Win chance** means a fight started at full health. **Auto Challenge** shows the odds when each fight starts with the health and statuses left by the previous win, and appears next to an opponent when the two differ by at least five percentage points. **Other reliable fights** lists up to five more opponents with at least an 80% win chance, with their times and rewards. Narrow screens leave it out.
+Watched matches and a running search or audit stay visible above every view. Until a save is loaded, **Plan** shows only the target.
 
-The simulator reads the sketch drawings from your installed Steam game while it runs. It keeps them in memory and does not copy them into the project. Without an installed game, or for a sketch without a matching file, a blank card with the initial appears instead. Set `REJECTED_DRAFT_STEAM_DIR` when the game is in an unusual place.
+Sketch drawings come from your installed game and are not copied into the project. Without the game, a card shows the initial instead. Set `REJECTED_DRAFT_STEAM_DIR` if the game is in an unusual place.
 
-## First visit
-
-**Try an example** on the start screen loads a made-up save, so you can look around without the game. A notice above every view marks it, and **Use my Steam slot** in that notice switches to your own save. The example is not added to the history. Goals and targets you choose in it are dropped when you leave it.
-
-After the first analysis, three short tips point at the next move, the board odds and the goal. With a Steam slot loaded, one more explains how to keep the numbers up to date while you play. **Plan** and **Redraw & Q** each show a tip the first time you open them with a save loaded. Use the buttons or the left and right arrow keys to move between tips, and Esc to close one. **Skip all tips** turns them off for good. To see them again, open **Tools → Shortcuts and glossary** and select **Show tips again**.
-
-Until a save is loaded, **Plan** shows only the target.
+**Try an example** loads a made-up save. Goals and targets you choose in it are dropped when you leave it. To see the first-visit tips again, open **Tools → Shortcuts and glossary** and select **Show tips again**.
 
 ## Next move and board odds
 
-The dashboard shows the opponents as soon as it reads the save. It lists only those the game has revealed. Sketches past your lookahead join the list after you beat the ones before them. In board farming mode, actionable recommendations arrive with the board odds, before the detailed target forecast. **Why this result?** shows how long the analysis waited for the simulation worker.
+The board lists the opponents the game has revealed. Select a name for its odds, fight time and how long repeated attempts take to win.
 
-In **Active run**, the victory budget is shared across visible opponents. **Max** uses the smaller of the remaining budget and the opponent’s remaining victories. Restoring a hidden opponent fits its assumed victories into the available budget.
+- **Win chance** means a fight started at full health.
+- **Auto Challenge** shows the odds when health and statuses carry over from the last win. It appears when the two differ by at least five points.
+- **Enemy HP left** shows how close the fights you did not win came. Opponents without a sampled win are sorted by it, and fold into one row when there are at least eight.
+- **≥** marks a lower bound.
 
-In **Next move**, **Farm the current board** uses the current opponents’ fight odds, times and rewards. Choose **Beat the selected target** to calculate which farm or shop purchases improve your chance against that opponent. Once the target reaches its saved victory limit, the planner shows the completed count. You can then select another target or switch to **Most Q this run**. Selecting a planning target while farming the board also switches to **Beat the selected target**. When you load a Steam slot with a single watched target, the planner uses that target unless you have chosen a goal or target yourself. Choose **Plan** next to a watched sketch to make it the planning target. If short farms show no gain for a watched target on the loaded Steam board, **Next move** automatically checks a multi-step route. Other full Steam saves can start the same check manually. A confirmed route identifies the first step. A completed search with no sampled target wins recommends a redraw for that target and flags an optional easy first glossary win when one is found. When the multi-step search reaches its calculation limit, the planner automatically compares one-hour first-win attempts and longer helper farms on the same save. It tests reachable victory caps, shop upgrades, generator time and available gold meditations. The decision gives the first action or recommends a redraw when all tested routes yield zero wins. Open **View farm details** for the projected farm order and the actual wins and trials. Missing data, incompatible patches or an unfinished verification can leave the decision open.
+**Goal** decides what **Next move** recommends:
 
-**Farm the current board** compares favorable opponents within five percentage points of the highest sampled win rate. It ranks the next win’s projected stat and currency gains relative to your current build and balances, divided by the expected time per win. That time includes unsuccessful attempts, recovery after defeat and the flee penalty at timeout. While Battle Speedup runs, the game halves both waits. The forecast follows that until the saved speedup runs out, and then uses normal fight speed. The display counts winning fights. Steam Victory Lap and sampled Overkill can give several victory credits per win.
+- **Farm the current board** picks among the safest opponents the one with the best rewards for its time. It suggests up to 25 wins, then reload the save. It also plans the Q you have at your redraw. See [Q before your redraw](#q-before-your-redraw).
+- **Beat the selected target** finds the farm or purchases that improve your chance against one opponent. If short farms do not help, it checks longer routes, and recommends a redraw when nothing wins.
+- **Beat the Artist** plays the run for the Artist. See [The Artist](#the-artist).
 
-The suggested batch ends at the reward cap, a board change, a better similarly safe alternative, or when the next fight’s projected reward per second falls to half its starting value. The forecast updates rewards and balances after each projected win and holds sampled combat odds and timing fixed. It looks ahead at most 25 winning fights. Reload the save after the batch to use the actual rewards and board.
+The same save and settings always give the same odds. Under **Tools**, **Draw new sample** rolls new fights and a higher trial count narrows the range. **Why this result?** explains the forecast.
 
-Select a name under **Current board** to expand that opponent’s odds and fight duration directly beneath the row. It also shows how long repeated attempts take to give a 50%, 90% and 99% chance of a win, including the wait after each loss. **≥** marks a lower bound when no win was sampled. **Enemy HP left** shows the median and the closest result of the fights you did not win, counting fights that reached the time limit. The board sorts opponents without a sampled win by that median, closest first. In **Plan**, typing in **Target filter** narrows the available choices. Select a match or press Enter in the filter to use its first match. Expand **Target forecast** to see the planning target’s board status, win-rate interval and model confidence. The fight log’s return link brings you back to the same analysis.
-
-Board farming starts with up to 100 trials per opponent at the configured fight limit. When **Next move** offers more trials, the button increases the sample for every opponent in the board ranking and keeps the selected forecast target. Both comparison tables show their common fight limit. A selected target forecast can extend its own limit.
-
-Loading a Steam slot or an export uses a repeatable sample for each opponent. The same save, settings, catalog and model version give the same fight odds, even after reopening the dashboard. Under **Tools**, **Draw new sample** rolls a fresh set of fights. **Run simulation** and settings changes reuse the current sample. Reload the slot or export to return to the default sample.
+In **Active run**, assumed victories show what the board looks like after more wins. Loading another save, or a redraw in the same slot, clears them together with the route and hidden sketches.
 
 ### Universe checklist
 
-The **Universe** row under the recommendation shows how far you are in the current universe and names the next step. Open it to see whether the Artist is unlocked and beaten, and how many of the skills this universe keeps are at their highest level, with the price of the cheapest next one. After the win it reminds you to buy kept levels you can afford before you reincarnate. In Easy mode the skills are left out, because a win there keeps none.
-
-Once the Artist is unlocked, the row shows your win chance with the saved stats, from 200 simulated fights. When that sample is too close to 90% to decide, it grows to as many as 1,000 fights, and without a win in the first 20 it stops there. At 90% or more, **Next move** recommends **Fight the Artist** ahead of other board advice when the goal is **Farm the current board**. If you entered a **Pending Q goal**, that goal comes first and the open row says so. The other goals keep their own advice. **Open the Artist check** takes you to the full check with 1,000 fights and what still holds you back. It needs a full Steam save.
-
-### Beat the Artist
-
-Set **Goal** to **Beat the Artist** when you play a run for them rather than for Q. **Next move** then:
-
-- recommends **Fight the Artist** once a win should take at most 10 minutes of trying, even at a small chance. A lost fight costs only its time and the wait after it.
-- otherwise names the opponent that brings the Artist closest for its time, and says how long the run should go on and what chance that gives. It does not tell you to redraw.
-- plays for Q when even four more hours would not be enough, and says so. Permanent upgrades come first then. **Rank skills** under **Skill Tree** shows which ones bring the Artist closest.
-
-The outlook plays the same board anew for the longer time, with at least 200 fights against the Artist at each of up to four moments, so treat it as a rough estimate. While a window follows the active slot with this goal, the redraw alert stays off. **Redraw & Q** still shows the best moment for Q. The small window and the desktop menu offer the same goal.
+The **Universe** row names the next step in the current universe: unlocking and beating the Artist, then buying the skill levels you keep. Once the Artist is unlocked it also shows your win chance. At 90% or more, **Next move** recommends the fight when the goal is **Farm the current board**, unless you entered a **Pending Q goal**.
 
 ### Follow the active slot
 
-**Update after each Steam save**, next to **Other save**, repeats the analysis when Steam writes a new save. The simulator checks the active slot every two seconds, reads it only when it has changed and updates at most every 15 seconds. The switch appears once a Steam slot is loaded, and your browser remembers it. The numbers change in one step when the new analysis is complete, and these updates are not added to the history.
-
-An update waits while another view is open, a calculation is running or you are typing in a field. It also stays paused while assumed victories or a route are set, because the new save may already include those wins. **Reload Steam slot** clears them. An update clears comparisons made from the previous save, such as a stat curve, just as a reload does.
-
-The simulator follows the slot only while a dashboard with the switch on, or the small window, is visible. Windows with the same settings share one analysis. If you change the settings in one of them, it takes over and the other window says so. Turn the switch off and on there to follow the slot with that window's settings.
+**Update after each Steam save**, next to **Other save**, repeats the analysis when Steam writes a new save, at most every 15 seconds. Updates wait while you type, while another view is open or a calculation runs, and while assumed victories or a route are set. They clear comparisons made from the older save. If a second window takes over with other settings, turn the switch off and on to take it back.
 
 ### Small window
 
-**Open small window**, next to that switch, opens `http://127.0.0.1:5173/overlay` in a window of its own. It shows the next move, its odds, the goal and the next step in the universe, and it updates after every Steam save. Keep it beside the game or on a second screen. The browser cannot keep it above a full-screen game. The desktop app can.
-
-The small window uses the settings of the dashboard that last followed the slot, also after you close that dashboard or restart the simulator. Until then it plans the current board. While it is visible, the simulator keeps following the slot even if the dashboard is paused.
-
-After a game patch, the window says that its forecasts still use the old data. **Refresh Steam data** reads the installed game and plans the save again. If the new version needs it, **Check against the game** turns Quintessence forecasts back on.
+**Open small window** shows the next move, its odds and the goal at `http://127.0.0.1:5173/overlay`, and updates after every save. It uses the settings of the dashboard that last followed the slot. The browser cannot keep it above a full-screen game. The desktop app can.
 
 ### Desktop app
 
-The app keeps the small window above the game. Download **Rejected-Draft-Simulator-Setup** from the [latest release](https://github.com/Alkwer/rejected-draft-simulator/releases/latest) and run it. It installs for your Windows account, starts, and adds a shortcut. The installer is not signed, so Windows may warn about an unknown publisher: choose **More info → Run anyway**. From the source folder, `npm.cmd run desktop` starts the same app without installing it. Its first start downloads Electron, about 150 MB.
+Download **Rejected-Draft-Simulator-Setup** from the [latest release](https://github.com/Alkwer/rejected-draft-simulator/releases/latest) and run it. The installer is not signed, so Windows may ask you to choose **More info → Run anyway**. From source, `npm.cmd run desktop` starts the same app and downloads Electron, about 150 MB, the first time.
 
-The app uses the simulator already running on port 5173, or starts one and stops it when you quit.
+- Drag the window to move it, or its side edges to change the width.
+- **Ctrl+Shift+F9** hides and shows it. **Ctrl+Shift+F10** lets clicks through to the game.
+- The tray menu has the same commands, and also the goal, opacity, the dashboard and **Quit**. Closing the window only hides it.
 
-- Drag the window to move it, and drag its side edges to change the width. Its height follows the contents. The app remembers the place and width.
-- **Ctrl+Shift+F9** hides and shows the window. **Ctrl+Shift+F10** lets clicks through to the game, and pressing it again makes the window clickable. If another program uses a shortcut, the tray menu shows the command without it.
-- **Goal** in the menu of the tray icon switches between **Farm the current board**, **Beat the Artist** and beating a sketch from the board. A dashboard that follows the slot with another goal then stops following, and takes over again when you return to it.
-- The tray icon has the same commands, and also opacity, a return to the top right corner, the dashboard and **Quit**. Closing the window only hides it.
+Use borderless or windowed mode, because exclusive full screen covers the window. The app updates itself when you quit, and `SIMULATOR_UPDATE_CHECK=off` turns that off.
 
-The installed app asks GitHub for a new release when it starts and once a day, downloads it in the background and installs it when you quit. The tray menu offers to restart with it at once. Set `SIMULATOR_UPDATE_CHECK=off` to turn this off.
+It keeps its data in `%APPDATA%\Rejected Draft Simulator\data`, also after you remove it. To bring data over from the ZIP or a source folder, quit the app and copy the contents of that folder's `.local` there.
 
-It keeps the journals, observations and refreshed catalog in `%APPDATA%\Rejected Draft Simulator\data`. Updating or removing the app leaves them there. To bring them over from the ZIP or a source folder, quit the app and copy the contents of that folder's `.local` directory there.
+## Target forecast
 
-A game in exclusive full screen would cover the window. Use borderless or windowed mode there.
+Choose a target under **Plan**, then open **Target forecast**. It needs a full Steam save and starts from your saved build, without assumed victories.
 
-## Beat a selected target
+- **Compare meditations** estimates the win chance after meditating on each eligible sketch. It assumes gold hits in the minigame.
+- **Find what I need** looks for the smallest raise that reaches the win chance you choose: in attack and max HP together, and in each alone. The chance in the table comes from new fights, so it can land slightly off the goal.
+- **Draw curve** shows the odds as one stat grows from half to 32 times its value. The shaded area is the 95% range.
+- **Compare all stats** gives each stat 10% more, one at a time, and lists those that clearly help. Against an opponent you never beat, it goes by the health the opponent keeps. Attack speed and stats at 0 are left out.
+- **Starting buffs** sets the Haste, Inspiration, Leap and Energy Wave stacks you hold when a fight begins. Use it to see whether building up stacks with Auto Challenge is worth the time. It applies to the last three comparisons and not to the board odds. **Find what I need** also shows the chance from a fresh start.
+- **Fight details** shows when the simulated fights ended. **Tools → Diagnostics → Fight trace** replays a typical one.
 
-**Beat the selected target** starts with the current win chance shown on the board. In auto mode, the planner can use a smaller sample to shortlist two farm opponents, then checks their batches using the same target fights as the board. If neither improves the odds, it checks the remaining opponents. The recommendation shows the odds after the suggested wins and purchases. Its gain per minute counts only the improvement over what your current balance can already buy. Expand **Farm calculation** for the odds without purchases and the planned upgrade levels.
+## Farm for a target
 
-Farm time uses current fight odds and mean attempt duration, including unsuccessful attempts and estimated recovery. The comparison scores every reachable batch length through 25 winning fights and stops early at the reward cap or when another win cannot improve the best gain per minute. The first fight uses the board’s observed victory-credit distribution. After a reward changes combat stats, the planner samples up to 32 fights against the helper again to update its win chance, time per win and Victory Lap or Overkill payout. A sequence stops qualifying when a required win is no longer observed. The rate is an estimate over the displayed batch. A larger **Attempts** setting increases the paired target sample when gains are small. On the current board, a row with no sampled wins shows its trial count. The planner can probe rare helpers again with the saved build or a gold meditation whose stat draws are guaranteed. For a useful route it shows the first win’s odds and expected time, the odds after that win, and the projected target chance after the batch.
+**Plan → Farm route** has three tools for the current board:
 
-To choose a meditation for a fight, select the opponent under **Plan → Target**, then open **Target forecast → Compare meditations**. For a full Steam save, the comparison starts from the saved player stats and estimates the win chance for keeping your current buffs or meditating on each eligible sketch. It accounts for random stat draws and assumes gold hits in the minigame. Expand the ranking to see each sketch’s stat pool. Legacy web exports use the build advisor’s target stat priorities.
+- **First win this session** estimates your chance to beat the target before a deadline by fighting now, buying upgrades first or winning one helper fight first. It marks a choice as tentative when too few wins were sampled.
+- **Long farm on this board** finds which helpers to beat, how often and what to buy. **Track route in Steam** follows your saved victories and says when to attack early. Buying, boosters and waiting are up to you.
+- **Before and after farming** pins the active slot and compares it with a later save.
 
-### Charts in the target forecast
+**Try your own route** shows the odds after wins you assume. **Boards to redraw for** lists the sketches to draw together for the target, the order to fight them and the chance of drawing the set. It checks up to six routes, so it can miss a combination.
 
-**Target forecast → Win chance by stat** shows how the odds change as one stat grows from half to 32 times its saved value. Choose a stat and select **Draw curve**. The text names the smallest tested multiple that reaches a 50% and a 90% win chance. The shaded area is the 95% range. The curve starts from the saved build, so assumed victories are left out, and it needs a full Steam save. A slow fight can end the simulation early with fewer fights per point. The note under the chart gives the count.
+## Fight order
 
-**Compare all stats** gives each stat 10% more, one at a time, and lists the stats that clearly help, best first. All builds fight with the same seeds, up to 400 fights each. When no stat clearly raises the win chance, for example against an opponent you never beat, the list goes by how much health the opponent keeps. A won fight counts as none left. The ranges are wider than in the curve, because they allow for comparing about 25 stats at once. Attack speed is left out, and so are stats at 0.
+**Plan → Plan the whole run → Fight order** looks for the sketch priorities that max the current board soonest. It needs a full Steam save with Portfolio Prioritization.
 
-**Fight details** shows which share of the simulated fights was won or lost by each moment. **Tools → Diagnostics → Fight trace** draws the health of both sides in one simulated fight. **Fight** picks which one: a typical win, a typical loss, a typical unfinished fight or the one that came closest to a win. They are replayed from the forecast’s own sample. Typical means the median length for that outcome, or the median opponent health for unfinished fights. The most common outcome shows first. Point at a chart to read its values.
+**Find the best order** plays out Auto-Advance with the game's own rules, including Review Audit, rewards and purchases along the way. It assumes you buy every shop upgrade you can afford. New numbers are suggested only when they max more sketches, earn more victories or save at least 2% of the time.
 
-## Most Q this run
+**Download priorities.json** saves them as a priority preset that you import in the game's glossary. Your guarantees, banishes and other sketches stay as they are.
 
-For a full Steam save, choose **Most Q this run** and enter the minutes until your planned redraw (default 60). **Compare pending Q at redraw** compares synthesis alone, repeating each opponent, up to 32 two-opponent routes and clearing the board. A route switches after the first win or at the first opponent’s victory limit. The second opponent inherits elapsed time, rewards, stats and board changes. Every route synthesizes for the same duration, claims affordable milestones and keeps the current shop upgrades. Ready Temporal Skips are used at once or kept until the fights end, whichever pays more. **Clear the board** appears when you can beat at least three opponents and set no goal. It fights each one you beat at least half the time, continues with opponents revealed on the way and buys shop upgrades from the rewards. It follows one average outcome instead of sampled paths, so treat it as a rougher estimate. The table reports mean pending Q, including losses and recovery, and identifies incomplete searches. Enter an optional **Pending Q goal** to see how often each route reaches that amount at redraw. Completed comparisons rank routes by that probability, then by mean pending Q. Incomplete comparisons show available estimates and withhold the goal recommendation. Ties favor synthesis alone, then a single opponent. Without a goal, fights that add less than 1% of the pending Q are not recommended. When the redraw is due, the next move then says how long to wait.
+The planner skips sketches you win less than 1 time in 10, because they would hold up Auto-Advance. The game accepts numbers only for sketches you have beaten before, so if a new one blocks the run, hide it in the game. Meditation, Creative Pivot and waiting for income are not included.
 
-For **Most Q this run** and the **Framed farming and the next Q softcap** comparison, a small initial sample with few wins triggers a separate sample of up to 2,048 fights within the route’s calculation budget. The recommendation reports rare wins and attempts. The displayed confidence interval estimates the chance of winning one fight.
+## Q before your redraw
+
+With the goal **Farm the current board**, open **Redraw & Q options** and enter the minutes until your planned redraw, or leave the field blank for the optimal time. **Compare pending Q at redraw** then compares synthesis alone, repeating one opponent, switching between two and clearing the board, by pending Q at the redraw. Enter a **Pending Q goal** to rank them by the chance of reaching it. Fights that add less than 1% are not recommended. **Clear the board** is a rougher estimate than the others.
 
 ## Redraw watch
 
-To check redraws while playing, open **Redraw & Q → Watch for sketches → Edit targets**, add the sketches you want and turn on **Watch active Steam slot**. Every four seconds it checks the latest saved board. Matches appear above every view, even with the editor closed. Choose **Plan** beside a sketch to evaluate it. A match confirms the draw, including when a guarantee placed the sketch there. The watch marks targets already beaten this run and shows the redraw number, slot and selected Framed count underneath. If the planner is showing a different board, use **Reload Steam slot** in the watch. Watching is off by default. Your browser remembers the targets and switch.
-
-Loading a new export clears the previous save's assumed victories, route and hidden sketches. Use **Load export** after pasting. Board odds and actionable fight recommendations appear while strategy and comparisons are still being calculated. You can select another target at that point. The dashboard cancels the old calculation and keeps your current save and scenario. When the choice depends on a softcap, the recommendation appears after the planner evaluates it.
-
-A redraw within the same Steam slot also clears the previous run’s scenario, even when a sketch appears in both draws. Ordinary autosaves keep it. For older slots without a redraw counter or timestamp the dashboard detects a changed roster. In **Plan → Try your own route**, select a sketch name to expand its rewards and projected target odds directly below it. The open row also lets you hide the sketch or make it the target. Enter **Extra wins** to assume victories, or choose **Add to route** to add a win. Each step under **Route** shows its projected outcome and any removals from the board. **Restore** brings back the last hidden sketch, including its assumed victories and route positions.
+Under **Redraw & Q → Watch for sketches → Edit targets**, add sketches and turn on **Watch active Steam slot**. Matches appear above every view, and **Plan** beside one makes it the target. The watch is off by default.
 
 ## Automatic redraw
 
-**Automatic redraw (Windows Steam, English game UI).** Set your rarity minimums in **Archive → Redraw**. Enable automatic redraw summaries in the game settings, turn off the game’s separate **Auto-Redraw** and **Find New Sketch**, and open **View Last Redraw Summary** on that screen. In the simulator, open **Redraw & Q → Automatic redraw**. Add the sketches to watch under **Edit targets**, then click **Start automatic redraw** when you are ready to leave unmatched boards.
+For Windows Steam with the English game UI.
 
-The simulator reads the active slot and invokes the game's own redraw controls through Windows accessibility. Leave the game on that screen. Each native search finishes at the first board meeting the minimums. The simulator checks a fresh autosave and keeps the board if it meets your target count and optional projected Q minimum. The game fixes Auto Swapper results at the redraw, so both checks use the board after those swaps. A qualifying board you already have is kept too. **Stop automatic redraw** prevents another search. A series already underway can also be stopped with **Stop Targeting** in the game. Reloading the simulator page reconnects to the search. Shutting down the simulator ends it.
+1. In the game, set your rarity minimums in **Archive → Redraw**, enable automatic redraw summaries, turn off **Auto-Redraw** and **Find New Sketch**, and open **View Last Redraw Summary**.
+2. In the simulator, open **Redraw & Q → Automatic redraw** and add sketches under **Edit targets**.
+3. Click **Start automatic redraw** when you are ready to leave unmatched boards, and leave the game on that screen.
+
+It operates the game's own controls through Windows accessibility and keeps a board that meets your target count and optional projected Q minimum. **Stop automatic redraw** prevents another search. **Stop Targeting** in the game stops one already running.
 
 ## Adaptive Audit Threshold
 
-**Adaptive Audit Threshold (Windows Steam).** Unlock Review Audit, enable Portfolio Review and Auto-Challenge, turn Randomizer off and keep the game's Audit Threshold slider visible. In **Redraw & Q → Adaptive Audit Threshold**, choose **Start audit on current board** to keep the current draw. For a new search, check **Run Adaptive Audit Threshold after a match** under **Automatic redraw** before starting it.
+For Windows Steam. Unlock Review Audit, enable Portfolio Review and Auto-Challenge, turn Randomizer off and keep the game's Audit Threshold slider visible. Then choose **Start audit on current board**, or check **Run Adaptive Audit Threshold after a match** before an automatic redraw.
 
-The simulator follows Steam autosaves and adjusts the shared slider through Windows accessibility. The default opening threshold is 150 victories. When an Opus is the last opponent or has a victory this run, the threshold drops to 5. Once every active Opus has at least 5 victories, the slider returns to the game's **Max Victories** for all remaining sketches. Both early thresholds are configurable in steps of five. Starting mid-run picks the applicable stage. Boards without active Opuses go straight to Max Victories. When the search will start an audit, its projected Q minimum farms each board in these stages too, so the Opuses' early rewards count before the rest of the board is maxed.
-
-The game chooses opponents and runs fights. The simulator shows the maxed count and lists unfinished hidden or priority 0 sketches. Re-enable those in the game for a full clear. Check the count and milestones before spending Temporal Skips yourself. The simulator never spends skips or edits the save. **Stop audit** leaves the current threshold in place. A different board, a manual slider change or a stale save stops the audit.
+The slider starts at 150 victories, drops to 5 for Opuses, then rises to **Max Victories**. You can change the first two. The simulator lists unfinished hidden or priority 0 sketches, which you need to enable yourself. It never spends Temporal Skips. A different board, a manual slider change or a stale save stops the audit.
 
 ## The Artist
 
-Load a full Steam save, open **The Artist** and select **Check the Artist**. The check simulates 1,000 fights of up to 10 minutes with your saved stats against the Artist of the current universe. Below a 90% win chance it shows how much more attack, max HP or both you need, with your other stats unchanged. These factors come from smaller samples, so treat them as estimates.
+**Check the Artist** simulates 1,000 fights with your saved stats. Below a 90% win chance it shows how much more attack and max HP you need, and which opponents and Gold Meditations on this board bring you closest. It also lists the price of the unlocking tool and the skill levels you keep after a win. The ranking leaves out upgrades bought from the currency you earn.
 
-If you have not bought the tool that unlocks the fight, the check compares its discounted price with your wallet. The list names the skill levels you keep after a win in this universe and a reincarnation. It stays after the win, because levels bought before you reincarnate still count. An Easy mode win keeps none, so the list is left out there. Earlier wins on the home path or in Easy mode make the Artist stronger, and the check includes that.
+With the goal **Beat the Artist**, **Next move**:
 
-Below a 90% win chance the check also ranks what the current board can do. For each opponent it takes the stat rewards of the victories left and shows the attack and max HP boost you would still need afterwards, with the time at your current win chances. Gold Meditations with certain stat rewards are ranked the same way. The last row combines all opponents you beat at least half the time. The ranking leaves out upgrades bought from the currency you earn, and does not account for first wins that remove sketches in some universes. Each kept skill shows the price of its next level and what still locks it.
+- recommends the fight once a win should take at most 10 minutes of trying,
+- otherwise names the opponent that brings the Artist closest, and how long to go on,
+- plays for Q when even four more hours would not be enough.
 
-On the command line, use `npm.cmd run simulate -- --save latest --artist`. Add `--json` for the raw numbers.
+On the command line, use `npm.cmd run simulate -- --save latest --artist`.
 
-## Plan a redraw farm
+## Tools
 
-Under **Plan**, choose a target and optionally set **Goals and farm settings → Custom farm settings → Target win chance**. Look under **Boards to redraw for** to see which sketches to draw together, the order to fight them, and the number of wins at each step. The final percentage on the fight step assumes those wins. The percentage beside the sketch names estimates how often the entire set appears on one ordinary redraw. Extra sketches can also appear. When the save has rarity minimums, the expanded plan also reports the share of sampled boards meeting those minimums that contained the set.
+- **Compare loadouts**: up to five sets, or a search over boosters, erasers, guarantees and meditations. **No clear change at this sample** means the difference may be luck, so raise **Trials per fight**.
+- **Targets and history**: your chance on every target, and the last 12 results. **Repeat analysis** needs the original save.
+- **Sketch encyclopedia**: search by name, reward or mechanic, also in archived game data.
+- **Save snapshots and fight observations**: private records in `.local/research-library`. Imports accept JSON, JSONL or CSV.
+- **Diagnostics**: how a result was calculated. **Copy local diagnostics** collects what a bug report needs.
 
-The planner uses separate samples for route discovery and board odds. It checks the proposed sets on 4,000 fresh draws and counts overlapping alternatives once. Steam forecasts use saved rarity chances, Scrap, glossary progression, guaranteed selections, banishments and universe restrictions. They restart victory counts and rebuild starting stats with the saved fundamentals, before buying upgrades or applying tools. For legacy exports the model uses exported player stats as the starting build. Forecasts cover up to six routes and up to 256 farm wins per route. Each confirmed step must reach a lower 95% win-rate bound of 50% for helpers or the selected goal for the final target. A bounded search can miss winning combinations.
+## Running the server
 
-## Long farm on this board
+- To move the simulator, copy the project with `data` and the `.local` history you want to keep.
+- If port 5173 is busy, use the address the launcher prints.
+- It uses a quarter of your logical processors, at most four threads, at low priority. Change that with `SIMULATOR_THREADS` and `SIMULATOR_PRIORITY=normal`.
+- It answers only requests to `localhost` or an IP address. If you set `HOST` to share it on your network, open it by IP address.
 
-For the current Steam board, open **Plan → Farm route → Long farm on this board** and select **Find farm route**. Choose the generator time after farming (zero for immediate purchases) and optionally assign an additional Reward Booster. Generator income earned during each stage's expected fight time, including death recovery and flee penalties, pays for the purchases after that stage. The planner starts from saved victories and tools, lists helpers in order, and gives the victory count to reach on each one. A regular stage requires a 25% helper win rate at its start, middle and end. If the route stalls, the planner can test a difficult first win as a separate stage, including a gold meditation. It checks the helper again after crediting that win. Stage totals are credited victories. Each simulated win applies its whole Victory Lap or Overkill payout up to the reward cap. Stages use the smallest sampled winning payout at their checkpoints. In Madman the planner skips stages where a larger Overkill payout could remove an unbeaten target early.
-
-The result shows the target’s odds now, after farming and after any useful wait. Before farming, after each stage and after waiting, the planner compares catalog-order purchases with the short farm’s shopping strategies and keeping the wallet. It shows the selected upgrade levels in purchase order at each stage. Equal sampled win rates favor the original catalog order. Once the shopping trial budget runs out, the route uses catalog order. A route reaches the goal when the lower bound of the target’s 95% win-rate interval reaches the selected threshold. The planner then tests shorter versions of the final stage within its remaining calculation budget and reports the shortest one it confirmed.
-
-For a route from an active slot, select **Track route in Steam**. Every four seconds the simulator reads the saved victory counters and checks the target against the current build. The next stage advances by credited victories, including Victory Lap and Overkill. The tracker can suggest attacking early when the saved build reaches the selected threshold. It stops when the target gains a victory or the slot or board changes. Generator time, booster use and purchases are performed in the game. Imported saves remain available for planning from their saved position.
-
-Under **Plan → Farm route → Before and after farming**, pin the active Steam slot before you start. One local copy persists in `.local/farm-checkpoint.json` until replaced. Compare it with the same active slot later to see the target's odds and changed combat stats. Both saves are simulated with the same current model, catalog, seed, trial count and time limit. When the pin matches the analyzed save, the comparison also retains the available farm or hypothetical victory projection. A calculated long farm uses its own fresh-fight settings.
-
-Under **Plan → Farm route → First win this session**, choose a session length. The default compares up to three helpers, prioritizing those ranked by the target planner and then quick wins on the board. Choose any one helper to test it directly. **Compare chances** estimates whether you can beat the target at least once before the deadline by fighting immediately, buying affordable upgrades first, or winning one helper fight first. Each estimate resamples 512 sessions. A build starts with 128 independent seeded fights and can reach 2,048 when fewer than 12 wins are observed. All builds share a budget of 4,096 additional fights and 30,000 additional simulated fight seconds. The panel shows the sampled wins and attempts behind each route and flags a tentative choice when too few wins were observed. Sessions include loss recovery, timeout penalties, whole victory payouts and target removals. The farm route keeps the existing shop levels. Median time appears when at least half the sessions win. The model assumes fresh manual attempts, permanent combat speed, immediate input, and no passive income or additional purchases during retries.
-
-## Compare loadouts, sketches and saves
-
-Open **Tools → Compare loadouts** on a full Steam save. Save named presets in this browser or compare up to five sets. Search combinations of Booster, Eraser, Guarantee and Meditation candidates within the displayed branch and trial budgets. Pick sketches by name for the route, boosters, erasers, guarantees and meditation: choose from the list, or type part of a name and press Enter. The route lists the current board, and you can pick the same fight again to repeat it. The table shows fight odds conditional on winning the specified route, plus the separate chance of drawing the target or its whole set. Open the sample details for confidence intervals, attempt budgets and stat sensitivity, or download the CSV. Each stat change comes with its 95% range. **No clear change at this sample** means the range includes zero, so raise **Sample size → Trials per fight** before you act on it.
-
-**Sketch encyclopedia** searches by name, alias, reward and mechanic. Each sketch has a linkable page in the current or archived catalog. When Steam data changes, the updater saves a local version alongside the catalog. Run `npm run update-data -- --history` for revision IDs and file paths, `npm run update-data -- --diff <revision>` for changes, or pass an archived path to `npm run simulate -- --data <file>` together with the original save and settings. The encyclopedia shows per-sketch differences in archived revisions.
-
-**Copy local diagnostics** under Tools → Diagnostics copies the server address, application and model versions, runtime, catalog summary and last displayed error. To move the simulator, copy the project including `data` and any private `.local` history you want to retain. Install Node and run `npm ci` in the destination for development tools. Launch with `Start Simulator.cmd` or `npm run dev`. Use the address printed by the launcher if the default port was busy. The server runs below normal priority and uses at most four simulation threads (a quarter of the logical processors), so a running game stays responsive. Set `SIMULATOR_THREADS` to change the thread count or `SIMULATOR_PRIORITY=normal` to keep normal priority. The API answers only requests addressed to `localhost` or an IP address, and refuses requests sent by other websites. If you set `HOST` to share the dashboard on your network, open it by IP address rather than by computer name. If an import fails, check the selected Steam slot and read permissions. After changing versions, reload the browser and the matching companion script.
-
-**Save snapshots and fight observations** under Tools keeps private data in `.local/research-library`. Import one or more save files, label the decision, and compare the earlier and later snapshot with an optional target ID. Fight records accept JSON, JSONL or CSV. Profiles separate builds, setups, horizons and forecast models. The same records can be imported with `npm run simulate -- --add-observation fights.csv` and inspected with `npm run simulate -- --observation-report`. Calibration logs carry the Steam build ID and save schema. Missing or conflicting provenance is reported alongside the comparison.
-
-Use `npm run update-data -- --mechanics-diff <revision>` to compare fields, constants, function signatures and reproducible target probes. The [December implementation and verification record](implementation-audit-2026-12-01.md) maps the 42 audit items to their implementation and evidence.
-
-Under **Tools → Diagnostics**, use **Observed outcome** in **Practice vs model** or adjust **Trace (s)** in **Fight trace** to update the current sample’s display. The dashboard shows up to 24 trace events within the chosen window.
-
-Under **Tools → Targets and history**, **Repeat analysis** restores a history entry's target, seed, trial count, time limit and planner settings. After a successful repeat, **View target forecast** opens that result. Selecting a target name in **All targets** opens its forecast after calculation. Softcap deadlines use the original analysis time. Replay checks the saved model version and fingerprints of the save and catalog. JSON object keys in a save can appear in any order. Array order and the sketch order in the catalog affect the simulation and are checked. For an export, load the original file first. For a changed Steam slot, you can also use an exported copy of the original save. History keeps the last 12 entries locally. Entries from unknown or different model versions remain available for viewing.
+For archived game data, `npm run update-data -- --history` lists revisions, `--diff <revision>` shows changes and `--mechanics-diff <revision>` compares combat rules.

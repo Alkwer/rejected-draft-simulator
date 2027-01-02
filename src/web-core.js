@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { planArtistGoal } from "./artist-goal.js";
 import { currentArtistOdds, universeProgress } from "./artist-plan.js";
 import { createRunRecommendation, parseTrialsSetting, resolveTargetId, runCombatSimulation } from "./cli-convenience.js";
+import { startBuffLimits } from "../web/start-buffs.js";
 import { combatAssumptionsFromSave } from "./combat-assumptions.js";
 import { timeToWin } from "./farm-timing.js";
 import { compareObservedOutcome, createDiagnosticReport, createModelAssumptionComparisons } from "./diagnostics.js";
@@ -608,6 +609,7 @@ export function createWebAnalysis({
     redrawFarmPlan,
     farmWinGoal,
     longFarmBoosters: isFullSteamSave(save) ? getLongFarmBoosterOptions(state, sketches, resolvedTargetId) : null,
+    startBuffLimits: startBuffLimits(combatAssumptions.steam?.buffStackCapBonuses),
     buildComparison,
     bundle: summarizeGameBundle({ sketches, dataMetadata }),
     performance: {

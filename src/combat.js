@@ -109,9 +109,14 @@ export function createWinTrial(options) {
   return (trial) => fight(trial) === "player";
 }
 
-export function createSeededFight({ player, enemy, seed, maxSeconds, assumptions }, winRateOnly = false) {
+/**
+ * `startStatuses` are the stacks the player holds when every fight begins, for example { Haste: 1000 }.
+ * @param {{ player: any, enemy: any, seed: any, maxSeconds: any, assumptions: any, startStatuses?: Record<string, number> | null }} options
+ */
+export function createSeededFight({ player, enemy, seed, maxSeconds, assumptions, startStatuses = null }, winRateOnly = false) {
   const prepared = prepareFight(player, enemy, assumptions);
-  return (trial) => simulateFightTrial(prepared, createRng(`${seed}:${trial}`), maxSeconds, null, winRateOnly);
+  const start = startStatuses && { hp: prepared.playerHp, statuses: startStatuses };
+  return (trial) => simulateFightTrial(prepared, createRng(`${seed}:${trial}`), maxSeconds, null, winRateOnly, start);
 }
 
 /**

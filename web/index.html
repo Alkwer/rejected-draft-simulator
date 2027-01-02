@@ -86,7 +86,7 @@
             </div>
             <div data-tip="now" data-anchor=".next-move-settings > label" data-sides="right bottom top" hidden>
               <h2 id="tipGoal">Choose your goal</h2>
-              <p>Farm this board, or beat one sketch you choose in <b>Plan</b>. Press <kbd>?</kbd> for shortcuts and terms.</p>
+              <p>Farm this board, beat one sketch or go for the Artist. Press <kbd>?</kbd> for shortcuts and terms.</p>
             </div>
             <div data-tip="follow" data-anchor="#slotFollow" data-sides="bottom left" hidden>
               <h2 id="tipFollow">Keep this up to date</h2>
@@ -94,7 +94,7 @@
             </div>
             <div data-tip="plan" data-anchor=".target-picker" data-sides="left right bottom" hidden>
               <h2 id="tipPlan">Pick a sketch to beat</h2>
-              <p>This page then shows your win chance against it and how to improve it.</p>
+              <p>This page then shows your win chance against it and how much stronger you need to be. <b>Fight order</b> below plans the whole board.</p>
             </div>
             <div data-tip="redraw" data-anchor="#redrawSheet" data-sides="right bottom left" hidden>
               <h2 id="tipRedraw">Time your redraw</h2>
@@ -296,6 +296,24 @@
                     </section>
                     <section id="statCurvePanel" aria-labelledby="statCurveTitle" hidden>
                       <h3 id="statCurveTitle">Win chance by stat</h3>
+                      <details id="startBuffs">
+                        <summary>Starting buffs: <span id="startBuffsNow">none</span></summary>
+                        <p>Auto Challenge keeps your buffs after a win. Enter the stacks you would start with. Every comparison in this section then begins each fight with them.</p>
+                        <div id="startBuffFields" class="stat-curve-controls" role="group" aria-label="Stacks at the start of each fight"></div>
+                        <div class="tool-actions">
+                          <button id="maxStartBuffs" type="button" class="mini-button">Max Haste and Inspiration</button>
+                          <button id="clearStartBuffs" type="button" class="mini-button">Start without buffs</button>
+                        </div>
+                      </details>
+                      <div class="needed-stats">
+                        <p>How much stronger do you need to be? This looks for the smallest raise in attack and health that reaches your goal.</p>
+                        <div class="stat-curve-controls">
+                          <label>Win chance goal <select id="neededGoal"><option value="0.5">50%</option><option value="0.75">75%</option><option value="0.9" selected>90%</option><option value="0.99">99%</option></select></label>
+                          <button id="findNeededStats" type="button" class="mini-button">Find what I need</button>
+                        </div>
+                        <p id="neededStatsStatus" role="status"></p>
+                        <div id="neededStatsResult"></div>
+                      </div>
                       <div class="stat-curve-controls">
                         <label>Stat <select id="statCurveStat"></select></label>
                         <button id="drawStatCurve" type="button" class="mini-button">Draw curve</button>
@@ -580,6 +598,18 @@
                         <span id="rollWishlistSummary" class="counter">none</span>
                       </div>
                       <div id="rollWishlistList" class="breakdown-list empty-state">No data</div>
+                    </section>
+                  </div>
+                </details>
+                <details id="clearOrderDetails" class="planner-group">
+                  <summary><span class="row-title">Fight order</span><span class="row-hint">Sketch priorities that max this board soonest</span></summary>
+                  <div class="tool-content">
+                    <section class="control-section">
+                      <p>Plays out Auto-Advance on this board and looks for the in-game priority numbers that finish it soonest. Takes up to half a minute.</p>
+                      <div class="tool-actions">
+                        <button id="findClearOrder" class="mini-button" type="button">Find the best order</button>
+                      </div>
+                      <div id="clearOrderResult" role="status"></div>
                     </section>
                   </div>
                 </details>

@@ -1,7 +1,8 @@
 // @ts-check
 import { shareChart } from "./charts.js";
 import { CURVE_STATS } from "./curve-stats.js";
-import { formatAmount, statLabel } from "./stat-format.js";
+import { startBuffLimits } from "./start-buffs.js";
+import { formatAmount, statLabel, statLabelInline } from "./stat-format.js";
 
 /** @typedef {{ factor: number, value: number, winRate: number, lower: number, upper: number }} CurvePoint */
 /** @typedef {{ status: string, reason?: string, stat: string, targetName: string, trials: number, maxSeconds: number, points: CurvePoint[], goals: { goal: number, factor: number | null }[] }} StatCurve */
@@ -104,7 +105,47 @@ function renderRanking(ranking) {
   return [summary, ...(clear.length ? [table(clear)] : []), note, details];
 }
 
-/** @param {{ api: (path: string, options: object) => Promise<{ curve: StatCurve, ranking: StatRanking }>, requestSettings: () => Record<string, any> }} options */
+/** @typedef {{ winRate: number, lower: number, upper: number }} Odds */
+/** @typedef {{ stats: string[], status: string, factor?: number, exact?: boolean, values?: { stat: string, now: number, needed: number }[] } & Partial<Odds>} NeededGroup */
+/** @typedef {{ status: string, reason?: string, targetName: string, goal: number, reached: boolean, trials: number, maxSeconds: number, now: Odds, fresh?: Odds, startBuffs?: Record<string, number>, groups: NeededGroup[] }} NeededStats */
+
+/** "1,000 Haste and 100 Inspiration", or "none". @param {Record<string, number>} buffs */
+export function buffSummary(buffs) {
+  const parts = Object.entries(buffs).filter(([, stacks]) => stacks > 0).map(([name, stacks]) => `${formatAmount(stacks)} ${statLabel(name)}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] ?? "none";
+}
+
+/** The odds now and the smallest raise that reaches the goal. @param {NeededStats} needed */
+export function neededSummary({ goal, reached, now, fresh, groups }) {
+  const won = percent(now.winRate);
+  const odds = fresh ? `With these buffs you win ${won}` : `You win ${won} now`;
+  const after = fresh ? ` From a fresh start you win ${percent(fresh.winRate)}.` : "";
+  const share = `${goal * 100}%`;
+  if (reached) return `${odds}, which already meets the ${share} goal.${after}`;
+  const both = groups.find(({ stats, status }) => stats.length > 1 && status === "ok");
+  if (both?.exact === false) return `${odds}. ${times(both.factor ?? 1)} both attack and max HP is enough for ${share}, but the search ran out of time, so less may do.${after}`;
+  if (both) return `${odds}. For ${share} you need about ${times(both.factor ?? 1)} both attack and max HP.${after}`;
+  if (groups.some(({ status }) => status === "out_of_time")) return `${odds}. The fights were too slow to finish the search. Try a lower goal.${after}`;
+  return `${odds}. More attack and max HP alone do not reach ${share}.${after}`;
+}
+
+const missedGoal = /** @type {Record<string, string>} */ ({ zero: "This stat is 0 now", unreachable: "Not enough on its own", out_of_time: "Ran out of time" });
+
+/** @param {NeededStats} needed */
+function renderNeeded(needed) {
+  const { groups, trials, maxSeconds } = needed;
+  const summary = Object.assign(document.createElement("p"), { className: "stat-ranking-summary", textContent: neededSummary(needed) });
+  const note = Object.assign(document.createElement("small"), {
+    textContent: `${trials} fights per win chance with a ${maxSeconds} s limit. Other stats stay as saved. Assumed victories are not included.` });
+  if (!groups.length) return [summary, note];
+  return [summary, valueTable("Raises that reach the goal", ["Raise", "By", "To", "Win chance"], groups.map(({ stats, status, factor, exact, values, winRate, lower, upper }) => {
+    const name = stats.map((stat, index) => (index ? statLabelInline(stat) : statLabel(stat))).join(" and ");
+    if (status !== "ok" || !values) return [name, missedGoal[status] ?? "Not reached", "", ""];
+    return [name, `${exact === false ? "At most " : ""}${times(factor ?? 1)}`, values.map(value => formatAmount(value.needed)).join(" and "), `${percent(winRate ?? 0)} (${percent(lower ?? 0)} to ${percent(upper ?? 0)})`];
+  })), note];
+}
+
+/** @param {{ api: (path: string, options: object) => Promise<{ curve: StatCurve, ranking: StatRanking, needed: NeededStats }>, requestSettings: () => Record<string, any> }} options */
 export function initStatCurve({ api, requestSettings }) {
   const panel = /** @type {HTMLElement} */ (document.querySelector("#statCurvePanel"));
   const select = /** @type {HTMLSelectElement} */ (document.querySelector("#statCurveStat"));
@@ -114,6 +155,30 @@ export function initStatCurve({ api, requestSettings }) {
   const rankButton = /** @type {HTMLButtonElement} */ (document.querySelector("#rankStats"));
   const rankStatus = /** @type {HTMLElement} */ (document.querySelector("#statRankingStatus"));
   const rankOutput = /** @type {HTMLElement} */ (document.querySelector("#statRankingResult"));
+  const buffFields = /** @type {HTMLElement} */ (document.querySelector("#startBuffFields"));
+  const buffsNow = /** @type {HTMLElement} */ (document.querySelector("#startBuffsNow"));
+  const goal = /** @type {HTMLSelectElement} */ (document.querySelector("#neededGoal"));
+  const neededButton = /** @type {HTMLButtonElement} */ (document.querySelector("#findNeededStats"));
+  const neededStatus = /** @type {HTMLElement} */ (document.querySelector("#neededStatsStatus"));
+  const neededOutput = /** @type {HTMLElement} */ (document.querySelector("#neededStatsResult"));
+  const buffInputs = Object.keys(startBuffLimits()).map(name => {
+    const input = Object.assign(document.createElement("input"), { type: "number", min: "0", step: "1", value: "0", name });
+    const label = document.createElement("label");
+    label.append(document.createElement("span"), input);
+    buffFields.append(label);
+    return input;
+  });
+  /** @param {Record<string, number>} [limits] */
+  function setLimits(limits = startBuffLimits()) {
+    for (const input of buffInputs) {
+      input.max = String(limits[input.name]);
+      const text = input.previousElementSibling;
+      if (text) text.textContent = `${statLabel(input.name)} (max ${formatAmount(limits[input.name])})`;
+    }
+    showBuffs();
+  }
+  /** @type {AbortController | null} */
+  let neededController = null;
   /** @type {AbortController | null} */
   let rankController = null;
   /** @type {{ id: string, name: string } | null} */
@@ -129,25 +194,102 @@ export function initStatCurve({ api, requestSettings }) {
     button.disabled = !target || !select.value;
   }
 
-  /** Offers the stats this build has. @param {{ id: string, name: string } | null} next @param {Record<string, any>} [stats] */
-  function setTarget(next, stats = {}) {
+  function resetRanking() {
+    rankController?.abort();
+    rankController = null;
+    rankOutput.replaceChildren();
+    rankStatus.textContent = "";
+    rankButton.disabled = !target;
+  }
+
+  function resetNeeded() {
+    neededController?.abort();
+    neededController = null;
+    neededOutput.replaceChildren();
+    neededStatus.textContent = "";
+    neededButton.disabled = !target;
+  }
+
+  /** @returns {Record<string, number>} */
+  const readBuffs = () => Object.fromEntries(buffInputs.filter(input => input.value !== "" && input.validity.valid && input.valueAsNumber > 0)
+    .map(input => [input.name, input.valueAsNumber]));
+
+  function showBuffs() {
+    const invalid = buffInputs.find(input => !input.validity.valid);
+    buffsNow.textContent = invalid ? "check the values" : buffSummary(readBuffs());
+  }
+
+  /** Results so far used the old buffs. */
+  function buffsChanged() {
+    showBuffs();
+    reset();
+    resetRanking();
+    resetNeeded();
+  }
+
+  /** The settings every request here shares, or null after pointing at a buff the game does not allow. */
+  function fightSettings() {
+    const invalid = buffInputs.find(input => !input.validity.valid);
+    if (invalid) {
+      const details = invalid.closest("details");
+      if (details) details.open = true;
+      invalid.reportValidity();
+      return null;
+    }
+    const startBuffs = readBuffs();
+    return { ...requestSettings(), targetId: target?.id, ...(Object.keys(startBuffs).length && { startBuffs }) };
+  }
+
+  /** @param {(input: HTMLInputElement) => string} value */
+  const setBuffs = value => {
+    for (const input of buffInputs) input.value = value(input);
+    buffsChanged();
+  };
+
+  /** Offers the stats this build has. @param {{ id: string, name: string } | null} next @param {Record<string, any>} [stats] @param {Record<string, number>} [limits] */
+  function setTarget(next, stats = {}, limits) {
     target = next;
+    if (next) setLimits(limits);
     const chosen = select.value;
     const available = next ? CURVE_STATS.filter(stat => Number(stats[stat]) > 0) : [];
     select.replaceChildren(...available.map(stat => Object.assign(document.createElement("option"), { value: stat, textContent: statLabel(stat) })));
     if (available.includes(chosen)) select.value = chosen;
     panel.hidden = !available.length;
-    rankController?.abort();
-    rankController = null;
-    rankOutput.replaceChildren();
-    rankStatus.textContent = "";
-    rankButton.disabled = !next;
+    resetRanking();
+    resetNeeded();
     reset();
   }
 
+  setLimits();
+  for (const input of buffInputs) input.addEventListener("input", buffsChanged);
+  document.querySelector("#maxStartBuffs")?.addEventListener("click", () => setBuffs(input => (["Haste", "Inspiration"].includes(input.name) ? input.max : input.value)));
+  document.querySelector("#clearStartBuffs")?.addEventListener("click", () => setBuffs(() => "0"));
+  goal.addEventListener("change", resetNeeded);
+  neededButton.addEventListener("click", async () => {
+    if (!target || neededButton.disabled) return;
+    const settings = fightSettings();
+    if (!settings) return;
+    const current = new AbortController();
+    neededController = current;
+    neededButton.disabled = true;
+    neededOutput.replaceChildren();
+    neededStatus.textContent = `Simulating ${target.name} with more attack and max HP…`;
+    try {
+      const { needed } = await api("/api/needed-stats", { method: "POST", signal: current.signal, body: JSON.stringify({ ...settings, goal: Number(goal.value) }) });
+      if (current.signal.aborted) return;
+      neededStatus.textContent = needed.status === "ok" ? "" : needed.reason ?? "The search is unavailable.";
+      if (needed.status === "ok") neededOutput.replaceChildren(...renderNeeded(needed));
+    } catch (error) {
+      if (!current.signal.aborted) neededStatus.textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (!current.signal.aborted) neededButton.disabled = false;
+    }
+  });
   select.addEventListener("change", reset);
   button.addEventListener("click", async () => {
     if (!target || button.disabled) return;
+    const settings = fightSettings();
+    if (!settings) return;
     const current = new AbortController();
     controller = current;
     button.disabled = true;
@@ -155,7 +297,7 @@ export function initStatCurve({ api, requestSettings }) {
     status.textContent = `Simulating ${target.name} with more and less ${statLabel(select.value)}…`;
     try {
       const { curve } = await api("/api/stat-curve", { method: "POST", signal: current.signal,
-        body: JSON.stringify({ ...requestSettings(), targetId: target.id, stat: select.value }) });
+        body: JSON.stringify({ ...settings, stat: select.value }) });
       if (current.signal.aborted) return;
       status.textContent = curve.status === "ok" ? "" : curve.reason ?? "The curve is unavailable.";
       if (curve.status === "ok") output.replaceChildren(...renderCurve(curve));
@@ -167,6 +309,8 @@ export function initStatCurve({ api, requestSettings }) {
   });
   rankButton.addEventListener("click", async () => {
     if (!target || rankButton.disabled) return;
+    const settings = fightSettings();
+    if (!settings) return;
     const current = new AbortController();
     rankController = current;
     rankButton.disabled = true;
@@ -174,7 +318,7 @@ export function initStatCurve({ api, requestSettings }) {
     rankStatus.textContent = `Simulating ${target.name} with 10% more of each stat…`;
     try {
       const { ranking } = await api("/api/stat-ranking", { method: "POST", signal: current.signal,
-        body: JSON.stringify({ ...requestSettings(), targetId: target.id }) });
+        body: JSON.stringify(settings) });
       if (current.signal.aborted) return;
       rankStatus.textContent = ranking.status === "ok" ? "" : ranking.reason ?? "The comparison is unavailable.";
       if (ranking.status === "ok") rankOutput.replaceChildren(...renderRanking(ranking));

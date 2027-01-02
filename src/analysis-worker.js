@@ -8,7 +8,7 @@ import { readOnlyGameBundle as readGameBundle } from "./sketch-data.js";
 import { findReplayCatalog } from "./catalog-history.js";
 import { createBoardQPool } from "./board-q-worker.js";
 import { createFarmForecastPool } from "./farm-forecast-worker.js";
-import { planStatCurve, rankStats } from "./stat-curve.js";
+import { planNeededStats, planStatCurve, rankStats } from "./stat-curve.js";
 import { createSteamFightForecast } from "./steam-fight-forecast.js";
 import { createCompanionAnalysis, createWebAnalysis, createWebFarmProgress, createWebFirstWinPlan, createWebLongFarmPlan, createWebMeditationPlan, verifyReplaySave } from "./web-core.js";
 
@@ -28,7 +28,7 @@ if (workerData === workerName && parentPort) {
         pool.close();
       }
     },
-    longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, statCurve: planStatCurve, statRanking: rankStats, farmProgress: createWebFarmProgress,
+    longFarm: createWebLongFarmPlan, meditation: createWebMeditationPlan, firstWin: createWebFirstWinPlan, statCurve: planStatCurve, statRanking: rankStats, neededStats: planNeededStats, farmProgress: createWebFarmProgress,
   };
   // A worker's model is fixed. The catalog cache returns a new immutable object
   // after a file changes. Cache only deterministic loadout comparisons.
@@ -214,6 +214,9 @@ export function createAnalysisRunner({ maxQueued = 2, onWorkerError } = {}) {
     },
     runStatRanking(dataPath, options, signal) {
       return runRequest({ dataPath, options, mode: "statRanking" }, undefined, signal);
+    },
+    runNeededStats(dataPath, options, signal) {
+      return runRequest({ dataPath, options, mode: "neededStats" }, undefined, signal);
     },
     close() {
       closed = true;

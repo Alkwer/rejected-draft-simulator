@@ -3,10 +3,10 @@ import test from "node:test";
 import { createFightTrace } from "../src/fight-trace.js";
 import { createWebAnalysis } from "../src/web-core.js";
 import { pairedMeanChange, pairedRateChange } from "../src/paired-comparison.js";
-import { planStatCurve, rankStats } from "../src/stat-curve.js";
+import { planNeededStats, planStatCurve, rankStats, readStartBuffs } from "../src/stat-curve.js";
 import { axisTicks, endedBy, valueAt } from "../web/charts.js";
 import { followPause, followStatus } from "../web/slot-follow.js";
-import { curveSummary, rankingSummary } from "../web/stat-curve.js";
+import { buffSummary, curveSummary, neededSummary, rankingSummary } from "../web/stat-curve.js";
 import { formatSensitivity } from "../web/what-if.js";
 
 const sketches = { wall: { id: "wall", name: "Wall", rarity: "opus", stats: { maxHp: 200, attack: 10, attackSpeed: 1000 } } };
@@ -48,6 +48,85 @@ test("the stat curve explains what it cannot draw", () => {
   assert.match(planStatCurve({ save: { state: save.state }, sketches, targetId: "wall", stat: "attack" }).reason, /full Steam save/);
   assert.throws(() => planStatCurve({ save, sketches, targetId: "missing", stat: "attack" }), { status: 400 });
   assert.throws(() => planStatCurve({ save, sketches, targetId: "wall", stat: "constructor" }), { status: 400 });
+});
+
+test("the needed raise reaches the goal and nothing much smaller does", () => {
+  const needed = planNeededStats({ save, sketches, targetId: "wall", goal: 0.9, maxSeconds: 60 });
+  assert.equal(needed.status, "ok");
+  assert.equal(needed.reached, false);
+  assert.ok(needed.now.winRate < 0.9);
+  const [both, attack, health] = needed.groups;
+  assert.deepEqual([both.stats, attack.stats, health.stats], [["attack", "maxHp"], ["attack"], ["maxHp"]]);
+  for (const group of needed.groups) {
+    assert.equal(group.status, "ok");
+    assert.ok(group.factor > 1 && group.upper >= 0.9, JSON.stringify(group));
+    assert.ok(both.factor <= group.factor, "raising both never needs a larger multiple than one alone");
+  }
+  const below = Object.fromEntries(Object.entries(save.state.playerStats).map(([stat, value]) => [stat, ["attack", "maxHp"].includes(stat) ? value * both.factor * 0.85 : value]));
+  assert.ok(planNeededStats({ save: { ...save, state: { ...save.state, playerStats: below } }, sketches, targetId: "wall", goal: 0.9, maxSeconds: 60 }).now.winRate < 0.9);
+  assert.match(neededSummary(needed), /^You win .* now\. For 90% you need about ×.* both attack and max HP\.$/);
+  assert.deepEqual(needed, planNeededStats({ save, sketches, targetId: "wall", goal: 0.9, maxSeconds: 60 }));
+});
+
+test("the needed raise says when no search is possible or required", () => {
+  const strong = { ...save, state: { ...save.state, playerStats: { ...save.state.playerStats, attack: 1e6, maxHp: 1e6 } } };
+  const met = planNeededStats({ save: strong, sketches, targetId: "wall", goal: 0.99, maxSeconds: 60 });
+  assert.deepEqual([met.reached, met.groups], [true, []]);
+  assert.match(neededSummary(met), /already meets the 99% goal/);
+  const immortal = { wall: { ...sketches.wall, stats: { ...sketches.wall.stats, maxHp: 1e300, attack: 0 } } };
+  const never = planNeededStats({ save, sketches: immortal, targetId: "wall", goal: 0.5, maxSeconds: 5 });
+  assert.ok(never.groups.every(({ status }) => status === "unreachable"));
+  assert.match(neededSummary(never), /do not reach 50%/);
+  const late = planNeededStats({ save, sketches, targetId: "wall", goal: 0.9, maxSeconds: 60, budgetMs: -1 });
+  assert.ok(late.groups.every(({ status }) => status === "out_of_time"));
+  for (const goal of [0, 1, "0.5", NaN]) assert.throws(() => planNeededStats({ save, sketches, targetId: "wall", goal }), { status: 400 });
+  assert.equal(planNeededStats({ save: { state: save.state }, sketches, targetId: "wall", goal: 0.5 }).status, "unavailable");
+});
+
+test("starting buffs follow the limits this save has", () => {
+  const raised = { ...save, state: { ...save.state, fundamentals: { inspirationCapBonus: 1000 }, multiverse: { resolvedEffects: { hasteStackCapBonus: 500 } } } };
+  const startBuffs = { Haste: 1500, Inspiration: 1100 };
+  assert.deepEqual(planNeededStats({ save: raised, sketches, targetId: "wall", goal: 0.9, maxSeconds: 60, startBuffs }).startBuffs, startBuffs);
+  assert.throws(() => planNeededStats({ save: raised, sketches, targetId: "wall", goal: 0.9, startBuffs: { Inspiration: 1101 } }), { status: 400 });
+  assert.throws(() => planNeededStats({ save, sketches, targetId: "wall", goal: 0.9, startBuffs }), { status: 400 });
+  const { startBuffLimits } = createWebAnalysis({ save: raised, sketches, targetId: "wall", trials: 20, maxSeconds: 30 });
+  assert.deepEqual(startBuffLimits, { Haste: 1500, Inspiration: 1100, Leap: 1000, EnergyWave: 1000 });
+});
+
+test("an unfinished search is reported as enough, not as needed", () => {
+  const group = { stats: ["attack", "maxHp"], status: "ok", factor: 65536 };
+  const summary = exact => neededSummary({ goal: 0.9, reached: false, now: { winRate: 0 }, groups: [{ ...group, exact }] });
+  assert.match(summary(true), /you need about ×/);
+  assert.match(summary(false), /is enough for 90%, but the search ran out of time, so less may do\.$/);
+});
+
+test("the needed raise tries the largest multiple and narrow ranges", () => {
+  const harmless = { wall: { ...sketches.wall, stats: { maxHp: 1e25, attack: 0, attackSpeed: 1000 } } };
+  const build = (/** @type {object} */ playerStats) => ({ ...save, state: { ...save.state, playerStats: { minDamage: 100, maxDamage: 100, attackSpeed: 1000, ...playerStats } } });
+  const huge = planNeededStats({ save: build({ maxHp: 100, attack: 1 }), sketches: harmless, targetId: "wall", goal: 0.9, maxSeconds: 5 });
+  assert.deepEqual(huge.groups.slice(0, 2).map(({ status }) => status), ["ok", "ok"]);
+  // One hit wins from x1.5, and from x1.6 a single parry is lethal.
+  const parry = { wall: { ...sketches.wall, stats: { maxHp: 15, attack: 0, attackSpeed: 1000, parry: 10, parryDamage: 100 } } };
+  const narrow = planNeededStats({ save: build({ maxHp: 16, attack: 10, attackSpeed: 2000 }), sketches: parry, targetId: "wall", goal: 0.95, maxSeconds: 5 });
+  const attack = narrow.groups.find(({ stats }) => stats.join() === "attack");
+  assert.equal(attack.status, "ok");
+  assert.ok(attack.factor >= 1.5 && attack.factor < 1.6, String(attack.factor));
+});
+
+test("starting buffs change every comparison and keep the game's limits", () => {
+  const startBuffs = { Haste: 1000, Inspiration: 100 };
+  const needed = planNeededStats({ save, sketches, targetId: "wall", goal: 0.9, maxSeconds: 60, startBuffs });
+  assert.ok(needed.now.winRate > needed.fresh.winRate);
+  assert.match(neededSummary(needed), /^With these buffs you win .* From a fresh start you win /);
+  const plain = planStatCurve({ save, sketches, targetId: "wall", stat: "attack", maxSeconds: 60 });
+  const buffed = planStatCurve({ save, sketches, targetId: "wall", stat: "attack", maxSeconds: 60, startBuffs });
+  assert.ok(buffed.points.find(({ factor }) => factor === 1).winRate > plain.points.find(({ factor }) => factor === 1).winRate);
+  assert.deepEqual(planStatCurve({ save, sketches, targetId: "wall", stat: "attack", maxSeconds: 60, startBuffs: { Haste: 0 } }), plain);
+  assert.ok(rankStats({ save, sketches, targetId: "wall", maxSeconds: 60, startBuffs }).winRate > rankStats({ save, sketches, targetId: "wall", maxSeconds: 60 }).winRate);
+  assert.equal(readStartBuffs(undefined), null);
+  for (const bad of [{ Haste: 1001 }, { Inspiration: -1 }, { Haste: 1.5 }, { Haste: "5" }, { Poison: 1 }, { constructor: 1 }, [], "Haste"]) assert.throws(() => readStartBuffs(bad), { status: 400 });
+  assert.equal(buffSummary(startBuffs), "1,000 Haste and 100 Inspiration");
+  assert.equal(buffSummary({}), "none");
 });
 
 test("the health line covers the fight without changing its trace", () => {

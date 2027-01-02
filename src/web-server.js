@@ -598,7 +598,7 @@ export function createWebServer({
           routeStepLimit: limits.routeSteps,
         });
       }
-      if (["/api/artist", "/api/all-percent", "/api/skill-ranking", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/artist", "/api/clear-order", "/api/all-percent", "/api/skill-ranking", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         let save;
         if (body.saveSource === "steam") {
@@ -617,6 +617,15 @@ export function createWebServer({
         const signal = analysisSignal(res);
         if (url.pathname === "/api/artist") {
           const plan = await heavyJobs.run(jobSignal => runSimulationJob("artist", { state, baseStats, sketches: bundle.sketches, skillTree: bundle.skillTree, shopUpgrades: bundle.shopUpgrades ?? null }, { signal: jobSignal }), { signal });
+          return sendJson(res, { ok: true, plan });
+        }
+        if (url.pathname === "/api/clear-order") {
+          const { maxSeconds = 300 } = body;
+          validateFightSettings({ ...body, maxSeconds }, { minSeconds: 5, step: 5 });
+          const plan = await heavyJobs.run(jobSignal => runSimulationJob("clear-order", {
+            state, baseStats, sketches: bundle.sketches, skillTree: bundle.skillTree, shopUpgrades: bundle.shopUpgrades ?? null, maxSeconds,
+          }, { signal: jobSignal }), { signal });
+          logInfo(`POST /api/clear-order ${plan.status} ${formatDurationMs(performance.now() - startedAt)}`);
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/all-percent") {
@@ -803,7 +812,7 @@ export function createWebServer({
         return sendJson(res, payload);
       }
 
-      if (["/api/analyze", "/api/what-if", "/api/long-farm", "/api/meditation", "/api/stat-curve", "/api/stat-ranking", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/analyze", "/api/what-if", "/api/long-farm", "/api/meditation", "/api/stat-curve", "/api/stat-ranking", "/api/needed-stats", "/api/first-win", "/api/farm-progress"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.jsonBytes);
         const { maxSeconds = 300 } = body;
         validateFightSettings(body, { minSeconds: 5, step: 5 });
@@ -858,17 +867,24 @@ export function createWebServer({
         }
         if (url.pathname === "/api/stat-curve") {
           const curve = await analysisRunner.runStatCurve(catalogPath, {
-            ...catalogIdentity, save, targetId: body.targetId, stat: body.stat, seed: body.seed ?? "stat-curve", maxSeconds,
+            ...catalogIdentity, save, targetId: body.targetId, stat: body.stat, seed: body.seed ?? "stat-curve", maxSeconds, startBuffs: body.startBuffs,
           }, signal);
           logAnalysisDone();
           return sendJson(res, { ok: true, curve });
         }
         if (url.pathname === "/api/stat-ranking") {
           const ranking = await analysisRunner.runStatRanking(catalogPath, {
-            ...catalogIdentity, save, targetId: body.targetId, seed: body.seed ?? "stat-ranking", maxSeconds,
+            ...catalogIdentity, save, targetId: body.targetId, seed: body.seed ?? "stat-ranking", maxSeconds, startBuffs: body.startBuffs,
           }, signal);
           logAnalysisDone();
           return sendJson(res, { ok: true, ranking });
+        }
+        if (url.pathname === "/api/needed-stats") {
+          const needed = await analysisRunner.runNeededStats(catalogPath, {
+            ...catalogIdentity, save, targetId: body.targetId, goal: body.goal, seed: body.seed ?? "needed-stats", maxSeconds, startBuffs: body.startBuffs,
+          }, signal);
+          logAnalysisDone();
+          return sendJson(res, { ok: true, needed });
         }
         if (url.pathname === "/api/first-win") {
           if (!Number.isInteger(body.sessionSeconds) || body.sessionSeconds < 60 || body.sessionSeconds > 86400) {
