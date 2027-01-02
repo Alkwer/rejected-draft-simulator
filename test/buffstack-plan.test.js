@@ -146,3 +146,83 @@ test("planBuffstack reports unavailable reasons and formats carried buffs", () =
   assert.equal(formatCarriedBuffs({}), "no buffs");
   assert.equal(formatCarriedBuffs({ Haste: 1000, Thorns: 2500 }), "1,000 Haste, 2,500 Thorns");
 });
+
+test("planBuffstack excludes unsettable ramps from the executable chain and warns to unlock them", () => {
+  const player = { maxHp: 500, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, hasteChance: 400 };
+  const sketches = {
+    unknown_ramp: sketch("unknown_ramp", { maxHp: 100, attack: 1 }),
+    boss: sketch("boss", { maxHp: 400, attack: 10 }),
+  };
+  const plan = planBuffstack({
+    ...saveState(sketches, player, { glossaryUnlocks: ["boss"] }),
+    targetId: "boss",
+  });
+  assert.equal(plan.status, "ok");
+  assert.equal(plan.rampCount, 0);
+  assert.equal(plan.recommended, null);
+  assert.ok(plan.warnings.some(w => w.includes("UNKNOWN_RAMP")));
+});
+
+test("planBuffstack respects Review Audit order and warns when the target is below the audit limit", () => {
+  const player = { maxHp: 500, attack: 10, attackSpeed: 1000, minDamage: 100, maxDamage: 100, hasteChance: 400 };
+  const sketches = {
+    safe_ramp: sketch("safe_ramp", { maxHp: 100, attack: 1 }),
+    boss: sketch("boss", { maxHp: 400, attack: 10 }),
+  };
+  const plan = planBuffstack({
+    ...saveState(sketches, player, {
+      reviewAuditUnlocked: true,
+      reviewAuditLimit: 5,
+      sketchVictories: { safe_ramp: 5, boss: 0 },
+    }),
+    targetId: "boss",
+  });
+  assert.equal(plan.status, "ok");
+  assert.equal(plan.recommended.rampFights, 0, "Audit enters the target before a ramp already at the audit limit");
+  assert.ok(plan.warnings.some(w => w.includes("Review Audit")));
+});
+
+test("planBuffstack does not count fresh target wins when the ramp chain breaks", () => {
+  // Each individual fight against `chip` wins at full HP, but accumulated damage kills the player mid-chain.
+  const player = { maxHp: 100, attack: 20, attackSpeed: 1000, minDamage: 100, maxDamage: 100, hasteChance: 100 };
+  const sketches = {
+    chip: sketch("chip", { maxHp: 80, attack: 15 }),
+    easy_target: sketch("easy_target", { maxHp: 20, attack: 1 }),
+  };
+  const plan = planBuffstack({ ...saveState(sketches, player), targetId: "easy_target" });
+  assert.equal(plan.status, "ok");
+  assert.equal(plan.recommended.brokeRate, 1);
+  assert.equal(plan.recommended.winRate, 0, "broken ramp trials must not count as target wins");
+});
+
+test("planBuffstack applies ramp stat rewards before fighting the target", () => {
+  const player = { maxHp: 300, attack: 5, attackSpeed: 1000, minDamage: 100, maxDamage: 100, lifesteal: 10 };
+  const sketches = {
+    gift_ramp: { ...sketch("gift_ramp", { maxHp: 20, attack: 1 }), rewards: [{ statName: "attack", amount: 50 }] },
+    boss: sketch("boss", { maxHp: 500, attack: 20 }),
+  };
+  const plan = planBuffstack({
+    ...saveState(sketches, player, { fundamentals: { maxVictories: 5, portfolioPriorityMax: 3, lookahead: 20 } }),
+    targetId: "boss",
+  });
+  assert.equal(plan.status, "ok");
+  assert.equal(plan.freshTarget.winRate, 0);
+  assert.equal(plan.recommended.winRate, 1, "attack rewards from the ramp make the target beatable");
+});
+
+test("planBuffstack continues advancing Thorns beyond 40 ramp fights", () => {
+  const player = { maxHp: 5000, attack: 20, attackSpeed: 1000, minDamage: 100, maxDamage: 100, lifesteal: 20, thornsChance: 100 };
+  const sketches = {
+    safe_ramp: sketch("safe_ramp", { maxHp: 40, attack: 1 }),
+    boss: sketch("boss", { maxHp: 100, attack: 1 }),
+  };
+  const shortPlan = planBuffstack({
+    ...saveState(sketches, player, { fundamentals: { maxVictories: 20, portfolioPriorityMax: 3, lookahead: 20 } }),
+    targetId: "boss",
+  });
+  const longPlan = planBuffstack({
+    ...saveState(sketches, player, { fundamentals: { maxVictories: 60, portfolioPriorityMax: 3, lookahead: 20 } }),
+    targetId: "boss",
+  });
+  assert.ok(longPlan.recommended.carriedBuffs.Thorns > shortPlan.recommended.carriedBuffs.Thorns);
+});

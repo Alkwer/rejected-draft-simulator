@@ -1,24 +1,36 @@
 // @ts-check
 import { CAPPED_START_BUFFS, startBuffLimits } from "../web/start-buffs.js";
+import { nextByPriority } from "./clear-order.js";
 import { createContinuedFight, createSeededFight } from "./combat.js";
-import { createRng } from "./rng.js";
 import { buildSteamEnemy, enemyFromSketch } from "./combat/steam-encounter.js";
 import { cleanSlateStatuses, HARMFUL_STATUSES, hasHarmfulStatusPressure, SELF_BUFF_TO_STAT } from "./combat/statuses.js";
 import { cleanSlateRules } from "./fight-chain.js";
 import { freshFarmAssumptions, unavailableReason, visibleFarmSketchIds } from "./long-farm-plan.js";
+import { RewardProjectionError } from "./rewards.js";
+import { createRng } from "./rng.js";
+import { projectVictories } from "./route.js";
 import { sketchIds, toNumber } from "./save.js";
 import { getSketchFightEligibility } from "./tool-rules.js";
-import { creditsForVictory, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
+import { creditsForVictory, maxSketchVictories, remainingSketchVictories, victoryCreditRules } from "./victory-limit.js";
 
 const SCOUT_TRIALS = 12;
 const TARGET_TRIALS = 64;
 const CHAIN_TRIALS = 32;
-const MAX_SIM_FIGHTS_PER_RAMP = 40;
 const BUDGET_MS = 15_000;
 const CORE_BUFFS = ["Haste", "Inspiration"];
 const BUFF_NAMES = Object.keys(SELF_BUFF_TO_STAT);
 
 /** @typedef {"clear_first" | "ramp" | "target" | "skip"} BuffstackRole */
+
+/** @param {any} state */
+const auditLimit = state => (state.reviewAuditUnlocked && state.autoAdvanceUnlocked ? toNumber(state.reviewAuditLimit) : 0);
+
+/** @param {any} state @param {string} id */
+function victoriesToNext(state, id) {
+  const limit = Math.min(auditLimit(state), maxSketchVictories(state));
+  const done = toNumber(state.sketchVictories?.[id]);
+  return done < limit ? limit - done : remainingSketchVictories(state, id);
+}
 
 /**
  * Maximum capped starting buffs this build can generate on its own.
@@ -116,61 +128,93 @@ function scoutCandidate({ sketch, id, state, baseStats, assumptions, maxSeconds,
 }
 
 /**
- * Simulates chaining through the selected ramp sketches with Auto Challenge + Portfolio Review,
- * then immediately fighting the target with the carried health and buff stacks.
- * @param {{ ramps: any[], targetSketch: any, targetId: string, state: any, baseStats: any, sketches: Record<string, any>, maxSeconds: number, seed: string, victoryLapActive: boolean, limits: Record<string, number>, cappedSources: string[], trials: number, deadline: number, now: () => number }} options
+ * Simulates chaining through the executable priority order (including Review Audit and victory rewards)
+ * until Portfolio Review reaches the target, then fights the target with the carried health and buff stacks.
+ * @param {{ rampIds: string[], catalog: string[], preset: Record<string, number>, targetId: string, state: any, baseStats: any, sketches: Record<string, any>, maxSeconds: number, seed: string, victoryLapActive: boolean, limits: Record<string, number>, cappedSources: string[], trials: number, deadline: number, now: () => number }} options
  */
 function simulateBuffChain({
-  ramps, targetSketch, targetId, state, baseStats, sketches, maxSeconds, seed,
+  rampIds, catalog, preset, targetId, state, baseStats, sketches, maxSeconds, seed,
   victoryLapActive, limits, cappedSources, trials, deadline, now,
 }) {
-  const chainState = { ...state, victoryLapActive };
-  const baseAssumptions = freshFarmAssumptions(chainState);
-  const creditRules = victoryCreditRules(chainState);
-  const cleanSlate = cleanSlateRules(chainState);
+  const initialState = { ...state, victoryLapActive };
+  const baseAssumptions = freshFarmAssumptions(initialState);
+  const creditRules = victoryCreditRules(initialState);
+  const cleanSlate = cleanSlateRules(initialState);
   const hasThorns = toNumber(baseStats?.thornsChance) > 0;
-  const targetEnemy = buildSteamEnemy(enemyFromSketch(targetSketch, targetId), baseAssumptions.steam);
+  const activePoolSet = new Set([...rampIds, targetId]);
+  const activeCatalog = catalog.filter(id => activePoolSet.has(id));
 
-  const rampRunners = ramps.map(ramp => {
-    const enemy = buildSteamEnemy(enemyFromSketch(sketches[ramp.id], ramp.id), baseAssumptions.steam);
+  /** @param {string} id @param {any} stats @param {any} assumptions */
+  function buildRunners(id, stats, assumptions) {
+    const enemy = buildSteamEnemy(enemyFromSketch(sketches[id], id), assumptions.steam);
     return {
-      ramp,
-      fresh: createContinuedFight({ player: baseStats, enemy, maxSeconds, assumptions: { ...baseAssumptions, flowStateActive: false } }),
-      chained: createContinuedFight({ player: baseStats, enemy, maxSeconds, assumptions: { ...baseAssumptions, flowStateActive: true, flowStateKnownTargetIds: [ramp.id] } }),
+      fresh: createContinuedFight({ player: stats, enemy, maxSeconds, assumptions: { ...assumptions, flowStateActive: false } }),
+      chained: createContinuedFight({ player: stats, enemy, maxSeconds, assumptions: { ...assumptions, flowStateActive: true, flowStateKnownTargetIds: [id] } }),
     };
-  });
+  }
 
-  const targetFresh = createContinuedFight({ player: baseStats, enemy: targetEnemy, maxSeconds, assumptions: { ...baseAssumptions, flowStateActive: false } });
-  const targetChained = createContinuedFight({ player: baseStats, enemy: targetEnemy, maxSeconds, assumptions: { ...baseAssumptions, flowStateActive: true, flowStateKnownTargetIds: [targetId] } });
+  /** @type {Map<string, ReturnType<typeof buildRunners>>} */
+  const baseRunnerCache = new Map();
+  /** @param {string} id @param {any} stats @param {boolean} statsChanged */
+  function getRunners(id, stats, statsChanged) {
+    if (!statsChanged) {
+      let cached = baseRunnerCache.get(id);
+      if (!cached) {
+        cached = buildRunners(id, stats, baseAssumptions);
+        baseRunnerCache.set(id, cached);
+      }
+      return cached;
+    }
+    return buildRunners(id, stats, baseAssumptions);
+  }
 
   let completed = 0;
   let targetWins = 0;
   let totalRampSeconds = 0;
   let totalRampFights = 0;
   let brokeBeforeTarget = 0;
+  let truncated = false;
   /** @type {Record<string, number>} */
   const carriedTotals = Object.fromEntries(BUFF_NAMES.map(name => [name, 0]));
 
   for (let trial = 0; trial < trials; trial += 1) {
-    if (trial > 0 && now() > deadline) break;
+    if (trial > 0 && now() > deadline) {
+      truncated = true;
+      break;
+    }
+    let simState = { ...initialState, sketchVictories: { ...(initialState.sketchVictories ?? {}) } };
+    let simStats = baseStats;
+    let statsChanged = false;
     /** @type {{ hp: number, statuses: Record<string, number> } | null} */
     let carried = null;
     let rampSeconds = 0;
     let rampFights = 0;
     let lostChain = false;
+    let trialTruncated = false;
 
-    for (const { ramp, fresh, chained } of rampRunners) {
-      let remaining = ramp.remaining;
-      let simulated = 0;
+    for (;;) {
+      const remainingIds = activeCatalog.filter(id => remainingSketchVictories(simState, id) > 0);
+      const nextId = nextByPriority(remainingIds, preset, simState);
+      if (!nextId || nextId === targetId) break;
+
+      let stepRemaining = victoriesToNext(simState, nextId);
+      const hasRewards = (sketches[nextId]?.rewards?.length ?? 0) > 0;
+      let runners = getRunners(nextId, simStats, statsChanged);
+      let stepSimulated = 0;
       let stepSeconds = 0;
       let stepCredits = 0;
-      while (remaining > 0 && simulated < MAX_SIM_FIGHTS_PER_RAMP) {
-        if (carried && cleanSlate) {
-          carried = { hp: carried.hp, statuses: cleanSlateStatuses(createRng(`${seed}:${trial}:${ramp.id}:${simulated}:cs`), carried.statuses, cleanSlate) };
+
+      while (stepRemaining > 0) {
+        if (now() > deadline) {
+          trialTruncated = true;
+          break;
         }
-        const fight = carried ? chained : fresh;
-        const result = fight(`${seed}:${trial}:${ramp.id}:${simulated}`, carried);
-        simulated += 1;
+        if (carried && cleanSlate) {
+          carried = { hp: carried.hp, statuses: cleanSlateStatuses(createRng(`${seed}:${trial}:${nextId}:${rampFights}:cs`), carried.statuses, cleanSlate) };
+        }
+        const fight = carried ? runners.chained : runners.fresh;
+        const result = fight(`${seed}:${trial}:${nextId}:${rampFights}`, carried);
+        stepSimulated += 1;
         rampFights += 1;
         rampSeconds += result.seconds;
         stepSeconds += result.seconds;
@@ -180,37 +224,65 @@ function simulateBuffChain({
           break;
         }
         carried = { hp: result.playerHp, statuses: result.playerStatuses };
-        const credits = creditsForVictory(result.overkillRatio, creditRules);
-        remaining -= credits;
-        stepCredits += credits;
-        if (!hasThorns && remaining > 0 && allCappedBuffsFull(carried.statuses, cappedSources, limits) && carried.hp >= toNumber(baseStats.maxHp) * 0.99) {
-          const avgCredits = stepCredits / simulated;
-          const avgSec = stepSeconds / simulated;
-          const estMoreFights = Math.ceil(remaining / Math.max(1, avgCredits));
+        const rawCredits = creditsForVictory(result.overkillRatio, creditRules);
+        const appliedCredits = Math.min(stepRemaining, rawCredits);
+        stepRemaining -= appliedCredits;
+        stepCredits += appliedCredits;
+
+        if (hasRewards) {
+          try {
+            const won = projectVictories(/** @type {any} */ ({
+              state: simState, baseStats: simStats, sketches, ids: [nextId],
+              requireAvailability: false, steamVictoriesPerFight: appliedCredits,
+            }));
+            simState = { ...won.state, victoryLapActive };
+            simStats = won.stats;
+            statsChanged = true;
+            runners = getRunners(nextId, simStats, true);
+          } catch (error) {
+            if (!(error instanceof RewardProjectionError)) throw error;
+            simState = { ...simState, sketchVictories: { ...simState.sketchVictories, [nextId]: toNumber(simState.sketchVictories?.[nextId]) + appliedCredits } };
+          }
+        } else {
+          simState = { ...simState, sketchVictories: { ...simState.sketchVictories, [nextId]: toNumber(simState.sketchVictories?.[nextId]) + appliedCredits } };
+        }
+
+        // Only fast-forward when the combat state is stationary: no rewards, no Clean Slate,
+        // no unbounded Thorns growth, capped buffs already maxed, and player staying at full HP.
+        if (!hasRewards && !hasThorns && !cleanSlate && stepRemaining > 0 && stepSimulated >= 3
+            && allCappedBuffsFull(carried.statuses, cappedSources, limits)
+            && carried.hp >= toNumber(simStats.maxHp) * 0.99) {
+          const avgCredits = Math.max(1, stepCredits / stepSimulated);
+          const avgSec = stepSeconds / stepSimulated;
+          const estMoreFights = Math.ceil(stepRemaining / avgCredits);
           rampFights += estMoreFights;
           rampSeconds += estMoreFights * avgSec;
-          remaining = 0;
+          simState = { ...simState, sketchVictories: { ...simState.sketchVictories, [nextId]: toNumber(simState.sketchVictories?.[nextId]) + stepRemaining } };
           break;
         }
       }
-      if (remaining > 0 && simulated >= MAX_SIM_FIGHTS_PER_RAMP && !lostChain) {
-        const avgCredits = Math.max(1, stepCredits / simulated);
-        const avgSec = stepSeconds / simulated;
-        const estMoreFights = Math.ceil(remaining / avgCredits);
-        rampFights += estMoreFights;
-        rampSeconds += estMoreFights * avgSec;
-      }
-      if (lostChain) break;
+      if (lostChain || trialTruncated) break;
     }
 
-    if (lostChain) brokeBeforeTarget += 1;
+    if (trialTruncated) {
+      truncated = true;
+      break;
+    }
+    if (lostChain) {
+      brokeBeforeTarget += 1;
+      totalRampSeconds += rampSeconds;
+      totalRampFights += rampFights;
+      completed += 1;
+      continue;
+    }
     if (carried && cleanSlate) {
       carried = { hp: carried.hp, statuses: cleanSlateStatuses(createRng(`${seed}:${trial}:target:cs`), carried.statuses, cleanSlate) };
     }
     if (carried) {
       for (const name of BUFF_NAMES) carriedTotals[name] += toNumber(carried.statuses?.[name]);
     }
-    const targetResult = (carried ? targetChained : targetFresh)(`${seed}:${trial}:target`, carried);
+    const targetRunners = getRunners(targetId, simStats, statsChanged);
+    const targetResult = (carried ? targetRunners.chained : targetRunners.fresh)(`${seed}:${trial}:target`, carried);
     if (targetResult.winner === "player") targetWins += 1;
     totalRampSeconds += rampSeconds;
     totalRampFights += rampFights;
@@ -224,13 +296,14 @@ function simulateBuffChain({
 
   return {
     trials: completed,
-    winRate: targetWins / count,
+    winRate: completed > 0 ? targetWins / count : 0,
     wins: targetWins,
-    rampSeconds: totalRampSeconds / count,
-    rampFights: Math.round(totalRampFights / count),
-    brokeRate: brokeBeforeTarget / count,
+    rampSeconds: completed > 0 ? totalRampSeconds / count : 0,
+    rampFights: completed > 0 ? Math.round(totalRampFights / count) : 0,
+    brokeRate: completed > 0 ? brokeBeforeTarget / count : 0,
     carriedBuffs,
     victoryLapActive,
+    ...(truncated && { truncated: true }),
   };
 }
 
@@ -291,9 +364,11 @@ export function planBuffstack({
     scouted.push(scoutCandidate({ sketch: sketches[id], id, state, baseStats, assumptions, maxSeconds, seed }));
   }
 
-  const ramps = scouted.filter(item => item.safe);
-  const clearFirst = levels >= 3 ? scouted.filter(item => !item.safe && item.winRate >= 0.5) : [];
-  const skipCandidates = scouted.filter(item => !item.safe && (levels < 3 || item.winRate < 0.5));
+  // Only sketches unlocked in the glossary can receive a priority number; unnumbered sketches sort at 9 (after the target).
+  const ramps = scouted.filter(item => item.safe && known.has(item.id));
+  const unknownSafeRamps = scouted.filter(item => item.safe && !known.has(item.id));
+  const clearFirst = levels >= 3 ? scouted.filter(item => !item.safe && item.winRate >= 0.5 && known.has(item.id)) : [];
+  const skipCandidates = scouted.filter(item => !item.safe && (levels < 3 || item.winRate < 0.5 || !known.has(item.id)));
 
   const rampPriority = clearFirst.length ? 2 : 1;
   const targetPriority = Math.min(levels, rampPriority + 1);
@@ -333,16 +408,17 @@ export function planBuffstack({
   }, "target", targetPriority);
   for (const item of skipCandidates) addRow(item, "skip", 0);
 
-  const recommended = ramps.length
+  const rampIds = ramps.map(item => item.id);
+  const recommended = rampIds.length
     ? simulateBuffChain({
-        ramps, targetSketch, targetId, state, baseStats, sketches, maxSeconds, seed: `${seed}:off`,
+        rampIds, catalog, preset, targetId, state, baseStats, sketches, maxSeconds, seed: `${seed}:off`,
         victoryLapActive: false, limits, cappedSources, trials: CHAIN_TRIALS, deadline, now,
       })
     : null;
 
-  const withVictoryLap = ramps.length && state.victoryLapActive === true
+  const withVictoryLap = rampIds.length && state.victoryLapActive === true
     ? simulateBuffChain({
-        ramps, targetSketch, targetId, state, baseStats, sketches, maxSeconds, seed: `${seed}:on`,
+        rampIds, catalog, preset, targetId, state, baseStats, sketches, maxSeconds, seed: `${seed}:on`,
         victoryLapActive: true, limits, cappedSources, trials: CHAIN_TRIALS, deadline, now,
       })
     : null;
@@ -352,7 +428,14 @@ export function planBuffstack({
     warnings.push(`Your build has no source of ${buffSources.missingCore.join(" or ")}. Guarantee a sketch that grants it first.`);
   }
   if (!ramps.length) {
-    warnings.push("No safe buff-stacking sketches remain on this board (0% death risk and no debuffs).");
+    warnings.push("No safe buff-stacking sketches with settable priorities remain on this board (0% death risk and no debuffs).");
+  }
+  if (unknownSafeRamps.length) {
+    warnings.push(`Beat once to unlock priority numbers for safe ramps: ${unknownSafeRamps.map(item => item.name).join(", ")}.`);
+  }
+  const limit = auditLimit(state);
+  if (limit > 0 && toNumber(state.sketchVictories?.[targetId]) < limit) {
+    warnings.push(`Review Audit is active (limit ${limit}) and ${targetSketch.name ?? targetId} is below that threshold, so Auto-Advance may enter it before exhausting your ramps. Disable Review Audit or raise the target above the threshold while stacking buffs.`);
   }
   if (state.victoryLapActive === true) {
     warnings.push("Turn off Victory Lap while stacking buffs so safe sketches last long enough to cap your stacks.");
