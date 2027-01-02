@@ -1,5 +1,6 @@
 import { initArtist, initUniverse } from "./artist.js";
 import { initClearOrder } from "./clear-order.js";
+import { initBuffstack } from "./buffstack.js";
 import { createAnalysisHistory } from "./analysis-history.js";
 import { readJsonResponse } from "./http-json.js";
 import { initWhatIf } from "./what-if.js";
@@ -18,7 +19,7 @@ import { fightHealthChart, fightTimeChart } from "./fight-charts.js";
 import { initBoardTools } from "./board-tools.js";
 import { actionFight, describeNextMove } from "./next-move.js";
 import { formatNumber, percent, seconds } from "./number-format.js";
-import { boardAttemptDetails, boardAttemptNote, boardChainNote, boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
+import { boardAttemptDetails, boardAttemptNote, boardBuffedNote, boardChainNote, boardWinChance, boardWinLabel, boardWinMeter } from "./board-odds.js";
 import { initBatchSweep } from "./batch-sweep.js";
 import { initDecisionExport } from "./decision-export.js";
 import { renderPatchDiff } from "./patch-diff.js";
@@ -254,6 +255,7 @@ const clearWhatIf = initWhatIf({ api, requestSettings: boardPlanSettings, storag
   getSketches: () => ({ all: state.targetOptions, board: state.boardItems }) });
 const meditation = initMeditation({ api, requestSettings: boardPlanSettings });
 const statCurve = initStatCurve({ api, requestSettings: boardPlanSettings });
+const buffstack = initBuffstack({ api, requestSettings: boardPlanSettings, trackPlan });
 const slotFollow = initSlotFollow({ storage, loaded: () => ({ slotName: state.slotName, savedAt: state.savedAt }),
   settings: followSettings,
   show: (followed) => analyze({ followed }),
@@ -565,6 +567,7 @@ function resetSaveAnalysis() {
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
   statCurve.setTarget(null);
+  buffstack.setTarget(null);
   boardTools.clear();
   state.runKey = null;
   state.refineBoard = false;
@@ -642,6 +645,7 @@ function scheduleAnalyze() {
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
   statCurve.setTarget(null);
+  buffstack.setTarget(null);
   boardTools.clear();
   if (state.isBusy) {
     if (!analysisTargetId()) return;
@@ -893,6 +897,7 @@ async function analyze({ loadSlot = false, replay = null, newSeed = false, impor
   longFarm.setAnalysis(null);
   meditation.setTarget(null);
   statCurve.setTarget(null);
+  buffstack.setTarget(null);
   boardTools.clear();
   window.clearTimeout(state.autoAnalyzeTimer);
   const generation = state.analysisGeneration;
@@ -1125,6 +1130,7 @@ function renderAnalysis(analysis, queueWaitMs) {
   longFarm.setAnalysis(analysis);
   meditation.setTarget(analysis.target);
   statCurve.setTarget(analysis.longFarmBoosters ? analysis.target : null, analysis.baseStats, analysis.startBuffLimits);
+  buffstack.setTarget(analysis.longFarmBoosters ? analysis.target : null);
   boardTools.setAnalysis(analysis);
   renderUniverse(analysis.universe);
   renderBundle(analysis.bundle);
@@ -1338,7 +1344,7 @@ function boardOddsMarkup(item) {
   return `<span class="board-odds" aria-hidden="true">${escapeHtml(boardWinChance(item))}</span>`
     + `<span class="board-meter" aria-hidden="true"><span style="width: ${meter.toFixed(1)}%"></span></span>`
     + `<span class="visually-hidden">${escapeHtml(boardWinLabel(item))}</span>`
-    + [boardAttemptNote(item), boardChainNote(item)].filter(Boolean).map((note) => `<small class="board-note">${escapeHtml(note)}</small>`).join("");
+    + [boardAttemptNote(item), boardChainNote(item), boardBuffedNote(item)].filter(Boolean).map((note) => `<small class="board-note">${escapeHtml(note)}</small>`).join("");
 }
 
 function inspectSketch(id) {

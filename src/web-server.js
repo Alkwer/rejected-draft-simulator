@@ -598,7 +598,7 @@ export function createWebServer({
           routeStepLimit: limits.routeSteps,
         });
       }
-      if (["/api/artist", "/api/clear-order", "/api/all-percent", "/api/skill-ranking", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
+      if (["/api/artist", "/api/clear-order", "/api/buffstack", "/api/all-percent", "/api/skill-ranking", "/api/q-presets", "/api/optimize-preset", "/api/generate-preset", "/api/batch-loadouts"].includes(url.pathname) && req.method === "POST") {
         const body = await readJsonBody(req, limits.fixtureJsonBytes);
         let save;
         if (body.saveSource === "steam") {
@@ -626,6 +626,16 @@ export function createWebServer({
             state, baseStats, sketches: bundle.sketches, skillTree: bundle.skillTree, shopUpgrades: bundle.shopUpgrades ?? null, maxSeconds,
           }, { signal: jobSignal }), { signal });
           logInfo(`POST /api/clear-order ${plan.status} ${formatDurationMs(performance.now() - startedAt)}`);
+          return sendJson(res, { ok: true, plan });
+        }
+        if (url.pathname === "/api/buffstack") {
+          const { targetId, maxSeconds = 300 } = body;
+          if (typeof targetId !== "string" || !targetId.trim()) throw requestError("Choose a target sketch.");
+          validateFightSettings({ ...body, maxSeconds }, { minSeconds: 5, step: 5 });
+          const plan = await heavyJobs.run(jobSignal => runSimulationJob("buffstack", {
+            state, baseStats, sketches: bundle.sketches, skillTree: bundle.skillTree, shopUpgrades: bundle.shopUpgrades ?? null, targetId: targetId.trim(), maxSeconds,
+          }, { signal: jobSignal }), { signal });
+          logInfo(`POST /api/buffstack target=${targetId.trim()} ${plan.status} ${formatDurationMs(performance.now() - startedAt)}`);
           return sendJson(res, { ok: true, plan });
         }
         if (url.pathname === "/api/all-percent") {
