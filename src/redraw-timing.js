@@ -87,6 +87,10 @@ function earlyRun(state, top, { elapsedSeconds, overheadSeconds, boardForecast }
   return average > top.logQ ? { missing, averageQuintessence: fromLog10(average) } : null;
 }
 
+/** Whether earlier runs reached a Concept milestone that this run has not regained yet. @param {Record<string, any>} state */
+const hasMissingPriorConcept = state => Object.keys(state.maxReachedConceptMilestones ?? {})
+  .some(currency => toNumber(state.maxReachedConceptMilestones[currency]) > 0 && !(toNumber(state.conceptMilestones?.[currency]) > 0));
+
 /** The sketches rolled on this board: still open, already beaten or removed by a first win. @param {Record<string, any>} state */
 function rolledBoardIds(state) {
   const beaten = Object.keys(state.sketchRunVictories ?? {}).filter(id => state.sketchRunVictories[id] > 0);
@@ -244,14 +248,15 @@ export function planRedrawTiming(state, { overheadSeconds = DEFAULT_REDRAW_OVERH
   let currentPoint = now;
   /** @type {{ levels: number, skills: number, nextRun: { seconds: number, quintessence: string, perHour: string }, gain: number | null } | null} */
   let skillUpgrades = null;
-  if (!early && sketches && (status === "wait" || status === "rising" || (status === "now" && readyTimeSkips > 0))) {
+  const canOverrideWait = (status === "wait" || status === "rising") && !hasMissingPriorConcept(state);
+  if (!early && sketches && (canOverrideWait || (status === "now" && readyTimeSkips > 0))) {
     const nowNoSkip = readyTimeSkips > 0 ? (point(0, false) ?? now) : now;
     const jump = evaluatePostRedrawSkillJump(state, {
       sketches, overheadSeconds, readyTimeSkips,
       nowNoSkipQ: fromLog10(nowNoSkip.logQ), nowWithSkipQ: fromLog10(now.logQ),
     });
     if (jump) {
-      if ((status === "wait" || status === "rising")
+      if (canOverrideWait
         && jump.nextRun.logRate - top.logRate >= Math.log10(MIN_SKILL_JUMP_GAIN)
         && jump.beatsUnupgraded()) {
         const jumpGain = 10 ** (jump.nextRun.logRate - top.logRate);

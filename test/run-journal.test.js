@@ -646,6 +646,14 @@ test("redraw timing recommends redrawing early and saving Temporal Skips when po
   assert.equal(web.nextAction.title, "Redraw now");
   assert.match(web.nextAction.detail, /Redrawing buys \d+ skill levels.*Save your 2 ready Temporal Skips for the next run\./);
 
+  // A run that has not regained a Concept milestone from earlier runs is not interrupted early.
+  const missingPrior = planRedrawTiming({
+    ...strongState,
+    maxReachedConceptMilestones: { ...strongState.maxReachedConceptMilestones, Coffee: 1 },
+  }, { sketches });
+  assert.notEqual(missingPrior.status, "now");
+  assert.equal(missingPrior.skillUpgrades, undefined);
+
   // A tiny upgrade that barely changes the next run does not interrupt waiting.
   const weakState = { ...baseSave.state, [STEAM_SKILL_CATALOG]: weakCatalog };
   const weak = planRedrawTiming(weakState, { sketches });
